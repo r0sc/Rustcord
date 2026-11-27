@@ -222,6 +222,10 @@ pub struct Message {
     /// A call message (kind 3): who took part and when it ended.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub call: Option<MessageCall>,
+    /// The webhook that posted this message (crossposts and integrations); `author` carries its
+    /// per-message name and avatar and is no real account.
+    #[serde(deserialize_with = "nonzero_id", skip_serializing_if = "Option::is_none")]
+    pub webhook_id: Option<Id>,
     /// The thread started from this message (same id as the message). Boxed: rare.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub thread: Option<Box<Channel>>,
@@ -266,6 +270,11 @@ pub struct MessageApplication {
 /// A field whose wrong shape is None instead of a failed message.
 fn lenient<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
     Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
+}
+
+/// An id field that is null or 0 on the wire is none.
+fn nonzero_id<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Id>, D::Error> {
+    Ok(lenient::<D, Id>(d)?.filter(|i| i.0 != 0))
 }
 
 impl Message {
@@ -610,6 +619,14 @@ mod tests {
         assert_eq!((c.participants.len(), c.ended_timestamp.is_some()), (2, true));
         let m: Message = serde_json::from_str(r#"{"id":"5","type":3,"call":{"participants":["1"],"ended_timestamp":null}}"#).unwrap();
         assert!(m.call.unwrap().ended_timestamp.is_none());
+    }
+
+    #[test]
+    fn a_webhook_message_names_its_webhook() {
+        let m: Message = serde_json::from_str(r#"{"id":"5","webhook_id":"77","author":{"id":"77","username":"CI","bot":true}}"#).unwrap();
+        assert_eq!(m.webhook_id, Some(Id(77)));
+        let m: Message = serde_json::from_str(r#"{"id":"5","webhook_id":null}"#).unwrap();
+        assert_eq!(m.webhook_id, None);
     }
 
     #[test]

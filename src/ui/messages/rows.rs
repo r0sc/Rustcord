@@ -70,6 +70,12 @@ pub(super) fn call_length(start: &str, end: &str) -> Option<String> {
     })
 }
 
+/// Two webhook messages in a row do not group when the webhook posted under another name or
+/// avatar (one webhook id serves many "people"); a webhook and an account never group either.
+pub(super) fn other_webhook_voice(prev: &Message, m: &Message) -> bool {
+    prev.webhook_id != m.webhook_id || (m.webhook_id.is_some() && (prev.author.username != m.author.username || prev.author.avatar != m.author.avatar))
+}
+
 /// Where a message sits in a run of messages from blocked or ignored people that folds into one row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Fold {
@@ -142,7 +148,7 @@ pub(super) fn fold_row(ui: &mut egui::Ui, pal: &Pal, lc: &Lcx, memo: &mut Memo, 
     }
 }
 
-/// `RUSTCORD_MSG_DEMO` rows of this lane (`command`, `call`, `thread`, `blocked`): synthetic messages at the end of the open
+/// `RUSTCORD_MSG_DEMO` rows of this lane (`command`, `call`, `thread`, `blocked`, `webhook`): synthetic messages at the end of the open
 /// channel, parsed from wire-shaped JSON like the gateway's. Local state only.
 pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
     let mut rows: Vec<serde_json::Value> = Vec::new();
@@ -168,6 +174,13 @@ pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
         let (a, b) = (base + (1 << 22), base + (2 << 22));
         rows.push(serde_json::json!({"content": "Who wants to plan the next meetup?", "thread": {"id": a.to_string(), "type": 11, "name": "Meetup plans", "parent_id": ch_id.to_string(), "message_count": 12, "last_message_id": (base + (1 << 22)).to_string()}}));
         rows.push(serde_json::json!({"content": "Release checklist, add what is missing", "thread": {"id": b.to_string(), "type": 11, "name": "Checklist", "parent_id": ch_id.to_string(), "message_count": 0}}));
+    }
+    if demo("webhook") {
+        // One webhook posting under two names: they do not merge, and a name click opens nothing.
+        let hook = |name: &str| serde_json::json!({"id": "1565443437363200095", "username": name, "bot": true});
+        rows.push(serde_json::json!({"content": "Build 412 passed.", "webhook_id": "1565443437363200095", "author": hook("CI")}));
+        rows.push(serde_json::json!({"content": "Deploy started.", "webhook_id": "1565443437363200095", "author": hook("Deploy")}));
+        rows.push(serde_json::json!({"content": "Deploy finished.", "webhook_id": "1565443437363200095", "author": hook("Deploy")}));
     }
     if demo("blocked") {
         // Two blocked people (3 messages: 2 + a fold of 1 later) and an ignored one.
@@ -217,6 +230,16 @@ mod tests {
         assert_eq!(command_text(Some("roll"), 20), "/roll");
         assert_eq!(command_text(Some("Translate Message"), 23), "Translate Message", "a context command has no slash");
         assert_eq!(command_text(None, 20), "a command");
+    }
+
+    #[test]
+    fn webhook_voices_do_not_group() {
+        let hook = |name: &str, avatar: Option<&str>| Message { webhook_id: Some(Id(9)), author: User { id: Id(9), username: name.into(), avatar: avatar.map(str::to_owned), ..Default::default() }, ..Default::default() };
+        assert!(!other_webhook_voice(&hook("GitHub", Some("a")), &hook("GitHub", Some("a"))));
+        assert!(other_webhook_voice(&hook("GitHub", Some("a")), &hook("Jenkins", Some("a"))), "another name");
+        assert!(other_webhook_voice(&hook("GitHub", Some("a")), &hook("GitHub", Some("b"))), "another avatar");
+        assert!(other_webhook_voice(&hook("ann", None), &Message { author: User { id: Id(9), username: "ann".into(), ..Default::default() }, ..Default::default() }), "an account is no webhook");
+        assert!(!other_webhook_voice(&Message::default(), &Message::default()));
     }
 
     #[test]

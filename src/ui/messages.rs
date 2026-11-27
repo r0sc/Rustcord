@@ -2116,10 +2116,11 @@ fn cozy_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg
             let animate = lc.animate(msg.author.id, hovered);
             let url = images::user_avatar_url(lc.guild_id, &msg.author, member.as_ref(), 80, animate);
             let name = cx.state.member_display_name(lc.guild_id, &msg.author, member.as_ref());
-            let r = images::avatar(ui, cx.images, &url, AVATAR, animate, Some((msg.author.id, &name))).on_hover_cursor(CursorIcon::PointingHand);
+            let linked = msg.webhook_id.is_none();
+            let r = images::avatar(ui, cx.images, &url, AVATAR, animate, Some((msg.author.id, &name))).on_hover_cursor(if linked { CursorIcon::PointingHand } else { CursorIcon::Default });
             let deco = crate::overrides::effective_for(current_user(cx.state, &msg.author), member.as_ref()).decoration;
             images::decoration_at(ui, cx.images, r.rect, deco.as_ref(), lc.animate_always || hovered, 1.0);
-            if r.clicked() {
+            if r.clicked() && linked {
                 cx.view.open_profile(msg.author.id, lc.guild_id, r.rect.right_top() + vec2(8.0, 0.0));
             }
             ui.add_space(GUTTER - AVATAR);
@@ -2139,7 +2140,7 @@ fn cozy_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg
             if group_start {
                 let bg = row_bg(cx, &lc.pal, msg);
                 let t = time_labels(ui.ctx(), &msg.timestamp);
-                author_line(ui, cx, lc, &msg.author, member.as_ref(), (&t.header, &t.full), bg);
+                author_line(ui, cx, lc, &msg.author, member.as_ref(), (&t.header, &t.full), bg, msg.webhook_id.is_none());
             }
             body(ui, cx, lc, memo, msg, hovered);
         });
@@ -2177,12 +2178,13 @@ fn compact_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, 
         let color = name_color(cx, lc.guild_id, msg.author.id, member.as_ref(), row_bg(cx, &pal, msg)).unwrap_or(pal.text);
         let style = crate::overrides::effective_for(current_user(cx.state, &msg.author), member.as_ref()).name_style;
         let name_g = super::cosmetics::name_galley(ui, &format!("{name}:"), FontId::new(pal.size, crate::theme::semibold_family()), style.as_ref(), color, f32::INFINITY);
-        let r = ui.add(Label::new(name_g).selectable(false).sense(Sense::click())).on_hover_cursor(CursorIcon::PointingHand);
+        let linked = msg.webhook_id.is_none();
+        let r = ui.add(Label::new(name_g).selectable(false).sense(Sense::click())).on_hover_cursor(if linked { CursorIcon::PointingHand } else { CursorIcon::Default });
         let r = match name_tip {
             Some(t) => r.on_hover_text(t),
             None => r,
         };
-        if r.clicked() {
+        if r.clicked() && linked {
             cx.view.open_profile(msg.author.id, lc.guild_id, r.rect.right_top() + vec2(8.0, 0.0));
         }
         ui.add_space(6.0);
@@ -2194,7 +2196,9 @@ fn compact_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, 
 }
 
 /// `bg`: the colour under the line (`row_bg`).
-fn author_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, user: &User, member: Option<&Member>, (time, time_tip): (&str, &str), bg: Color32) {
+/// `profile`: a click on the name opens the profile (a webhook has none).
+#[allow(clippy::too_many_arguments)]
+fn author_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, user: &User, member: Option<&Member>, (time, time_tip): (&str, &str), bg: Color32, profile: bool) {
     let pal = lc.pal;
     let name = cx.state.member_display_name(lc.guild_id, user, member);
     let color = name_color(cx, lc.guild_id, user.id, member, bg).or_else(|| crate::plugins::people::irc_color(lc.guild_id, user.id, pal.dark).map(|c| cx.theme.readable_on_pane(c, bg))).unwrap_or(pal.text);
@@ -2217,7 +2221,7 @@ fn author_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, user: &User, memb
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.set_row_height(h);
         let (r, resp) = ui.allocate_exact_size(name_g.size(), Sense::click());
-        let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+        let resp = resp.on_hover_cursor(if profile { CursorIcon::PointingHand } else { CursorIcon::Default });
         let resp = match name_tip {
             Some(t) => resp.on_hover_text(t),
             None => resp,
@@ -2226,7 +2230,7 @@ fn author_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, user: &User, memb
             p.hline(r.x_range(), r.top() + base + 2.0, Stroke::new(1.0, color));
         }
         super::cosmetics::paint_name(&p, r.min, name_g, style.as_ref(), color, ui.visuals().dark_mode);
-        if resp.clicked() {
+        if resp.clicked() && profile {
             cx.view.open_profile(user.id, lc.guild_id, r.right_top() + vec2(8.0, 0.0));
         }
         if let Some(pg) = &tag {
@@ -2760,7 +2764,7 @@ fn pending_rows(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, last_author: Opt
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
                     if let Some(me) = header_user {
-                        author_line(ui, cx, lc, me, my_member.as_ref(), (if p.failed.is_some() { "" } else { "Sending…" }, ""), pal.bg);
+                        author_line(ui, cx, lc, me, my_member.as_ref(), (if p.failed.is_some() { "" } else { "Sending…" }, ""), pal.bg, true);
                     }
                     // Muted in both states: the "Not sent" chip alone carries the error.
                     let opts = MdOpts { guild_id: lc.guild_id, mentions: &[], id_salt: Id(p.nonce.parse().unwrap_or_default()), color: Some(pal.muted), highlight: &[], bg: None };
@@ -2871,6 +2875,7 @@ fn is_group_start(prev: Option<&Message>, m: &Message, new_day: bool) -> bool {
         || !normal_kind(m.kind)
         || is_reply(m)
         || m.command().is_some()
+        || rows::other_webhook_voice(p, m)
         || m.id.timestamp_ms().saturating_sub(p.id.timestamp_ms()) >= GROUP_GAP_MS
         || new_day
 }
