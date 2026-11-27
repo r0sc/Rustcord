@@ -68,7 +68,7 @@ pub(super) fn friend_list(
                     super::super::images::avatar(ui, images, &url, 32.0, false, Some((id, &name)));
                 }
                 let button_w = 84.0;
-                ui.add_sized(vec2((ui.available_width() - button_w - 12.0).max(40.0), 20.0), egui::Label::new(RichText::new(&name).color(pal.text)).truncate().selectable(false));
+                ui.allocate_ui_with_layout(vec2((ui.available_width() - button_w - 12.0).max(40.0), 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(egui::Label::new(RichText::new(&name).color(pal.text)).truncate().selectable(false)));
                 let (label, kind, enabled) = match &progress {
                     Sent::Idle => ("Invite", Btn::Secondary, link.is_some()),
                     Sent::Sending => ("Sending…", Btn::Secondary, false),
