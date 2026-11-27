@@ -518,7 +518,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
                 cx.view.drafts.entry(ch).or_default().clear();
                 forget_mentions(&ctx, ch);
             }
-            Err(e) => tray.error = Some((e, now + ERROR_S)),
+            Err(e) => (tray.error, tray.over) = (Some((e, now + ERROR_S)), false),
         }
         resp.request_focus();
     }
@@ -1096,17 +1096,21 @@ fn file_card(ui: &mut egui::Ui, pal: &Pal, f: &mut PendingFile, i: usize, size: 
     let alt = icon_button(&mut child, pal, "✏", "Edit name and alt text", 24.0, f.file.description.is_some(), pal.text);
     egui::Popup::from_toggle_button_response(&alt).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_width(260.0);
-        // The name as typed lives here while the popup is open: an empty field keeps the last good name.
+        // The name as typed lives here while the popup is open (empty keeps the last good name); focus is asked on 3 passes, the first is a hidden sizing pass.
         let name_buf = alt.id.with("name");
+        let focus_left = name_buf.with("focus");
         if alt.clicked() {
             ui.data_mut(|d| d.remove::<String>(name_buf));
+            ui.data_mut(|d| d.insert_temp(focus_left, 3u8));
         }
         let mut name = ui.data(|d| d.get_temp::<String>(name_buf)).unwrap_or_else(|| f.file.filename.clone());
         ui.label(RichText::new("File name").size(pal.meta()).family(bold_family()).color(pal.muted));
         let name_edit = ui.add(TextEdit::singleline(&mut name).char_limit(MAX_NAME).desired_width(f32::INFINITY).hint_text("File name"));
         text_menu::text_menu(ui, &name_edit, &mut name);
-        if alt.clicked() {
+        if let Some(n) = ui.data(|d| d.get_temp::<u8>(focus_left)).filter(|n| *n > 0) {
             name_edit.request_focus();
+            ui.data_mut(|d| d.insert_temp(focus_left, n - 1));
+            ui.ctx().request_repaint();
         }
         if let Some(n) = tools::clean_name(&name) {
             f.file.filename = n;
