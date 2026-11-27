@@ -22,7 +22,7 @@ fn view_as_bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             ui.label(RichText::new(format!("Viewing {} as", g.name)).color(pal.text));
-            egui::ComboBox::from_id_salt("rc_view_as_role").selected_text(name).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("rc_view_as_role").selected_text(name).icon(crate::ui::user_settings::combo_icon).show_ui(ui, |ui| {
                 for (id, n) in &roles {
                     ui.selectable_value(&mut pick, *id, n);
                 }
