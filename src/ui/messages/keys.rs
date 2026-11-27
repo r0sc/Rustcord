@@ -64,10 +64,14 @@ pub(super) fn stop_id(panel: bool) -> egui::Id {
     egui::Id::unique("rc_msg_kbd_stop").with(panel)
 }
 
+pub(super) fn is_stop(id: egui::Id) -> bool {
+    id == stop_id(false) || id == stop_id(true)
+}
+
 /// Whether Up/Down and the letters may be taken: nothing has focus but the list's own Tab stop
 /// (not the composer, not a button), no popup, modal, confirmation, inline edit or lightbox is up.
 fn free(ctx: &egui::Context, cx: &UiCx<'_>, memo: &Memo) -> bool {
-    ctx.memory(|m| m.focused().is_none_or(|f| f == stop_id(false) || f == stop_id(true)) && m.top_modal_layer().is_none()) && !egui::Popup::is_any_open(ctx)
+    ctx.memory(|m| m.focused().is_none_or(is_stop) && m.top_modal_layer().is_none()) && !egui::Popup::is_any_open(ctx)
         && memo.menu.is_none()
         && memo.picker.is_none()
         && cx.view.editing.is_none()

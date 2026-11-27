@@ -1612,6 +1612,7 @@ fn list_contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo
     let list = ui.unique_id();
     memo.focus_row = ctx
         .memory(|m| m.focused())
+        .filter(|f| !keys::is_stop(*f)) // the list's own Tab stop is no row
         .and_then(|f| {
             ctx.viewport(|vp| {
                 let w = &vp.this_pass.widgets;
