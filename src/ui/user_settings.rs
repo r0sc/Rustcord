@@ -155,7 +155,7 @@ impl Page {
             Page::Accessibility => {
                 ("Accessibility", "accessibility", "saturation role colours colors font size scaling zoom spacing reduced motion animation gif tts")
             }
-            Page::VoiceVideo => ("Voice & video", "voice", "microphone speaker camera push to talk input output"),
+            Page::VoiceVideo => ("Voice & video", "voice", "microphone speaker camera push to talk input output gain qos quality of service attenuation"),
             Page::Clips => ("Clips", "clips", "clips recording record voice"),
             Page::Chat => ("Chat", "chat", "text images embeds links media emoji reactions spoilers"),
             Page::Notifications => ("Notifications", "notifications", "desktop taskbar push mute servers sound sounds ping ring ringtone volume keyword alerts words quiet hours schedule pause snooze custom file wav ogg opus own"),
@@ -221,7 +221,7 @@ impl Page {
                 "Stream start",
                 "Stream end",
             ],
-            Page::VoiceVideo => &["Input volume", "Output volume", "Input mode", "Voice activity", "Push to talk", "Input sensitivity", "Microphone and sound", "Mute", "Deafen", "Video", "Camera"],
+            Page::VoiceVideo => &["Input volume", "Output volume", "Input mode", "Voice activity", "Push to talk", "Input sensitivity", "Microphone and sound", "Mute", "Deafen", "Video", "Camera", "Automatically determine input sensitivity", "Push to talk release delay", "Advanced", "Automatic gain control", "High packet priority", "Attenuation", "When I speak", "When others speak"],
             Page::Advanced => &["Hardware acceleration"],
             Page::ActivityPrivacy => &["Let games show their activity"],
             Page::GameOverlay => &["Enable in-game overlay", "Position", "Avatar size", "Show names", "Show users"],
@@ -977,6 +977,8 @@ mod tests {
         }
         let hits = |q: &str| all.iter().copied().filter(|p| p.matches(q)).collect::<Vec<_>>();
         assert_eq!(hits("zoom"), [Page::Accessibility]);
+        assert_eq!(hits("attenuation"), [Page::VoiceVideo]);
+        assert_eq!(hits("high packet priority"), [Page::VoiceVideo]);
         // Local rows' labels, not only keywords.
         assert_eq!(hits("gg sans"), [Page::Appearance]);
         assert_eq!(hits("discord font"), [Page::Appearance]);
