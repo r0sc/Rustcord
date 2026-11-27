@@ -687,11 +687,15 @@ fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: &Tile, rect: Rect, (glow, arriv
     if t.absent && let Some(ch) = cx.state.voice.channel_id {
         let b = Rect::from_min_size(rect.right_bottom() - vec2(8.0 + 60.0, 8.0 + 24.0), vec2(60.0, 24.0));
         if pill_room || ui.rect_contains_pointer(rect) {
-            let label = egui::RichText::new("Ring").color(c.accent_text.to_color32());
-            let button = egui::Button::new(label).fill(c.accent.to_color32()).corner_radius(8).min_size(b.size());
-            let layout = egui::Layout::centered_and_justified(egui::Direction::LeftToRight);
-            let tip = format!("Ring {}", t.name);
-            let resp = ui.new_child(UiBuilder::new().max_rect(b).layout(layout)).add_enabled(cx.state.voice.connected, button).on_hover_text(tip);
+            // Drawn like the name pill beside it: 24 px, 13 px text, 97 % while pressed.
+            let enabled = cx.state.voice.connected;
+            let resp = ui.interact(b, ui.make_persistent_id(("call_ring", t.user)), if enabled { Sense::click() } else { Sense::hover() });
+            let r = super::motion::pressed(&resp, b);
+            let fill = if resp.hovered() && enabled { c.accent.to_color32().gamma_multiply(0.85) } else { c.accent.to_color32() };
+            ui.painter().rect_filled(r, 4, if enabled { fill } else { fill.gamma_multiply(0.5) });
+            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "Ring", FontId::proportional(13.0), c.accent_text.to_color32());
+            resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, format!("Ring {}", t.name)));
+            let resp = resp.on_hover_text(format!("Ring {}", t.name)).on_hover_cursor(CursorIcon::PointingHand);
             // One click, one ring: the gateway's CALL_UPDATE then shows them as ringing.
             if resp.clicked() {
                 cx.cmd.send(Command::RingCall { channel_id: ch, recipients: Some(vec![t.user]), check_ringable: false });
