@@ -1,0 +1,540 @@
+//! Messages, embeds, reactions, polls, pins, search and GIFs.
+
+use super::*;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Attachment {
+    pub id: Id,
+    #[serde(deserialize_with = "null_default")]
+    pub filename: String,
+    #[serde(deserialize_with = "null_default")]
+    pub url: String,
+    #[serde(deserialize_with = "null_default")]
+    pub proxy_url: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub content_type: Option<String>,
+    #[serde(deserialize_with = "null_default")]
+    pub size: u64,
+    #[serde(deserialize_with = "null_default")]
+    pub flags: u64,
+}
+
+impl Attachment {
+    pub fn is_image(&self) -> bool {
+        match &self.content_type {
+            Some(ct) => ct.starts_with("image/"),
+            None => {
+                let f = self.filename.to_ascii_lowercase();
+                [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|e| f.ends_with(e))
+            }
+        }
+    }
+    pub fn is_spoiler(&self) -> bool {
+        self.filename.starts_with("SPOILER_") || self.flags & (1 << 3) != 0
+    }
+    /// A video upload (media: plays inline when MP4/MOV, else the can't-play card).
+    pub fn is_video(&self) -> bool {
+        match &self.content_type {
+            Some(ct) => ct.starts_with("video/"),
+            None => {
+                let f = self.filename.to_ascii_lowercase();
+                [".mp4", ".mov", ".m4v", ".webm", ".mkv"].iter().any(|e| f.ends_with(e))
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EmbedMedia {
+    #[serde(deserialize_with = "null_default")]
+    pub url: String,
+    pub proxy_url: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// `video/mp4` … on video media (media: the can't-play pre-check).
+    pub content_type: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EmbedAuthor {
+    #[serde(deserialize_with = "null_default")]
+    pub name: String,
+    pub url: Option<String>,
+    pub icon_url: Option<String>,
+    pub proxy_icon_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EmbedFooter {
+    #[serde(deserialize_with = "null_default")]
+    pub text: String,
+    pub icon_url: Option<String>,
+    pub proxy_icon_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EmbedField {
+    #[serde(deserialize_with = "null_default")]
+    pub name: String,
+    #[serde(deserialize_with = "null_default")]
+    pub value: String,
+    #[serde(deserialize_with = "null_default")]
+    pub inline: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EmbedProvider {
+    pub name: Option<String>,
+    pub url: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Embed {
+    /// rich, image, video, gifv, link, article, ...
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub url: Option<String>,
+    pub color: Option<u32>,
+    pub timestamp: Option<String>,
+    pub author: Option<EmbedAuthor>,
+    pub footer: Option<EmbedFooter>,
+    #[serde(deserialize_with = "null_default")]
+    pub fields: Vec<EmbedField>,
+    pub thumbnail: Option<EmbedMedia>,
+    pub image: Option<EmbedMedia>,
+    pub video: Option<EmbedMedia>,
+    pub provider: Option<EmbedProvider>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReactionCountDetails {
+    #[serde(deserialize_with = "null_default")]
+    pub burst: u32,
+    #[serde(deserialize_with = "null_default")]
+    pub normal: u32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Reaction {
+    pub emoji: Emoji,
+    #[serde(deserialize_with = "null_default")]
+    pub count: u32,
+    #[serde(deserialize_with = "null_default")]
+    pub me: bool,
+    #[serde(deserialize_with = "null_default")]
+    pub me_burst: bool,
+    pub count_details: ReactionCountDetails,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MessageReference {
+    pub message_id: Option<Id>,
+    pub channel_id: Option<Id>,
+    pub guild_id: Option<Id>,
+    /// 0 = default (reply), 1 = forward.
+    #[serde(rename = "type", deserialize_with = "null_default")]
+    pub kind: u8,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StickerItem {
+    pub id: Id,
+    #[serde(deserialize_with = "null_default")]
+    pub name: String,
+    /// 1 png, 2 apng, 3 lottie, 4 gif.
+    #[serde(deserialize_with = "null_default")]
+    pub format_type: u8,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Message {
+    pub id: Id,
+    pub channel_id: Id,
+    pub guild_id: Option<Id>,
+    pub author: User,
+    pub member: Option<Member>,
+    #[serde(deserialize_with = "null_default")]
+    pub content: String,
+    /// ISO-8601.
+    #[serde(deserialize_with = "null_default")]
+    pub timestamp: String,
+    pub edited_timestamp: Option<String>,
+    #[serde(rename = "type", deserialize_with = "null_default")]
+    pub kind: u8,
+    #[serde(deserialize_with = "null_default")]
+    pub flags: u64,
+    #[serde(deserialize_with = "null_default")]
+    pub mentions: Vec<User>,
+    #[serde(deserialize_with = "null_default")]
+    pub mention_roles: Vec<Id>,
+    #[serde(deserialize_with = "null_default")]
+    pub mention_everyone: bool,
+    #[serde(deserialize_with = "null_default")]
+    pub attachments: Vec<Attachment>,
+    #[serde(deserialize_with = "null_default")]
+    pub embeds: Vec<Embed>,
+    #[serde(deserialize_with = "null_default")]
+    pub reactions: Vec<Reaction>,
+    /// Some(None) on the wire means "replied-to message was deleted"; we flatten to None.
+    pub referenced_message: Option<Box<Message>>,
+    pub message_reference: Option<MessageReference>,
+    #[serde(deserialize_with = "null_default")]
+    pub sticker_items: Vec<StickerItem>,
+    /// String or integer on the wire.
+    pub nonce: Option<serde_json::Value>,
+    #[serde(deserialize_with = "null_default")]
+    pub pinned: bool,
+    /// A forward carries the forwarded message here (one snapshot is used).
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
+    pub message_snapshots: Vec<MessageSnapshot>,
+    /// Boxed: a poll is rare, and every cached message carries the slot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poll: Option<Box<Poll>>,
+    /// A rich-presence invite or join request (docs/RPC_DESIGN.md §4.3).
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub activity: Option<MessageActivity>,
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub application_id: Option<Id>,
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub application: Option<MessageApplication>,
+}
+
+/// `activity` of a message: 1 JOIN (an invite), 3 LISTEN, 5 JOIN_REQUEST.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MessageActivity {
+    #[serde(rename = "type", deserialize_with = "null_default")]
+    pub kind: u8,
+    pub party_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MessageApplication {
+    pub id: Option<Id>,
+    pub name: Option<String>,
+}
+
+/// A field whose wrong shape is None instead of a failed message.
+fn lenient<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
+}
+
+impl Message {
+    /// The game of an invite: `application_id`, else `application.id`.
+    pub fn app_id(&self) -> Option<Id> {
+        self.application_id.or(self.application.as_ref().and_then(|a| a.id)).filter(|i| i.0 != 0)
+    }
+
+    /// The application's name when the payload carries it.
+    pub fn app_name(&self) -> Option<&str> {
+        self.application.as_ref().and_then(|a| a.name.as_deref()).filter(|n| !n.is_empty())
+    }
+}
+
+/// A poll's question or answer text, with an optional emoji.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PollMedia {
+    #[serde(deserialize_with = "null_default")]
+    pub text: String,
+    pub emoji: Option<Emoji>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PollAnswer {
+    #[serde(deserialize_with = "null_default")]
+    pub answer_id: u32,
+    pub poll_media: PollMedia,
+}
+
+/// Votes for one answer; an answer without an entry has none.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PollAnswerCount {
+    #[serde(deserialize_with = "null_default")]
+    pub id: u32,
+    #[serde(deserialize_with = "null_default")]
+    pub count: u32,
+    #[serde(deserialize_with = "null_default")]
+    pub me_voted: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PollResults {
+    #[serde(deserialize_with = "null_default")]
+    pub is_finalized: bool,
+    #[serde(deserialize_with = "null_default")]
+    pub answer_counts: Vec<PollAnswerCount>,
+}
+
+/// `results` missing means unknown (not zero): keep the last ones.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Poll {
+    pub question: PollMedia,
+    #[serde(deserialize_with = "null_default")]
+    pub answers: Vec<PollAnswer>,
+    /// ISO-8601.
+    pub expiry: Option<String>,
+    #[serde(deserialize_with = "null_default")]
+    pub allow_multiselect: bool,
+    pub results: Option<PollResults>,
+}
+
+/// A forwarded message. Its fields are a subset of `Message`; the missing id/author/channel_id
+/// stay at their defaults.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MessageSnapshot {
+    pub message: Message,
+}
+
+impl Message {
+    /// Its author may edit its text: not a forward or a poll.
+    pub fn can_edit(&self) -> bool {
+        matches!(self.kind, 0 | 19) && self.message_snapshots.is_empty() && self.poll.is_none()
+    }
+
+    /// Discord forwards plain messages only: no poll, components, ephemeral or forward of a
+    /// forward (unconfirmed).
+    pub fn forwardable(&self) -> bool {
+        matches!(self.kind, 0 | 19 | 20 | 23) && self.poll.is_none() && self.message_snapshots.is_empty() && self.flags & (1 << 15 | 1 << 6) == 0
+    }
+
+    pub fn nonce_str(&self) -> Option<String> {
+        match &self.nonce {
+            Some(serde_json::Value::String(s)) => Some(s.clone()),
+            Some(serde_json::Value::Number(n)) => Some(n.to_string()),
+            _ => None,
+        }
+    }
+}
+
+/// MESSAGE_UPDATE is partial: only `id`/`channel_id` are guaranteed.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct MessageUpdate {
+    pub id: Id,
+    pub channel_id: Id,
+    pub guild_id: Option<Id>,
+    pub content: Option<String>,
+    pub edited_timestamp: Option<String>,
+    pub flags: Option<u64>,
+    pub mentions: Option<Vec<User>>,
+    pub mention_roles: Option<Vec<Id>>,
+    pub mention_everyone: Option<bool>,
+    pub attachments: Option<Vec<Attachment>>,
+    pub embeds: Option<Vec<Embed>>,
+    pub pinned: Option<bool>,
+    pub poll: Option<Box<Poll>>,
+}
+
+/// One entry of `GET /channels/{c}/messages/pins` (pinned messages carry no reactions).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PinnedMessage {
+    /// ISO-8601; the last item's value is the next page's `before`.
+    #[serde(deserialize_with = "null_default")]
+    pub pinned_at: String,
+    pub message: Message,
+}
+
+/// `GET /channels/{c}/messages/pins` response.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PinsPage {
+    #[serde(deserialize_with = "null_default")]
+    pub items: Vec<PinnedMessage>,
+    #[serde(deserialize_with = "null_default")]
+    pub has_more: bool,
+}
+
+/// One page of message search results (`GET …/messages/search`, 25 hits).
+#[derive(Clone, Debug, Default)]
+pub struct SearchPage {
+    /// Approximate.
+    pub total_results: u32,
+    /// The hits (the wire's inner arrays flattened), in the requested order. No `reactions`,
+    /// no `member`, no `guild_id`.
+    pub messages: Vec<Message>,
+    /// Threads the hits are in (guild search), so the UI can name them.
+    pub threads: Vec<Channel>,
+    /// Old history is still being indexed: results may be incomplete.
+    #[allow(dead_code, reason = "the search panel does not show this notice yet")]
+    pub doing_deep_historical_index: bool,
+}
+
+/// A GIF from Discord's `/gifs/*` endpoints (`media_format=gif`; provider Klipy). Serialized
+/// for the local GIF favourites (settings).
+#[derive(Clone, Debug, Default, Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct GifItem {
+    /// Set on trending's category tiles (`{name, src}`): the search term; `src` is its GIF.
+    #[serde(skip)]
+    pub category: Option<String>,
+    /// Page URL: sent as the message content; the server unfurls it into a `gifv` embed.
+    #[serde(deserialize_with = "null_default")]
+    pub url: String,
+    /// The animated GIF shown in the picker.
+    #[serde(deserialize_with = "null_default")]
+    pub src: String,
+    /// Still preview image.
+    #[serde(deserialize_with = "null_default")]
+    pub preview: String,
+    #[serde(deserialize_with = "null_default")]
+    pub width: u32,
+    #[serde(deserialize_with = "null_default")]
+    pub height: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chat_essentials_types() {
+        for s in [UserStatus::Online, UserStatus::Idle, UserStatus::Dnd, UserStatus::Invisible] {
+            assert_eq!(UserStatus::parse(s.as_str()), Some(s));
+        }
+        assert_eq!(UserStatus::parse("offline"), None);
+        assert_eq!((UserStatus::Dnd.presence(), UserStatus::Invisible.presence()), (Presence::Dnd, Presence::Offline));
+        assert_eq!(Activity { kind: 2, name: "Spotify".into(), rich: None }.label(), "Listening to Spotify");
+        assert_eq!(Activity { kind: 0, name: "Chess".into(), rich: None }.label(), "Playing Chess");
+        let started = |start| Activity { rich: Some(Box::new(RichPresence { start, ..Default::default() })), ..Default::default() };
+        let now = 10 * 86_400_000;
+        let ago = |mins: u64| started(Some(now - mins * 60_000 - 59_000)).elapsed(now);
+        assert_eq!([ago(0), ago(12), ago(120), ago(125), ago(3 * 1440 + 5)].map(Option::unwrap), ["for 0 min", "for 12 min", "for 2 h", "for 2 h 5 min", "for 3 d"]);
+        assert_eq!(started(Some(now + 1)).elapsed(now), None, "start in the future");
+        assert_eq!((started(None).elapsed(now), Activity::default().elapsed(now)), (None, None));
+        assert_eq!(Activity { kind: 1, name: "Twitch".into(), rich: None }.heading(), "Live on Twitch");
+        assert_eq!(Activity { kind: 3, name: "YouTube".into(), rich: None }.heading(), "Watching");
+        assert_eq!([clock(0), clock(247_900), clock(3_753_000)], ["0:00", "4:07", "1:02:33"]);
+        let song = |sync: &str| Activity {
+            kind: 2,
+            name: "Spotify".into(),
+            rich: Some(Box::new(RichPresence { sync_id: Some(sync.into()), start: Some(1_000), end: Some(181_000), ..Default::default() })),
+        };
+        assert_eq!(song("4uLU6hMCjMI75M1A2tKUQC").spotify_track_url().as_deref(), Some("https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC"));
+        for bad in ["4uLU6hMCjMI75M1A2tKUQ", "4uLU6hMCjMI75M1A2tKU/C", "../../evil.example/xx", ""] {
+            assert_eq!(song(bad).spotify_track_url(), None, "{bad}");
+        }
+        assert_eq!(Activity { name: "Chess".into(), ..song("4uLU6hMCjMI75M1A2tKUQC") }.spotify_track_url(), None, "not Spotify");
+        assert_eq!(song("x").progress(61_000), Some((60_000, 180_000)));
+        assert_eq!(song("x").progress(999_000), Some((180_000, 180_000)), "capped at the end");
+        assert_eq!(Activity::default().progress(5), None);
+        let stream = |url: &str| Activity { kind: 1, name: "Twitch".into(), rich: Some(Box::new(RichPresence { url: Some(url.into()), ..Default::default() })) };
+        assert_eq!(stream("https://www.twitch.tv/rustcord").stream_url(), Some("https://www.twitch.tv/rustcord"));
+        assert_eq!(stream("https://www.youtube.com/watch?v=x").stream_url(), Some("https://www.youtube.com/watch?v=x"));
+        for bad in ["http://www.twitch.tv/x", "https://www.twitch.tv.evil.example/x", "https://evil@www.twitch.tv/x", "javascript:alert(1)", "file:///c:/x"] {
+            assert_eq!(stream(bad).stream_url(), None, "{bad}");
+        }
+        assert_eq!(Activity { kind: 0, ..stream("https://www.twitch.tv/x") }.stream_url(), None, "not a stream");
+        let game = |flags| Activity { rich: Some(Box::new(RichPresence { flags, ..Default::default() })), ..Default::default() };
+        let (join, friends, voice) = (RichPresence::JOIN, RichPresence::PARTY_PRIVACY_FRIENDS, RichPresence::PARTY_PRIVACY_VOICE_CHANNEL);
+        assert_eq!([game(0).join_label(true, true), Activity::default().join_label(true, true)], [None, None]);
+        assert_eq!(game(friends).join_label(true, true), None, "privacy without JOIN");
+        assert_eq!([game(join | friends).join_label(true, false), game(join | friends).join_label(false, true)], [Some("Join"), Some("Ask to Join")]);
+        assert_eq!([game(join | voice).join_label(false, true), game(join | voice).join_label(true, false)], [Some("Join"), Some("Ask to Join")]);
+        assert_eq!(game(join).join_label(true, true), Some("Ask to Join"), "no privacy flag: the host decides");
+        let id = Id::from_timestamp_ms(1_700_000_000_000);
+        assert_eq!(id.timestamp_ms(), 1_700_000_000_000);
+        assert_eq!(Id::from_timestamp_ms(0), Id(0));
+        let pins: PinsPage = serde_json::from_str(
+            r#"{"items":[{"pinned_at":"2026-01-01T00:00:00+00:00","message":{"id":"5","channel_id":"1","author":{"id":"2"}}}],"has_more":true}"#,
+        )
+        .unwrap();
+        assert_eq!((pins.items[0].message.id, pins.has_more), (Id(5), true));
+        let gif: GifItem =
+            serde_json::from_str(r#"{"id":"1","url":"https://klipy.com/gifs/x","src":"https://static.klipy.com/x.gif","preview":null,"width":200,"height":100}"#)
+                .unwrap();
+        assert_eq!((gif.url.as_str(), gif.preview.as_str(), gif.width), ("https://klipy.com/gifs/x", "", 200));
+        let me: User = serde_json::from_str(r#"{"id":"1","premium_type":2}"#).unwrap();
+        assert_eq!(me.premium_type, 2);
+    }
+
+    #[test]
+    fn attachment_videos() {
+        let a = |ct: Option<&str>, name: &str| Attachment { content_type: ct.map(Into::into), filename: name.into(), ..Default::default() };
+        assert!(a(Some("video/mp4"), "x").is_video());
+        assert!(a(Some("video/quicktime"), "x.mov").is_video());
+        assert!(!a(Some("image/gif"), "x.mp4").is_video(), "the content type wins");
+        assert!(a(None, "Clip.MOV").is_video() && a(None, "a.webm").is_video() && a(None, "a.m4v").is_video());
+        assert!(!a(None, "a.mp3").is_video());
+    }
+
+    #[test]
+    fn forward_with_a_snapshot_without_id_or_author() {
+        let m: Message = serde_json::from_str(
+            r#"{"id":"5","channel_id":"2","type":0,"content":"","flags":16384,"message_reference":{"type":1,"message_id":"4","channel_id":"3"},
+            "message_snapshots":[{"message":{"content":"hello","timestamp":"2026-01-01T10:00:00+00:00","type":0,"attachments":[{"id":"9","filename":"a.png"}]}}]}"#,
+        )
+        .unwrap();
+        let s = &m.message_snapshots[0].message;
+        assert_eq!((s.content.as_str(), s.id, s.author.id, s.attachments.len()), ("hello", Id(0), Id(0), 1));
+        assert!(!m.can_edit());
+        // A plain message carries no snapshot key into the cache.
+        assert!(!serde_json::to_string(&Message::default()).unwrap().contains("message_snapshots"));
+    }
+
+    #[test]
+    fn only_text_and_replies_can_be_edited() {
+        let m = |kind| Message { kind, ..Default::default() };
+        assert!(m(0).can_edit() && m(19).can_edit());
+        assert!(!m(7).can_edit() && !m(20).can_edit());
+        let fwd = Message { message_snapshots: vec![MessageSnapshot::default()], ..Default::default() };
+        assert!(!fwd.can_edit());
+    }
+
+    #[test]
+    fn forwardable_messages() {
+        let m = |kind, flags| Message { kind, flags, ..Default::default() };
+        assert!(m(0, 0).forwardable() && m(19, 0).forwardable() && m(20, 0).forwardable() && m(23, 0).forwardable());
+        assert!(!m(7, 0).forwardable() && !m(46, 0).forwardable());
+        assert!(!m(0, 1 << 15).forwardable(), "components v2");
+        assert!(!m(0, 1 << 6).forwardable(), "ephemeral");
+        assert!(m(0, 1 << 2).forwardable(), "suppressed embeds are fine");
+        let fwd = Message { message_snapshots: vec![MessageSnapshot::default()], ..Default::default() };
+        assert!(!fwd.forwardable());
+        let poll = Message { poll: Some(Box::default()), ..Default::default() };
+        assert!(!poll.forwardable() && !poll.can_edit());
+    }
+
+    #[test]
+    fn polls_parse_with_and_without_results() {
+        let wire = |results: &str| {
+            format!(
+                r#"{{"id":"5","poll":{{"question":{{"text":"Best?"}},"answers":[{{"answer_id":1,"poll_media":{{"text":"A","emoji":{{"name":"x"}}}}}},{{"answer_id":2,"poll_media":{{"text":"B"}}}}],
+                "expiry":"2026-01-02T00:00:00.000000+00:00","allow_multiselect":false,"layout_type":1{results}}}}}"#
+            )
+        };
+        let m: Message = serde_json::from_str(&wire("")).unwrap();
+        let p = m.poll.as_deref().unwrap();
+        assert_eq!((p.question.text.as_str(), p.answers.len(), p.answers[1].answer_id), ("Best?", 2, 2));
+        assert!(p.results.is_none() && p.answers[0].poll_media.emoji.is_some());
+        let m: Message = serde_json::from_str(&wire(r#","results":{"is_finalized":true,"answer_counts":[{"id":2,"count":7,"me_voted":true}]}"#)).unwrap();
+        let r = m.poll.as_deref().unwrap().results.as_ref().unwrap();
+        assert!(r.is_finalized && (r.answer_counts[0].id, r.answer_counts[0].count, r.answer_counts[0].me_voted) == (2, 7, true));
+        // A plain message carries no poll key into the cache.
+        assert!(!serde_json::to_string(&Message::default()).unwrap().contains("\"poll\""));
+        let u: MessageUpdate = serde_json::from_str(r#"{"id":"1","channel_id":"2"}"#).unwrap();
+        assert!(u.poll.is_none());
+    }
+}

@@ -1,0 +1,276 @@
+//! Guilds, roles, emoji, read states and notification settings, server profile and invites.
+
+use super::*;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Role {
+    pub id: Id,
+    #[serde(deserialize_with = "null_default")]
+    pub name: String,
+    /// 0 = no color.
+    #[serde(deserialize_with = "null_default")]
+    pub color: u32,
+    #[serde(deserialize_with = "null_default")]
+    pub position: i32,
+    pub permissions: Perms,
+    #[serde(deserialize_with = "null_default")]
+    pub hoist: bool,
+    /// Anyone may @mention it (otherwise only with MENTION_EVERYONE).
+    #[serde(deserialize_with = "null_default")]
+    pub mentionable: bool,
+    /// Role icon image hash (`role-icons/{id}/{hash}`); servers with the `ROLE_ICONS` feature.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// Role icon as a unicode emoji, instead of an image.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unicode_emoji: Option<String>,
+}
+
+/// Custom (id = Some) or unicode (id = None, name = the emoji) emoji.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Emoji {
+    pub id: Option<Id>,
+    pub name: Option<String>,
+    #[serde(deserialize_with = "null_default")]
+    pub animated: bool,
+}
+
+/// Normalized guild (gateway/ converts both READY guild shapes into this).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Guild {
+    pub id: Id,
+    #[serde(deserialize_with = "null_default")]
+    pub name: String,
+    pub icon: Option<String>,
+    pub owner_id: Id,
+    #[serde(deserialize_with = "null_default")]
+    pub roles: Vec<Role>,
+    #[serde(deserialize_with = "null_default")]
+    pub emojis: Vec<CustomEmoji>,
+    /// Present in READY/GUILD_CREATE and in the disk cache. The state keeps channels in
+    /// `AppState::channels` and leaves this empty at runtime.
+    #[serde(deserialize_with = "null_default")]
+    pub channels: Vec<Channel>,
+    /// 0 = all messages, 1 = only mentions.
+    #[serde(deserialize_with = "null_default")]
+    pub default_message_notifications: u8,
+    #[serde(deserialize_with = "null_default")]
+    pub unavailable: bool,
+    /// Boost tier 0-3 (upload limit: 50 MiB at 2, 100 MiB at 3).
+    #[serde(deserialize_with = "null_default")]
+    pub premium_tier: u8,
+    /// Only the features the UI reads (gateway/normalize.rs keeps VERIFIED / PARTNERED).
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
+    /// Boosts (tooltip "Boost level 2, 9 boosts").
+    #[serde(deserialize_with = "null_default")]
+    pub premium_subscription_count: u32,
+    /// 1 = moderation needs 2FA (`AppState::guild_permissions` drops the elevated bits).
+    #[serde(deserialize_with = "null_default")]
+    pub mfa_level: u8,
+    /// The community's rules channel (its icon is `Icon::Rules`).
+    pub rules_channel_id: Option<Id>,
+    /// Who is in voice (GUILD_CREATE; READY_SUPPLEMENTAL arrives as `VoiceStateUpdate`s).
+    /// Runtime-only like `channels`: the state moves them into `AppState::voice_states`, and
+    /// they are never written to the disk cache.
+    #[serde(deserialize_with = "null_default", skip_serializing)]
+    pub voice_states: Vec<VoiceState>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomEmoji {
+    pub id: Id,
+    #[serde(deserialize_with = "null_default")]
+    pub name: String,
+    #[serde(deserialize_with = "null_default")]
+    pub animated: bool,
+    #[serde(deserialize_with = "null_default")]
+    pub available: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReadState {
+    /// Channel id.
+    pub id: Id,
+    pub last_message_id: Option<Id>,
+    #[serde(deserialize_with = "null_default")]
+    pub mention_count: u32,
+    /// 0 = channel read state; others (guild events, notification center) are ignored.
+    #[serde(deserialize_with = "null_default")]
+    pub read_state_type: u8,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MuteConfig {
+    pub end_time: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChannelOverride {
+    pub channel_id: Id,
+    #[serde(deserialize_with = "null_default")]
+    pub muted: bool,
+    pub mute_config: Option<MuteConfig>,
+    /// 0 all, 1 only mentions, 2 nothing, 3 inherit.
+    #[serde(deserialize_with = "message_notifications_default")]
+    pub message_notifications: u8,
+}
+
+/// One entry of `user_guild_settings`; `guild_id == None` is the DM/"@me" entry.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GuildSettings {
+    pub guild_id: Option<Id>,
+    #[serde(deserialize_with = "null_default")]
+    pub muted: bool,
+    pub mute_config: Option<MuteConfig>,
+    /// 0 all, 1 only mentions, 2 nothing, 3 inherit guild default.
+    #[serde(deserialize_with = "message_notifications_default")]
+    pub message_notifications: u8,
+    #[serde(deserialize_with = "null_default")]
+    pub suppress_everyone: bool,
+    #[serde(deserialize_with = "null_default")]
+    pub suppress_roles: bool,
+    #[serde(deserialize_with = "null_default")]
+    pub channel_overrides: Vec<ChannelOverride>,
+}
+
+fn message_notifications_default<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    Ok(Option::<u8>::deserialize(d)?.unwrap_or(3))
+}
+
+/// `GET /guilds/{g}/profile`: what the server tag card shows (docs/GUILD_CARD_NOTES.md).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct GuildProfile {
+    pub id: Id,
+    #[serde(deserialize_with = "null_default")]
+    pub name: String,
+    pub icon_hash: Option<String>,
+    #[serde(deserialize_with = "null_default")]
+    pub member_count: u32,
+    #[serde(deserialize_with = "null_default")]
+    pub online_count: u32,
+    pub description: Option<String>,
+    /// "#rrggbb".
+    pub brand_color_primary: Option<String>,
+    pub tag: Option<String>,
+    /// `clan-badges/{g}/{hash}.png`.
+    pub badge_hash: Option<String>,
+    #[serde(deserialize_with = "null_default")]
+    pub traits: Vec<GuildTrait>,
+    /// Community features only: COMMUNITY, DISCOVERABLE, PARTNERED, VERIFIED,
+    /// MEMBER_VERIFICATION_GATE_ENABLED, MEMBER_VERIFICATION_MANUAL_APPROVAL.
+    #[serde(deserialize_with = "null_default")]
+    pub features: Vec<String>,
+    /// 1 public, 2 invite only, 3 public, anyone may apply.
+    #[serde(deserialize_with = "null_default")]
+    pub visibility: u8,
+    /// `discovery-splashes/{g}/{hash}.png`.
+    pub custom_banner_hash: Option<String>,
+    #[serde(deserialize_with = "null_default")]
+    pub premium_subscription_count: u32,
+    #[serde(deserialize_with = "null_default")]
+    pub premium_tier: u8,
+}
+
+/// A guild profile's trait chip ("Rust" with its emoji): a unicode emoji (`emoji_name` is the
+/// emoji, or its shortcode name like "speaking_head") or a custom one (`emoji_id`, `emoji_name`
+/// its name).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct GuildTrait {
+    pub emoji_id: Option<Id>,
+    #[serde(deserialize_with = "null_default")]
+    pub emoji_animated: bool,
+    pub emoji_name: Option<String>,
+    #[serde(deserialize_with = "null_default")]
+    pub label: String,
+    #[serde(deserialize_with = "null_default")]
+    pub position: u32,
+}
+
+/// `GET /guilds/{g}/member-verification`: the rules / application form.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct MemberVerification {
+    pub version: Option<String>,
+    pub description: Option<String>,
+    /// Kept raw: `PUT /guilds/{g}/requests/@me` sends every field object back unchanged, plus
+    /// its `response`.
+    #[serde(deserialize_with = "null_default")]
+    pub form_fields: Vec<serde_json::Value>,
+}
+
+/// `GET /invites/{code}`, `GET /guilds/{g}/invites` entries, `POST /channels/{c}/invites`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Invite {
+    #[serde(deserialize_with = "null_default")]
+    pub code: String,
+    /// 0 guild, 1 group DM, 2 friend.
+    #[serde(rename = "type", deserialize_with = "null_default")]
+    pub kind: u8,
+    /// Partial guild (id, name, icon, …).
+    pub guild: Option<Guild>,
+    /// Partial channel (id, name, type).
+    pub channel: Option<Channel>,
+    pub inviter: Option<User>,
+    /// `with_counts=true` only.
+    pub approximate_member_count: Option<u32>,
+    pub approximate_presence_count: Option<u32>,
+    /// ISO-8601; None = never.
+    pub expires_at: Option<String>,
+    // Invite metadata (create answer, guild invite list).
+    pub uses: Option<u32>,
+    /// 0 = unlimited.
+    pub max_uses: Option<u32>,
+    /// Seconds; 0 = never expires.
+    pub max_age: Option<u32>,
+    pub temporary: Option<bool>,
+    pub created_at: Option<String>,
+}
+
+/// `GET /guilds/{g}/bans` entry.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Ban {
+    pub reason: Option<String>,
+    pub user: User,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn role_icons_parse_and_stay_out_of_the_cache_when_unset() {
+        let r: Role = serde_json::from_str(r#"{"id":"1","name":"a","icon":"h","unicode_emoji":null}"#).unwrap();
+        assert_eq!((r.icon.as_deref(), r.unicode_emoji), (Some("h"), None));
+        let plain = serde_json::to_value(Role::default()).unwrap();
+        assert!(plain.get("icon").is_none() && plain.get("unicode_emoji").is_none());
+    }
+
+    #[test]
+    fn invites_parse_leniently() {
+        let m = |extra: &str| serde_json::from_str::<Message>(&format!(r#"{{"id":"5","content":"x",{extra}}}"#)).unwrap();
+        let a = m(r#""activity":{"type":1,"party_id":"p-1"},"application_id":"77""#);
+        assert_eq!((a.activity.as_ref().map(|x| (x.kind, x.party_id.as_deref())), a.app_id(), a.app_name()), (Some((1, Some("p-1"))), Some(Id(77)), None));
+        let b = m(r#""activity":{"type":1},"application":{"id":"78","name":"Halo"}"#);
+        assert_eq!((b.app_id(), b.app_name()), (Some(Id(78)), Some("Halo")));
+        let c = m(r#""activity":{"type":5,"party_id":"p"},"application_id":"77","application":{"id":"1"}"#);
+        assert_eq!((c.activity.as_ref().map(|x| x.kind), c.app_id()), (Some(5), Some(Id(77))), "the message's own id wins");
+        for bad in [r#""activity":"x""#, r#""activity":7"#, r#""activity":null"#, r#""application":"x","application_id":{}"#] {
+            let g = m(bad);
+            assert!(g.activity.is_none() && g.app_id().is_none() && g.content == "x", "{bad}");
+        }
+        assert!(!serde_json::to_string(&Message::default()).unwrap().contains("activity"));
+    }
+}

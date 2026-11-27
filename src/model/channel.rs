@@ -1,0 +1,273 @@
+//! Channels, threads, forum tags and voice state.
+
+use super::*;
+
+pub mod channel_type {
+    pub const GUILD_TEXT: u8 = 0;
+    pub const DM: u8 = 1;
+    pub const GUILD_VOICE: u8 = 2;
+    pub const GROUP_DM: u8 = 3;
+    pub const GUILD_CATEGORY: u8 = 4;
+    pub const GUILD_ANNOUNCEMENT: u8 = 5;
+    pub const ANNOUNCEMENT_THREAD: u8 = 10;
+    pub const PUBLIC_THREAD: u8 = 11;
+    pub const PRIVATE_THREAD: u8 = 12;
+    pub const GUILD_STAGE_VOICE: u8 = 13;
+    pub const GUILD_DIRECTORY: u8 = 14;
+    pub const GUILD_FORUM: u8 = 15;
+    pub const GUILD_MEDIA: u8 = 16;
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Overwrite {
+    pub id: Id,
+    /// 0 = role, 1 = member.
+    #[serde(rename = "type", deserialize_with = "overwrite_kind")]
+    pub kind: u8,
+    pub allow: Perms,
+    pub deny: Perms,
+}
+
+fn overwrite_kind<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(match v {
+        serde_json::Value::Number(n) => n.as_u64().unwrap_or(0) as u8,
+        serde_json::Value::String(s) if s == "member" => 1,
+        _ => 0,
+    })
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Channel {
+    pub id: Id,
+    #[serde(rename = "type", deserialize_with = "null_default")]
+    pub kind: u8,
+    pub guild_id: Option<Id>,
+    /// None for DMs (UI derives a name from recipients).
+    pub name: Option<String>,
+    #[serde(deserialize_with = "null_default")]
+    pub position: i32,
+    pub parent_id: Option<Id>,
+    pub topic: Option<String>,
+    pub last_message_id: Option<Id>,
+    #[serde(deserialize_with = "null_default")]
+    pub permission_overwrites: Vec<Overwrite>,
+    #[serde(deserialize_with = "null_default")]
+    pub nsfw: bool,
+    /// Normalized DM recipients (ids into `AppState::users`).
+    #[serde(deserialize_with = "null_default")]
+    pub recipient_ids: Vec<Id>,
+    /// Wire-only: full recipient objects (non-deduped payloads). State moves them into
+    /// `AppState::users` and fills `recipient_ids`.
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
+    pub recipients: Vec<User>,
+    /// Group DM icon hash.
+    pub icon: Option<String>,
+    pub owner_id: Option<Id>,
+    /// Slowmode seconds (0 = off).
+    #[serde(deserialize_with = "null_default")]
+    pub rate_limit_per_user: u32,
+    /// ISO-8601 time of the newest pin (CHANNEL_PINS_UPDATE keeps it current).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_pin_timestamp: Option<String>,
+    // ----- threads (types 10-12; FEATURES_NOTES §2.1). `owner_id` = creator, `parent_id` =
+    // the text/news/forum/media channel.
+    /// Archive state; threads only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_metadata: Option<ThreadMetadata>,
+    /// My thread membership: `Some` = joined (READY / THREAD_CREATE / thread lists; THREAD_UPDATE
+    /// lacks it and the state keeps the old value).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member: Option<ThreadMember>,
+    /// Approximate (stops counting at 50).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member_count: Option<u32>,
+    /// Messages without the starter and deleted ones (forum card reply count).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_count: Option<u32>,
+    /// Forum posts: ids from the parent's `available_tags` (≤ 5).
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
+    pub applied_tags: Vec<Id>,
+    // ----- forum (15) / media (16) channels (§2.2)
+    /// ≤ 20 tags posts can carry.
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
+    pub available_tags: Vec<ForumTag>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_reaction_emoji: Option<DefaultReaction>,
+    /// None/0 latest activity, 1 creation time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_sort_order: Option<u8>,
+    /// 0 not set, 1 list, 2 gallery (media channels are always a gallery).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_forum_layout: Option<u8>,
+    /// Minutes the UI preselects for new threads/posts (60, 1440, 4320, 10080).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_auto_archive_duration: Option<u32>,
+    /// Channel flags: forum REQUIRE_TAG 1<<4, post PINNED 1<<1.
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "is_zero")]
+    pub flags: u64,
+    // ----- DM safety (§2.4)
+    /// A DM waiting under Message Requests (not accepted yet).
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "std::ops::Not::not")]
+    pub is_message_request: bool,
+    /// A DM filed under Spam.
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "std::ops::Not::not")]
+    pub is_spam: bool,
+}
+
+/// `thread_metadata` of a thread channel.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThreadMetadata {
+    /// Archived threads are read-only; sending unarchives (unless locked).
+    #[serde(deserialize_with = "null_default")]
+    pub archived: bool,
+    /// Minutes: 60, 1440, 4320, 10080.
+    #[serde(deserialize_with = "null_default")]
+    pub auto_archive_duration: u32,
+    /// ISO-8601; the archived lists page by it.
+    pub archive_timestamp: Option<String>,
+    /// Only MANAGE_THREADS may unarchive.
+    #[serde(deserialize_with = "null_default")]
+    pub locked: bool,
+    /// Private threads: whether non-moderators may add people.
+    pub invitable: Option<bool>,
+    pub create_timestamp: Option<String>,
+}
+
+/// A thread member; on `Channel::member` always mine.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThreadMember {
+    /// Thread id (omitted inside READY/GUILD_CREATE `threads[]`).
+    pub id: Option<Id>,
+    pub user_id: Option<Id>,
+    pub join_timestamp: Option<String>,
+    /// 1 HAS_INTERACTED, 2 ALL_MESSAGES, 4 ONLY_MENTIONS, 8 NO_MESSAGES.
+    #[serde(deserialize_with = "null_default")]
+    pub flags: u32,
+    #[serde(deserialize_with = "null_default")]
+    pub muted: bool,
+    pub mute_config: Option<MuteConfig>,
+}
+
+/// One of a forum channel's `available_tags`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ForumTag {
+    pub id: Id,
+    #[serde(deserialize_with = "null_default")]
+    pub name: String,
+    /// Only MANAGE_THREADS may apply it.
+    #[serde(deserialize_with = "null_default")]
+    pub moderated: bool,
+    pub emoji_id: Option<Id>,
+    pub emoji_name: Option<String>,
+}
+
+/// Forum `default_reaction_emoji`: custom (`emoji_id`) or unicode (`emoji_name`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DefaultReaction {
+    pub emoji_id: Option<Id>,
+    pub emoji_name: Option<String>,
+}
+
+impl Channel {
+    pub fn is_dm_like(&self) -> bool {
+        matches!(self.kind, channel_type::DM | channel_type::GROUP_DM)
+    }
+
+    /// Types 10, 11, 12.
+    pub fn is_thread(&self) -> bool {
+        matches!(self.kind, channel_type::ANNOUNCEMENT_THREAD | channel_type::PUBLIC_THREAD | channel_type::PRIVATE_THREAD)
+    }
+
+    /// An archived thread (read-only).
+    pub fn is_archived(&self) -> bool {
+        self.thread_metadata.as_ref().is_some_and(|m| m.archived)
+    }
+
+    /// Channels whose messages this client can open and read as a chat.
+    pub fn is_text_chat(&self) -> bool {
+        matches!(
+            self.kind,
+            channel_type::GUILD_TEXT
+                | channel_type::DM
+                | channel_type::GROUP_DM
+                | channel_type::GUILD_ANNOUNCEMENT
+                | channel_type::GUILD_VOICE
+                | channel_type::GUILD_STAGE_VOICE
+                | channel_type::ANNOUNCEMENT_THREAD
+                | channel_type::PUBLIC_THREAD
+                | channel_type::PRIVATE_THREAD
+        )
+    }
+}
+
+/// VOICE_STATE_UPDATE payload and guild `voice_states[]` entry (guild entries lack
+/// `guild_id`/`member`; gateway/ fills `guild_id`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct VoiceState {
+    pub guild_id: Option<Id>,
+    /// None = left voice.
+    pub channel_id: Option<Id>,
+    pub user_id: Id,
+    pub member: Option<Member>,
+    /// Main-gateway session of the voice connection.
+    #[serde(deserialize_with = "null_default")]
+    pub session_id: String,
+    #[serde(deserialize_with = "null_default")]
+    pub self_mute: bool,
+    #[serde(deserialize_with = "null_default")]
+    pub self_deaf: bool,
+    /// Server mute / deafen by a moderator.
+    #[serde(deserialize_with = "null_default")]
+    pub mute: bool,
+    #[serde(deserialize_with = "null_default")]
+    pub deaf: bool,
+    /// Camera on.
+    #[serde(deserialize_with = "null_default")]
+    pub self_video: bool,
+    /// Go Live.
+    #[serde(deserialize_with = "null_default")]
+    pub self_stream: bool,
+    /// Stage audience (may not speak).
+    #[serde(deserialize_with = "null_default")]
+    pub suppress: bool,
+}
+
+/// One page of a thread list (thread search or an archived list).
+#[derive(Clone, Debug, Default)]
+pub struct ThreadPage {
+    /// In the order the API sorted them; `member` is filled (from the answer's `members[]`)
+    /// for threads I joined.
+    pub threads: Vec<Channel>,
+    pub has_more: bool,
+    /// Thread search only (approximate).
+    pub total_results: Option<u32>,
+    /// Forum search: first message of posts (`message.id == thread.id`); some may be missing.
+    pub first_messages: Vec<Message>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn voice_state_lenient_and_guild_cache_skips_it() {
+        let v: VoiceState = serde_json::from_str(
+            r#"{"guild_id":"1","channel_id":null,"user_id":"2","session_id":"s","self_mute":true,
+            "self_deaf":null,"mute":false,"deaf":false,"self_video":false,"suppress":false,
+            "request_to_speak_timestamp":null,"member":{"user":{"id":"2"},"roles":[]}}"#,
+        )
+        .unwrap();
+        assert_eq!((v.guild_id, v.channel_id, v.user_id), (Some(Id(1)), None, Id(2)));
+        assert!(v.self_mute && !v.self_deaf && !v.self_stream);
+        let g = Guild { voice_states: vec![v], ..Default::default() };
+        assert!(!serde_json::to_string(&g).unwrap().contains("voice_states"));
+    }
+}
