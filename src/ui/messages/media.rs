@@ -1,6 +1,7 @@
 use super::*;
 
 mod mosaic;
+mod spoiler;
 
 /// Attachments, stickers and embeds, filtered by Settings > Chat.
 pub(super) fn media_parts(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
@@ -10,8 +11,19 @@ pub(super) fn media_parts(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &
     stickers(ui, cx, lc, msg);
     if msg.flags & SUPPRESS_EMBEDS == 0 {
         let media = |e: &Embed| matches!(e.kind.as_deref(), Some("image" | "gifv")) || super::super::viewer::plays_inline(e);
+        let spoiled = spoiler::spoiler_only_links(&msg.content);
         for (i, e) in msg.embeds.iter().enumerate().filter(|(_, e)| if media(e) { links } else { embeds }) {
             if merged_into_lead(&msg.embeds, i) {
+                continue;
+            }
+            // A link inside a spoiler: its preview waits under its own cover (key 3000 + n).
+            let key = (msg.id, 3000 + i);
+            if spoiler::covers_embed(&spoiled, e.url.as_deref()) && covered(true, cx.state.spoilers_open(), false, cx.view.revealed_spoilers.contains(&key)) {
+                let width = ui.available_width().min(MAX_MEDIA.x);
+                if cover(ui, &lc.pal, vec2(width, 80.0), "Spoiler") {
+                    cx.view.revealed_spoilers.insert(key);
+                    ui.ctx().request_repaint();
+                }
                 continue;
             }
             embed(ui, cx, lc, msg, e, i, &merged_images(&msg.embeds, i));

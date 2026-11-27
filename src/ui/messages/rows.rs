@@ -178,7 +178,7 @@ pub(super) fn fold_row(ui: &mut egui::Ui, pal: &Pal, lc: &Lcx, memo: &mut Memo, 
     }
 }
 
-/// `RUSTCORD_MSG_DEMO` rows of this lane (`command`, `call`, `thread`, `blocked`, `webhook`, `crosspost`, `mosaic`): synthetic messages at the end of the open
+/// `RUSTCORD_MSG_DEMO` rows of this lane (`command`, `call`, `thread`, `blocked`, `webhook`, `crosspost`, `mosaic`, `spoilerlink`): synthetic messages at the end of the open
 /// channel, parsed from wire-shaped JSON like the gateway's. Local state only.
 pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
     let mut rows: Vec<serde_json::Value> = Vec::new();
@@ -231,6 +231,12 @@ pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
             {"type": "rich", "url": "https://example.com/post/1", "title": "ann (@ann)", "description": "Three shots from the trip", "image": img(1)},
             {"type": "rich", "url": "https://example.com/post/1", "image": img(2)},
             {"type": "rich", "url": "https://example.com/post/1", "image": img(3)}]}));
+    }
+    if demo("spoilerlink") {
+        // A link inside a spoiler (its preview waits under a cover) and one outside (shown).
+        rows.push(serde_json::json!({"content": "the ending: ||https://example.com/ending|| and https://example.com/open", "embeds": [
+            {"type": "article", "url": "https://example.com/ending", "title": "The ending explained", "description": "Everything that happens in the last episode."},
+            {"type": "article", "url": "https://example.com/open", "title": "An open page", "description": "No spoiler here."}]}));
     }
     if demo("blocked") {
         // Two blocked people (3 messages: 2 + a fold of 1 later) and an ignored one.
