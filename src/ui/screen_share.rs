@@ -1,7 +1,8 @@
 //! Screen share picker (`Modal::ScreenShare`, opened by a screen-share button while I don't
 //! share): Screens / Windows tabs filled by the `ListScreenSources` its opening sends (⟳ lists
-//! again), the sources by name (no thumbnails), quality (720p / 1080p, 15 / 30 fps) and Go Live
-//! → `StartScreenShare` (no application audio). The user picks the source; nothing is
+//! again), the sources by name (no thumbnails), quality (720p / 1080p / Source, 15 / 30 / 60 fps;
+//! what the account's Nitro and the server's boost level do not allow is shown greyed out with
+//! the reason, `go_live_caps`) and Go Live → `StartScreenShare` (no application audio). The user picks the source; nothing is
 //! preselected.
 //! OWNERSHIP: video-ui engineer.
 
@@ -9,19 +10,42 @@ use super::messages::{Pal, vector_button};
 use super::icons::{self, Icon};
 use super::{Modal, UiCx, dialog, dialog_buttons, one_line};
 use crate::backend::Command;
-use crate::voice::video::{ScreenSource, VideoCommand};
+use crate::voice::video::{GoLiveCaps, SOURCE_HEIGHT, ScreenSource, VideoCommand, go_live_caps};
 use egui::{Color32, FontId, Rect, Role, Sense, Stroke, StrokeKind, Vec2, WidgetInfo, pos2, vec2};
 
 /// The picker's choices (`CallUi::share`), reset on every opening.
-#[derive(Default)]
 pub struct ShareForm {
     /// Windows tab (else Screens).
     windows: bool,
     pick: Option<ScreenSource>,
-    /// 1080p (else 720p).
-    hd: bool,
-    /// 15 fps (else 30).
-    low_fps: bool,
+    /// Lines (720, 1080 or `SOURCE_HEIGHT`).
+    height: u32,
+    fps: u8,
+}
+
+impl Default for ShareForm {
+    fn default() -> Self {
+        ShareForm { windows: false, pick: None, height: 720, fps: 30 }
+    }
+}
+
+/// What the call's account may send: my Nitro, the boost level of the call's server (DM calls: 0).
+fn caps_of(state: &crate::state::AppState) -> GoLiveCaps {
+    let tier = (state.voice.channel_id.and_then(|c| state.channels.get(&c)).and_then(|c| c.guild_id))
+        .and_then(|g| state.guild(g))
+        .map_or(0, |g| g.premium_tier);
+    go_live_caps(state.me.as_ref().map_or(0, |u| u.premium_type), tier)
+}
+
+/// One quality chip; one the account may not use is disabled and says what unlocks it.
+fn chip<T: PartialEq + Copy>(ui: &mut egui::Ui, cur: &mut T, value: T, label: &str, allowed: bool, needs: &str) {
+    let r = ui.add_enabled(allowed, egui::Button::selectable(*cur == value, label));
+    if r.clicked() {
+        *cur = value;
+    }
+    if !allowed {
+        r.on_disabled_hover_text(needs);
+    }
 }
 
 /// Opens the picker and lists the screens and windows (local, no request).
@@ -42,6 +66,7 @@ pub fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let pal = Pal::new(theme);
     let v = &cx.state.voice.video;
     let connected = cx.state.voice.connected;
+    let caps = caps_of(cx.state);
     let f = &mut cx.view.call_ui.share;
     let mut refresh = false;
     let resp = dialog(ctx, theme, "rc_screen_share", 602.0, "Share your screen", |ui| {
@@ -81,12 +106,14 @@ pub fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             // Chip height first, so the first label is centred like the later ones.
             ui.set_min_height(ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y);
             ui.label(egui::RichText::new("Resolution").color(pal.muted));
-            ui.selectable_value(&mut f.hd, false, "720p");
-            ui.selectable_value(&mut f.hd, true, "1080p");
+            for (h, label, needs) in [(720, "720p", ""), (1080, "1080p", "1080p needs Nitro or a server at boost level 2."), (SOURCE_HEIGHT, "Source", "Source resolution needs Nitro.")] {
+                chip(ui, &mut f.height, h, label, h <= caps.max_height, needs);
+            }
             ui.add_space(24.0);
             ui.label(egui::RichText::new("Frame rate").color(pal.muted));
-            ui.selectable_value(&mut f.low_fps, true, "15 FPS");
-            ui.selectable_value(&mut f.low_fps, false, "30 FPS");
+            for (fps, label, needs) in [(15, "15 FPS", ""), (30, "30 FPS", ""), (60, "60 FPS", "60 FPS needs Nitro or a server at boost level 1.")] {
+                chip(ui, &mut f.fps, fps, label, fps <= caps.fps, needs);
+            }
         });
         // A picked source must still be listed (⟳ may have dropped it).
         let ok = connected && f.pick.is_some_and(|p| rows.iter().any(|r| r.0 == p));
@@ -97,7 +124,8 @@ pub fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     }
     match resp.inner {
         Some(true) if let Some(source) = f.pick => {
-            let (fps, max_height) = (if f.low_fps { 15 } else { 30 }, if f.hd { 1080 } else { 720 });
+            // Clamped again: the call (and its server) may have changed since the picker opened.
+            let (fps, max_height) = (f.fps.min(caps.fps), f.height.min(caps.max_height));
             cx.cmd.send(Command::Video(VideoCommand::StartScreenShare { source, fps, max_height, audio: false }));
             cx.state.voice.video.share_starting = true;
             cx.view.modal = None;
@@ -136,4 +164,24 @@ fn source_row(ui: &mut egui::Ui, pal: &Pal, title: &str, detail: &str, selected:
     p.galley(pos2(rect.left() + 44.0, y), d, pal.muted);
     resp.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, title));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Channel, Guild, Id, User};
+    use crate::state::AppState;
+
+    #[test]
+    fn caps_follow_my_nitro_and_the_calls_server() {
+        let mut s = AppState::default();
+        s.me = Some(User { premium_type: 0, ..Default::default() });
+        s.guilds.push(Guild { id: Id(1), premium_tier: 2, ..Default::default() });
+        s.channels.insert(Id(5), Channel { id: Id(5), guild_id: Some(Id(1)), ..Default::default() });
+        assert_eq!(caps_of(&s), go_live_caps(0, 0), "not in a call: a DM-like call");
+        s.voice.channel_id = Some(Id(5));
+        assert_eq!(caps_of(&s), GoLiveCaps { max_height: 1080, fps: 60 });
+        s.me.as_mut().unwrap().premium_type = 2;
+        assert_eq!(caps_of(&s).max_height, SOURCE_HEIGHT);
+    }
 }

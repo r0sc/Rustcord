@@ -53,7 +53,8 @@ pub enum VideoCommand {
     /// Answered with `VideoEvent::Cameras`.
     ListCameras,
     /// Go Live in the connected call with a monitor or window from `ListScreenSources`.
-    /// `fps` is clamped to 1..=30, `max_height` to 360..=1080 (`SendLimits::screen`). `audio`
+    /// `fps` is clamped to 1..=60, `max_height` to 360..=2160 (`SendLimits::screen`; the picker only
+    /// offers what `go_live_caps` allows). `audio`
     /// (application audio) is not supported yet: `true` is answered with `Error`.
     StartScreenShare { source: ScreenSource, fps: u8, max_height: u32, audio: bool },
     /// Answered with `ScreenShareStopped` (nothing when not sharing).
@@ -152,12 +153,43 @@ impl SendLimits {
     /// Camera: 720p30 at 2.5 Mbit/s (VOICE_NOTES §5.2).
     pub const CAMERA: SendLimits = SendLimits { max_width: 1280, max_height: 720, fps: 30, max_bitrate: 2_500_000 };
 
-    /// Screen share: `fps` 1..=30, height 360..=1080 lines in a 16:9 box; 2.5 Mbit/s up to 720p,
-    /// 4 Mbit/s above (non-Nitro caps are UNCONFIRMED, VOICE_NOTES §5.4).
+    /// Screen share: `fps` 1..=60, height 360..=2160 lines in a 16:9 box; 2.5 Mbit/s up to
+    /// 720p30, 4 Mbit/s for 60 fps or up to 1080p, 8 Mbit/s above (the caps are UNCONFIRMED,
+    /// VOICE_NOTES §5.4). What an account may ask for is `go_live_caps`, checked by the picker.
     pub fn screen(fps: u8, max_height: u32) -> SendLimits {
-        let h = max_height.clamp(360, 1080);
-        let max_bitrate = if h > 720 { 4_000_000 } else { 2_500_000 };
-        SendLimits { max_width: h * 16 / 9, max_height: h, fps: u32::from(fps.clamp(1, 30)), max_bitrate }
+        let h = max_height.clamp(360, SOURCE_HEIGHT);
+        let fps = u32::from(fps.clamp(1, 60));
+        let max_bitrate = match () {
+            () if h > 1080 => 8_000_000,
+            () if h > 720 || fps > 30 => 4_000_000,
+            () => 2_500_000,
+        };
+        SendLimits { max_width: h * 16 / 9, max_height: h, fps, max_bitrate }
+    }
+}
+
+/// "Source" resolution of a Go Live: no cap below the encoder's own limit (4K).
+pub const SOURCE_HEIGHT: u32 = 2160;
+
+/// What this account may send in a Go Live (the picker offers nothing above it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GoLiveCaps {
+    /// Lines; `SOURCE_HEIGHT` = source resolution.
+    pub max_height: u32,
+    pub fps: u8,
+}
+
+/// Discord's tiers: everybody streams 720p30; the server's boost level 1 adds 60 fps, level 2
+/// 1080p60; Nitro (type 1 Classic, 2 Nitro; Basic, 3, gets nothing) streams source resolution
+/// at 60 fps anywhere. The best of the account's and the server's.
+pub fn go_live_caps(premium_type: u8, boost_tier: u8) -> GoLiveCaps {
+    if matches!(premium_type, 1 | 2) {
+        return GoLiveCaps { max_height: SOURCE_HEIGHT, fps: 60 };
+    }
+    match boost_tier {
+        0 => GoLiveCaps { max_height: 720, fps: 30 },
+        1 => GoLiveCaps { max_height: 720, fps: 60 },
+        _ => GoLiveCaps { max_height: 1080, fps: 60 },
     }
 }
 
@@ -483,9 +515,24 @@ mod tests {
 
     #[test]
     fn screen_limits_are_clamped() {
-        assert_eq!(SendLimits::screen(60, 4000), SendLimits { max_width: 1920, max_height: 1080, fps: 30, max_bitrate: 4_000_000 });
+        assert_eq!(SendLimits::screen(60, 4000), SendLimits { max_width: 3840, max_height: 2160, fps: 60, max_bitrate: 8_000_000 });
+        assert_eq!(SendLimits::screen(30, 1080), SendLimits { max_width: 1920, max_height: 1080, fps: 30, max_bitrate: 4_000_000 });
+        assert_eq!(SendLimits::screen(60, 720).max_bitrate, 4_000_000);
         assert_eq!(SendLimits::screen(0, 100), SendLimits { max_width: 640, max_height: 360, fps: 1, max_bitrate: 2_500_000 });
         assert_eq!(SendLimits::screen(15, 720).max_width, 1280);
+    }
+
+    #[test]
+    fn go_live_caps_follow_nitro_and_boost() {
+        let caps = |h, fps| GoLiveCaps { max_height: h, fps };
+        assert_eq!(go_live_caps(0, 0), caps(720, 30));
+        assert_eq!(go_live_caps(3, 0), caps(720, 30), "Nitro Basic streams like a free account");
+        assert_eq!(go_live_caps(0, 1), caps(720, 60));
+        assert_eq!(go_live_caps(0, 2), caps(1080, 60));
+        assert_eq!(go_live_caps(0, 3), caps(1080, 60));
+        assert_eq!(go_live_caps(2, 0), caps(SOURCE_HEIGHT, 60));
+        assert_eq!(go_live_caps(1, 3), caps(SOURCE_HEIGHT, 60));
+        assert_eq!(go_live_caps(3, 2), caps(1080, 60), "the server's level still counts");
     }
 
     #[test]

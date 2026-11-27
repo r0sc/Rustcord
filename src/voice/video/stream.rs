@@ -692,7 +692,7 @@ mod tests {
             ops(&mut gw),
             [StreamOp::Create { guild_id: Some(Id(1)), channel_id: Id(2) }, StreamOp::SetPaused { stream_key: MINE.into(), paused: false }]
         );
-        assert_eq!(v.share.as_ref().map(|s| s.limits), Some(SendLimits::screen(30, 1080)));
+        assert_eq!(v.share.as_ref().map(|s| s.limits), Some(SendLimits::screen(60, 1080)));
         v.on_gateway(server(MINE, Some("127.0.0.1:9")), ctx(&gw_tx));
         v.on_gateway(create(KEY), ctx(&gw_tx));
         assert!(v.share.as_ref().unwrap().live.conn.is_none(), "waits for its own STREAM_CREATE");
