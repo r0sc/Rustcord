@@ -1339,6 +1339,8 @@ fn demo_setup(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, newest: Option<Id>
         super::forward::demo(cx, ch, demo);
         // Polls (ui/polls.rs): `poll`.
         super::polls::demo(cx, ch, demo);
+        // Rows of the message-row lane (messages/rows.rs): `command`.
+        rows::demo(cx, ch, demo);
         if demo("emoji") {
             ctx.data_mut(|d| d.insert_temp(composer::emoji_picker_id(), 0u64));
         }
@@ -2127,6 +2129,7 @@ fn system_row(ui: &mut egui::Ui, cx: &UiCx<'_>, lc: &Lcx, msg: &Message, text: &
 fn cozy_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg: &Message, group_start: bool, hovered: bool) {
     let member = message_member(cx.state, lc.guild_id, msg);
     reply_line(ui, cx, lc, msg);
+    rows::command_line(ui, cx, lc, msg);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         if group_start {
@@ -2167,6 +2170,7 @@ fn compact_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, 
     let pal = lc.pal;
     let member = message_member(cx.state, lc.guild_id, msg);
     reply_line(ui, cx, lc, msg);
+    rows::command_line(ui, cx, lc, msg);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let row_h = ui.text_style_height(&egui::TextStyle::Body);
@@ -2884,6 +2888,7 @@ fn is_group_start(prev: Option<&Message>, m: &Message, new_day: bool) -> bool {
         || !normal_kind(p.kind)
         || !normal_kind(m.kind)
         || is_reply(m)
+        || m.command().is_some()
         || m.id.timestamp_ms().saturating_sub(p.id.timestamp_ms()) >= GROUP_GAP_MS
         || new_day
 }
@@ -2898,6 +2903,7 @@ fn fingerprint(m: &Message, layout: impl Hash) -> u64 {
     // A vote of mine flips the card between its views; the answers and the end change its height.
     m.poll.as_ref().map(|p| (p.answers.len(), p.results.as_ref().map(|r| (r.is_finalized, r.answer_counts.iter().any(|c| c.me_voted))))).hash(&mut h);
     m.activity.as_ref().map(|a| a.kind).hash(&mut h);
+    m.command().map(|c| c.1).hash(&mut h);
     for r in &m.reactions {
         (&r.emoji, r.count, r.me).hash(&mut h);
     }
@@ -3239,6 +3245,7 @@ fn local_format(iso: &str, fmt: &str) -> String {
 mod header;
 mod media;
 mod menu;
+mod rows;
 
 pub use header::chat_header;
 use media::media_parts;

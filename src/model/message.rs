@@ -212,6 +212,24 @@ pub struct Message {
     pub application_id: Option<Id>,
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub application: Option<MessageApplication>,
+    /// An app's reply to a slash or context command (kinds 20 and 23): the old `interaction`
+    /// field (name, user) and the newer `interaction_metadata` (user; the command name only when
+    /// the client payload carries it, unverified).
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub interaction: Option<MessageInteraction>,
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub interaction_metadata: Option<MessageInteraction>,
+}
+
+/// Who ran an app command and, when the payload says it, which one.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MessageInteraction {
+    /// 2 command, 3 component, 5 modal submit.
+    #[serde(rename = "type", deserialize_with = "null_default")]
+    pub kind: u8,
+    pub name: Option<String>,
+    pub user: Option<User>,
 }
 
 /// `activity` of a message: 1 JOIN (an invite), 3 LISTEN, 5 JOIN_REQUEST.
@@ -239,6 +257,13 @@ impl Message {
     /// The game of an invite: `application_id`, else `application.id`.
     pub fn app_id(&self) -> Option<Id> {
         self.application_id.or(self.application.as_ref().and_then(|a| a.id)).filter(|i| i.0 != 0)
+    }
+
+    /// The person who ran the command this message answers, and the command's name.
+    pub fn command(&self) -> Option<(&User, Option<&str>)> {
+        let i = self.interaction.as_ref().filter(|i| i.user.is_some()).or(self.interaction_metadata.as_ref())?;
+        let name = [&self.interaction, &self.interaction_metadata].into_iter().flatten().find_map(|i| i.name.as_deref()).map(|n| n.trim_start_matches('/')).filter(|n| !n.is_empty());
+        Some((i.user.as_ref()?, name))
     }
 
     /// The application's name when the payload carries it.
@@ -536,5 +561,20 @@ mod tests {
         assert!(!serde_json::to_string(&Message::default()).unwrap().contains("\"poll\""));
         let u: MessageUpdate = serde_json::from_str(r#"{"id":"1","channel_id":"2"}"#).unwrap();
         assert!(u.poll.is_none());
+    }
+
+    #[test]
+    fn app_replies_name_who_ran_which_command() {
+        let m: Message = serde_json::from_str(r#"{"id":"5","type":20,"interaction":{"id":"1","type":2,"name":"roll","user":{"id":"9","username":"ann"}}}"#).unwrap();
+        let (u, name) = m.command().unwrap();
+        assert_eq!((u.username.as_str(), name), ("ann", Some("roll")));
+        // The newer field alone has the user; the name is unverified, so none is invented.
+        let m: Message = serde_json::from_str(r#"{"id":"5","type":20,"interaction_metadata":{"id":"1","type":2,"user":{"id":"9","username":"ann"}}}"#).unwrap();
+        assert_eq!(m.command().map(|(u, n)| (u.id.0, n)), Some((9, None)));
+        let m: Message = serde_json::from_str(r#"{"id":"5","interaction_metadata":{"name":"/ping","user":{"id":"9"}}}"#).unwrap();
+        assert_eq!(m.command().and_then(|c| c.1), Some("ping"));
+        // A wrong shape is no command, not a lost message.
+        let m: Message = serde_json::from_str(r#"{"id":"5","interaction":"x"}"#).unwrap();
+        assert!(m.command().is_none());
     }
 }
