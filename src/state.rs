@@ -1296,11 +1296,11 @@ impl AppState {
     fn perms_in(&self, guild: &Guild, base: u64, ch: &Channel) -> u64 {
         let me = self.me.as_ref().map_or(Id(0), |u| u.id);
         let timed_out = self.my_members.get(&guild.id).is_some_and(Member::timed_out);
-        let mine = self.perms_with(guild, base, ch, self.my_roles(guild.id), me, timed_out);
-        // Previewing a role: only what it sees too (no member-specific overwrites or timeout).
+        // Previewing a role (owners and admins only, so my own view is everything): exactly what
+        // that role sees, with no member-specific overwrites or timeout.
         match self.viewed_role(guild.id) {
-            Some(role) => mine & self.perms_with(guild, base, ch, &[role], Id(0), false),
-            None => mine,
+            Some(role) => self.perms_with(guild, base, ch, &[role], Id(0), false),
+            None => self.perms_with(guild, base, ch, self.my_roles(guild.id), me, timed_out),
         }
     }
 
@@ -1935,6 +1935,9 @@ mod tests {
         s.set_view_as(Some((G, ROLE_B)));
         assert_eq!(s.channel_permissions(TEXT), 0, "the role cannot see it");
         assert_eq!(s.guild_permissions(G), BASE | perm::VIEW_CHANNEL);
+        // @everyone denies, the role allows: the preview still shows the channel.
+        s.channels.get_mut(&TEXT).unwrap().permission_overwrites = vec![ow(G, 0, 0, perm::VIEW_CHANNEL), ow(ROLE_B, 0, perm::VIEW_CHANNEL, 0)];
+        assert!(s.can_view(TEXT));
         // Other servers are unaffected, and a preview never posts as me.
         assert_eq!(s.viewed_role(Id(555)), None);
         s.channels.get_mut(&TEXT).unwrap().permission_overwrites.clear();
