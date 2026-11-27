@@ -89,7 +89,7 @@ fn created(user_id: Id) -> Option<String> {
 fn fact(ui: &mut egui::Ui, pal: &Pal, label: &str, value: &str) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        ui.add_sized(vec2(120.0, 20.0), egui::Label::new(RichText::new(label).size(pal.meta()).color(pal.muted)).selectable(false));
+        ui.allocate_ui_with_layout(vec2(120.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(egui::Label::new(RichText::new(label).size(pal.meta()).color(pal.muted)).selectable(false)));
         ui.add(egui::Label::new(RichText::new(value).color(pal.text)).truncate());
     });
 }
@@ -132,9 +132,12 @@ pub(super) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, user_id
     roles.sort_by_key(|r| std::cmp::Reverse((r.position, r.id)));
     let pills: Vec<_> = roles.into_iter().map(|r| (r.name.clone(), r.color, Some(r))).collect();
 
-    let timeout = |secs| CommunityCommand::Timeout { guild_id, user_id, secs, reason: None }.check(cx.state);
-    let (can_timeout, can_kick, can_ban) = (
-        timeout(Some(60)),
+    // A member the lists don't hold: the profile fetched on open carries the roles.
+    let can_timeout = match (member, &fetched) {
+        (None, Some(f)) if f.in_server => crate::backend::timeout_gate(cx.state, guild_id, user_id, &f.roles),
+        _ => CommunityCommand::Timeout { guild_id, user_id, secs: Some(60), reason: None }.check(cx.state),
+    };
+    let (can_kick, can_ban) = (
         cx.state.account_check(&AccountCommand::KickMember { guild_id, user_id, reason: None }),
         cx.state.account_check(&AccountCommand::BanMember { guild_id, user_id, reason: None, delete_message_seconds: 0 }),
     );
@@ -209,7 +212,7 @@ pub(super) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, user_id
                 }
             });
         });
-        if let (Err(why), true) = (can_timeout, can_kick.is_err() && can_ban.is_err()) {
+        if let Err(why) = can_timeout {
             ui.label(RichText::new(why).size(pal.meta()).color(pal.muted));
         }
 
@@ -250,12 +253,16 @@ pub(super) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, user_id
     }
     match act {
         Some(Act::Timeout(s)) => {
-            let reason = None;
-            super::moderation::send(cx, CommunityCommand::Timeout { guild_id, user_id, secs: s, reason });
+            // Gated above (the member may be known only from the fetched profile).
+            match can_timeout {
+                Ok(()) => cx.cmd.send(Command::Community(CommunityCommand::Timeout { guild_id, user_id, secs: s, reason: None })),
+                Err(why) => cx.view.toast(why, true),
+            }
         }
         Some(Act::Kick) => super::open(cx, Modal::Moderate { guild_id, user_id, ban: false }),
         Some(Act::Ban) => super::open(cx, Modal::Moderate { guild_id, user_id, ban: true }),
         Some(Act::Jump(ch, mid)) => {
+            cx.view.server_settings = None;
             super::close(cx);
             super::super::messages::jump_to(ctx, cx, ch, mid);
         }
