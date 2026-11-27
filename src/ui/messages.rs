@@ -2242,7 +2242,9 @@ fn author_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, user: &User, memb
             Some(t) => resp.on_hover_text(t),
             None => resp,
         };
-        if resp.hovered() {
+        // shortcut: a webhook's name has no card (Discord shows a small one from the message's author), so it
+        // neither underlines nor clicks; build a local card from `msg.author` when wanted.
+        if resp.hovered() && profile {
             p.hline(r.x_range(), r.top() + base + 2.0, Stroke::new(1.0, color));
         }
         super::cosmetics::paint_name(&p, r.min, name_g, style.as_ref(), color, ui.visuals().dark_mode);
