@@ -1,0 +1,386 @@
+use super::*;
+
+/// New positions after moving the role at `from` to slot `to` (after its removal) of `order`
+/// (highest first, @everyone not included): the roles in between take over the positions of
+/// the slots they land on, so roles outside the range keep theirs. Only changes are returned.
+pub(super) fn reorder(order: &[(Id, i32)], from: usize, to: usize) -> Vec<(Id, i32)> {
+    if from >= order.len() {
+        return Vec::new();
+    }
+    let mut ids: Vec<Id> = order.iter().map(|r| r.0).collect();
+    let id = ids.remove(from);
+    let to = to.min(ids.len());
+    ids.insert(to, id);
+    (from.min(to)..=from.max(to)).filter(|&k| ids[k] != order[k].0).map(|k| (ids[k], order[k].1)).collect()
+}
+
+pub(super) fn roles(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
+    // Create Role answered: edit the new role once its GUILD_ROLE_CREATE is in.
+    if let Some(OpState::Done(Some(id))) = op_state(cx.state, cx.view.server_settings_ui.op)
+        && cx.state.guild(guild_id).is_some_and(|g| g.roles.iter().any(|r| r.id == *id))
+    {
+        let id = *id;
+        settled(cx);
+        cx.view.server_settings = Some((guild_id, Page::Role(id)));
+        return;
+    }
+    let pal = Pal::new(cx.theme);
+    let Some(g) = cx.state.guild(guild_id) else { return };
+    let mut acts = Vec::new();
+    let theme = &*cx.theme;
+    let state = &*cx.state;
+    let s = &mut cx.view.server_settings_ui;
+    page_title(ui, theme, "Roles");
+    // @everyone: the Default Permissions card, over the search (as on the web).
+    let (card, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
+    let hot = resp.hovered() || resp.has_focus();
+    ui.painter().rect(card, pal.radius, if resp.hovered() { pal.tk.hover } else { Color32::TRANSPARENT }, Stroke::new(1.0, pal.tk.rule), egui::StrokeKind::Inside);
+    if resp.has_focus() {
+        focus_ring(ui, &pal, card, f32::from(pal.radius));
+    }
+    ui.painter().text(pos2(card.left() + 16.0, card.center().y - 9.0), Align2::LEFT_CENTER, "Default permissions", FontId::new(pal.ui(), crate::theme::medium_family()), pal.text);
+    ui.painter().text(pos2(card.left() + 16.0, card.center().y + 10.0), Align2::LEFT_CENTER, "@everyone: what every member of the server can do", FontId::proportional(pal.meta()), pal.muted);
+    icons::paint(ui.painter(), Icon::ChevronRight, Rect::from_center_size(pos2(card.right() - 18.0, card.center().y), Vec2::splat(20.0)), if hot { pal.text } else { pal.muted }, Color32::TRANSPARENT);
+    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        acts.push(Act::Go(Page::Role(guild_id)));
+    }
+    ui.add_space(12.0);
+    let create = AccountCommand::CreateRole { guild_id, role: RolePatch { name: Some("new role".into()), ..Default::default() } };
+    let can_create = state.account_check(&create);
+    let creating = matches!(op_state(state, s.op), Some(OpState::Pending));
+    ui.horizontal(|ui| {
+        search_field(ui, &mut s.filter, "Search roles");
+        let mut b = accent_button(ui, theme, if creating { "Creating…" } else { "Create role" }, can_create.is_ok() && !creating);
+        if let Err(w) = can_create {
+            b = b.on_disabled_hover_text(w);
+        }
+        if b.clicked() {
+            acts.push(Act::Save(create));
+        }
+    });
+    if let Some(OpState::Failed(e)) = op_state(state, s.op) {
+        error_text(ui, theme, e);
+    }
+    let list: Vec<&GuildRole> = sorted_roles(&g.roles).into_iter().filter(|r| r.id != guild_id).collect();
+    section_count(ui, theme, "Roles", list.len());
+    let counts = role_counts(state, guild_id);
+    let q = s.filter.trim().to_lowercase();
+    let order: Vec<(Id, i32)> = list.iter().map(|r| (r.id, r.position)).collect();
+    let mut rows: Vec<(Id, Rect)> = Vec::new();
+    let mut menu_for = None;
+    for r in list.iter().filter(|r| q.is_empty() || r.name.to_lowercase().contains(&q)) {
+        let movable = q.is_empty() && state.can_manage_role(guild_id, r.id);
+        let sense = if movable { Sense::click_and_drag() } else { Sense::click() };
+        let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), sense);
+        rows.push((r.id, row));
+        let hot = resp.hovered() || resp.has_focus() || s.drag == Some(r.id);
+        if hot {
+            ui.painter().rect_filled(row, pal.radius, pal.tk.hover);
+        }
+        if movable && hot {
+            icons::paint(ui.painter(), Icon::Grip, Rect::from_center_size(pos2(row.left() + 10.0, row.center().y), Vec2::splat(16.0)), pal.muted, Color32::TRANSPARENT);
+        }
+        // Shield-ish dot in the role colour.
+        ui.painter().circle_filled(pos2(row.left() + 30.0, row.center().y), 6.0, role_color(r, &pal));
+        let name = one_line(ui, r.name.clone(), FontId::new(pal.body(), crate::theme::medium_family()), pal.text, row.width() - 160.0);
+        ui.painter().galley(pos2(row.left() + 46.0, row.center().y - name.size().y / 2.0), name, pal.text);
+        if let Some(n) = counts.as_ref().map(|c| c.get(&r.id).copied().unwrap_or(0)) {
+            let count = ui.painter().text(pos2(row.right() - 48.0, row.center().y), Align2::RIGHT_CENTER, n.to_string(), FontId::proportional(pal.meta()), pal.muted);
+            icons::paint(ui.painter(), Icon::Person, Rect::from_center_size(pos2(count.left() - 10.0, row.center().y), Vec2::splat(14.0)), pal.muted, Color32::TRANSPARENT);
+        }
+        // "…": Edit / Delete Role, Copy Role ID (its popup is drawn after the rows).
+        let dots = Rect::from_center_size(pos2(row.right() - 22.0, row.center().y), Vec2::splat(28.0));
+        let more = ui.scope_builder(UiBuilder::new().max_rect(dots), |ui| server_menu::more_button(ui, &pal)).inner;
+        if more.clicked() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more)) {
+            menu_for = Some((r.id, r.name.clone(), more));
+        }
+        hairline(ui, &pal);
+        if resp.drag_started() {
+            s.drag = Some(r.id);
+        }
+        if resp.on_hover_cursor(if movable { egui::CursorIcon::Grab } else { egui::CursorIcon::PointingHand }).clicked() {
+            acts.push(Act::Go(Page::Role(r.id)));
+        }
+    }
+    // Drag reorder: the gap under the pointer gets a `focus` line; dropping sends the moved range.
+    if let Some(dragged) = s.drag {
+        let y = ui.ctx().pointer_interact_pos().map_or(f32::MAX, |p| p.y);
+        let gap = rows.iter().position(|(_, r)| y < r.center().y).unwrap_or(rows.len());
+        let line_y = rows.get(gap).map_or_else(|| rows.last().map_or(0.0, |(_, r)| r.bottom()), |(_, r)| r.top());
+        if let Some((_, first)) = rows.first() {
+            ui.painter().hline(first.x_range(), line_y, Stroke::new(2.0, pal.tk.focus));
+        }
+        if !ui.input(|i| i.pointer.any_down()) {
+            s.drag = None;
+            let from = order.iter().position(|o| o.0 == dragged);
+            if let Some(from) = from {
+                let to = if gap > from { gap - 1 } else { gap };
+                let positions = reorder(&order, from, to);
+                if !positions.is_empty() {
+                    let cmd = AccountCommand::ReorderRoles { guild_id, positions };
+                    match state.account_check(&cmd) {
+                        Ok(()) => acts.push(Act::Send(cmd)),
+                        Err(why) => acts.push(Act::Toast(why)),
+                    }
+                }
+            }
+        }
+    }
+    if list.is_empty() {
+        empty(ui, &pal, "No roles yet. Create one to group members and their permissions.");
+    }
+    if let Some((role_id, name, resp)) = menu_for {
+        egui::Popup::menu(&resp).show(|ui| {
+            menu_setup(ui);
+            if menu_item(ui, "Edit role", MenuIcon::Icon(Icon::Edit), pal.text) {
+                acts.push(Act::Go(Page::Role(role_id)));
+            }
+            let delete = AccountCommand::DeleteRole { guild_id, role_id };
+            if state.account_check(&delete).is_ok() && menu_item(ui, "Delete role", MenuIcon::Icon(Icon::Trash), pal.danger) {
+                let body = "Members lose it and its permissions. You can't undo this.".to_owned();
+                acts.push(Act::Ask { title: format!("Delete {name}?"), body, button: "Delete role", then: delete, danger: true, watch: false });
+            }
+            // Settings > Advanced > Developer Mode.
+            let dev = cx.state.account.settings.developer_mode();
+            if dev {
+                ui.separator();
+            }
+            if dev && menu_item(ui, "Copy role ID", MenuIcon::Icon(Icon::IdCard), pal.text) {
+                ui.ctx().copy_text(role_id.0.to_string());
+            }
+        });
+    }
+    apply(cx, guild_id, acts);
+}
+
+/// Members per role, only while the member list holds every member (small servers): a count
+/// from part of the list would mislead.
+// shortcut: no counts on larger servers; `GET /guilds/{g}/roles/member-counts` would give them.
+pub(super) fn role_counts(state: &AppState, guild_id: Id) -> Option<HashMap<Id, usize>> {
+    let list = state.member_lists.get(&guild_id)?;
+    let members: Vec<&Member> = (list.items.iter())
+        .filter_map(|it| match it {
+            MemberListItem::Member { member, .. } => Some(member),
+            MemberListItem::Group { .. } => None,
+        })
+        .collect();
+    if members.is_empty() || members.len() < list.member_count as usize {
+        return None;
+    }
+    let mut counts = HashMap::new();
+    for r in members.iter().flat_map(|m| &m.roles) {
+        *counts.entry(*r).or_insert(0) += 1;
+    }
+    Some(counts)
+}
+
+/// Role colour swatches offered next to the custom picker (two rows: bright, dark).
+pub(super) const SWATCHES: [u32; 20] = [
+    0x1ABC9C, 0x2ECC71, 0x3498DB, 0x9B59B6, 0xE91E63, 0xF1C40F, 0xE67E22, 0xE74C3C, 0x95A5A6, 0x607D8B, //
+    0x11806A, 0x1F8B4C, 0x206694, 0x71368A, 0xAD1457, 0xC27C0E, 0xA84300, 0x992D22, 0x979C9F, 0x546E7A,
+];
+/// Where a permission applies: server-wide (roles), text-like channels, voice-like channels.
+pub(super) const G: u8 = 1;
+pub(super) const T: u8 = 2;
+pub(super) const V: u8 = 4;
+/// Permission toggles grouped like the official client: (bit, name, what it allows, where).
+pub(super) type PermRow = (u8, &'static str, &'static str, u8);
+pub(super) const PERMS: &[(&str, &[PermRow])] = &[
+    (
+        "General server permissions",
+        &[
+            (10, "View Channels", "See channels (and read them, with Read Message History)", G | T | V),
+            (4, "Manage Channels", "Create, edit or delete channels", G | T | V),
+            (28, "Manage Roles", "Create roles and edit or delete roles below their highest role", G | T | V),
+            (43, "Create Expressions", "Add custom emoji, stickers and sounds", G),
+            (30, "Manage Expressions", "Edit or remove custom emoji, stickers and sounds", G),
+            (7, "View Audit Log", "See who changed what in the server", G),
+            (29, "Manage Webhooks", "Create, edit or delete webhooks", G | T),
+            (5, "Manage Server", "Change the server's name, icon and settings", G),
+        ],
+    ),
+    (
+        "Membership permissions",
+        &[
+            (0, "Create Invite", "Invite new people to this server", G | T | V),
+            (26, "Change Nickname", "Change their own nickname", G),
+            (27, "Manage Nicknames", "Change other members' nicknames", G),
+            (1, "Kick Members", "Remove members; they can rejoin with a new invite", G),
+            (2, "Ban Members", "Ban members and delete their recent messages", G),
+            (40, "Timeout Members", "Stop members from chatting or speaking for a while", G),
+        ],
+    ),
+    (
+        "Text channel permissions",
+        &[
+            (11, "Send Messages", "Send messages in text channels", G | T | V),
+            (38, "Send Messages in Threads", "Send messages in threads", G | T),
+            (35, "Create Public Threads", "Create threads everyone in the channel can see", G | T),
+            (36, "Create Private Threads", "Create invite-only threads", G | T),
+            (14, "Embed Links", "Links show a preview", G | T | V),
+            (15, "Attach Files", "Upload files and media", G | T | V),
+            (6, "Add Reactions", "Add new emoji reactions to messages", G | T | V),
+            (18, "Use External Emoji", "Use emoji from other servers", G | T | V),
+            (37, "Use External Stickers", "Use stickers from other servers", G | T | V),
+            (17, "Mention @everyone, @here and All Roles", "Notify everyone, everyone online, or any role", G | T | V),
+            (13, "Manage Messages", "Delete others' messages", G | T | V),
+            (51, "Pin Messages", "Pin and unpin messages", G | T | V),
+            (34, "Manage Threads", "Rename, archive, lock and delete threads", G | T),
+            (16, "Read Message History", "Read earlier messages", G | T | V),
+            (12, "Send Text-to-Speech Messages", "Send /tts messages", G | T | V),
+            (46, "Send Voice Messages", "Send voice messages", G | T | V),
+            (49, "Create Polls", "Create polls", G | T | V),
+            (52, "Bypass Slowmode", "Not affected by slowmode", G | T | V),
+        ],
+    ),
+    (
+        "Voice channel permissions",
+        &[
+            (20, "Connect", "Join voice channels", G | V),
+            (21, "Speak", "Talk in voice channels", G | V),
+            (9, "Video", "Share their camera, screen or a game", G | V),
+            (42, "Use Soundboard", "Play sounds from the soundboard", G | V),
+            (45, "Use External Sounds", "Use sounds from other servers", G | V),
+            (25, "Use Voice Activity", "Talk without push-to-talk", G | V),
+            (8, "Priority Speaker", "Be heard more easily", G | V),
+            (22, "Mute Members", "Mute others in voice channels", G | V),
+            (23, "Deafen Members", "Deafen others in voice channels", G | V),
+            (24, "Move Members", "Move or disconnect members between voice channels", G | V),
+        ],
+    ),
+    (
+        "App permissions",
+        &[
+            (31, "Use Application Commands", "Use commands from apps", G | T | V),
+            (39, "Use Activities", "Use activities in voice channels", G | V),
+            (50, "Use External Apps", "Use apps that are not added to the server", G | T | V),
+        ],
+    ),
+    ("Event permissions", &[(44, "Create Events", "Create server events", G | V), (33, "Manage Events", "Edit and cancel events", G | V)]),
+    ("Advanced permissions", &[(3, "Administrator", "Every permission, and it overrides channel permissions. Give it with care.", G)]),
+];
+
+pub(super) fn role_editor(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, role_id: Id) {
+    settled(cx);
+    let pal = Pal::new(cx.theme);
+    let theme = &*cx.theme;
+    let state = &*cx.state;
+    let Some(role) = state.guild(guild_id).and_then(|g| g.roles.iter().find(|r| r.id == role_id)) else { return };
+    let everyone = role_id == guild_id;
+    let check = state.account_check(&AccountCommand::UpdateRole { guild_id, role_id, patch: RolePatch::default() });
+    let can = check.is_ok();
+    let mine = state.guild_permissions(guild_id);
+    let s = &mut cx.view.server_settings_ui;
+    let mut acts = Vec::new();
+    let back = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        vector_icon(ui, Icon::ChevronLeft, 16.0, pal.muted, Color32::TRANSPARENT);
+        ui.label(RichText::new("Back").color(pal.muted));
+    });
+    let back = ui.interact(back.response.rect, ui.make_persistent_id("rc_role_back"), Sense::click());
+    back.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Back"));
+    if back.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        acts.push(Act::Go(Page::Roles));
+    }
+    page_title(ui, theme, &format!("Edit {}", if everyone { "@everyone" } else { &role.name }));
+    if let Err(why) = check {
+        hint(ui, theme, why);
+    }
+    if !everyone {
+        // Display | Permissions: the shared segmented control (§9), never an accent underline.
+        ui.allocate_ui(vec2(ui.available_width().min(320.0), 36.0), |ui| crate::ui::login::segmented(ui, theme, &mut s.perms_tab, &[(false, "Display"), (true, "Permissions")]));
+    }
+    if everyone || s.perms_tab {
+        let bits = s.role.permissions.unwrap_or(role.permissions.0);
+        for (title, rows) in PERMS {
+            section(ui, theme, title);
+            for &(bit, name, tip, _) in rows.iter().filter(|r| r.3 & G != 0) {
+                let b = 1u64 << bit;
+                // Only bits I have myself may change (`account_check` repeats this on save).
+                if let Some(on) = switch_row(ui, &pal, name, tip, bits & b != 0, can && mine & b != 0) {
+                    set(&mut s.role.permissions, role.permissions.0, if on { bits | b } else { bits & !b });
+                }
+            }
+        }
+    } else {
+        field_label(ui, theme, "Role name");
+        text_field(ui, &mut s.role.name, &role.name, 100, 1, can);
+        field_label(ui, theme, "Role colour");
+        let color = s.role.color.unwrap_or(role.color);
+        ui.add_enabled_ui(can, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                if swatch(ui, &pal, 0, color == 0).on_hover_text("Default").clicked() {
+                    set(&mut s.role.color, role.color, 0);
+                }
+                let mut c = [(color >> 16) as u8, (color >> 8) as u8, color as u8];
+                if ui.color_edit_button_srgb(&mut c).on_hover_text("Custom colour").changed() {
+                    set(&mut s.role.color, role.color, u32::from(c[0]) << 16 | u32::from(c[1]) << 8 | u32::from(c[2]));
+                }
+                for sw in SWATCHES {
+                    if swatch(ui, &pal, sw, color == sw).clicked() {
+                        set(&mut s.role.color, role.color, sw);
+                    }
+                }
+            });
+        });
+        ui.add_space(12.0);
+        hairline(ui, &pal);
+        let hoist = s.role.hoist.unwrap_or(role.hoist);
+        if let Some(v) = switch_row(ui, &pal, "Display role members separately from online members", "", hoist, can) {
+            set(&mut s.role.hoist, role.hoist, v);
+        }
+        let mention = s.role.mentionable.unwrap_or(role.mentionable);
+        if let Some(v) = switch_row(ui, &pal, "Allow anyone to @mention this role", "Members without the Mention @everyone permission can ping it too.", mention, can) {
+            set(&mut s.role.mentionable, role.mentionable, v);
+        }
+        ui.add_space(16.0);
+        let delete = AccountCommand::DeleteRole { guild_id, role_id };
+        if state.account_check(&delete).is_ok() && danger_button(ui, &pal, "Delete role", true).clicked() {
+            let body = "Members lose it and its permissions. You can't undo this.".to_owned();
+            acts.push(Act::Ask { title: format!("Delete {}?", role.name), body, button: "Delete role", then: delete, danger: true, watch: false });
+        }
+    }
+    let dirty = s.role != RolePatch::default();
+    let name_ok = s.role.name.as_ref().is_none_or(|n| !n.trim().is_empty());
+    let patch = s.role.clone();
+    let why_not = if name_ok { state.account_check(&AccountCommand::UpdateRole { guild_id, role_id, patch: patch.clone() }).err() } else { Some("A role needs a name.") };
+    match save_bar(ui, cx, dirty, why_not) {
+        Some(true) => acts.push(Act::Save(AccountCommand::UpdateRole { guild_id, role_id, patch })),
+        Some(false) => reset(cx),
+        None => {}
+    }
+    apply(cx, guild_id, acts);
+}
+
+/// 24 px colour square (0 = the default grey), ticked when selected.
+pub(super) fn swatch(ui: &mut egui::Ui, pal: &Pal, color: u32, selected: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+    let fill = rgb(if color == 0 { 0x99AAB5 } else { color });
+    ui.painter().rect_filled(rect, 4, fill);
+    if resp.hovered() || resp.has_focus() {
+        ui.painter().rect_stroke(rect, 4, Stroke::new(2.0, pal.text), egui::StrokeKind::Outside);
+    }
+    if selected {
+        icons::paint(ui.painter(), Icon::Check, Rect::from_center_size(rect.center(), Vec2::splat(16.0)), Color32::WHITE, Color32::TRANSPARENT);
+    }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), selected, format!("#{color:06X}")));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reorder_moves_only_the_range() {
+        let (a, b, c, d) = (Id(1), Id(2), Id(3), Id(4));
+        let order = [(a, 9), (b, 5), (c, 4), (d, 1)];
+        // b to the top: a and b swap positions, d keeps its own.
+        assert_eq!(reorder(&order, 1, 0), vec![(b, 9), (a, 5)]);
+        // a below c (slot 2 once a is out of the list).
+        assert_eq!(reorder(&order, 0, 2), vec![(b, 9), (c, 5), (a, 4)]);
+        assert_eq!(reorder(&order, 2, 2), vec![], "dropped where it was");
+        assert_eq!(reorder(&order, 9, 0), vec![]);
+    }
+}
