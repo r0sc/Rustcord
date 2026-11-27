@@ -36,8 +36,10 @@ use crate::state::account::{CreatedInvite, OpState};
 use crate::state::{AppState, SidebarItem};
 use egui::containers::menu::{MenuConfig, SubMenuButton};
 use egui::{Align2, Button, Color32, PopupCloseBehavior, Rect, RichText, Role, Sense, Shape, Stroke, TextEdit, UiBuilder, Vec2, WidgetInfo, pos2, vec2};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
+mod invite_friends;
 mod moderation;
 
 pub(super) use moderation::{VoiceDrag, can_drag_voice, can_drop_voice, drop_voice, voice_drag_ghost};
@@ -114,6 +116,10 @@ pub struct ServerMenuUi {
     reason: String,
     /// Clone channel ▸: (channel, the name typed).
     clone_name: Option<(Id, String)>,
+    /// Invite: the next link grants temporary membership; the friend search; each friend's send.
+    temporary: bool,
+    friend_filter: String,
+    sent: HashMap<Id, crate::backend::Reply>,
 }
 
 impl Default for ServerMenuUi {
@@ -135,6 +141,9 @@ impl Default for ServerMenuUi {
             apply: Vec::new(),
             reason: String::new(),
             clone_name: None,
+            temporary: false,
+            friend_filter: String::new(),
+            sent: HashMap::new(),
         }
     }
 }
@@ -1025,7 +1034,7 @@ pub(super) fn switch(ui: &mut egui::Ui, pal: &Pal, on: &mut bool) -> egui::Respo
 /// Generate a new link).
 fn create_invite(cx: &mut UiCx<'_>, channel_id: Id) {
     let m = &cx.view.server_menu_ui;
-    let cmd = AccountCommand::CreateInvite { channel_id, max_age: m.max_age, max_uses: m.max_uses, temporary: false };
+    let cmd = AccountCommand::CreateInvite { channel_id, max_age: m.max_age, max_uses: m.max_uses, temporary: m.temporary };
     if cx.state.account_check(&cmd).is_ok() {
         cx.state.account.created_invite = Some(CreatedInvite { channel_id, result: None });
         cx.cmd.send(Command::Account(cmd));
@@ -1040,7 +1049,8 @@ pub fn invite_modal(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, channe
     let allowed = cx.state.account_check(&AccountCommand::CreateInvite { channel_id, max_age: 0, max_uses: 0, temporary: false });
     let pal = Pal::new(cx.theme);
     let theme = &*cx.theme;
-    let made = cx.state.account.created_invite.as_ref().filter(|v| v.channel_id == channel_id);
+    let (state, images, cmd) = (&*cx.state, &mut *cx.images, cx.cmd);
+    let made = state.account.created_invite.as_ref().filter(|v| v.channel_id == channel_id);
     let loading = made.is_some_and(|v| v.result.is_none());
     let invite = made.and_then(|v| v.result.as_ref());
     let link = invite.and_then(|r| r.as_ref().ok()).and_then(|i| i.as_ref()).map(|i| (format!("https://discord.gg/{}", i.code), i.max_age.unwrap_or(0)));
@@ -1104,8 +1114,19 @@ pub fn invite_modal(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, channe
             field_label(ui, theme, "Max number of uses");
             choice(ui, "rc_invite_uses", &mut m.max_uses, &INVITE_USES);
             ui.add_space(8.0);
+            ui.horizontal_top(|ui| {
+                let w = (ui.available_width() - 56.0).max(80.0);
+                ui.allocate_ui_with_layout(vec2(w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.label(RichText::new("Grant temporary membership").font(egui::FontId::new(pal.ui(), crate::theme::medium_family())).color(pal.text));
+                    ui.label(RichText::new("People who join with this link are removed when they disconnect, unless they get a role.").size(pal.meta()).color(pal.muted));
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| switch(ui, &pal, &mut m.temporary).on_hover_text("Temporary membership"));
+            });
+            ui.add_space(8.0);
             generate = button(ui, &pal, Btn::Secondary, "Generate a new link", allowed.is_ok() && !loading).clicked();
         }
+        invite_friends::friend_list(ui, (state, images, cmd), m, &pal, theme, link.as_ref().map(|l| l.0.as_str()));
     });
     if generate {
         create_invite(cx, channel_id);
@@ -1786,5 +1807,15 @@ mod tests {
         assert!(mute_active(true, &at("2999-01-01T00:00:00+00:00")));
         assert!(!mute_active(true, &at("2001-01-01T00:00:00+00:00")));
         assert!(!mute_active(false, &None));
+    }
+    #[test]
+    fn stage_and_media_only_in_community_servers() {
+        let mut state = AppState::default();
+        state.guilds.push(Guild { id: Id(5), ..Default::default() });
+        let kinds = |s: &AppState| kinds_for(s, Id(5)).iter().map(|k| k.0).collect::<Vec<_>>();
+        assert_eq!(kinds(&state), [ct::GUILD_TEXT, ct::GUILD_VOICE, ct::GUILD_FORUM, ct::GUILD_ANNOUNCEMENT]);
+        state.guilds[0].features.push("COMMUNITY".into());
+        assert_eq!(kinds(&state).len(), 6);
+        assert!(kinds(&state).ends_with(&[ct::GUILD_STAGE_VOICE, ct::GUILD_MEDIA]));
     }
 }

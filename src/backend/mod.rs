@@ -233,6 +233,11 @@ impl EventSink {
         Self { tx, ctx }
     }
 
+    /// Wakes the UI for one pass, for an answer the backend wrote into a slot the UI holds.
+    pub fn wake(&self) {
+        self.ctx.request_repaint_after_for(Duration::from_millis(1), egui::ViewportId::ROOT);
+    }
+
     /// Wakes the UI for one pass, shared by a burst; a plain `request_repaint` would cost two.
     /// The UI adds a settle pass itself when the event moved a widget (`ui::RustcordApp::ui`).
     pub fn send(&self, ev: BackendEvent) {

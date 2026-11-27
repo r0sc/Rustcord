@@ -52,6 +52,17 @@ impl ApiClient {
         self.create_raw(guild_id, body).await
     }
 
+    /// Sends the invite link as a message in a DM (one request per click). `dm` None opens the
+    /// DM first (`POST /users/@me/channels`).
+    pub async fn dm_invite(&self, user_id: Id, dm: Option<Id>, link: &str) -> Result<(), ApiError> {
+        let dm = match dm {
+            Some(dm) => dm,
+            None => self.open_dm(user_id).await?.id,
+        };
+        let nonce = Id::from_timestamp_ms(chrono::Utc::now().timestamp_millis().max(0) as u64).0.to_string();
+        self.send_message(dm, link, &nonce, None).await.map(drop)
+    }
+
     async fn create_raw(&self, guild_id: Id, body: Value) -> Result<Id, ApiError> {
         let url = Self::url(&["guilds", &guild_id.to_string(), "channels"]);
         let resp = self.admin(Method::POST, url, Some(body), &[]).await?;

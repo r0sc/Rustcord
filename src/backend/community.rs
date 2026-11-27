@@ -7,6 +7,7 @@
 use super::*;
 use crate::model::{Member, perm};
 use crate::state::AppState;
+use std::sync::{Mutex, PoisonError};
 
 /// One change of a member's voice state (`PATCH /guilds/{g}/members/{u}`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +17,9 @@ pub enum VoiceChange {
     /// A voice channel, or None to disconnect.
     Move(Option<Id>),
 }
+
+/// How a request the UI waits on ended: None while it runs.
+pub type Reply = Arc<Mutex<Option<Result<(), String>>>>;
 
 #[derive(Debug)]
 pub enum CommunityCommand {
@@ -27,6 +31,12 @@ pub enum CommunityCommand {
     CloneChannel { guild_id: Id, channel_id: Id, name: String },
     /// Create Channel for the kinds the account commands refuse (Media), `private` in one request.
     CreateChannel { guild_id: Id, name: String, kind: u8, parent_id: Option<Id>, private: bool },
+    /// Send the invite `link` to a friend: their DM (`dm`, or opened first), one message.
+    InviteFriend { user_id: Id, dm: Option<Id>, link: String, reply: Reply },
+}
+
+fn put<T>(slot: &Mutex<T>, f: impl FnOnce(&mut T)) {
+    f(&mut slot.lock().unwrap_or_else(PoisonError::into_inner));
 }
 
 pub(super) fn handle_community(cmd: CommunityCommand, session: &mut Option<Session>, sink: &EventSink) {
@@ -53,6 +63,14 @@ pub(super) fn handle_community(cmd: CommunityCommand, session: &mut Option<Sessi
         C::CreateChannel { guild_id, name, kind, parent_id, private } => {
             rest(session, sink, move |api| async move { api.create_channel_with(guild_id, &name, kind, parent_id, private).await }, |r| {
                 r.err().map(|e| BackendEvent::ActionFailed(format!("Could not create the channel: {e}")))
+            });
+        }
+        C::InviteFriend { user_id, dm, link, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.dm_invite(user_id, dm, &link).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r));
+                wake.wake();
+                None
             });
         }
     }
@@ -120,6 +138,7 @@ impl CommunityCommand {
                 let have = parent_id.map_or_else(|| s.guild_permissions(*guild_id), |p| s.channel_permissions(p));
                 ok(have & perm::MANAGE_CHANNELS != 0, CHANNELS)
             }
+            C::InviteFriend { .. } => Ok(()),
         }
     }
 }
