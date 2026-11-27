@@ -24,13 +24,21 @@ pub(super) struct VoiceForm {
     capturing: Option<Modifiers>,
     /// A choice changed and is not saved yet (saved once no button is held, not per drag step).
     dirty: bool,
+    /// The "Reset voice settings?" question is open.
+    reset_ask: bool,
 }
 
 impl VoiceForm {
     pub(super) fn opened(&mut self) {
         self.listed = false;
         self.capturing = None;
+        self.reset_ask = demo("reset");
     }
+}
+
+/// Test hook (offline only): `RUSTCORD_VOICE_DEMO=reset` opens the reset question with the page.
+fn demo(what: &str) -> bool {
+    std::env::var_os("RUSTCORD_OFFLINE").is_some() && std::env::var("RUSTCORD_VOICE_DEMO").is_ok_and(|v| v.split(',').any(|w| w == what))
 }
 
 /// The saved input mode (push-to-talk only with a key).
@@ -56,6 +64,47 @@ pub(in crate::ui) fn restore(s: &Settings, cmd: &CommandSender) {
     }
     if input_mode(s) != InputMode::default() {
         cmd.send(Command::SetVoiceInputMode(input_mode(s)));
+    }
+}
+
+/// Reset voice settings, confirmed: the defaults go to `Settings`, the audio task and the devices (local, no request).
+fn reset(s: &mut Settings, cmd: &CommandSender) {
+    s.reset_voice();
+    crate::voice::audio::set_input_volume(s.voice_input_volume);
+    crate::voice::audio::set_output_volume(s.voice_output_volume);
+    crate::voice::audio::set_agc(s.voice_agc);
+    crate::voice::transport::qos::set_high_priority(s.voice_qos);
+    crate::voice::audio::set_attenuation(s.voice_attenuation, s.attenuate_when_i_speak, s.attenuate_when_others_speak);
+    crate::voice::audio::set_ptt_release(s.push_to_talk_release_ms);
+    crate::voice::audio::set_auto_sensitivity(s.voice_auto_sensitivity);
+    cmd.send(Command::SetVoiceDevices { input: None, output: None });
+    cmd.send(Command::SetVoiceInputMode(input_mode(s)));
+}
+
+/// The "Reset voice settings?" dialog; Esc closes only the question. True when the reset happened.
+fn reset_dialog(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
+    let esc = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+    let theme = cx.theme.clone();
+    let resp = crate::ui::dialog(ui.ctx(), &theme, "rc_voice_reset", 440.0, "Reset voice settings?", |ui| {
+        crate::ui::dialog_text(ui, &theme, "Devices, volumes, input mode, sensitivity and the other voice and video choices on this device go back to their defaults.");
+        crate::ui::dialog_buttons(ui, &theme, "Reset", true, true)
+    });
+    let f = &mut cx.view.user_settings_ui.voice;
+    match resp.inner {
+        Some(true) => {
+            f.reset_ask = false;
+            reset(cx.settings, cx.cmd);
+            cx.view.toast("Voice settings were reset.", false);
+            true
+        }
+        Some(false) => {
+            f.reset_ask = false;
+            false
+        }
+        None => {
+            f.reset_ask &= !(esc || resp.should_close());
+            false
+        }
     }
 }
 
@@ -267,6 +316,17 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
             crate::voice::audio::set_attenuation(s.voice_attenuation, s.attenuate_when_i_speak, s.attenuate_when_others_speak);
             cx.view.user_settings_ui.voice.dirty = true;
         }
+    }
+
+    section(ui, cx.theme, "Reset");
+    hint(ui, cx.theme, "Puts every voice and video choice on this device back to its default.");
+    ui.add_space(8.0);
+    if crate::ui::messages::button(ui, &pal, crate::ui::messages::Btn::Danger, "Reset voice settings", true).clicked() {
+        cx.view.user_settings_ui.voice.reset_ask = true;
+    }
+    if cx.view.user_settings_ui.voice.reset_ask {
+        let done = reset_dialog(ui, cx);
+        cx.view.user_settings_ui.voice.dirty |= done;
     }
 
     section(ui, cx.theme, "Video");

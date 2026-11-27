@@ -430,6 +430,27 @@ impl Settings {
         s
     }
 
+    /// Voice & Video > Reset voice settings: every voice and video choice back to its default
+    /// (mute and deafen are not settings). The caller hands the result to the voice task.
+    pub fn reset_voice(&mut self) {
+        let d = Self::default();
+        self.voice_input = d.voice_input;
+        self.voice_output = d.voice_output;
+        self.voice_threshold_db = d.voice_threshold_db;
+        self.voice_input_volume = d.voice_input_volume;
+        self.voice_output_volume = d.voice_output_volume;
+        self.push_to_talk = d.push_to_talk;
+        self.push_to_talk_key = d.push_to_talk_key;
+        self.push_to_talk_release_ms = d.push_to_talk_release_ms;
+        self.voice_agc = d.voice_agc;
+        self.voice_qos = d.voice_qos;
+        self.voice_attenuation = d.voice_attenuation;
+        self.attenuate_when_i_speak = d.attenuate_when_i_speak;
+        self.attenuate_when_others_speak = d.attenuate_when_others_speak;
+        self.voice_auto_sensitivity = d.voice_auto_sensitivity;
+        self.camera = d.camera;
+    }
+
     /// Hands the options read deep in renderers to their globals (role colours, saturation).
     /// Call after loading and after each change.
     pub fn publish(&self) {
@@ -512,6 +533,32 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reset_voice_restores_every_voice_default_and_nothing_else() {
+        let mut s = Settings {
+            voice_input: Some("Mic".into()),
+            voice_output: Some("Out".into()),
+            voice_threshold_db: -20.0,
+            voice_input_volume: 170,
+            voice_output_volume: 30,
+            push_to_talk: true,
+            push_to_talk_key: 0x56,
+            push_to_talk_release_ms: 900,
+            voice_agc: true,
+            voice_qos: true,
+            voice_attenuation: 70,
+            attenuate_when_i_speak: true,
+            attenuate_when_others_speak: false,
+            voice_auto_sensitivity: true,
+            camera: Some("cam".into()),
+            zoom: 1.5,
+            ..Default::default()
+        };
+        s.reset_voice();
+        let want = Settings { zoom: 1.5, ..Default::default() };
+        assert_eq!(toml::to_string(&want).unwrap(), toml::to_string(&s).unwrap());
+    }
 
     #[test]
     fn settings_round_trip_through_toml() {
