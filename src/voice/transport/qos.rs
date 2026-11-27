@@ -28,8 +28,10 @@ fn mark(sock: &UdpSocket) -> bool {
     use std::os::fd::AsRawFd;
     let v4 = sock.local_addr().is_ok_and(|a| a.is_ipv4());
     let (level, name) = if v4 { (libc::IPPROTO_IP, libc::IP_TOS) } else { (libc::IPPROTO_IPV6, libc::IPV6_TCLASS) };
+    // A local: a raw borrow of the const itself would be a temporary (E0745).
+    let tos = TOS_EF;
     // SAFETY: setsockopt on a live socket with a pointer to one c_int of the stated size.
-    unsafe { libc::setsockopt(sock.as_raw_fd(), level, name, (&raw const TOS_EF).cast(), size_of::<libc::c_int>() as libc::socklen_t) == 0 }
+    unsafe { libc::setsockopt(sock.as_raw_fd(), level, name, (&raw const tos).cast(), size_of::<libc::c_int>() as libc::socklen_t) == 0 }
 }
 
 #[cfg(windows)]
