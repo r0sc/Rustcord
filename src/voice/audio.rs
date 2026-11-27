@@ -448,12 +448,13 @@ impl Engine {
     fn on_frame(&mut self, mono: &[f32; FRAME_SAMPLES], now: Instant) {
         let db = dsp::db(mono);
         self.report_level(db);
-        let open = !self.cfg.muted
-            && match self.cfg.mode {
-                InputMode::VoiceActivity { .. } if AUTO_SENS.load(Relaxed) => self.vad.open_auto(db).0,
-                InputMode::VoiceActivity { threshold_db } => self.vad.open(db, threshold_db),
-                InputMode::PushToTalk { .. } => self.ptt.open(now),
-            };
+        self.vad.track(db);
+        let (gate, threshold) = match self.cfg.mode {
+            InputMode::VoiceActivity { .. } if AUTO_SENS.load(Relaxed) => self.vad.open_auto(db),
+            InputMode::VoiceActivity { threshold_db } => (self.vad.open(db, threshold_db), threshold_db),
+            InputMode::PushToTalk { .. } => (self.ptt.open(now), f32::NEG_INFINITY),
+        };
+        let open = !self.cfg.muted && gate;
         let was_talking = self.trailer.talking();
         match self.trailer.next(open) {
             Tx::Voice => {
@@ -463,7 +464,7 @@ impl Engine {
                 // The gate and the level meter see the voice as the mic gives it; only what is sent is levelled.
                 let mut leveled = *mono;
                 if AGC_ON.load(Relaxed) {
-                    self.agc.process(&mut leveled, db, true);
+                    self.agc.process(&mut leveled, db, dsp::agc_speech(db, threshold, self.vad.floor_db()));
                 }
                 if let Some(opus) = self.encoder.as_mut().and_then(|enc| dsp::encode(enc, &leveled)) {
                     self.send(Captured::Frame(opus));

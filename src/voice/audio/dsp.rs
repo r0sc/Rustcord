@@ -56,6 +56,8 @@ pub fn apply_volume(samples: &mut [f32], gain: f32) {
 const AGC_TARGET_DB: f32 = -20.0;
 /// Frames quieter than this (dBFS) are room noise, not speech: the gain is left alone.
 const AGC_FLOOR_DB: f32 = -60.0;
+/// ... and speech is at least this far over the measured noise floor.
+const AGC_OVER_FLOOR_DB: f32 = 15.0;
 /// Gain range of the control (+24 dB .. -20 dB).
 const AGC_MIN_GAIN: f32 = 0.1;
 const AGC_MAX_GAIN: f32 = 16.0;
@@ -95,7 +97,7 @@ impl Agc {
     /// Levels one frame whose level (before this call) is `db`; `speech` = the gate is open.
     pub fn process(&mut self, frame: &mut [f32], db: f32, speech: bool) {
         let before = self.gain;
-        if speech && db > AGC_FLOOR_DB {
+        if speech {
             let want = 10f32.powf((AGC_TARGET_DB - db) / 20.0).clamp(AGC_MIN_GAIN, AGC_MAX_GAIN);
             let rate = if want < self.gain { 0.4 } else { 0.03 };
             self.gain += (want - self.gain) * rate;
@@ -162,12 +164,10 @@ impl Vad {
         }
     }
 
-    /// `open` with the threshold chosen from the noise floor ("automatically determine input
-    /// sensitivity"): the floor tracks the quietest level lately seen. Returns the gate and the
-    /// threshold used.
+    /// Follows the noise floor; call once per frame in every input mode (the gain control uses it too).
     // shortcut: a single-statistic floor (no spectral voice detection); speech without a pause
-    // for 3 s raises the floor and shuts the gate; the manual slider fixes it.
-    pub fn open_auto(&mut self, db: f32) -> (bool, f32) {
+    // for 3 s raises the floor and shuts the automatic gate; the manual slider fixes it.
+    pub fn track(&mut self, db: f32) {
         let floor = self.floor.get_or_insert(db.clamp(AUTO_MIN_DB - AUTO_MARGIN_DB, AUTO_MAX_DB - AUTO_MARGIN_DB));
         self.cur_min = self.cur_min.min(db);
         self.cur_frames += 1;
@@ -182,9 +182,25 @@ impl Vad {
         } else if lowest > *floor {
             *floor += (lowest - *floor) * FLOOR_UP;
         }
-        let threshold = (*floor + AUTO_MARGIN_DB).clamp(AUTO_MIN_DB, AUTO_MAX_DB);
+    }
+
+    /// The noise floor (dBFS) after `track`.
+    pub fn floor_db(&self) -> f32 {
+        self.floor.unwrap_or(-100.0)
+    }
+
+    /// `open` with the threshold chosen from the noise floor ("automatically determine input
+    /// sensitivity"), after `track`. Returns the gate and the threshold used.
+    pub fn open_auto(&mut self, db: f32) -> (bool, f32) {
+        let threshold = (self.floor_db() + AUTO_MARGIN_DB).clamp(AUTO_MIN_DB, AUTO_MAX_DB);
         (self.open(db, threshold), threshold)
     }
+}
+
+/// Speech for the gain control: at or over the gate's threshold (not merely in its hangover) and
+/// clearly above the noise floor, so pauses never raise the gain.
+pub fn agc_speech(db: f32, threshold_db: f32, floor_db: f32) -> bool {
+    db >= threshold_db && db > floor_db + AGC_OVER_FLOOR_DB && db > AGC_FLOOR_DB
 }
 
 /// What the capture side sends for one 20 ms frame.
@@ -477,16 +493,41 @@ mod tests {
         let mut agc = Agc::default();
         for n in 0..100 {
             let mut quiet = tone(-70.0, n);
-            agc.process(&mut quiet, -70.0, true);
+            agc.process(&mut quiet, -70.0, agc_speech(-70.0, -80.0, -80.0));
             let mut closed = tone(-30.0, n);
             agc.process(&mut closed, -30.0, false);
         }
         assert_eq!(agc.gain, 1.0);
     }
 
+    #[test]
+    fn agc_does_not_raise_room_noise_in_the_pauses() {
+        let (mut vad, mut agc) = (Vad::default(), Agc::default());
+        let run = |vad: &mut Vad, agc: &mut Agc, db_level: f32, frames: usize| {
+            for n in 0..frames {
+                let mut f = tone(db_level, n);
+                let d = db(&f);
+                vad.track(d);
+                // The gate is open (hangover or held push-to-talk key): the threshold is -70 dB.
+                agc.process(&mut f, d, agc_speech(d, -70.0, vad.floor_db()));
+            }
+        };
+        run(&mut vad, &mut agc, -55.0, 100);
+        run(&mut vad, &mut agc, -20.0, 100);
+        let speech_gain = agc.gain;
+        run(&mut vad, &mut agc, -55.0, 150);
+        assert!((agc.gain - speech_gain).abs() < 1e-6, "{} -> {}", speech_gain, agc.gain);
+    }
+
     /// Runs the automatic gate over `frames` frames of a constant level; returns the last decision.
     fn auto(vad: &mut Vad, db: f32, frames: usize) -> (bool, f32) {
-        (0..frames).map(|_| vad.open_auto(db)).last().unwrap()
+        (0..frames)
+            .map(|_| {
+                vad.track(db);
+                vad.open_auto(db)
+            })
+            .last()
+            .unwrap()
     }
 
     #[test]
