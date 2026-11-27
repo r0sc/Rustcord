@@ -24,7 +24,7 @@ mod dsp;
 use super::{InputMode, VoiceEvent, VoiceEvents};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use crate::model::Id;
-use dsp::{Jitter, Pop, Speaking, Trailer, Tx, Vad};
+use dsp::{Agc, Jitter, Pop, Speaking, Trailer, Tx, Vad};
 use opus_rs::{OpusDecoder, OpusEncoder};
 use std::collections::HashMap;
 use std::sync::mpsc as std_mpsc;
@@ -192,6 +192,13 @@ pub fn set_input_volume(percent: u16) {
     INPUT_GAIN.store(dsp::volume_gain(percent).to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Automatic gain control on/off (Settings > Voice & Video > Advanced), read for every frame.
+static AGC_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_agc(on: bool) {
+    AGC_ON.store(on, Relaxed);
+}
+
 /// Output volume slider maximum (percent; Settings > Voice & Video, the headphone menu).
 pub const MAX_OUTPUT_VOLUME: u16 = 200;
 
@@ -281,6 +288,7 @@ struct Engine {
     output: Option<device::Output>,
     encoder: Option<OpusEncoder>,
     vad: Vad,
+    agc: Agc,
     trailer: Trailer,
     /// Push-to-talk open until then.
     ptt_until: Option<Instant>,
@@ -309,6 +317,7 @@ impl Engine {
             output: None,
             encoder,
             vad: Vad::default(),
+            agc: Agc::default(),
             trailer: Trailer::default(),
             ptt_until: None,
             pending: Vec::new(),
@@ -413,7 +422,12 @@ impl Engine {
                 if !was_talking {
                     self.speaking(self.me, true);
                 }
-                if let Some(opus) = self.encoder.as_mut().and_then(|enc| dsp::encode(enc, mono)) {
+                // The gate and the level meter see the voice as the mic gives it; only what is sent is levelled.
+                let mut leveled = *mono;
+                if AGC_ON.load(Relaxed) {
+                    self.agc.process(&mut leveled, db, true);
+                }
+                if let Some(opus) = self.encoder.as_mut().and_then(|enc| dsp::encode(enc, &leveled)) {
                     self.send(Captured::Frame(opus));
                 }
             }

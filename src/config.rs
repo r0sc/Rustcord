@@ -121,6 +121,8 @@ pub struct Settings {
     pub voice_output_volume: u16,
     pub push_to_talk: bool,
     pub push_to_talk_key: u16,
+    /// Voice & Video > Advanced: automatic gain control levels the mic (off unless switched on).
+    pub voice_agc: bool,
     pub camera: Option<String>,
     /// Emoji picker "Frequently used" (local only): unicode emoji or `<:name:id>`, use count;
     /// most used first, at most 27.
@@ -365,6 +367,7 @@ impl Default for Settings {
             voice_output_volume: 100,
             push_to_talk: false,
             push_to_talk_key: 0,
+            voice_agc: false,
             camera: None,
             frequent_emoji: Vec::new(),
             status_presets: Vec::new(),

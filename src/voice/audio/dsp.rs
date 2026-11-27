@@ -34,6 +34,11 @@ pub fn volume_gain(percent: u16) -> f32 {
     v * v
 }
 
+/// One sample bent toward full scale past `KNEE` (tanh), so a boost never clips.
+fn soft_limit(s: f32) -> f32 {
+    if s.abs() > KNEE { s.signum() * (KNEE + (1.0 - KNEE) * ((s.abs() - KNEE) / (1.0 - KNEE)).tanh()) } else { s }
+}
+
 /// Applies the input gain; above 1 a soft limiter (tanh past KNEE) keeps every sample within +-1. Gain 1: untouched.
 pub fn apply_volume(samples: &mut [f32], gain: f32) {
     if gain == 1.0 {
@@ -41,8 +46,46 @@ pub fn apply_volume(samples: &mut [f32], gain: f32) {
     }
     for s in samples {
         *s *= gain;
-        if gain > 1.0 && s.abs() > KNEE {
-            *s = s.signum() * (KNEE + (1.0 - KNEE) * ((s.abs() - KNEE) / (1.0 - KNEE)).tanh());
+        if gain > 1.0 {
+            *s = soft_limit(*s);
+        }
+    }
+}
+
+/// Level the automatic gain control steers speech to (dBFS RMS).
+const AGC_TARGET_DB: f32 = -20.0;
+/// Frames quieter than this (dBFS) are room noise, not speech: the gain is left alone.
+const AGC_FLOOR_DB: f32 = -60.0;
+/// Gain range of the control (+24 dB .. -20 dB).
+const AGC_MIN_GAIN: f32 = 0.1;
+const AGC_MAX_GAIN: f32 = 16.0;
+
+/// Automatic gain control: levels the voice toward `AGC_TARGET_DB`. The gain follows the speech
+/// level slowly upward (a quiet speaker is raised over about a second) and quickly downward (a
+/// shout is caught within a few frames); it only adapts while the gate is open and the frame is
+/// above the noise, and is ramped across each frame (no steps). A soft limiter follows.
+pub struct Agc {
+    gain: f32,
+}
+
+impl Default for Agc {
+    fn default() -> Self {
+        Agc { gain: 1.0 }
+    }
+}
+
+impl Agc {
+    /// Levels one frame whose level (before this call) is `db`; `speech` = the gate is open.
+    pub fn process(&mut self, frame: &mut [f32], db: f32, speech: bool) {
+        let before = self.gain;
+        if speech && db > AGC_FLOOR_DB {
+            let want = 10f32.powf((AGC_TARGET_DB - db) / 20.0).clamp(AGC_MIN_GAIN, AGC_MAX_GAIN);
+            let rate = if want < self.gain { 0.4 } else { 0.03 };
+            self.gain += (want - self.gain) * rate;
+        }
+        let n = frame.len().max(1) as f32;
+        for (i, s) in frame.iter_mut().enumerate() {
+            *s = soft_limit(*s * (before + (self.gain - before) * (i + 1) as f32 / n));
         }
     }
 }
@@ -341,6 +384,39 @@ mod tests {
     fn input_volume_gain() {
         assert_eq!([0, 50, 100, 200, 999].map(volume_gain), [0.0, 0.25, 1.0, 4.0, 4.0]);
         assert!((20.0 * volume_gain(200).log10() - 12.04).abs() < 0.01);
+    }
+
+    fn tone(db: f32, frame: usize) -> Vec<f32> {
+        let amp = 10f32.powf(db / 20.0) * std::f32::consts::SQRT_2;
+        (0..FRAME_SAMPLES).map(|i| amp * ((frame * FRAME_SAMPLES + i) as f32 * 0.07).sin()).collect()
+    }
+
+    #[test]
+    fn agc_raises_quiet_speech_and_lowers_loud_speech_to_the_target() {
+        for start in [-38.0, -6.0] {
+            let mut agc = Agc::default();
+            let mut out = Vec::new();
+            for n in 0..200 {
+                let mut f = tone(start, n);
+                let db = db(&f);
+                agc.process(&mut f, db, true);
+                out = f;
+            }
+            assert!((db(&out) - AGC_TARGET_DB).abs() < 1.5, "{start} dB ended at {} dB", db(&out));
+            assert!(out.iter().all(|s| s.abs() <= 1.0));
+        }
+    }
+
+    #[test]
+    fn agc_leaves_the_gain_alone_in_noise_and_while_the_gate_is_shut() {
+        let mut agc = Agc::default();
+        for n in 0..100 {
+            let mut quiet = tone(-70.0, n);
+            agc.process(&mut quiet, -70.0, true);
+            let mut closed = tone(-30.0, n);
+            agc.process(&mut closed, -30.0, false);
+        }
+        assert_eq!(agc.gain, 1.0);
     }
 
     #[test]

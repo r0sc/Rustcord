@@ -45,6 +45,7 @@ fn input_mode(s: &Settings) -> InputMode {
 pub(in crate::ui) fn restore(s: &Settings, cmd: &CommandSender) {
     crate::voice::audio::set_input_volume(s.voice_input_volume);
     crate::voice::audio::set_output_volume(s.voice_output_volume);
+    crate::voice::audio::set_agc(s.voice_agc);
     if s.voice_input.is_some() || s.voice_output.is_some() {
         cmd.send(Command::SetVoiceDevices { input: s.voice_input.clone(), output: s.voice_output.clone() });
     }
@@ -216,6 +217,13 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
         if mute != old_mute {
             cx.cmd.send(Command::SetSelfMute(mute));
         }
+    }
+
+    section(ui, cx.theme, "Advanced");
+    // Live, also in a call: the audio thread reads the flag for every frame.
+    if switch_row(ui, cx.theme, "Automatic gain control", Some("Levels your voice so quiet and loud speech reach others at a similar volume."), &mut s.voice_agc) {
+        crate::voice::audio::set_agc(s.voice_agc);
+        cx.view.user_settings_ui.voice.dirty = true;
     }
 
     section(ui, cx.theme, "Video");
