@@ -81,7 +81,7 @@ pub(super) fn roles(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
             icons::paint(ui.painter(), Icon::Grip, Rect::from_center_size(pos2(row.left() + 10.0, row.center().y), Vec2::splat(16.0)), pal.muted, Color32::TRANSPARENT);
         }
         // Shield-ish dot in the role colour.
-        ui.painter().circle_filled(pos2(row.left() + 30.0, row.center().y), 6.0, role_color(r, &pal));
+        paint_dot(ui.painter(), pos2(row.left() + 30.0, row.center().y), 6.0, &style_colors(r.color, r.extra_colors(), pal.muted));
         let name = one_line(ui, r.name.clone(), FontId::new(pal.body(), crate::theme::medium_family()), pal.text, row.width() - 160.0);
         ui.painter().galley(pos2(row.left() + 46.0, row.center().y - name.size().y / 2.0), name, pal.text);
         if let Some(n) = counts.as_ref().map(|c| c.get(&r.id).copied().unwrap_or(0)) {
@@ -307,22 +307,54 @@ pub(super) fn role_editor(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, ro
         text_field(ui, &mut s.role.name, &role.name, 100, 1, can);
         field_label(ui, theme, "Role colour");
         let color = s.role.color.unwrap_or(role.color);
-        ui.add_enabled_ui(can, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                if swatch(ui, &pal, 0, color == 0).on_hover_text("Default").clicked() {
-                    set(&mut s.role.color, role.color, 0);
-                }
-                let mut c = [(color >> 16) as u8, (color >> 8) as u8, color as u8];
-                if ui.color_edit_button_srgb(&mut c).on_hover_text("Custom colour").changed() {
-                    set(&mut s.role.color, role.color, u32::from(c[0]) << 16 | u32::from(c[1]) << 8 | u32::from(c[2]));
-                }
-                for sw in SWATCHES {
-                    if swatch(ui, &pal, sw, color == sw).clicked() {
-                        set(&mut s.role.color, role.color, sw);
-                    }
-                }
+        let extra = s.role.extra_colors.unwrap_or_else(|| role.extra_colors());
+        // Gradient and holographic colours are a Server Boost perk (Discord drops a role back to
+        // solid when the boosts end); the guild feature says whether the server has the perk.
+        let enhanced_ok = state.guild(guild_id).is_some_and(|g| g.features.iter().any(|f| f == "ENHANCED_ROLE_COLORS")) || role.extra_colors().iter().any(Option::is_some);
+        let mut style = style_of(color, extra);
+        if enhanced_ok {
+            let before = style;
+            ui.add_enabled_ui(can, |ui| {
+                ui.allocate_ui(vec2(ui.available_width().min(420.0), 36.0), |ui| {
+                    crate::ui::login::segmented(ui, theme, &mut style, &[(Style::Solid, "Solid"), (Style::Gradient, "Gradient"), (Style::Holographic, "Holographic")]);
+                });
             });
+            if style != before {
+                let (c, e) = switch_style(style, color, extra);
+                set(&mut s.role.color, role.color, c);
+                set(&mut s.role.extra_colors, role.extra_colors(), e);
+            }
+        } else {
+            hint(ui, theme, "Gradient and holographic role colours are a Server Boost perk.");
+        }
+        let color = s.role.color.unwrap_or(role.color);
+        let extra = s.role.extra_colors.unwrap_or_else(|| role.extra_colors());
+        if style == Style::Holographic {
+            hint(ui, theme, "Holographic roles use fixed colours.");
+        } else {
+            if style == Style::Gradient {
+                hint(ui, theme, "First colour");
+            }
+            if let Some(c) = color_picker(ui, &pal, can, color, style == Style::Solid, "rc_role_c1") {
+                set(&mut s.role.color, role.color, c);
+            }
+            if style == Style::Gradient {
+                hint(ui, theme, "Second colour");
+                if let Some(c) = color_picker(ui, &pal, can, extra[0].unwrap_or(0), false, "rc_role_c2") {
+                    set(&mut s.role.extra_colors, role.extra_colors(), [Some(c), extra[1]]);
+                }
+            }
+        }
+        // The role as members see it.
+        let (color, extra) = (s.role.color.unwrap_or(role.color), s.role.extra_colors.unwrap_or_else(|| role.extra_colors()));
+        let preview = style_colors(color, extra, pal.muted);
+        let label: Vec<Color32> = preview.iter().map(|&c| theme.readable_on_pane(c, pal.bg)).collect();
+        let name = s.role.name.as_deref().unwrap_or(&role.name);
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let (dot, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+            paint_dot(ui.painter(), dot.center(), 6.0, &preview);
+            ui.add(egui::Label::new(gradient_job(name, FontId::new(pal.body(), crate::theme::medium_family()), &label)).selectable(false));
         });
         ui.add_space(12.0);
         hairline(ui, &pal);
@@ -343,7 +375,7 @@ pub(super) fn role_editor(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, ro
     }
     let dirty = s.role != RolePatch::default();
     let name_ok = s.role.name.as_ref().is_none_or(|n| !n.trim().is_empty());
-    let patch = s.role.clone();
+    let patch = s.role.clone().keep_saved_colors(role);
     let why_not = if name_ok { state.account_check(&AccountCommand::UpdateRole { guild_id, role_id, patch: patch.clone() }).err() } else { Some("A role needs a name.") };
     match save_bar(ui, cx, dirty, why_not) {
         Some(true) => acts.push(Act::Save(AccountCommand::UpdateRole { guild_id, role_id, patch })),
@@ -351,6 +383,121 @@ pub(super) fn role_editor(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, ro
         None => {}
     }
     apply(cx, guild_id, acts);
+}
+
+/// How a role is coloured (the Display tab's "Role style").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Style {
+    Solid,
+    Gradient,
+    Holographic,
+}
+
+pub(super) fn style_of(color: u32, extra: [Option<u32>; 2]) -> Style {
+    if extra == [None, None] {
+        Style::Solid
+    } else if [Some(color), extra[0], extra[1]] == crate::model::RoleColors::HOLOGRAPHIC.map(Some) {
+        Style::Holographic
+    } else {
+        Style::Gradient
+    }
+}
+
+/// The colours a style switch starts from (primary, extra): a gradient keeps its colours and
+/// otherwise starts from a second default colour; holographic takes the three fixed ones.
+pub(super) fn switch_style(to: Style, color: u32, extra: [Option<u32>; 2]) -> (u32, [Option<u32>; 2]) {
+    let [h1, h2, h3] = crate::model::RoleColors::HOLOGRAPHIC;
+    match to {
+        Style::Solid => (color, [None, None]),
+        Style::Gradient => {
+            let first = if color == 0 { SWATCHES[4] } else { color };
+            (first, [Some(extra[0].unwrap_or_else(|| SWATCHES.into_iter().find(|&c| c != first).unwrap_or(SWATCHES[0]))), None])
+        }
+        Style::Holographic => (h1, [Some(h2), Some(h3)]),
+    }
+}
+
+/// A role's colours for painting: the primary one (`fallback` when it has none), then the rest.
+pub(super) fn style_colors(color: u32, extra: [Option<u32>; 2], fallback: Color32) -> Vec<Color32> {
+    let first = if color == 0 { fallback } else { rgb(color) };
+    std::iter::once(first).chain(extra.into_iter().flatten().map(rgb)).collect()
+}
+
+/// The colour at `t` (0..=1) along evenly spaced stops.
+pub(super) fn lerp_at(colors: &[Color32], t: f32) -> Color32 {
+    match colors {
+        [] => Color32::TRANSPARENT,
+        [one] => *one,
+        _ => {
+            let x = t.clamp(0.0, 1.0) * (colors.len() - 1) as f32;
+            let i = (x.floor() as usize).min(colors.len() - 2);
+            colors[i].lerp_to_gamma(colors[i + 1], x - i as f32)
+        }
+    }
+}
+
+/// A filled circle in the role's colours (left to right).
+pub(super) fn paint_dot(painter: &egui::Painter, center: egui::Pos2, r: f32, colors: &[Color32]) {
+    if colors.len() < 2 {
+        painter.circle_filled(center, r, colors.first().copied().unwrap_or(Color32::GRAY));
+        return;
+    }
+    const N: u32 = 24;
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(center, lerp_at(colors, 0.5));
+    for i in 0..=N {
+        let a = std::f32::consts::TAU * i as f32 / N as f32;
+        mesh.colored_vertex(center + vec2(a.cos(), a.sin()) * r, lerp_at(colors, (a.cos() + 1.0) / 2.0));
+    }
+    // A 1 px transparent ring outside the edge smooths it like `circle_filled`.
+    for i in 0..=N {
+        let a = std::f32::consts::TAU * i as f32 / N as f32;
+        mesh.colored_vertex(center + vec2(a.cos(), a.sin()) * (r + 1.0), Color32::TRANSPARENT);
+    }
+    for i in 0..N {
+        mesh.add_triangle(0, 1 + i, 2 + i);
+        let o = N + 2 + i;
+        mesh.add_triangle(1 + i, o, o + 1);
+        mesh.add_triangle(1 + i, o + 1, 2 + i);
+    }
+    painter.add(mesh);
+}
+
+/// `text` with the colours spread over its letters.
+pub(super) fn gradient_job(text: &str, font: FontId, colors: &[Color32]) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let n = text.chars().count().max(2) - 1;
+    for (i, ch) in text.chars().enumerate() {
+        let format = egui::TextFormat { font_id: font.clone(), color: lerp_at(colors, i as f32 / n as f32), ..Default::default() };
+        job.append(&ch.to_string(), 0.0, format);
+    }
+    job
+}
+
+/// The colour choices of one colour: the default (grey, `allow_default`), the custom picker and
+/// the swatches. Some(new colour) when one is picked.
+pub(super) fn color_picker(ui: &mut egui::Ui, pal: &Pal, enabled: bool, color: u32, allow_default: bool, salt: &str) -> Option<u32> {
+    let mut picked = None;
+    ui.push_id(salt, |ui| {
+        ui.add_enabled_ui(enabled, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                if allow_default && swatch(ui, pal, 0, color == 0).on_hover_text("Default").clicked() {
+                    picked = Some(0);
+                }
+                let mut c = [(color >> 16) as u8, (color >> 8) as u8, color as u8];
+                if ui.color_edit_button_srgb(&mut c).on_hover_text("Custom colour").changed() {
+                    picked = Some(u32::from(c[0]) << 16 | u32::from(c[1]) << 8 | u32::from(c[2]));
+                }
+                for sw in SWATCHES {
+                    if swatch(ui, pal, sw, color == sw).clicked() {
+                        picked = Some(sw);
+                    }
+                }
+            });
+        });
+    });
+    picked
 }
 
 /// 24 px colour square (0 = the default grey), ticked when selected.
@@ -371,6 +518,24 @@ pub(super) fn swatch(ui: &mut egui::Ui, pal: &Pal, color: u32, selected: bool) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn role_styles_switch_and_paint() {
+        let [h1, h2, h3] = crate::model::RoleColors::HOLOGRAPHIC;
+        assert_eq!(style_of(5, [None, None]), Style::Solid);
+        assert_eq!(style_of(5, [Some(6), None]), Style::Gradient);
+        assert_eq!(style_of(h1, [Some(h2), Some(h3)]), Style::Holographic);
+        assert_eq!(switch_style(Style::Holographic, 5, [None, None]), (h1, [Some(h2), Some(h3)]));
+        assert_eq!(switch_style(Style::Solid, 5, [Some(6), None]), (5, [None, None]));
+        assert!(switch_style(Style::Gradient, 5, [None, None]).1[0].is_some());
+        assert_eq!(switch_style(Style::Gradient, SWATCHES[2], [None, None]).1[0], Some(SWATCHES[0]), "the second colour differs from the first");
+        assert_eq!(switch_style(Style::Gradient, 0, [Some(6), None]), (SWATCHES[4], [Some(6), None]), "no colour yet: start from one");
+        let (a, b) = (Color32::from_rgb(0, 0, 0), Color32::from_rgb(200, 100, 0));
+        assert_eq!((lerp_at(&[a, b], 0.0), lerp_at(&[a, b], 1.0), lerp_at(&[a], 0.5)), (a, b, a));
+        assert_eq!(lerp_at(&[a, b, a], 0.5), b);
+        assert_eq!(style_colors(0, [Some(0xFF0000), None], b).len(), 2);
+        assert_eq!(style_colors(0, [None, None], b), vec![b], "no colour: the fallback");
+    }
 
     #[test]
     fn reorder_moves_only_the_range() {

@@ -340,7 +340,7 @@ impl GuildWire {
             g.rules_channel_id = p.rules_channel_id;
         }
         // Only what the UI reads: a big guild lists ~40 features.
-        g.features.retain(|f| matches!(f.as_str(), "VERIFIED" | "PARTNERED" | "ROLE_ICONS"));
+        g.features.retain(|f| matches!(f.as_str(), "VERIFIED" | "PARTNERED" | "ROLE_ICONS" | "ENHANCED_ROLE_COLORS"));
         // Channels and voice states inside guild dispatches may lack guild_id.
         for c in &mut g.channels {
             c.guild_id = Some(g.id);

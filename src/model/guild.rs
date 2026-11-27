@@ -25,6 +25,30 @@ pub struct Role {
     /// Role icon as a unicode emoji, instead of an image.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unicode_emoji: Option<String>,
+    /// The enhanced style (`colors`): the primary colour is `color`; gradient and holographic
+    /// roles add a second and third.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colors: Option<RoleColors>,
+}
+
+/// A role's `colors` object after the primary colour; null or absent colours are `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoleColors {
+    pub secondary_color: Option<u32>,
+    pub tertiary_color: Option<u32>,
+}
+
+impl RoleColors {
+    /// The holographic style: three fixed colours, the primary one included.
+    pub const HOLOGRAPHIC: [u32; 3] = [11_127_295, 16_759_788, 16_761_760];
+}
+
+impl Role {
+    /// The colours after the primary one; both `None` for a solid role.
+    pub fn extra_colors(&self) -> [Option<u32>; 2] {
+        self.colors.map_or([None; 2], |c| [c.secondary_color, c.tertiary_color])
+    }
 }
 
 /// Custom (id = Some) or unicode (id = None, name = the emoji) emoji.
@@ -256,6 +280,17 @@ mod tests {
         assert_eq!((r.icon.as_deref(), r.unicode_emoji), (Some("h"), None));
         let plain = serde_json::to_value(Role::default()).unwrap();
         assert!(plain.get("icon").is_none() && plain.get("unicode_emoji").is_none());
+    }
+
+    #[test]
+    fn role_colors_parse_gradient_and_holographic() {
+        let r: Role = serde_json::from_str(r#"{"id":"1","color":255,"colors":{"primary_color":255,"secondary_color":65280,"tertiary_color":null}}"#).unwrap();
+        assert_eq!(r.extra_colors(), [Some(65280), None]);
+        let solid: Role = serde_json::from_str(r#"{"id":"1","color":5,"colors":null}"#).unwrap();
+        assert_eq!(solid.extra_colors(), [None, None]);
+        assert!(serde_json::to_value(&solid).unwrap().get("colors").is_none());
+        let again: Role = serde_json::from_value(serde_json::to_value(&r).unwrap()).unwrap();
+        assert_eq!(again.extra_colors(), [Some(65280), None], "survives the disk cache");
     }
 
     #[test]

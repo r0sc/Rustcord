@@ -626,7 +626,8 @@ fn role_body(r: &RolePatch) -> Map<String, Value> {
         m.insert("permissions".into(), p.to_string().into());
     }
     if let Some(c) = r.color {
-        m.insert("colors".into(), json!({ "primary_color": c, "secondary_color": null, "tertiary_color": null }));
+        let [secondary, tertiary] = r.extra_colors.unwrap_or_default();
+        m.insert("colors".into(), json!({ "primary_color": c, "secondary_color": secondary, "tertiary_color": tertiary }));
     }
     if let Some(h) = r.hoist {
         m.insert("hoist".into(), h.into());
@@ -808,6 +809,15 @@ mod tests {
             json!({"name":"Mods","permissions":"1099511627776","colors":{"primary_color":16711680,"secondary_color":null,"tertiary_color":null}})
         );
         assert!(role_body(&RolePatch::default()).is_empty());
+        // A new primary colour keeps the gradient saved on the role.
+        let saved = crate::model::Role { color: 0xFF0000, colors: Some(crate::model::RoleColors { secondary_color: Some(0x00FF00), tertiary_color: None }), ..Default::default() };
+        let recolor = RolePatch { color: Some(0x0000FF), ..Default::default() }.keep_saved_colors(&saved);
+        assert_eq!(Value::Object(role_body(&recolor))["colors"], json!({"primary_color":255,"secondary_color":65280,"tertiary_color":null}));
+        // Editing only the second colour keeps the saved primary one; other edits send no colours.
+        let extra = RolePatch { extra_colors: Some([Some(1), Some(2)]), ..Default::default() }.keep_saved_colors(&saved);
+        assert_eq!(Value::Object(role_body(&extra))["colors"], json!({"primary_color":16711680,"secondary_color":1,"tertiary_color":2}));
+        let rename = RolePatch { name: Some("x".into()), ..Default::default() }.keep_saved_colors(&saved);
+        assert!(!role_body(&rename).contains_key("colors"));
 
         let moves = [
             ChannelPosition { id: Id(1), position: 0, parent_id: None, lock_permissions: false },

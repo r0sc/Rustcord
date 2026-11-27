@@ -241,8 +241,23 @@ pub struct RolePatch {
     pub permissions: Option<u64>,
     /// 0xRRGGBB, 0 = none (sent as `colors.primary_color`).
     pub color: Option<u32>,
+    /// Second and third colour of a gradient or holographic role (`None` entries = solid).
+    /// A colour change sends the whole `colors` object, so save through `keep_saved_colors`.
+    pub extra_colors: Option<[Option<u32>; 2]>,
     pub hoist: Option<bool>,
     pub mentionable: Option<bool>,
+}
+
+impl RolePatch {
+    /// Fills the colours the edit leaves alone from the saved role: Discord replaces the whole
+    /// `colors` object, so saving a new primary colour alone would wipe a gradient set elsewhere.
+    pub fn keep_saved_colors(mut self, saved: &crate::model::Role) -> Self {
+        if self.color.is_some() || self.extra_colors.is_some() {
+            self.color.get_or_insert(saved.color);
+            self.extra_colors.get_or_insert(saved.extra_colors());
+        }
+        self
+    }
 }
 
 /// Notification-settings change (§3.10); None = unchanged.
