@@ -485,6 +485,10 @@ impl AccountCommand {
                 | C::CreateChannel { .. }
                 | C::UpdateChannel { .. }
                 | C::DeleteChannel { .. }
+                | C::ReorderChannels { .. }
+                | C::UploadEmoji { .. }
+                | C::DeleteEmoji { .. }
+                | C::DeleteInvite { .. }
                 | C::SyncChannelPermissions { .. }
                 | C::SetPermissionOverwrite { .. }
                 | C::DeletePermissionOverwrite { .. }
@@ -1000,6 +1004,10 @@ mod tests {
             AccountCommand::UpdateGuild { guild_id: g, patch: GuildPatch::default() },
             AccountCommand::TransferOwnership { guild_id: g, user_id: u },
             AccountCommand::DeleteGuild { guild_id: g },
+            AccountCommand::ReorderChannels { guild_id: g, positions: Vec::new() },
+            AccountCommand::UploadEmoji { guild_id: g, name: "a".into(), path: PathBuf::new() },
+            AccountCommand::DeleteEmoji { guild_id: g, emoji_id: u },
+            AccountCommand::DeleteInvite { code: "x".into() },
         ] {
             assert_eq!(c.moderation_retry().expect("gated").op(), c.op());
         }
