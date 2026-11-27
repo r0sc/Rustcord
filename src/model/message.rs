@@ -382,6 +382,9 @@ pub struct MessageUpdate {
     pub embeds: Option<Vec<Embed>>,
     pub pinned: Option<bool>,
     pub poll: Option<Box<Poll>>,
+    /// A call message's end and participants arrive here, after the call.
+    #[serde(deserialize_with = "lenient")]
+    pub call: Option<MessageCall>,
 }
 
 /// One entry of `GET /channels/{c}/messages/pins` (pinned messages carry no reactions).

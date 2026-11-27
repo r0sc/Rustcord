@@ -2905,6 +2905,7 @@ fn fingerprint(m: &Message, layout: impl Hash) -> u64 {
     // A vote of mine flips the card between its views; the answers and the end change its height.
     m.poll.as_ref().map(|p| (p.answers.len(), p.results.as_ref().map(|r| (r.is_finalized, r.answer_counts.iter().any(|c| c.me_voted))))).hash(&mut h);
     m.activity.as_ref().map(|a| a.kind).hash(&mut h);
+    m.call.as_ref().map(|c| (c.ended_timestamp.is_some(), c.participants.len())).hash(&mut h);
     m.command().map(|c| c.1).hash(&mut h);
     for r in &m.reactions {
         (&r.emoji, r.count, r.me).hash(&mut h);

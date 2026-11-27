@@ -1431,6 +1431,9 @@ impl AppState {
         if let Some(v) = u.pinned {
             m.pinned = v;
         }
+        if let Some(v) = u.call {
+            m.call = Some(v);
+        }
         // No `results` means unknown, not zero: keep the last known ones.
         if let Some(mut p) = u.poll {
             if p.results.is_none() {
@@ -2797,5 +2800,16 @@ mod tests {
         assert_eq!(s.apply_voice(V::Disconnected { reason: None }), None);
         s.apply_voice(V::Devices { inputs: vec!["Mic".into()], outputs: vec![] });
         assert_eq!(s.voice.inputs, ["Mic"]);
+    }
+
+    #[test]
+    fn a_call_message_learns_its_end_from_message_update() {
+        let mut s = AppState::default();
+        let call = |end: Option<&str>| crate::model::MessageCall { participants: vec![ME], ended_timestamp: end.map(str::to_owned) };
+        s.messages.entry(DM).or_default().msgs.push(Message { id: Id(5), channel_id: DM, kind: 3, call: Some(call(None)), ..Default::default() });
+        s.on_message_update(MessageUpdate { id: Id(5), channel_id: DM, call: Some(call(Some("2026-01-01T00:03:00+00:00"))), ..Default::default() });
+        assert!(s.messages[&DM].msgs[0].call.as_ref().is_some_and(|c| c.ended_timestamp.is_some()));
+        s.on_message_update(MessageUpdate { id: Id(5), channel_id: DM, content: Some("x".into()), ..Default::default() });
+        assert!(s.messages[&DM].msgs[0].call.as_ref().is_some_and(|c| c.ended_timestamp.is_some()), "an update without `call` keeps it");
     }
 }
