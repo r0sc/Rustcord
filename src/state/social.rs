@@ -53,6 +53,10 @@ pub struct SocialState {
     /// Set by an 80013 answer: ask "accept a request from someone you don't share a server
     /// with?", then send `AcceptFriend { confirm_stranger: true }` (and clear this either way).
     pub confirm_stranger: Option<Id>,
+    /// Account Standing's violations (`FetchStandingDetails`, asked once the state is above 100).
+    pub standing_details: Option<Result<Vec<crate::model::Violation>, String>>,
+    /// The request for `standing_details` is on its way or answered (cleared to ask again).
+    pub standing_details_asked: bool,
     /// Profile cache, least recently requested first.
     pub profiles: VecDeque<ProfileEntry>,
     /// Collectibles catalog for the cosmetics editor (`FetchCollectibles` or its saved copy);
@@ -216,6 +220,9 @@ impl AppState {
     pub fn apply_social(&mut self, ev: SocialEvent) -> Option<String> {
         use SocialEvent as E;
         match ev {
+            E::StandingDetails(result) => {
+                self.social.standing_details = Some(result);
+            }
             E::ThreadsLoaded { channel_id, list, result } => {
                 let v = self.social.threads.as_mut().filter(|v| v.channel_id == channel_id && same_listing(&v.list, &list))?;
                 v.loading = false;

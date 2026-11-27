@@ -64,6 +64,8 @@ pub enum SocialCommand {
     AddRecipient { channel_id: Id, user_id: Id },
     /// `DELETE /channels/{c}/recipients/{u}` (group owner).
     RemoveRecipient { channel_id: Id, user_id: Id },
+    /// `GET /safety-hub/@me` again for the violations behind Account Standing -> `StandingDetails`.
+    FetchStandingDetails,
     /// `PATCH /channels/{c} {"icon"}`: the picked image (None removes the icon).
     SetGroupIcon { channel_id: Id, path: Option<std::path::PathBuf> },
     /// `PATCH /channels/{c} {"owner"}` (group owner only; wire format unconfirmed).
@@ -259,6 +261,8 @@ pub enum SocialEvent {
     RequestPreviewsLoaded { channel_ids: Vec<Id>, result: Result<Vec<Message>, String> },
     /// Accept / ignore answered; Err is the bare error (the state adds the toast prefix).
     MessageRequestsDone { channel_ids: Vec<Id>, accepted: bool, result: Result<(), String> },
+    /// The violations of Account Standing (empty when Discord names none).
+    StandingDetails(Result<Vec<crate::model::Violation>, String>),
 }
 
 
@@ -350,6 +354,7 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
             move |api| async move { api.remove_recipient(channel_id, user_id).await },
             failed("Could not remove the member"),
         ),
+        C::FetchStandingDetails => rest(session, sink, |api| async move { api.standing_violations().await }, move |result| Some(ev(SocialEvent::StandingDetails(result)))),
         C::SetGroupIcon { channel_id, path } => {
             rest(session, sink, move |api| async move { api.set_group_icon(channel_id, path).await }, failed("Could not change the group icon"));
         }

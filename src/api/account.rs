@@ -97,6 +97,16 @@ pub fn animated_ok(kind: ImageKind, premium_type: u8) -> bool {
     }
 }
 
+/// `classifications[]` of the safety hub answer as violations: `description` (else `name`) and
+/// `max_expiration_time`. Entries without any text are dropped.
+fn violations_from(v: &Value) -> Vec<crate::model::Violation> {
+    let text = |c: &Value, key: &str| c.get(key).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned);
+    let list = v.get("classifications").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    list.iter()
+        .filter_map(|c| Some(crate::model::Violation { description: text(c, "description").or_else(|| text(c, "name"))?, expires: text(c, "max_expiration_time") }))
+        .collect()
+}
+
 /// Frames kept of an animated upload (a longer GIF is cut, never refused).
 const MAX_GIF_FRAMES: usize = 300;
 
@@ -306,6 +316,13 @@ impl ApiClient {
         }
         let a: Answer = self.send_json(Method::GET, Self::url(&["safety-hub", "@me"]), None).await?;
         Ok(a.account_standing.state)
+    }
+
+    /// The active violations from the same `GET /safety-hub/@me` (UNCONFIRMED fields, see
+    /// `violations_from`); an answer without any gives an empty list.
+    pub async fn standing_violations(&self) -> Result<Vec<crate::model::Violation>, ApiError> {
+        let v: Value = self.send_json(Method::GET, Self::url(&["safety-hub", "@me"]), None).await?;
+        Ok(violations_from(&v))
     }
 
     /// `GET /users/@me/consent`.
@@ -687,6 +704,20 @@ mod tests {
     fn dims(png: &[u8]) -> (u32, u32) {
         let img = image::load_from_memory(png).unwrap();
         (img.width(), img.height())
+    }
+
+    #[test]
+    fn violations_are_read_leniently() {
+        let v = json!({"account_standing":{"state":200},"classifications":[
+            {"id":"1","description":" Spam ","max_expiration_time":"2026-12-24T10:00:00+00:00"},
+            {"name":"Harassment"},
+            {"id":"3"}]});
+        let got = violations_from(&v);
+        assert_eq!(got.len(), 2, "an entry without text is dropped");
+        assert_eq!((got[0].description.as_str(), got[0].expires.as_deref()), ("Spam", Some("2026-12-24T10:00:00+00:00")));
+        assert_eq!((got[1].description.as_str(), got[1].expires.as_deref()), ("Harassment", None));
+        assert!(violations_from(&json!({"account_standing":{"state":100}})).is_empty());
+        assert!(violations_from(&json!({"classifications":null})).is_empty());
     }
 
     #[test]

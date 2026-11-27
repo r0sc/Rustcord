@@ -14,7 +14,7 @@ use super::super::{field_label, finish_op, op_line, op_state};
 use super::open_account_page;
 use crate::api::account::{BackupCode, CodesNonce, MfaKind, otpauth_uri, totp_secret};
 use crate::auth::Secret;
-use crate::backend::{AccountCommand, Command, MfaPrompt, OpKind};
+use crate::backend::{AccountCommand, Command, MfaPrompt, OpKind, SocialCommand};
 use crate::model::{Id, Presence, User};
 use crate::state::account::OpState;
 use crate::ui::icons::Icon;
@@ -242,7 +242,11 @@ fn standing(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ok: Color32, warn: 
     ui.add_space(8.0);
     super::super::lists::demo(&mut cx.state.account);
     super::super::lists::fetch_once(cx, super::Page::MyAccount, AccountCommand::FetchStanding, |a| a.standing = None);
-    match &cx.state.account.standing {
+    if super::super::super::sidebar::nav_demo_value("standing").is_some() {
+        demo_violations(cx);
+    }
+    let standing = cx.state.account.standing.clone();
+    match &standing {
         None => {
             ui.add(egui::Spinner::new().size(16.0).color(pal.muted));
         }
@@ -258,8 +262,66 @@ fn standing(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ok: Color32, warn: 
                 _ => ("Suspended", pal.danger),
             };
             chip(ui, pal, (*state <= 100).then_some(Icon::Check), text, color);
+            if *state > 100 {
+                violations(ui, cx, pal);
+            }
         }
     }
+}
+
+/// What is behind a state above 100: the active violations (asked once, when this shows) with when
+/// they end, and the link to Discord's page on the warning system. The fields are unconfirmed, so
+/// no list shows when none were read.
+fn violations(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
+    if !std::mem::replace(&mut cx.state.social.standing_details_asked, true) {
+        cx.cmd.send(Command::Social(SocialCommand::FetchStandingDetails));
+    }
+    ui.add_space(8.0);
+    match cx.state.social.standing_details.clone() {
+        None => {
+            ui.add(egui::Spinner::new().size(16.0).color(pal.muted));
+        }
+        Some(Err(e)) => {
+            ui.add(egui::Label::new(RichText::new(e).size(pal.meta()).color(pal.danger)).wrap().selectable(true));
+            if button(ui, pal, Btn::Ghost, "Try again", true).clicked() {
+                cx.state.social.standing_details = None;
+                cx.state.social.standing_details_asked = false;
+            }
+        }
+        Some(Ok(list)) => {
+            if !list.is_empty() {
+                ui.label(RichText::new("Active violations").font(crate::ui::semibold(pal.label())).color(pal.muted));
+            }
+            for v in &list {
+                ui.add(egui::Label::new(RichText::new(&v.description).color(pal.text)).wrap());
+                if let Some(until) = v.expires.as_deref().and_then(until_text) {
+                    ui.label(RichText::new(until).size(pal.meta()).color(pal.muted));
+                }
+                ui.add_space(4.0);
+            }
+        }
+    }
+    let about = egui::Button::new(RichText::new("How account standing works").color(pal.link)).frame(false);
+    if ui.add(about).on_hover_text("Opens Discord's help page in your browser").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        ui.ctx().open_url(egui::OpenUrl::new_tab("https://support.discord.com/hc/en-us/articles/18210965981847-Discord-Warning-System"));
+    }
+}
+
+/// "Until Dec 24, 2026" from an ISO-8601 end time; None when it does not parse.
+fn until_text(iso: &str) -> Option<String> {
+    let at = chrono::DateTime::parse_from_rfc3339(iso).ok()?;
+    Some(format!("Until {}", at.format("%b %-d, %Y")))
+}
+
+/// Test hook `RUSTCORD_NAV_DEMO=standing:1` (with `settings`): a limited account with two violations.
+fn demo_violations(cx: &mut UiCx<'_>) {
+    use crate::model::Violation;
+    cx.state.account.standing = Some(Ok(200));
+    cx.state.social.standing_details_asked = true;
+    cx.state.social.standing_details = Some(Ok(vec![
+        Violation { description: "Spam or unwanted messages".into(), expires: Some("2026-12-24T10:00:00+00:00".into()) },
+        Violation { description: "Sharing content that breaks the rules".into(), expires: None },
+    ]));
 }
 
 /// Account Removal: Disable (neutral) and Delete (red); both only explain and open discord.com.
@@ -764,6 +826,12 @@ fn demo(cx: &mut UiCx<'_>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_violation_end_reads_as_a_date() {
+        assert_eq!(super::until_text("2026-12-24T10:00:00+00:00").as_deref(), Some("Until Dec 24, 2026"));
+        assert_eq!(super::until_text("soon"), None);
+    }
+
     use super::*;
 
     #[test]

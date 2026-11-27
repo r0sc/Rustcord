@@ -232,6 +232,15 @@ pub mod relationship_type {
     pub const OUTGOING: u8 = 4;
 }
 
+/// One active violation of Account Standing (`GET /safety-hub/@me` `classifications`). The wire
+/// fields are UNCONFIRMED: only a text and an optional end date are read, leniently.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Violation {
+    pub description: String,
+    /// ISO-8601 time the restriction ends.
+    pub expires: Option<String>,
+}
+
 /// `GET /users/{id}/profile` (+ my note). Display rules: `bio()` / `pronouns()` /
 /// `theme_colors()` / `banner()` prefer the guild profile's non-empty fields.
 #[derive(Clone, Debug, Default, Deserialize)]
