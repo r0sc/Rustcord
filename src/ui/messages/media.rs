@@ -70,7 +70,29 @@ fn attachments(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
         if r.clicked() {
             open_viewer(ui.ctx(), cx, lc, msg, &super::super::viewer::attachment_item(a));
         }
+        if let Some(alt) = a.alt() {
+            alt_badge(ui, &pal, &r, alt, (msg.id, i));
+        }
     }
+}
+
+/// The ALT chip at an image's bottom-left corner; a click opens the author's description in a
+/// popup. The image's accessible name becomes the description too.
+fn alt_badge(ui: &mut egui::Ui, pal: &Pal, image: &egui::Response, alt: &str, salt: (Id, usize)) {
+    image.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, alt));
+    let g = ui.painter().layout_no_wrap("ALT".into(), FontId::new(pal.badge(), bold_family()), pal.tk.on_media);
+    let chip = Rect::from_min_size(image.rect.left_bottom() + vec2(8.0, -8.0 - g.size().y - 6.0), g.size() + vec2(10.0, 6.0));
+    let resp = ui.interact(chip, ui.make_persistent_id(("rc_alt_badge", salt)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Show image description"));
+    let p = ui.painter();
+    p.rect_filled(chip, pal.radius / 2, if resp.hovered() { pal.tk.media_scrim.gamma_multiply(1.2) } else { pal.tk.media_scrim });
+    p.galley(chip.center() - g.size() / 2.0, g, pal.tk.on_media);
+    let resp = resp.on_hover_text("Image description");
+    egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        ui.set_max_width(320.0);
+        ui.add(Label::new(RichText::new("Image description").size(pal.meta()).family(bold_family()).color(pal.muted)).selectable(false));
+        ui.add(Label::new(alt).wrap());
+    });
 }
 
 fn file_chip(ui: &mut egui::Ui, pal: &Pal, a: &Attachment) {

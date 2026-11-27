@@ -61,6 +61,8 @@ pub struct MediaItem {
     /// Open in browser and Copy link.
     pub open_url: String,
     pub filename: String,
+    /// The alt text of an upload, shown in the lightbox's bottom bar.
+    pub alt: Option<String>,
     pub natural: Option<Vec2>,
     /// WebM / Matroska: the can't-play card without any request.
     pub unsupported: bool,
@@ -158,6 +160,7 @@ pub fn attachment_item(a: &Attachment) -> MediaItem {
         file_url: a.url.clone(),
         open_url: a.url.clone(),
         filename: a.filename.clone(),
+        alt: a.alt().map(str::to_owned),
         natural: natural(a.width, a.height),
         unsupported: video && (matches!(ct, "video/webm" | "video/x-matroska") || name.ends_with(".webm") || name.ends_with(".mkv")),
     }
@@ -180,6 +183,7 @@ pub fn embed_item(e: &Embed) -> Option<MediaItem> {
                 file_url: url.clone(),
                 open_url: link(v),
                 filename: net::file_name(&url),
+                alt: None,
                 unsupported: v.content_type.as_deref() == Some("video/webm") || lower.ends_with(".webm"),
                 play_url: Some(url),
             })
@@ -195,7 +199,7 @@ pub fn embed_image_item(e: &Embed, m: &EmbedMedia) -> Option<MediaItem> {
     let file = m.proxy_url.clone().filter(|p| cdn::is_discord_media_host(p))?;
     let gif = e.kind.as_deref() == Some("gifv") || file.split('?').next().unwrap_or_default().to_ascii_lowercase().ends_with(".gif");
     let open_url = e.url.clone().filter(|u| markdown::is_web_scheme(u)).unwrap_or_else(|| m.url.clone());
-    Some(MediaItem { kind: Kind::Image { gif }, src: Some(Src::Embed(m.clone())), play_url: None, filename: net::file_name(&m.url), open_url, file_url: file, natural: natural(m.width, m.height), unsupported: false })
+    Some(MediaItem { kind: Kind::Image { gif }, src: Some(Src::Embed(m.clone())), play_url: None, filename: net::file_name(&m.url), alt: None, open_url, file_url: file, natural: natural(m.width, m.height), unsupported: false })
 }
 
 /// A message's media in lightbox order: uploads (images and videos, uncovered spoilers only)
@@ -229,7 +233,7 @@ pub fn open(ctx: &egui::Context, cx: &mut UiCx<'_>, msg: &Message, author: Optio
 /// as these have no stored size) in the lightbox. Animated ones (gif) animate.
 pub fn open_icon(ctx: &egui::Context, cx: &mut UiCx<'_>, url: String, aspect: f32) {
     let gif = url.split('?').next().unwrap_or_default().to_ascii_lowercase().ends_with(".gif");
-    let item = MediaItem { kind: Kind::Image { gif }, src: Some(Src::Url(url.clone())), play_url: None, filename: net::file_name(&url), open_url: url.clone(), file_url: url, natural: Some(vec2(1024.0 * aspect.max(1.0), 1024.0 / aspect.min(1.0))), unsupported: false };
+    let item = MediaItem { kind: Kind::Image { gif }, src: Some(Src::Url(url.clone())), play_url: None, filename: net::file_name(&url), alt: None, open_url: url.clone(), file_url: url, natural: Some(vec2(1024.0 * aspect.max(1.0), 1024.0 / aspect.min(1.0))), unsupported: false };
     open_items(ctx, cx, vec![item], 0, None);
 }
 
@@ -806,7 +810,7 @@ fn gifv_view(ui: &mut egui::Ui, cx: &mut UiCx<'_>, item: &MediaItem, rect: Rect,
 /// plays on the user's click. Its `Status::played_ms` is the time it really played on screen.
 #[allow(dead_code, reason = "the Quests area's video modal adopts it")]
 pub fn video_slot(ui: &mut egui::Ui, cx: &mut UiCx<'_>, url: &str, size: Vec2, no_seek_ahead: bool) -> Option<Status> {
-    let item = MediaItem { kind: Kind::Video, src: None, play_url: Some(url.to_owned()), file_url: url.to_owned(), open_url: url.to_owned(), filename: net::file_name(url), natural: None, unsupported: false };
+    let item = MediaItem { kind: Kind::Video, src: None, play_url: Some(url.to_owned()), file_url: url.to_owned(), open_url: url.to_owned(), filename: net::file_name(url), alt: None, natural: None, unsupported: false };
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let opts = Opts { no_seek_ahead, output: cx.settings.voice_output.clone(), ..Opts::default() };
     ensure_player(&ui.ctx().clone(), cx, &item, opts);
@@ -916,6 +920,9 @@ pub fn lightbox(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         if n > 1 {
             ui.painter().text(bottom.center(), Align2::CENTER_CENTER, format!("{} of {n}", cx.view.media_ui.index + 1), FontId::proportional(pal.meta()), pal.tk.on_media_muted);
         }
+        if let Some(alt) = &item.alt {
+            lightbox_alt(ui, &pal, bottom, alt, n > 1);
+        }
         if backdrop.clicked() && !backdrop.interact_pointer_pos().is_some_and(|p| hit.contains(p)) {
             closing = true;
         }
@@ -947,6 +954,20 @@ pub fn lightbox(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         mu.index = (mu.index as i32 + step).rem_euclid(n as i32) as usize;
         mu.zoom = None;
     }
+}
+
+/// The alt text of the shown upload in the bottom bar, right-aligned, cut to two lines; the whole
+/// text is the tooltip. With several items "2 of 3" owns the middle, so the text keeps to the right third.
+fn lightbox_alt(ui: &mut egui::Ui, pal: &Pal, bar: Rect, alt: &str, paged: bool) {
+    let width = if paged { bar.width() / 3.0 - 16.0 } else { bar.width() / 2.0 };
+    let mut job = egui::text::LayoutJob::simple(alt.to_owned(), FontId::proportional(pal.meta()), pal.tk.on_media_muted, width);
+    job.wrap.max_rows = 2;
+    job.halign = egui::Align::RIGHT;
+    let g = ui.painter().layout_job(job);
+    // A right-aligned galley spans to the left of its anchor.
+    let rect = Rect::from_min_size(pos2(bar.right() - g.size().x, bar.center().y - g.size().y / 2.0), g.size());
+    ui.painter().galley(pos2(bar.right(), rect.min.y), g, pal.tk.on_media_muted);
+    ui.interact(rect, egui::Id::unique("rc_lightbox_alt"), Sense::hover()).on_hover_text(alt);
 }
 
 /// "Open in browser" with its External icon; underlined on hover. True when clicked.
@@ -1068,7 +1089,8 @@ pub(super) fn demo(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, flag: impl Fn
     // The pictures go to the top of the loaded history: off screen, so the lightbox (not a small
     // inline copy) loads their texture first; these demo URLs have no proxy size variants.
     let first = cm.msgs.first().map_or(last.id, |m| m.id);
-    let images = msg(Id(first.0 - 1), vec![att(1, "demo.png", "image/png", 960, 600), att(2, "demo.gif", "image/gif", 160, 100)], vec![]);
+    let mut images = msg(Id(first.0 - 1), vec![att(1, "demo.png", "image/png", 960, 600), att(2, "demo.gif", "image/gif", 160, 100)], vec![]);
+    images.attachments[0].description = Some("A rust-coloured crab holding a laptop, drawn in flat shapes on a dark blue background.".into());
     let gifs = msg(Id(last.id.0 + 1), vec![att(4, "demo.webm", "video/webm", 640, 360)], vec![gifv]);
     let videos = msg(Id(last.id.0 + 2), vec![att(3, "demo.mp4", "video/mp4", 640, 360)], vec![]);
     cm.msgs.insert(0, images.clone());

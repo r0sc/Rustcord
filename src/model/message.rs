@@ -19,9 +19,15 @@ pub struct Attachment {
     pub size: u64,
     #[serde(deserialize_with = "null_default")]
     pub flags: u64,
+    /// The alt text its author wrote (up to 1024 characters).
+    pub description: Option<String>,
 }
 
 impl Attachment {
+    /// The alt text, when there is one.
+    pub fn alt(&self) -> Option<&str> {
+        self.description.as_deref().map(str::trim).filter(|d| !d.is_empty())
+    }
     pub fn is_image(&self) -> bool {
         match &self.content_type {
             Some(ct) => ct.starts_with("image/"),
@@ -619,6 +625,13 @@ mod tests {
         assert_eq!((c.participants.len(), c.ended_timestamp.is_some()), (2, true));
         let m: Message = serde_json::from_str(r#"{"id":"5","type":3,"call":{"participants":["1"],"ended_timestamp":null}}"#).unwrap();
         assert!(m.call.unwrap().ended_timestamp.is_none());
+    }
+
+    #[test]
+    fn an_attachment_carries_its_alt_text() {
+        let m: Message = serde_json::from_str(r#"{"id":"5","attachments":[{"id":"1","filename":"a.png","description":"  a red fox "},{"id":"2","filename":"b.png","description":" "},{"id":"3","filename":"c.png","description":null}]}"#).unwrap();
+        let alts: Vec<_> = m.attachments.iter().map(Attachment::alt).collect();
+        assert_eq!(alts, [Some("a red fox"), None, None]);
     }
 
     #[test]
