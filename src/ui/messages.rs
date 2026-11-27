@@ -2034,10 +2034,10 @@ fn message_block(
     } else if h > 0.0 {
         shapes.push(Shape::rect_filled(rect, 0.0, pal.hover.gamma_multiply(h)));
     }
-    // Keyboard mode's message: the hover tint and a 2 px `link` bar (the keys are in `keys.rs`).
+    // Keyboard mode's message: the hover tint and the focus ring (the keys are in `keys.rs`).
     if memo.kbd == Some(msg.id) {
         shapes.push(Shape::rect_filled(rect, 0.0, pal.hover));
-        shapes.push(Shape::rect_filled(Rect::from_min_size(rect.min, vec2(2.0, rect.height())), 0.0, pal.link));
+        focus_ring(ui, &pal, rect, 0.0);
     }
     ui.painter().set(bg, Shape::Vec(shapes));
     hovered.then(|| HoverRow {
