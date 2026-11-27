@@ -219,6 +219,18 @@ pub struct Message {
     pub interaction: Option<MessageInteraction>,
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub interaction_metadata: Option<MessageInteraction>,
+    /// A call message (kind 3): who took part and when it ended.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub call: Option<MessageCall>,
+}
+
+/// `call` of a kind 3 message; `ended_timestamp` is null while the call goes on.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MessageCall {
+    #[serde(deserialize_with = "null_default")]
+    pub participants: Vec<Id>,
+    pub ended_timestamp: Option<String>,
 }
 
 /// Who ran an app command and, when the payload says it, which one.
@@ -576,5 +588,14 @@ mod tests {
         // A wrong shape is no command, not a lost message.
         let m: Message = serde_json::from_str(r#"{"id":"5","interaction":"x"}"#).unwrap();
         assert!(m.command().is_none());
+    }
+
+    #[test]
+    fn call_messages_parse() {
+        let m: Message = serde_json::from_str(r#"{"id":"5","type":3,"call":{"participants":["1","2"],"ended_timestamp":"2026-01-01T00:05:00.000000+00:00"}}"#).unwrap();
+        let c = m.call.unwrap();
+        assert_eq!((c.participants.len(), c.ended_timestamp.is_some()), (2, true));
+        let m: Message = serde_json::from_str(r#"{"id":"5","type":3,"call":{"participants":["1"],"ended_timestamp":null}}"#).unwrap();
+        assert!(m.call.unwrap().ended_timestamp.is_none());
     }
 }

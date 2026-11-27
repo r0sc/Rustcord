@@ -38,6 +38,38 @@ pub(super) fn command_text(name: Option<&str>) -> String {
     name.map_or_else(|| "a command".to_owned(), |n| format!("/{n}"))
 }
 
+/// How a call message reads for `me`: the line (author as `AUTHOR_MARK`) and whether it was a
+/// call I missed. A call still going says only that it started; the Join button lives in the
+/// call panel, not in this line.
+pub(super) fn call_text(msg: &Message, me: Option<Id>) -> (String, bool) {
+    let a = AUTHOR_MARK;
+    let Some(call) = &msg.call else { return (format!("{a} started a call."), false) };
+    let Some(ended) = &call.ended_timestamp else { return (format!("{a} started a call."), false) };
+    let took_part = me.is_some_and(|m| msg.author.id == m || call.participants.contains(&m));
+    let lasted = call_length(&msg.timestamp, ended).map(|d| format!(" that lasted {d}")).unwrap_or_default();
+    if took_part {
+        (format!("{a} started a call{lasted}."), false)
+    } else {
+        (format!("You missed a call from {a}{lasted}."), true)
+    }
+}
+
+/// "a few seconds", "5 minutes", "an hour", "3 hours", "2 days" between two ISO-8601 times.
+pub(super) fn call_length(start: &str, end: &str) -> Option<String> {
+    let secs = chrono::DateTime::parse_from_rfc3339(end).ok()?.signed_duration_since(chrono::DateTime::parse_from_rfc3339(start).ok()?).num_seconds();
+    let (n, unit) = match secs {
+        i64::MIN..=59 => return Some("a few seconds".into()),
+        60..=3599 => (secs / 60, "minute"),
+        3600..=86399 => (secs / 3600, "hour"),
+        _ => (secs / 86400, "day"),
+    };
+    Some(match (n, unit) {
+        (1, "hour") => "an hour".into(),
+        (1, u) => format!("1 {u}"),
+        (n, u) => format!("{n} {u}s"),
+    })
+}
+
 /// `RUSTCORD_MSG_DEMO` rows of this lane (`command`): synthetic messages at the end of the open
 /// channel, parsed from wire-shaped JSON like the gateway's. Local state only.
 pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
@@ -46,6 +78,16 @@ pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
         let ann = serde_json::json!({"id": "1565443437363200003", "username": "bobby", "global_name": "Bob"});
         rows.push(serde_json::json!({"type": 20, "content": "You rolled a 17.", "interaction": {"id": "1", "type": 2, "name": "roll", "user": ann}}));
         rows.push(serde_json::json!({"type": 20, "content": "Pong! 38 ms", "interaction_metadata": {"id": "2", "type": 2, "user": ann}}));
+    }
+    if demo("call") {
+        let me = cx.state.me.as_ref().map(|u| u.id.0.to_string()).unwrap_or_default();
+        let t = |s: &str| format!("2026-11-10T15:{s}.000000+00:00");
+        // The demo timestamp is the newest message's; ends are relative to it through `call_length`.
+        let base = cx.state.messages.get(&ch).and_then(|c| c.msgs.last()).map(|m| m.timestamp.clone()).unwrap_or_default();
+        let after = |mins: i64| chrono::DateTime::parse_from_rfc3339(&base).map(|d| (d + chrono::Duration::minutes(mins)).to_rfc3339()).unwrap_or_else(|_| t("00:00"));
+        rows.push(serde_json::json!({"type": 3, "content": "", "call": {"participants": [me], "ended_timestamp": after(12)}}));
+        rows.push(serde_json::json!({"type": 3, "content": "", "call": {"participants": ["1565443437363200002"], "ended_timestamp": after(1)}}));
+        rows.push(serde_json::json!({"type": 3, "content": "", "call": {"participants": ["1565443437363200002"], "ended_timestamp": null}}));
     }
     push_demo(cx, ch, rows);
 }
@@ -82,5 +124,30 @@ mod tests {
     fn command_wording() {
         assert_eq!(command_text(Some("roll")), "/roll");
         assert_eq!(command_text(None), "a command");
+    }
+
+    #[test]
+    fn call_lengths_and_missed_calls() {
+        let (t0, at) = ("2026-01-01T00:00:00+00:00", |s: &str| format!("2026-01-01T{s}+00:00"));
+        assert_eq!(call_length(t0, &at("00:00:20")).as_deref(), Some("a few seconds"));
+        assert_eq!(call_length(t0, &at("00:01:05")).as_deref(), Some("1 minute"));
+        assert_eq!(call_length(t0, &at("00:12:00")).as_deref(), Some("12 minutes"));
+        assert_eq!(call_length(t0, &at("01:30:00")).as_deref(), Some("an hour"));
+        assert_eq!(call_length(t0, &at("05:00:00")).as_deref(), Some("5 hours"));
+        assert_eq!(call_length(t0, "nonsense"), None);
+        let msg = |participants: Vec<u64>, end: Option<&str>, author: u64| Message {
+            author: User { id: Id(author), ..Default::default() },
+            timestamp: t0.into(),
+            kind: 3,
+            call: Some(crate::model::MessageCall { participants: participants.into_iter().map(Id).collect(), ended_timestamp: end.map(str::to_owned) }),
+            ..Default::default()
+        };
+        let me = Some(Id(1));
+        let end = at("00:03:00");
+        assert_eq!(call_text(&msg(vec![2], Some(&end), 2), me), (format!("You missed a call from {AUTHOR_MARK} that lasted 3 minutes."), true));
+        assert_eq!(call_text(&msg(vec![1, 2], Some(&end), 2), me).1, false);
+        assert_eq!(call_text(&msg(vec![2], Some(&end), 1), me).1, false);
+        assert_eq!(call_text(&msg(vec![2], None, 2), me), (format!("{AUTHOR_MARK} started a call."), false));
+        assert_eq!(call_text(&Message { kind: 3, ..Default::default() }, me).1, false);
     }
 }

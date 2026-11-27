@@ -2093,7 +2093,9 @@ fn cover(ui: &mut egui::Ui, pal: &Pal, size: Vec2, label: &str) -> bool {
 fn system_row(ui: &mut egui::Ui, cx: &UiCx<'_>, lc: &Lcx, msg: &Message, text: &str, author: &str) {
     let pal = lc.pal;
     let green = super::presence_color(crate::model::Presence::Online, &cx.theme.colors);
+    let missed = msg.kind == 3 && rows::call_text(msg, lc.me).1;
     let color = match msg.kind {
+        3 if missed => pal.danger,
         1 | 3 | 7 => green,
         2 => pal.danger,
         _ => pal.muted,
@@ -2938,6 +2940,9 @@ fn system_line(state: &AppState, lc: &Lcx, msg: &Message) -> Option<(String, Str
         in_thread: lc.in_thread(),
         join_index: (msg.id.timestamp_ms() % 13) as usize,
     };
+    if msg.kind == 3 {
+        return Some((rows::call_text(msg, lc.me).0, author));
+    }
     let text = system_text(msg.kind, &msg.content, &sys).or_else(|| msg.content.is_empty().then(|| format!("Unsupported message type {}", msg.kind)))?;
     Some((text, author))
 }
