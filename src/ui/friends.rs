@@ -756,8 +756,8 @@ fn relationship_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id, location: 
         }
     } else {
         let ignored = is_ignored(cx.state, user);
-        let (label, glyph) = if ignored { ("Unignore", "👁") } else { ("Ignore", "🙈") };
-        if menu_item(ui, label, MenuIcon::Glyph(glyph), text) {
+        let (label, icon) = if ignored { ("Unignore", Icon::Eye) } else { ("Ignore", Icon::EyeOff) };
+        if menu_item(ui, label, MenuIcon::Icon(icon), text) {
             set_ignored(cx, user, !ignored, location);
         }
         if menu_item(ui, "Block", MenuIcon::Glyph("🚫"), danger) {
