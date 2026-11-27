@@ -4,7 +4,43 @@ use super::*;
 /// icon, name, topic and the toolbar at the window's right edge: threads (threads.rs), pinned
 /// messages (Ctrl+P), the member-list toggle and the search box (Ctrl+F); the inbox sits in the
 /// title bar. Nothing while the settings page is open or no channel is.
+/// View Server As Role: a bar above the chat naming the previewed role, a switch to another
+/// role and Exit. Ends by itself in another server, or when I may no longer preview.
+fn view_as_bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    let Some((guild, role)) = cx.state.view_as else { return };
+    if cx.state.selected_guild != Some(guild) || !cx.state.can_view_as_role(guild) {
+        cx.state.set_view_as(None);
+        return;
+    }
+    let pal = Pal::new(cx.theme);
+    let Some(g) = cx.state.guild(guild) else { return };
+    let mut roles: Vec<(Id, String)> = g.roles.iter().map(|r| (r.id, if r.id == guild { "@everyone".to_owned() } else { r.name.clone() })).collect();
+    roles.sort_by_key(|(id, _)| std::cmp::Reverse(g.roles.iter().find(|r| r.id == *id).map_or(0, |r| r.position)));
+    let name = roles.iter().find(|(id, _)| *id == role).map(|(_, n)| n.clone()).unwrap_or_default();
+    let (mut pick, mut exit) = (role, false);
+    egui::Panel::top("rc_view_as").exact_size(44.0).resizable(false).show_separator_line(false).frame(Frame::new().fill(pal.surface).inner_margin(Margin { left: 16, right: 12, top: 0, bottom: 0 })).show(ui, |ui| {
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(RichText::new(format!("Viewing {} as", g.name)).color(pal.text));
+            egui::ComboBox::from_id_salt("rc_view_as_role").selected_text(name).show_ui(ui, |ui| {
+                for (id, n) in &roles {
+                    ui.selectable_value(&mut pick, *id, n);
+                }
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                exit = button(ui, &pal, Btn::Secondary, "Exit", true).on_hover_text("Back to your own view").clicked();
+            });
+        });
+    });
+    if exit {
+        cx.state.set_view_as(None);
+    } else if pick != role {
+        cx.state.set_view_as(Some((guild, pick)));
+    }
+}
+
 pub fn chat_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    view_as_bar(ui, cx);
     let Some(ch) = cx.state.selected_channel.filter(|_| !cx.view.settings_open) else { return };
     let Some(channel) = cx.state.channels.get(&ch) else { return };
     let (kind, topic) = (channel.kind, channel.topic.clone().unwrap_or_default());

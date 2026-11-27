@@ -276,6 +276,7 @@ pub(super) fn role_editor(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, ro
     let mine = state.guild_permissions(guild_id);
     let s = &mut cx.view.server_settings_ui;
     let mut acts = Vec::new();
+    let mut view_as = false;
     let back = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         vector_icon(ui, Icon::ChevronLeft, 16.0, pal.muted, Color32::TRANSPARENT);
@@ -372,6 +373,11 @@ pub(super) fn role_editor(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, ro
             set(&mut s.role.mentionable, role.mentionable, v);
         }
         ui.add_space(16.0);
+        if state.can_view_as_role(guild_id) {
+            let tip = "See the channels and messages this role sees. Nothing is sent as the role.";
+            view_as = button(ui, &pal, Btn::Secondary, "View server as role", true).on_hover_text(tip).clicked();
+            ui.add_space(8.0);
+        }
         let delete = AccountCommand::DeleteRole { guild_id, role_id };
         if state.account_check(&delete).is_ok() && danger_button(ui, &pal, "Delete role", true).clicked() {
             let body = "Members lose it and its permissions. You can't undo this.".to_owned();
@@ -389,6 +395,11 @@ pub(super) fn role_editor(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, ro
         None => {}
     }
     apply(cx, guild_id, acts);
+    if view_as {
+        // Leave the settings: the sidebar and chat now show what this role sees.
+        cx.state.set_view_as(Some((guild_id, role_id)));
+        cx.view.server_settings = None;
+    }
 }
 
 /// Whether a server may give roles icons (Discord's `ROLE_ICONS` perk, Boost level 2).

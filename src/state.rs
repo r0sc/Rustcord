@@ -121,6 +121,9 @@ pub struct AppState {
     /// The channel shown beside the open one (split view, ui/tabs.rs). `select_channel` keeps its
     /// history; session only, not in the snapshot.
     pub split_channel: Option<Id>,
+    /// View Server As Role: (guild, role). The guild's permissions are narrowed to that role's
+    /// (never widened), so the sidebar and chat show what the role sees; session only.
+    pub view_as: Option<(Id, Id)>,
     /// Last selected channel per guild (restored when switching guilds).
     pub last_channel_per_guild: HashMap<Id, Id>,
     pub conn: ConnState,
@@ -198,6 +201,7 @@ impl Default for AppState {
             selected_guild: None,
             selected_channel: None,
             split_channel: None,
+            view_as: None,
             last_channel_per_guild: HashMap::new(),
             conn: ConnState::Offline,
             has_data: false,
@@ -759,13 +763,51 @@ impl AppState {
     }
 
     pub fn can_send(&self, channel_id: Id) -> bool {
+        // A preview as a role never posts as me.
+        if self.viewing_as_in(channel_id) {
+            return false;
+        }
         let p = self.channel_permissions(channel_id);
         p & perm::VIEW_CHANNEL != 0 && p & perm::SEND_MESSAGES != 0
     }
 
     pub fn can_react(&self, channel_id: Id) -> bool {
+        if self.viewing_as_in(channel_id) {
+            return false;
+        }
         let p = self.channel_permissions(channel_id);
         p & perm::VIEW_CHANNEL != 0 && p & perm::ADD_REACTIONS != 0
+    }
+
+    /// The role I preview `guild_id` as, if any.
+    pub fn viewed_role(&self, guild_id: Id) -> Option<Id> {
+        self.view_as.filter(|(g, _)| *g == guild_id).map(|(_, r)| r)
+    }
+
+    fn viewing_as_in(&self, channel_id: Id) -> bool {
+        self.channels.get(&channel_id).and_then(|c| c.guild_id).is_some_and(|g| self.viewed_role(g).is_some())
+    }
+
+    /// Only the owner and administrators preview a server as a role (Discord's rule); the check
+    /// uses my real permissions, never the previewed ones.
+    pub fn can_view_as_role(&self, guild_id: Id) -> bool {
+        let Some(g) = self.guild(guild_id) else { return false };
+        self.real_base_permissions(g) & perm::ADMINISTRATOR != 0
+    }
+
+    /// Starts, switches or ends (`None`) the preview, then repairs the selection for what the
+    /// role can see. Refused unless I may (`can_view_as_role`) and the role exists.
+    pub fn set_view_as(&mut self, view: Option<(Id, Id)>) {
+        if let Some((g, r)) = view
+            && (!self.can_view_as_role(g) || !self.guild(g).is_some_and(|g| g.roles.iter().any(|x| x.id == r)))
+        {
+            return;
+        }
+        if self.view_as != view {
+            self.view_as = view;
+            self.fix_selection();
+            self.dirty = true;
+        }
     }
 
     // ----- sidebar -----------------------------------------------------------
@@ -1228,6 +1270,15 @@ impl AppState {
     /// Guild-level permissions: everything for the owner or ADMINISTRATOR, else
     /// @everyone (role id == guild id) | my roles.
     fn base_permissions(&self, guild: &Guild) -> u64 {
+        let real = self.real_base_permissions(guild);
+        match self.viewed_role(guild.id) {
+            Some(role) => real & role_base_permissions(guild, role),
+            None => real,
+        }
+    }
+
+    /// My own guild permissions, whatever role I preview.
+    fn real_base_permissions(&self, guild: &Guild) -> u64 {
         let Some(me) = self.me.as_ref().map(|u| u.id) else { return 0 };
         if guild.owner_id == me {
             return perm::ALL;
@@ -1243,20 +1294,31 @@ impl AppState {
 
     /// Channel permissions from precomputed guild base permissions (0 without VIEW_CHANNEL).
     fn perms_in(&self, guild: &Guild, base: u64, ch: &Channel) -> u64 {
+        let me = self.me.as_ref().map_or(Id(0), |u| u.id);
+        let timed_out = self.my_members.get(&guild.id).is_some_and(Member::timed_out);
+        let mine = self.perms_with(guild, base, ch, self.my_roles(guild.id), me, timed_out);
+        // Previewing a role: only what it sees too (no member-specific overwrites or timeout).
+        match self.viewed_role(guild.id) {
+            Some(role) => mine & self.perms_with(guild, base, ch, &[role], Id(0), false),
+            None => mine,
+        }
+    }
+
+    /// `perms_in` for a given set of roles and member id.
+    fn perms_with(&self, guild: &Guild, base: u64, ch: &Channel, roles: &[Id], me: Id, timed_out: bool) -> u64 {
         if is_thread(ch.kind) {
             let parent = ch.parent_id.and_then(|p| self.channels.get(&p)).filter(|p| !is_thread(p.kind));
             let Some(parent) = parent else { return 0 };
-            let p = self.perms_in(guild, base, parent);
+            let p = self.perms_with(guild, base, parent, roles, me, timed_out);
             // Threads gate sending on SEND_MESSAGES_IN_THREADS instead of SEND_MESSAGES.
             return if p & perm::SEND_MESSAGES_IN_THREADS != 0 { p | perm::SEND_MESSAGES } else { p & !perm::SEND_MESSAGES };
         }
         if base & perm::ADMINISTRATOR != 0 {
             return perm::ALL;
         }
-        let me = self.me.as_ref().map_or(Id(0), |u| u.id);
-        let mut p = apply_overwrites(base, &ch.permission_overwrites, guild.id, self.my_roles(guild.id), me);
+        let mut p = apply_overwrites(base, &ch.permission_overwrites, guild.id, roles, me);
         // Timed out (owner/admins returned above): only viewing and reading history remain.
-        if self.my_members.get(&guild.id).is_some_and(Member::timed_out) {
+        if timed_out {
             p &= perm::VIEW_CHANNEL | perm::READ_MESSAGE_HISTORY;
         }
         if p & perm::VIEW_CHANNEL == 0 { 0 } else { p }
@@ -1514,6 +1576,12 @@ fn sort_bucket(kind: u8) -> u8 {
 }
 
 /// Overwrite order: @everyone, then all my roles (denies, then allows), then my member entry.
+/// What @everyone and `role` give together (ADMINISTRATOR = everything).
+fn role_base_permissions(guild: &Guild, role: Id) -> u64 {
+    let p = guild.roles.iter().filter(|r| r.id == guild.id || r.id == role).fold(0, |p, r| p | r.permissions.0);
+    if p & perm::ADMINISTRATOR != 0 { perm::ALL } else { p }
+}
+
 fn apply_overwrites(base: u64, ows: &[Overwrite], everyone: Id, my_roles: &[Id], me: Id) -> u64 {
     let mut p = base;
     if let Some(o) = ows.iter().find(|o| o.id == everyone) {
@@ -1849,6 +1917,34 @@ mod tests {
         assert_eq!(s.channel_permissions(TEXT), perm::ALL, "owner has everything");
         assert_eq!(s.channel_permissions(DM), perm::ALL);
         assert_eq!(s.channel_permissions(Id(12345)), 0);
+    }
+
+    #[test]
+    fn viewing_as_a_role_only_narrows_and_only_for_owners_and_admins() {
+        let mut s = state();
+        s.guild_mut(G).unwrap().roles[2].permissions = Perms(perm::VIEW_CHANNEL);
+        // A plain member may not preview.
+        s.set_view_as(Some((G, ROLE_B)));
+        assert_eq!(s.view_as, None);
+        assert!(!s.can_view_as_role(G));
+        // The owner may: ROLE_B (+ @everyone) is all that counts, and the channel it hides goes.
+        s.guild_mut(G).unwrap().owner_id = ME;
+        assert!(s.can_view_as_role(G));
+        s.channels.get_mut(&TEXT).unwrap().permission_overwrites = vec![ow(ROLE_B, 0, 0, perm::VIEW_CHANNEL)];
+        assert_eq!(s.channel_permissions(TEXT), perm::ALL);
+        s.set_view_as(Some((G, ROLE_B)));
+        assert_eq!(s.channel_permissions(TEXT), 0, "the role cannot see it");
+        assert_eq!(s.guild_permissions(G), BASE | perm::VIEW_CHANNEL);
+        // Other servers are unaffected, and a preview never posts as me.
+        assert_eq!(s.viewed_role(Id(555)), None);
+        s.channels.get_mut(&TEXT).unwrap().permission_overwrites.clear();
+        assert!(s.can_view(TEXT) && !s.can_send(TEXT) && !s.can_react(TEXT));
+        // Ending it restores everything; a role that does not exist is refused.
+        s.set_view_as(None);
+        assert_eq!(s.channel_permissions(TEXT), perm::ALL);
+        assert!(s.can_send(TEXT));
+        s.set_view_as(Some((G, Id(9999))));
+        assert_eq!(s.view_as, None);
     }
 
     #[test]
