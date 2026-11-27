@@ -25,7 +25,7 @@ pub(super) fn command_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: 
         let color = name_color(cx, lc.guild_id, user.id, member.as_ref(), row_bg(cx, &pal, msg)).unwrap_or(pal.text);
         ui.add(Label::new(RichText::new(name).size(pal.meta()).family(bold_family()).color(color)).selectable(false));
         ui.add(Label::new(RichText::new("used").size(pal.meta()).color(pal.muted)).selectable(false));
-        ui.add(Label::new(RichText::new(command_text(command)).size(pal.meta()).family(bold_family()).color(if command.is_some() { pal.link } else { pal.muted })).selectable(false));
+        ui.add(Label::new(RichText::new(command_text(command, msg.kind)).size(pal.meta()).family(bold_family()).color(if command.is_some() { pal.link } else { pal.muted })).selectable(false));
     });
     let resp = ui.interact(line.response.rect, ui.make_persistent_id(("rc_command_line", msg.id.0)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
     if resp.on_hover_text("View profile").clicked() {
@@ -33,9 +33,9 @@ pub(super) fn command_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: 
     }
 }
 
-/// "/roll"; "a command" when the payload names none.
-pub(super) fn command_text(name: Option<&str>) -> String {
-    name.map_or_else(|| "a command".to_owned(), |n| format!("/{n}"))
+/// "/roll" for a slash command, "Translate Message" for a context command; "a command" when the payload names none.
+pub(super) fn command_text(name: Option<&str>, kind: u8) -> String {
+    name.map_or_else(|| "a command".to_owned(), |n| if kind == 20 { format!("/{n}") } else { n.to_owned() })
 }
 
 /// How a call message reads for `me`: the line (author as `AUTHOR_MARK`) and whether it was a
@@ -122,8 +122,9 @@ mod tests {
 
     #[test]
     fn command_wording() {
-        assert_eq!(command_text(Some("roll")), "/roll");
-        assert_eq!(command_text(None), "a command");
+        assert_eq!(command_text(Some("roll"), 20), "/roll");
+        assert_eq!(command_text(Some("Translate Message"), 23), "Translate Message", "a context command has no slash");
+        assert_eq!(command_text(None, 20), "a command");
     }
 
     #[test]
