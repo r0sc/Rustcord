@@ -5,6 +5,7 @@
 //! written into a shared slot the UI keeps; the backend then wakes the UI for one pass.
 
 use super::*;
+use crate::api::community::ModMember;
 use crate::model::{Member, perm};
 use crate::state::AppState;
 use std::sync::{Mutex, PoisonError};
@@ -21,6 +22,37 @@ pub enum VoiceChange {
 /// How a request the UI waits on ended: None while it runs.
 pub type Reply = Arc<Mutex<Option<Result<(), String>>>>;
 
+/// A part of the Mod View that is still loading, arrived, or failed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Fetch<T> {
+    #[default]
+    Loading,
+    Ready(T),
+    Failed(String),
+}
+
+impl<T> From<Result<T, String>> for Fetch<T> {
+    fn from(r: Result<T, String>) -> Self {
+        r.map_or_else(Fetch::Failed, Fetch::Ready)
+    }
+}
+
+/// A member's messages in the whole server (newest first): the hits and the total.
+#[derive(Debug, Clone, Default)]
+pub struct ModMessages {
+    pub total: u32,
+    pub list: Vec<Message>,
+}
+
+/// What the Mod View shows; the backend fills it, the UI reads it every pass.
+#[derive(Debug, Default)]
+pub struct ModView {
+    pub member: Fetch<ModMember>,
+    pub messages: Fetch<ModMessages>,
+}
+
+pub type ModViewSlot = Arc<Mutex<ModView>>;
+
 #[derive(Debug)]
 pub enum CommunityCommand {
     /// Time a member out for `secs` (at most 28 days), or lift it (None).
@@ -33,6 +65,8 @@ pub enum CommunityCommand {
     CreateChannel { guild_id: Id, name: String, kind: u8, parent_id: Option<Id>, private: bool },
     /// Send the invite `link` to a friend: their DM (`dm`, or opened first), one message.
     InviteFriend { user_id: Id, dm: Option<Id>, link: String, reply: Reply },
+    /// Load a member and their messages for the Mod View.
+    ModView { guild_id: Id, user_id: Id, slot: ModViewSlot },
 }
 
 fn put<T>(slot: &Mutex<T>, f: impl FnOnce(&mut T)) {
@@ -73,6 +107,25 @@ pub(super) fn handle_community(cmd: CommunityCommand, session: &mut Option<Sessi
                 None
             });
         }
+        C::ModView { guild_id, user_id, slot } => {
+            let (member_slot, wake) = (slot.clone(), sink.clone());
+            rest(session, sink, move |api| async move { api.mod_member(guild_id, user_id).await }, move |r| {
+                put(&member_slot, |v| v.member = r.into());
+                wake.wake();
+                None
+            });
+            let (wake, query) = (sink.clone(), SearchQuery { author_ids: vec![user_id], ..Default::default() });
+            rest(session, sink, move |api| async move { api.search(SearchScope::Guild(guild_id), &query).await }, move |r| {
+                let result = match r {
+                    Ok(SearchOutcome::Page(p)) => Ok(ModMessages { total: p.total_results, list: p.messages }),
+                    Ok(SearchOutcome::Indexing { .. }) => Err("Discord is still indexing this server's messages. Try again in a moment.".to_owned()),
+                    Ok(SearchOutcome::Failed(e)) | Err(e) => Err(e),
+                };
+                put(&slot, |v| v.messages = result.into());
+                wake.wake();
+                None
+            });
+        }
     }
 }
 
@@ -88,6 +141,11 @@ const MOVE: &str = "You need the Move Members permission in their voice channel.
 const CONNECT: &str = "You can't connect to that channel, so you can't move anyone there.";
 const NOT_IN_VOICE: &str = "That member is not in a voice channel.";
 const CHANNELS: &str = "You need the Manage Channels permission.";
+const MOD_VIEW: &str = "You need a moderation permission (Kick, Ban, Time Out or Manage Server).";
+
+/// Anyone of these opens the Mod View.
+const MOD_BITS: u64 = perm::KICK_MEMBERS | perm::BAN_MEMBERS | perm::MODERATE_MEMBERS | perm::MANAGE_GUILD;
+
 /// A cached member object: the member list's, mine, or the one a voice state carries.
 pub fn cached_member(s: &AppState, guild_id: Id, user_id: Id) -> Option<&Member> {
     s.find_member(guild_id, user_id).or_else(|| {
@@ -104,6 +162,11 @@ pub fn voice_channel_of(s: &AppState, guild_id: Id, user_id: Id) -> Option<Id> {
 /// Do the roles hold ADMINISTRATOR (the owner aside)? Admins can't be timed out.
 fn has_admin(s: &AppState, guild_id: Id, roles: &[Id]) -> bool {
     s.guild(guild_id).is_some_and(|g| g.roles.iter().any(|r| (r.id == guild_id || roles.contains(&r.id)) && r.permissions.0 & perm::ADMINISTRATOR != 0))
+}
+
+/// May I open the Mod View for members of this server?
+pub fn can_mod_view(s: &AppState, guild_id: Id) -> Result<(), &'static str> {
+    if s.guild_permissions(guild_id) & MOD_BITS != 0 { Ok(()) } else { Err(MOD_VIEW) }
 }
 
 impl CommunityCommand {
@@ -138,6 +201,7 @@ impl CommunityCommand {
                 let have = parent_id.map_or_else(|| s.guild_permissions(*guild_id), |p| s.channel_permissions(p));
                 ok(have & perm::MANAGE_CHANNELS != 0, CHANNELS)
             }
+            C::ModView { guild_id, .. } => can_mod_view(s, *guild_id),
             C::InviteFriend { .. } => Ok(()),
         }
     }
@@ -245,4 +309,18 @@ mod tests {
         assert!(create.check(&state(0)).is_err());
     }
 
+    #[test]
+    fn the_mod_view_wants_a_moderation_bit() {
+        for bit in [perm::KICK_MEMBERS, perm::BAN_MEMBERS, perm::MODERATE_MEMBERS, perm::MANAGE_GUILD] {
+            assert_eq!(can_mod_view(&state(bit), G), Ok(()));
+        }
+        assert_eq!(can_mod_view(&state(perm::MANAGE_MESSAGES), G), Err(MOD_VIEW));
+    }
+
+    #[test]
+    fn a_fetch_takes_a_result() {
+        assert_eq!(Fetch::from(Ok::<_, String>(3)), Fetch::Ready(3));
+        assert_eq!(Fetch::<u8>::from(Err("x".into())), Fetch::Failed("x".into()));
+        assert_eq!(Fetch::<u8>::default(), Fetch::Loading);
+    }
 }

@@ -40,6 +40,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 mod invite_friends;
+mod mod_view;
 mod moderation;
 
 pub(super) use moderation::{VoiceDrag, can_drag_voice, can_drop_voice, drop_voice, voice_drag_ghost};
@@ -116,6 +117,8 @@ pub struct ServerMenuUi {
     reason: String,
     /// Clone channel ▸: (channel, the name typed).
     clone_name: Option<(Id, String)>,
+    /// The Mod View, while `Modal::Moderate` shows it (`mod_view.rs`).
+    mod_view: Option<mod_view::ModViewUi>,
     /// Invite: the next link grants temporary membership; the friend search; each friend's send.
     temporary: bool,
     friend_filter: String,
@@ -141,6 +144,7 @@ impl Default for ServerMenuUi {
             apply: Vec::new(),
             reason: String::new(),
             clone_name: None,
+            mod_view: None,
             temporary: false,
             friend_filter: String::new(),
             sent: HashMap::new(),
@@ -616,9 +620,11 @@ pub fn member_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, use
     let ban = AccountCommand::BanMember { guild_id, user_id, reason: None, delete_message_seconds: 0 };
     let (can_kick, can_ban) = (cx.state.account_check(&kick).is_ok(), cx.state.account_check(&ban).is_ok());
     let can_timeout = moderation::can_timeout(cx.state, guild_id, user_id);
+    let can_view = crate::backend::can_mod_view(cx.state, guild_id).is_ok();
     let voice = moderation::voice_actions(cx.state, guild_id, user_id).filter(moderation::VoiceActions::any);
     if roles.is_empty() && !can_nick && !can_kick && !can_ban && !can_timeout
         && voice.is_none()
+        && !can_view
     {
         return;
     }
@@ -630,6 +636,9 @@ pub fn member_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, use
         nick_submenu(ui, cx, guild_id, user_id, me);
     }
     let name = user_name(cx.state, guild_id, user_id);
+    if can_view && !me && menu_item(ui, "Mod view", MenuIcon::Icon(Icon::Shield), cx.theme.colors.text.to_color32()) {
+        mod_view::open(cx, guild_id, user_id);
+    }
     if let Some(v) = &voice {
         ui.separator();
         moderation::voice_items(ui, cx, guild_id, user_id, v);
@@ -1686,6 +1695,13 @@ fn demo_verification() -> Option<crate::model::MemberVerification> {
 /// `Modal::Moderate`: kick or ban with a reason (ban: delete-messages preset). The dialog is
 /// the confirmation; it closes once the server answered.
 pub fn moderate_modal(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, user_id: Id, ban: bool) {
+    // Mod View rides on this modal (`mod_view.rs`); the test hook opens it with sample data.
+    if mod_view::demo_wanted(cx) {
+        mod_view::demo(cx, guild_id, user_id);
+    }
+    if cx.view.server_menu_ui.mod_view.is_some() {
+        return mod_view::show(ctx, cx, guild_id, user_id);
+    }
     let status = op_state(cx.state, cx.view.server_menu_ui.op).cloned();
     if let Some(OpState::Done(_)) = status {
         return close(cx);

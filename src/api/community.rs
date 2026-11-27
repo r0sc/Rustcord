@@ -11,6 +11,7 @@ use super::net_err;
 use crate::backend::VoiceChange;
 use crate::model::Id;
 use reqwest::Method;
+use serde::Deserialize;
 use serde_json::Map;
 use serde_json::{Value, json};
 
@@ -20,6 +21,24 @@ pub const MAX_TIMEOUT_SECS: u32 = 28 * 86_400;
 const KINDS: [u8; 7] = [0, 2, 4, 5, 13, 15, 16];
 /// View Channel: what "Private" denies @everyone.
 const VIEW_CHANNEL: u64 = 1 << 10;
+
+/// What the Mod View shows about a member (`GET /users/{u}/profile?guild_id=`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ModMember {
+    pub user_id: Id,
+    pub username: String,
+    pub global_name: Option<String>,
+    pub avatar: Option<String>,
+    pub bot: bool,
+    pub nick: Option<String>,
+    pub roles: Vec<Id>,
+    /// ISO-8601; not every payload carries it (the row is left out then).
+    pub joined_at: Option<String>,
+    pub timeout_until: Option<String>,
+    pub booster_since: Option<String>,
+    /// The member left or is not in the server: only the account is shown.
+    pub in_server: bool,
+}
 
 impl ApiClient {
     /// `PATCH /guilds/{g}/members/{u} {"communication_disabled_until": <ISO time> | null}` +
@@ -50,6 +69,19 @@ impl ApiClient {
     pub async fn create_channel_with(&self, guild_id: Id, name: &str, kind: u8, parent_id: Option<Id>, private: bool) -> Result<Id, ApiError> {
         let body = create_body(guild_id, name, kind, parent_id, private)?;
         self.create_raw(guild_id, body).await
+    }
+
+    /// The Mod View's member: `GET /users/{u}/profile?guild_id={g}` (no mutual lists). A user who
+    /// is not in the server still answers with the account.
+    pub async fn mod_member(&self, guild_id: Id, user_id: Id) -> Result<ModMember, ApiError> {
+        let mut url = Self::url(&["users", &user_id.to_string(), "profile"]);
+        url.query_pairs_mut()
+            .append_pair("with_mutual_guilds", "false")
+            .append_pair("with_mutual_friends", "false")
+            .append_pair("with_mutual_friends_count", "false")
+            .append_pair("guild_id", &guild_id.to_string());
+        let v: Value = self.admin_json(Method::GET, url).await?;
+        Ok(parse_mod_member(&v, user_id))
     }
 
     /// Sends the invite link as a message in a DM (one request per click). `dm` None opens the
@@ -196,6 +228,53 @@ fn clone_body(source: &Value, name: &str) -> Result<Value, ApiError> {
     Ok(Value::Object(body))
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Wire {
+    user: WireUser,
+    guild_member: Option<WireMember>,
+    premium_guild_since: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct WireUser {
+    id: Id,
+    username: String,
+    global_name: Option<String>,
+    avatar: Option<String>,
+    bot: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct WireMember {
+    nick: Option<String>,
+    #[serde(deserialize_with = "crate::model::null_default")]
+    roles: Vec<Id>,
+    joined_at: Option<String>,
+    communication_disabled_until: Option<String>,
+    premium_since: Option<String>,
+}
+
+fn parse_mod_member(v: &Value, asked: Id) -> ModMember {
+    let w: Wire = serde_json::from_value(v.clone()).unwrap_or_default();
+    let m = w.guild_member.unwrap_or_default();
+    ModMember {
+        user_id: if w.user.id.is_zero() { asked } else { w.user.id },
+        username: w.user.username,
+        global_name: w.user.global_name,
+        avatar: w.user.avatar,
+        bot: w.user.bot,
+        in_server: !m.roles.is_empty() || m.joined_at.is_some() || m.nick.is_some(),
+        nick: m.nick,
+        roles: m.roles,
+        joined_at: m.joined_at,
+        timeout_until: m.communication_disabled_until,
+        booster_since: m.premium_since.or(w.premium_guild_since),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,4 +335,20 @@ mod tests {
         assert_eq!(b["available_tags"], json!([{ "name": "bug", "moderated": true, "emoji_name": "x" }]));
     }
 
+    #[test]
+    fn the_mod_member_reads_the_profile() {
+        let v = json!({
+            "user": { "id": "5", "username": "ann", "global_name": "Ann", "avatar": "abc" },
+            "guild_member": { "nick": "A", "roles": ["7", "8"], "joined_at": "2024-01-02T03:04:05+00:00", "communication_disabled_until": null },
+            "premium_guild_since": "2025-05-05T00:00:00+00:00",
+        });
+        let m = parse_mod_member(&v, Id(5));
+        assert_eq!((m.username.as_str(), m.nick.as_deref(), m.roles.len()), ("ann", Some("A"), 2));
+        assert_eq!(m.joined_at.as_deref(), Some("2024-01-02T03:04:05+00:00"));
+        assert!(m.in_server && m.timeout_until.is_none() && m.booster_since.is_some());
+        // Not in the server: no member object, only the account.
+        let gone = parse_mod_member(&json!({ "user": { "id": "6", "username": "bob" } }), Id(6));
+        assert!(!gone.in_server && gone.roles.is_empty() && gone.joined_at.is_none());
+        assert_eq!(parse_mod_member(&json!({}), Id(9)).user_id, Id(9));
+    }
 }
