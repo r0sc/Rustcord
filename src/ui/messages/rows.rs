@@ -145,9 +145,9 @@ mod tests {
         let me = Some(Id(1));
         let end = at("00:03:00");
         assert_eq!(call_text(&msg(vec![2], Some(&end), 2), me), (format!("You missed a call from {AUTHOR_MARK} that lasted 3 minutes."), true));
-        assert_eq!(call_text(&msg(vec![1, 2], Some(&end), 2), me).1, false);
-        assert_eq!(call_text(&msg(vec![2], Some(&end), 1), me).1, false);
+        assert!(!call_text(&msg(vec![1, 2], Some(&end), 2), me).1);
+        assert!(!call_text(&msg(vec![2], Some(&end), 1), me).1);
         assert_eq!(call_text(&msg(vec![2], None, 2), me), (format!("{AUTHOR_MARK} started a call."), false));
-        assert_eq!(call_text(&Message { kind: 3, ..Default::default() }, me).1, false);
+        assert!(!call_text(&Message { kind: 3, ..Default::default() }, me).1);
     }
 }
