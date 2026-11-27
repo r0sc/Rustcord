@@ -101,6 +101,16 @@ enum Act {
     Jump(Id, Id),
 }
 
+/// The timeout end and role ids to show: the cached member's (the gateway keeps it current after a
+/// timeout or a role change), else what the profile fetch said when the view opened.
+fn live_state(cached: Option<&crate::model::Member>, fetched: Option<(Option<String>, Vec<Id>)>) -> (Option<String>, Vec<Id>) {
+    match (cached, fetched) {
+        (Some(m), _) => (m.communication_disabled_until.clone(), m.roles.clone()),
+        (None, Some(f)) => f,
+        (None, None) => (None, Vec::new()),
+    }
+}
+
 /// The Mod View (`Modal::Moderate` with `ServerMenuUi::mod_view` set).
 pub(super) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, user_id: Id) {
     let Some(slot) = cx.view.server_menu_ui.mod_view.as_ref().map(|v| v.slot.clone()) else { return };
@@ -116,8 +126,8 @@ pub(super) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, user_id
     let member = crate::backend::cached_member(cx.state, guild_id, user_id).cloned();
     let member = member.as_ref();
     let name = user.as_ref().map_or_else(|| user_id.to_string(), |u| cx.state.member_display_name(Some(guild_id), u, member));
-    let timed_out = fetched.as_ref().map(|m| m.timeout_until.clone()).or_else(|| Some(member.and_then(|m| m.communication_disabled_until.clone()))).flatten().filter(|t| chrono::DateTime::parse_from_rfc3339(t).is_ok_and(|t| t > chrono::Utc::now()));
-    let role_ids: Vec<Id> = fetched.as_ref().map(|m| m.roles.clone()).or_else(|| member.map(|m| m.roles.clone())).unwrap_or_default();
+    let (until, role_ids) = live_state(member, fetched.as_ref().map(|m| (m.timeout_until.clone(), m.roles.clone())));
+    let timed_out = until.filter(|t| chrono::DateTime::parse_from_rfc3339(t).is_ok_and(|t| t > chrono::Utc::now()));
     let mut roles: Vec<Role> = cx.state.guild(guild_id).map(|g| g.roles.iter().filter(|r| r.id != guild_id && role_ids.contains(&r.id)).cloned().collect()).unwrap_or_default();
     roles.sort_by_key(|r| std::cmp::Reverse((r.position, r.id)));
     let pills: Vec<_> = roles.into_iter().map(|r| (r.name.clone(), r.color, Some(r))).collect();
@@ -257,6 +267,15 @@ pub(super) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, user_id
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cached_member_wins_over_the_profile_fetched_on_open() {
+        let m = crate::model::Member { roles: vec![Id(2)], communication_disabled_until: Some("2030-01-01T00:00:00Z".into()), ..Default::default() };
+        let old = Some((None, vec![Id(1)]));
+        assert_eq!(live_state(Some(&m), old.clone()), (Some("2030-01-01T00:00:00Z".into()), vec![Id(2)]));
+        assert_eq!(live_state(None, old.clone()), (None, vec![Id(1)]));
+        assert_eq!(live_state(None, None), (None, vec![]));
+    }
 
     #[test]
     fn days_come_from_iso_times_and_snowflakes() {
