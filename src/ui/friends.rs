@@ -66,6 +66,10 @@ pub enum Ask {
     Block { user: Id, location: ContextLocation },
     /// Leave Group, with a check box to skip the "left" message.
     Leave { channel: Id, quiet: bool },
+    /// The owner removes a member from the group.
+    RemoveMember { channel: Id, user: Id },
+    /// The owner hands the group to a member.
+    MakeOwner { channel: Id, user: Id },
 }
 
 /// Group DMs hold 10 people, me included (§2.4).
@@ -649,15 +653,23 @@ fn ask_modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let Some(ask) = cx.view.friends_ui.ask.clone() else { return };
     let theme = cx.theme.clone();
     let pal = Pal::new(&theme);
-    let (title, body, primary, secondary) = match &ask {
+    let (title, body, primary, secondary, kind) = match &ask {
         Ask::Block { user, .. } => {
             let name = cx.state.friend_name(*user);
             let body = "They won't be able to message you, and they are removed from your friends.";
-            (format!("Block {name}?"), body.to_owned(), "Block", (!is_ignored(cx.state, *user)).then_some("Ignore instead"))
+            (format!("Block {name}?"), body.to_owned(), "Block", (!is_ignored(cx.state, *user)).then_some("Ignore instead"), Btn::Danger)
         }
         Ask::Leave { channel, .. } => {
             let name = cx.state.channel_name(*channel);
-            (format!("Leave {name}?"), "You can come back only if someone in the group adds you again.".to_owned(), "Leave group", None)
+            (format!("Leave {name}?"), "You can come back only if someone in the group adds you again.".to_owned(), "Leave group", None, Btn::Danger)
+        }
+        Ask::RemoveMember { channel, user } => {
+            let (name, group) = (cx.state.friend_name(*user), cx.state.channel_name(*channel));
+            (format!("Remove {name}?"), format!("{name} leaves {group}. Someone has to add them again to bring them back."), "Remove", None, Btn::Danger)
+        }
+        Ask::MakeOwner { channel, user } => {
+            let (name, group) = (cx.state.friend_name(*user), cx.state.channel_name(*channel));
+            (format!("Make {name} the group owner?"), format!("{name} becomes the owner of {group}. You can't take it back."), "Make owner", None, Btn::Primary)
         }
     };
     let resp = dialog(ctx, &theme, "rc_friends_ask", 440.0, &title, |ui| {
@@ -667,7 +679,7 @@ fn ask_modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         }
         ui.add_space(8.0);
         super::dialog_footer(ui, |ui| {
-            if button(ui, &pal, Btn::Danger, primary, true).clicked() {
+            if button(ui, &pal, kind, primary, true).clicked() {
                 return Some(Pick::Primary);
             }
             if let Some(label) = secondary
@@ -691,6 +703,14 @@ fn ask_modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         (Some(Pick::Primary), Ask::Leave { channel, quiet }) => {
             let then = Command::Social(SocialCommand::CloseDm { channel_id: channel, silent: quiet });
             send_as_mine(cx, then);
+            close_ask(cx);
+        }
+        (Some(Pick::Primary), Ask::RemoveMember { channel, user }) => {
+            cx.cmd.send(Command::Social(SocialCommand::RemoveRecipient { channel_id: channel, user_id: user }));
+            close_ask(cx);
+        }
+        (Some(Pick::Primary), Ask::MakeOwner { channel, user }) => {
+            cx.cmd.send(Command::Social(SocialCommand::TransferGroup { channel_id: channel, user_id: user }));
             close_ask(cx);
         }
         (Some(_), _) => close_ask(cx),
@@ -737,6 +757,25 @@ pub fn user_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id) {
     call_items(ui, cx, user);
     name_submenu(ui, cx, user);
     relationship_items(ui, cx, user, ContextLocation::ContextMenu);
+    group_owner_items(ui, cx, user);
+}
+
+/// The open group DM, when I own it and `user` is one of its other members.
+pub fn owned_group_with(state: &AppState, user: Id) -> Option<Id> {
+    let (me, ch) = (state.me.as_ref()?.id, state.channels.get(&state.selected_channel?)?);
+    (ch.kind == channel_type::GROUP_DM && ch.owner_id == Some(me) && user != me && ch.recipient_ids.contains(&user)).then_some(ch.id)
+}
+
+/// In a group I own: hand it to this member, or remove them (both ask first).
+fn group_owner_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id) {
+    let Some(channel) = owned_group_with(cx.state, user) else { return };
+    let (text, danger) = (cx.theme.colors.text.to_color32(), cx.theme.colors.danger.to_color32());
+    if menu_item(ui, "Make group owner", MenuIcon::Icon(Icon::Star), text) {
+        open_ask(cx, Ask::MakeOwner { channel, user });
+    }
+    if menu_item(ui, "Remove from group", MenuIcon::Icon(Icon::PersonRemove), danger) {
+        open_ask(cx, Ask::RemoveMember { channel, user });
+    }
 }
 
 /// Start (or Join) Voice / Video Call: opens our DM with `user` and calls there, like its header
@@ -818,6 +857,14 @@ pub fn dm_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, channel_id: Id) {
     if menu_item(ui, "Rename group", MenuIcon::Glyph("✏"), text) {
         cx.view.friends_ui.rename = Some(cx.state.channels.get(&channel_id).and_then(|c| c.name.clone()).unwrap_or_default());
         cx.view.modal = Some(Modal::GroupDm { channel_id: Some(channel_id) });
+    }
+    if menu_item(ui, "Change icon", MenuIcon::Icon(Icon::Media), text)
+        && let Some(path) = rfd::FileDialog::new().set_title("Group icon").add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"]).pick_file()
+    {
+        cx.cmd.send(Command::Social(SocialCommand::SetGroupIcon { channel_id, path: Some(path) }));
+    }
+    if cx.state.channels.get(&channel_id).is_some_and(|c| c.icon.is_some()) && menu_item(ui, "Remove icon", MenuIcon::Icon(Icon::Trash), text) {
+        cx.cmd.send(Command::Social(SocialCommand::SetGroupIcon { channel_id, path: None }));
     }
     if menu_item(ui, "Leave group", MenuIcon::Glyph("🚪"), danger) {
         open_ask(cx, Ask::Leave { channel: channel_id, quiet: false });
@@ -1144,14 +1191,23 @@ fn demo_tab(cx: &mut UiCx<'_>) {
     });
 }
 
-/// `RUSTCORD_NAV_DEMO=ask:<block|leave>` (sidebar::nav_demo): the Block question for the first
-/// friend, or Leave Group for the first group DM.
-fn demo_ask(cx: &mut UiCx<'_>) {
+/// `RUSTCORD_NAV_DEMO=ask:<block|leave|remove|owner|crown>` (sidebar::nav_demo): the Block question
+/// for the first friend, or Leave Group for the first group DM; `remove` and `owner` make me the
+/// group's owner and ask about its first other member, `crown` only makes me the owner.
+pub(super) fn demo_ask(cx: &mut UiCx<'_>) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let first_friend = cx.state.friends_tab(FriendsTab::All).first().copied();
         let group = cx.state.dm_order.iter().copied().find(|c| cx.state.channels.get(c).is_some_and(|c| c.kind == channel_type::GROUP_DM));
+        let owned = group.and_then(|c| {
+            let me = cx.state.me.as_ref()?.id;
+            let ch = cx.state.channels.get_mut(&c)?;
+            ch.owner_id = Some(me);
+            Some((c, ch.recipient_ids.iter().copied().find(|&u| u != me)?))
+        });
         match (sidebar::nav_demo_value("ask"), first_friend, group) {
+            (Some("remove"), ..) => open_ask(cx, Ask::RemoveMember { channel: owned.unwrap().0, user: owned.unwrap().1 }),
+            (Some("owner"), ..) => open_ask(cx, Ask::MakeOwner { channel: owned.unwrap().0, user: owned.unwrap().1 }),
             (Some("block"), Some(user), _) => open_ask(cx, Ask::Block { user, location: ContextLocation::Friends }),
             (Some("leave"), _, Some(channel)) => open_ask(cx, Ask::Leave { channel, quiet: false }),
             _ => {}
@@ -1169,6 +1225,21 @@ mod tests {
             s.social.relationships.insert(r.id, r);
         }
         s
+    }
+
+    #[test]
+    fn only_the_owner_of_the_open_group_can_remove_or_hand_over() {
+        let mut s = AppState::default();
+        s.me = Some(crate::model::User { id: Id(1), ..Default::default() });
+        let group = |owner| crate::model::Channel { id: Id(50), kind: channel_type::GROUP_DM, owner_id: Some(Id(owner)), recipient_ids: vec![Id(2), Id(3)], ..Default::default() };
+        s.channels.insert(Id(50), group(1));
+        assert_eq!(owned_group_with(&s, Id(2)), None, "no channel open");
+        s.selected_channel = Some(Id(50));
+        assert_eq!(owned_group_with(&s, Id(2)), Some(Id(50)));
+        assert_eq!(owned_group_with(&s, Id(1)), None, "not myself");
+        assert_eq!(owned_group_with(&s, Id(9)), None, "not a member");
+        s.channels.insert(Id(50), group(2));
+        assert_eq!(owned_group_with(&s, Id(3)), None, "someone else owns it");
     }
 
     #[test]

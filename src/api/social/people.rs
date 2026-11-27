@@ -119,6 +119,24 @@ impl ApiClient {
         self.send(Method::PATCH, url, Some(json!({ "name": name }))).await.map(drop)
     }
 
+    /// `PATCH /channels/{c} {"icon": data URI | null}` (the picked image became a 512 px PNG by
+    /// `account::image_data_uri`; None removes the icon). CHANNEL_UPDATE follows.
+    pub async fn set_group_icon(&self, channel_id: Id, picked: Option<std::path::PathBuf>) -> Result<(), ApiError> {
+        let icon = match picked {
+            Some(path) => Some(crate::api::account::image_data_uri(path, crate::api::account::ImageKind::GuildIcon).await?),
+            None => None,
+        };
+        let url = Self::url(&["channels", &channel_id.to_string()]);
+        self.send(Method::PATCH, url, Some(json!({ "icon": icon }))).await.map(drop)
+    }
+
+    /// Hand the group to another member: `PATCH /channels/{c} {"owner": id}`. UNCONFIRMED wire
+    /// format (the gap entry names `owner`); CHANNEL_UPDATE follows with the new `owner_id`.
+    pub async fn set_group_owner(&self, channel_id: Id, owner: Id) -> Result<(), ApiError> {
+        let url = Self::url(&["channels", &channel_id.to_string()]);
+        self.send(Method::PATCH, url, Some(group_owner_body(owner))).await.map(drop)
+    }
+
     /// `DELETE /channels/{c}[?silent=true]` -> the channel (dropped; CHANNEL_DELETE follows).
     pub async fn close_dm(&self, channel_id: Id, silent: bool) -> Result<(), ApiError> {
         let mut url = Self::url(&["channels", &channel_id.to_string()]);
@@ -291,6 +309,10 @@ fn ignore_url(user_id: Id) -> Url {
     ApiClient::url(&["users", "@me", "relationships", &user_id.to_string(), "ignore"])
 }
 
+fn group_owner_body(owner: Id) -> Value {
+    json!({ "owner": owner.to_string() })
+}
+
 fn recipient_url(channel_id: Id, user_id: Id) -> Url {
     ApiClient::url(&["channels", &channel_id.to_string(), "recipients", &user_id.to_string()])
 }
@@ -419,6 +441,7 @@ mod tests {
         assert_eq!(ignore_url(Id(2)).as_str(), format!("{base}/users/@me/relationships/2/ignore"));
         assert_eq!(recipient_url(Id(5), Id(2)).as_str(), format!("{base}/channels/5/recipients/2"));
         assert_eq!(note_url(Id(2)).as_str(), format!("{base}/users/@me/notes/2"));
+        assert_eq!(group_owner_body(Id(7)), json!({"owner":"7"}));
         let f = MentionFilter { guild_id: Some(Id(10)), roles: false, everyone: true };
         assert_eq!(
             mentions_url(f, Some(Id(99)), 0).as_str(),

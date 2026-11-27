@@ -64,6 +64,10 @@ pub enum SocialCommand {
     AddRecipient { channel_id: Id, user_id: Id },
     /// `DELETE /channels/{c}/recipients/{u}` (group owner).
     RemoveRecipient { channel_id: Id, user_id: Id },
+    /// `PATCH /channels/{c} {"icon"}`: the picked image (None removes the icon).
+    SetGroupIcon { channel_id: Id, path: Option<std::path::PathBuf> },
+    /// `PATCH /channels/{c} {"owner"}` (group owner only; wire format unconfirmed).
+    TransferGroup { channel_id: Id, user_id: Id },
     /// `PATCH /channels/{c} {"name"}`; empty = no name.
     RenameGroup { channel_id: Id, name: String },
     /// Close a 1:1 DM (hidden, history kept) or leave a group: `DELETE /channels/{c}`
@@ -346,6 +350,12 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
             move |api| async move { api.remove_recipient(channel_id, user_id).await },
             failed("Could not remove the member"),
         ),
+        C::SetGroupIcon { channel_id, path } => {
+            rest(session, sink, move |api| async move { api.set_group_icon(channel_id, path).await }, failed("Could not change the group icon"));
+        }
+        C::TransferGroup { channel_id, user_id } => {
+            rest(session, sink, move |api| async move { api.set_group_owner(channel_id, user_id).await }, failed("Could not hand over the group"));
+        }
         C::RenameGroup { channel_id, name } => {
             rest(session, sink, move |api| async move { api.rename_group(channel_id, &name).await }, failed("Could not rename the group"));
         }

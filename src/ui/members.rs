@@ -95,6 +95,7 @@ fn fade_edges<R>(ui: &egui::Ui, cx: &UiCx<'_>, out: &egui::containers::scroll_ar
 
 /// Group DM: me plus the recipients.
 fn group_dm_members(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    super::friends::demo_ask(cx);
     let Some(ch) = cx.state.selected_channel.and_then(|id| cx.state.channels.get(&id)) else { return };
     let me = cx.state.me.clone();
     let my_id = me.as_ref().map(|u| u.id);
@@ -284,6 +285,13 @@ fn member_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, user: 
         let at = pos2(name_rect.right() + 4.0 + chip_w, name_rect.center().y - 8.0);
         super::messages::paint_role_icon(ui, cx.images, role, Rect::from_min_size(at, Vec2::splat(16.0)), chip_color);
     }
+    // A group's owner wears a star after the name (the owner menu items live in `friends`).
+    let owner_mark = guild_id.is_none() && cx.state.selected_channel.and_then(|c| cx.state.channels.get(&c)).is_some_and(|c| c.kind == channel_type::GROUP_DM && c.owner_id == Some(user.id));
+    let owner_rect = owner_mark.then(|| Rect::from_center_size(pos2(name_rect.right() + 4.0 + chip_w + icon_w + 7.0, name_rect.center().y), Vec2::splat(14.0)));
+    if let Some(r) = owner_rect {
+        super::icons::paint(ui.painter(), super::icons::Icon::Star, r, chip_color, ring);
+    }
+    let icon_w = icon_w + if owner_mark { 18.0 } else { 0.0 };
     // Plugins: tags, platforms, voice, timeout after the name.
     let plug_w = crate::plugins::people::member_row(ui, cx, guild_id, user, member, pos2(name_rect.right() + 4.0 + chip_w + icon_w, name_rect.center().y), surface);
     if let Some(np) = &fx.nameplate {
@@ -310,6 +318,7 @@ fn member_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, user: 
     let real = cx.state.real_display_name(guild_id, user, member);
     let tip = (name != real && ui.rect_contains_pointer(name_rect)).then(|| format!("{real}
 @{}", user.username)).or(tip);
+    let tip = owner_rect.filter(|r| ui.rect_contains_pointer(*r)).map(|_| "Group owner".to_owned()).or(tip);
     let resp = match tip {
         Some(t) => resp.on_hover_text(t),
         None => resp,
