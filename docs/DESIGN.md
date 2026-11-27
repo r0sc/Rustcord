@@ -1161,8 +1161,11 @@ Role icon 16 after the name and server tag, 4 px apart; not on offline rows.
 
 **Controls:**
 - `Mic` / `Headphones` with a 12 px chevron (split buttons) and `Gear`.
-- Muted or deafened: the slashed icon in `danger` on a `danger` @ 12 % tint; the slash draws (§7). Tooltip "Unmute" /
-  "Undeafen".
+- Muted or deafened: the slashed icon in `danger` on the panel's pill tinted `danger` @ 12 %; the pill is opaque (also on
+  a nameplate) and the tint stays while hovered; the slash draws (§7). Tooltip "Unmute" / "Undeafen". A press shrinks
+  the pill to 97 % at once.
+- My nameplate fills the whole row under one veil of the panel colour (dark 88 % to 55 %, light 94 % to 70 %, held to
+  the text column, then one straight fade to the right edge; High Contrast: no art). No scrim follows the text.
 
 **Voice section** above the panel:
 - Grows in and out (§7). "Voice connected" in label role, `positive_text`.
@@ -1945,7 +1948,7 @@ has none.
 | Normalised | HSV saturation 45-72 %, value 38-72 %; greys (s < 12 %) give none; a hue within 20° of the accent's 278° is set to 18 % saturation. Dark app themes: luma capped at 0.42 so the card stays dark. |
 | Popout, full profile | the aura as a profile theme (`cosmetics::theme_*`: gradient, contrast-checked text, avatar ring); dark themes: colour over 55 % darker, light themes: 72 % / 55 % toward white. Unlike a Nitro theme: the normal 1 px edge and sheen, no gradient outline. Subtle: colour half toward grey. |
 | Member and DM rows | hovered (75 %) or popout open / DM selected (100 %): the aura from the left edge fading out at 75 % of the width, over the row fill, at 55 % (light themes 35 %, Subtle half). The status-dot ring takes the wash colour. At rest: unchanged. Member rows: the wash unfurls from the avatar on hover (FAST ease-out, its end 30 % → 75 % of the row) and fades out over FAST; DM rows fade out with their hover fill; popout open or DM selected: full at once. |
-| User panel | my aura the same way, at full strength. |
+| User panel | my aura the same way, at full strength; not while my nameplate shows; the dot ring takes the wash (as rows). |
 | Server | a band under the server name, the icon's aura fading out downward over 150 px, in the card's 12 px corner. |
 | Paint | one shared two-texel ramp texture per direction, tinted per shape: no texture per colour, no new traffic. |
 | Motion | rows wash in at once (members: unfurling, §7) and fade out over FAST. A colour decoded while its card is open appears on the next frame. |

@@ -240,16 +240,6 @@ pub fn plate_scrim(row: Rect, corners: impl Into<CornerRadius>, bg: Color32, tex
     scrim(row, corners.into(), bg, [x0, x1], |x| peak * (1.0 - egui::remap_clamp(x, x0..=x1.max(x0 + 1.0), 0.0..=1.0)))
 }
 
-/// The scrim behind the user panel's buttons on my nameplate (`row`: the panel, `buttons_left`:
-/// the leftmost button's left edge): `bg` (the panel colour) at 50 % (`strong`, High Contrast:
-/// opaque) from 8 px before the buttons to the right edge, faded in over the 24 px before, so
-/// their glyphs keep their contrast on bright art.
-pub fn buttons_scrim(row: Rect, corners: impl Into<CornerRadius>, bg: Color32, buttons_left: f32, strong: bool) -> Shape {
-    let (x0, x1) = (buttons_left - 32.0, buttons_left - 8.0);
-    let peak = if strong { 1.0 } else { 0.5 };
-    scrim(row, corners.into(), bg, [x0, x1], |x| peak * egui::remap_clamp(x, x0..=x1, 0.0..=1.0))
-}
-
 /// `bg` at `alpha(x)` over `row` with corners `c`: one strip mesh, columns at the `stops` and
 /// along the corners.
 fn scrim(row: Rect, c: CornerRadius, bg: Color32, stops: [f32; 2], alpha: impl Fn(f32) -> f32) -> Shape {
@@ -292,23 +282,24 @@ fn h_gradient(rect: Rect, radius: CornerRadius, left: Color32, right: Color32) -
     mesh
 }
 
-/// My nameplate as the background of the whole account row (`rect`, `radius` corners), like
-/// Discord's, as a shape for a slot over the panel's fill: the 16:3 art cover-cropped edge to
-/// edge, animated while `animate`, under a light veil of the panel colour `veil` (20 %) and two
-/// scrims that only protect the text: behind the name and status (80 %, clear a little after
-/// `text_end`) and behind the buttons (`buttons_scrim`, drawn by the caller). The rest of the art
-/// stays as it is, in dark and light themes alike. Noop while the art is not loaded (plain fill).
+/// The veil over my nameplate in the user panel: the panel colour `bg` at `peak` from the left
+/// edge to `hold` (behind the avatar), then thinning in a straight line to `end` at the right edge
+/// (dark 88 % -> 55 %, light 94 % -> 70 %). One mesh with fixed stops: nothing moves with the text.
+fn panel_veil(row: Rect, corners: CornerRadius, bg: Color32, hold: f32, dark: bool) -> Shape {
+    let (peak, end) = if dark { (0.88, 0.55) } else { (0.94, 0.70) };
+    scrim(row, corners, bg, [hold, row.right()], |x| egui::remap_clamp(x, hold..=row.right(), peak..=end))
+}
+
+/// My nameplate behind the whole account row, like Discord's: the 16:3 art cover-cropped edge to
+/// edge (animated while `animate`) under `panel_veil` in the panel colour `veil`. Noop while the
+/// art is not loaded (plain fill).
 #[allow(clippy::too_many_arguments, reason = "the panel's geometry and state")]
-pub fn nameplate_cover(ui: &egui::Ui, images: &mut ImageCache, rect: Rect, np: &Nameplate, animate: bool, radius: CornerRadius, veil: Color32, text_end: f32) -> Shape {
+pub fn nameplate_cover(ui: &egui::Ui, images: &mut ImageCache, rect: Rect, np: &Nameplate, animate: bool, radius: CornerRadius, veil: Color32, hold: f32) -> Shape {
     let Some(url) = cdn::nameplate_url(&np.asset, animate) else { return Shape::Noop };
     let Some(tex) = images.get(ui.ctx(), &url, px(ui.ctx(), rect.width()), animate) else { return Shape::Noop };
     let uv = super::profile::cover_uv(tex.size, rect.size());
     let art = RectShape::filled(rect, radius, Color32::WHITE).with_texture(tex.id, uv);
-    let light = RectShape::filled(rect, radius, veil.gamma_multiply(0.2));
-    // Unlike a list row's `plate_scrim` (60 % of its width) only the text's own extent is covered.
-    let (x0, x1) = (text_end + 8.0, text_end + 48.0);
-    let text = scrim(rect, radius, veil, [x0, x1], |x| 0.8 * (1.0 - egui::remap_clamp(x, x0..=x1, 0.0..=1.0)));
-    Shape::Vec(vec![art.into(), light.into(), text])
+    Shape::Vec(vec![art.into(), panel_veil(rect, radius, veil, hold, ui.visuals().dark_mode)])
 }
 
 // ---------------------------------------------------------------------------
@@ -1283,6 +1274,26 @@ mod tests {
             } else if v.pos.x >= 148.0 {
                 assert_eq!(v.color.a(), 0, "clear past the fade");
             }
+        }
+    }
+
+    #[test]
+    fn panel_veil_holds_then_thins_in_one_line() {
+        let r = Rect::from_min_size(pos2(0.0, 0.0), vec2(358.0, 57.0));
+        for (dark, peak, end) in [(true, 0.88, 0.55), (false, 0.94, 0.70)] {
+            let Shape::Mesh(m) = panel_veil(r, CornerRadius::same(12), Color32::BLACK, 52.0, dark) else { panic!() };
+            let a = |f: f32| Color32::BLACK.gamma_multiply(f).a();
+            let mut vs: Vec<_> = m.vertices.iter().map(|v| (v.pos.x, v.color.a())).collect();
+            vs.sort_by(|p, q| p.0.total_cmp(&q.0));
+            for &(x, alpha) in &vs {
+                if x <= 52.0 {
+                    assert_eq!(alpha, a(peak), "held behind the avatar");
+                }
+                if x >= 358.0 {
+                    assert_eq!(alpha, a(end), "at the right edge");
+                }
+            }
+            assert!(vs.windows(2).all(|w| w[1].1 <= w[0].1), "never rises to the right");
         }
     }
 

@@ -2423,8 +2423,9 @@ pub fn user_panel(ctx: &egui::Context, cx: &mut UiCx<'_>, width: f32, shift: f32
     egui::Area::new(egui::Id::unique("user_panel")).order(egui::Order::Middle).fixed_pos(pos).fade_in(false).show(ctx, |ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(width - 2.0 * PANEL_MARGIN, h), Sense::hover());
         ui.painter().rect_filled(rect, panel_r(cx.theme), user_panel_fill(&c));
-        // My aura from the left, fading out at 75 % (ui/aura.rs).
-        if let Some(a) = cx.state.me.clone().and_then(|me| super::aura::of(ctx, cx, &me, None)) {
+        // My aura from the left, fading out at 75 % (ui/aura.rs); not with my nameplate: one personal effect per panel.
+        let plate = cx.state.me.as_ref().is_some_and(|u| crate::overrides::effective_for(u, None).nameplate.is_some());
+        if let Some(a) = cx.state.me.clone().filter(|_| !plate).and_then(|me| super::aura::of(ctx, cx, &me, None)) {
             let alpha = super::aura::alpha(cx.settings.people_colors, cx.theme.tokens().mode);
             ui.painter().add(super::aura::row_wash(ctx, rect, panel_r(cx.theme), a, alpha, 0.75));
         }
@@ -2687,12 +2688,22 @@ fn account_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, panel: egui::Po
     // My cosmetics (real or my local picks; ui/cosmetics.rs): nameplate, decoration, name style.
     let fx = me.as_ref().map(|u| crate::overrides::effective_for(u, None)).unwrap_or_default();
     let fx_anim = super::cosmetics::animates(cx, ui.rect_contains_pointer(rect));
-    // My nameplate: filled once the text's extent is known (light themes fade the art in after it).
-    let cover = ui.painter().add(Shape::Noop);
+    // My nameplate behind the whole row, under everything else here (none in High Contrast).
+    let hc = crate::theme::is_high_contrast(&c);
+    if let Some(np) = fx.nameplate.as_ref().filter(|_| !hc) {
+        // Under the voice section only the lower corners are the panel's.
+        let r = panel_r(cx.theme);
+        let corners = if rect.top() > panel.y + 0.5 { CornerRadius { sw: r, se: r, ..CornerRadius::ZERO } } else { CornerRadius::same(r) };
+        ui.painter().add(super::cosmetics::nameplate_cover(ui, cx.images, rect, np, fx_anim, corners, base, avatar.right() + 8.0));
+    }
     if hot {
         ui.painter().rect_filled(area, CornerRadius::from(cx.theme.layout.corner_radius), tint);
     }
-    let fill = if hot { base.blend(tint) } else { base };
+    // The dot's ring cuts out what is under it: my aura's wash near its strong end (like member rows,
+    // section 17), the plain panel under my nameplate (its veil holds at 88 % / 94 % there).
+    let aura = me.as_ref().filter(|_| fx.nameplate.is_none()).and_then(|u| super::aura::of(ui.ctx(), cx, u, None));
+    let under = aura.map_or(base, |a| base.blend(a.gamma_multiply(super::aura::alpha(cx.settings.people_colors, cx.theme.tokens().mode) * 0.85)));
+    let fill = if hot { under.blend(tint) } else { under };
     match &me {
         Some(me) => {
             let url = super::images::user_avatar_url(guild, me, guild.and_then(|g| cx.state.find_member(g, me.id)), 64, false);
@@ -2708,7 +2719,6 @@ fn account_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, panel: egui::Po
     status_dot(ui.painter(), avatar, my_presence(cx.state), &c, fill);
 
     let (mute, deaf) = (cx.view.self_mute, cx.view.self_deaf);
-    let buttons_left = mic.left() - plug_w;
     crate::plugins::panel::game_button(ui, cx, mic.translate(vec2(-plug_w, 0.0)).with_max_x(mic.left() - 4.0), base);
     let mic = voice_button(ui, cx, mic, false, if mute || deaf { "Unmute" } else { "Mute" }, mute || deaf);
     let phones = voice_button(ui, cx, phones, true, if deaf { "Undeafen" } else { "Deafen" }, deaf);
@@ -2748,15 +2758,14 @@ fn account_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, panel: egui::Po
     let name_g = super::cosmetics::name_galley(ui, &name, super::semibold(size - 1.0), fx.name_style.as_ref(), c.text.to_color32(), max_w);
     let sub_font = FontId::proportional(size - 3.0);
     let sub_h = ui.fonts_mut(|f| f.row_height(&sub_font));
-    let top = cy - (name_g.size().y + sub_h) / 2.0;
+    // 2 px up: the ink (cap height to the status baseline) centres on the buttons' icons.
+    let top = cy - (name_g.size().y + sub_h) / 2.0 - 2.0;
     let name_at = pos2(text_left, top);
     ui.painter().add(super::cosmetics::name_underlay(name_at, &name_g, fx.name_style.as_ref(), ui.visuals().dark_mode));
     let sub_y = top + name_g.size().y;
-    let name_end = name_at.x + name_g.size().x;
     ui.painter().galley(name_at, name_g, c.text.to_color32());
     let muted = c.text_muted.to_color32();
     let (mut x, end) = (text_left, text_left + max_w);
-    let mut sub_right = x;
     if let Some(a) = lead {
         let side = 14.0;
         let full = one_line(ui, a.name.as_str(), sub_font.clone(), muted, f32::INFINITY).size().x;
@@ -2771,7 +2780,6 @@ fn account_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, panel: egui::Po
         let w = g.size().x;
         ui.painter().galley(pos2(x, sub_y), g, muted);
         x += w;
-        sub_right = x;
         if line.is_some() && end - x > 24.0 {
             let mid = sub_y + sub_h / 2.0;
             ui.painter().vline(x + 6.0, mid - 5.0..=mid + 5.0, Stroke::new(1.0, c.text.to_color32().gamma_multiply(0.1)));
@@ -2781,22 +2789,8 @@ fn account_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, panel: egui::Po
         }
     }
     if let Some(line) = line.as_ref().filter(|_| end - x > 8.0) {
-        sub_right = paint_status_text(ui, cx.images, pos2(x, sub_y), line, egui::TextFormat::simple(sub_font, muted), 16.0, end - x, 1).right();
+        paint_status_text(ui, cx.images, pos2(x, sub_y), line, egui::TextFormat::simple(sub_font, muted), 16.0, end - x, 1);
     }
-    if let Some(np) = &fx.nameplate {
-        // Under the voice section only the lower corners are the panel's.
-        let r = panel_r(cx.theme);
-        let corners = if rect.top() > panel.y + 0.5 { CornerRadius { sw: r, se: r, ..CornerRadius::ZERO } } else { CornerRadius::same(r) };
-        let end = name_end.max(sub_right);
-        let shape = super::cosmetics::nameplate_cover(ui, cx.images, rect, np, fx_anim, corners, base, end);
-        // High Contrast: the panel colour stays opaque behind the text (and the buttons).
-        let (hc, art) = (crate::theme::is_high_contrast(&c), !matches!(shape, Shape::Noop));
-        let strong = (hc && art).then(|| super::cosmetics::plate_scrim(rect, corners, base, end, true));
-        // The buttons' glyphs on bright art.
-        let buttons = art.then(|| super::cosmetics::buttons_scrim(rect, corners, base, buttons_left, hc));
-        ui.painter().set(cover, Shape::Vec(std::iter::once(shape).chain(strong).chain(buttons).collect()));
-    }
-
     let Some(me) = &me else { return };
     // Registered after the avatar widget so the whole area stays clickable.
     let resp = ui.interact(area, ui.make_persistent_id("my_account"), Sense::click());
@@ -2820,10 +2814,10 @@ pub(super) fn toggle_voice(mute: bool, deaf: bool, mic: bool) -> (bool, bool) {
     }
 }
 
-/// Hover pill of the user panel's buttons: on the plain panel a 6 % text tint; mostly opaque
-/// panel colour, so on a bright nameplate it still shows and keeps the glyph readable.
+/// Hover pill of the user panel's buttons: an opaque chip (the panel colour with an 8 % text tint),
+/// the same on the plain panel and on a nameplate.
 pub(crate) fn pill_fill(c: &ThemeColors) -> Color32 {
-    user_panel_fill(c).lerp_to_gamma(c.text.to_color32(), 0.08).gamma_multiply(0.75)
+    user_panel_fill(c).lerp_to_gamma(c.text.to_color32(), 0.08)
 }
 
 /// Resting glyph colour of the user panel's buttons: near the text colour like Discord's, so the
@@ -2872,20 +2866,29 @@ fn voice_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, group: Rect, output: bool,
     let slash = super::motion::anim(ui.ctx(), ui.make_persistent_id(("rc_slash", output)), slashed, super::motion::FAST, super::motion::FAST * super::motion::OUT);
     let (hot, more_hot) = (resp.hovered() || resp.has_focus(), open || more.hovered() || more.has_focus());
     let r = cx.theme.layout.corner_radius.clamp(0.0, 16.0).round() as u8;
+    // Held: the pill at 97 % about its centre, like the gear (motion::pressed); hit rects stay.
+    let g = super::motion::pressed(&resp, super::motion::pressed(&more, group));
+    let split = g.left() + 32.0 * g.width() / GROUP_W;
+    let (button, chevron) = (g.with_max_x(split), g.with_min_x(split));
     let p = ui.painter();
     // What the icon sits on (the slash's gap).
     let mut under = user_panel_fill(&c);
+    // Discord: one pill around icon and chevron while either is hovered, or muted / deafened
+    // (fading in with the slash), the red tint over it, then the hovered half brighter.
+    let pill = if hot || more_hot { 1.0 } else { slash };
+    if pill > 0.0 {
+        let f = pill_fill(&c).gamma_multiply(pill);
+        p.rect_filled(g, r, f);
+        under = under.blend(f);
+    }
     if slash > 0.0 {
         let tint = c.danger.to_color32().gamma_multiply(0.12 * slash);
-        p.rect_filled(group, r, tint);
+        p.rect_filled(g, r, tint);
         under = under.blend(tint);
     }
-    // Discord: one pill around icon and ∨ while either is hovered, the hovered half brighter.
     if hot || more_hot {
-        p.rect_filled(group, r, pill_fill(&c));
         let (half, corners) = if hot { (button, CornerRadius { nw: r, sw: r, ..CornerRadius::ZERO }) } else { (chevron, CornerRadius { ne: r, se: r, ..CornerRadius::ZERO }) };
         p.rect_filled(half, corners, c.text.to_color32().gamma_multiply(0.06));
-        under = under.blend(pill_fill(&c));
         if hot {
             under = under.blend(c.text.to_color32().gamma_multiply(0.06));
         }
