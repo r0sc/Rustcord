@@ -2696,14 +2696,20 @@ fn account_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, panel: egui::Po
         let corners = if rect.top() > panel.y + 0.5 { CornerRadius { sw: r, se: r, ..CornerRadius::ZERO } } else { CornerRadius::same(r) };
         ui.painter().add(super::cosmetics::nameplate_cover(ui, cx.images, rect, np, fx_anim, corners, base, avatar.right() + 8.0));
     }
+    // Over my nameplate the hover is the buttons' opaque chip, so no see-through box sits on the art.
+    let plate = fx.nameplate.is_some() && !hc;
     if hot {
-        ui.painter().rect_filled(area, CornerRadius::from(cx.theme.layout.corner_radius), tint);
+        ui.painter().rect_filled(area, CornerRadius::from(cx.theme.layout.corner_radius), if plate { pill_fill(&c) } else { tint });
     }
     // The dot's ring cuts out what is under it: my aura's wash near its strong end (like member rows,
     // section 17), the plain panel under my nameplate (its veil holds at 88 % / 94 % there).
     let aura = me.as_ref().filter(|_| fx.nameplate.is_none()).and_then(|u| super::aura::of(ui.ctx(), cx, u, None));
     let under = aura.map_or(base, |a| base.blend(a.gamma_multiply(super::aura::alpha(cx.settings.people_colors, cx.theme.tokens().mode) * 0.85)));
-    let fill = if hot { under.blend(tint) } else { under };
+    let fill = match (hot, plate) {
+        (true, true) => pill_fill(&c),
+        (true, false) => under.blend(tint),
+        (false, _) => under,
+    };
     match &me {
         Some(me) => {
             let url = super::images::user_avatar_url(guild, me, guild.and_then(|g| cx.state.find_member(g, me.id)), 64, false);
