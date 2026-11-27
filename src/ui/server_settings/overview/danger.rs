@@ -146,7 +146,7 @@ fn transfer_dialog(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, form: &
                 }
             }
             ui.add_space(8.0);
-            ui.checkbox(&mut t.ack, format!("I understand this is permanent: only the new owner can give {server} back."));
+            crate::ui::server_menu::check_row(ui, &pal, &format!("I understand this is permanent: only the new owner can give {server} back."), &mut t.ack, !busy);
         });
         if let Some(OpState::Failed(e)) = &status {
             error_text(ui, &theme, e);
