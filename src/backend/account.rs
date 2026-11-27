@@ -1,0 +1,906 @@
+//! Account and server-administration requests, answers and the handler behind `Command::Account`.
+
+use super::*;
+
+/// Account, settings and server-administration requests (FEATURES_NOTES Part 3). Each is one
+/// user action; destructive ones (leave, delete channel/role/emoji/invite, kick, ban) are sent
+/// only after the UI's confirmation. Writes answer `AccountEvent::Done` keyed by `op()`; what
+/// changed arrives through the gateway (USER_UPDATE, GUILD_*, CHANNEL_*, GUILD_ROLE_*,
+/// GUILD_BAN_*, GUILD_EMOJIS_UPDATE, USER_SETTINGS_PROTO_UPDATE, USER_GUILD_SETTINGS_UPDATE).
+/// Never retried on 4xx; a captcha answer becomes "do it in the official app", 401/60003
+/// (`ApiError::MfaRequired`) an error without logout. Images are files the user picked,
+/// size-checked and sent as data URIs (`api::account::image_data_uri`). Routes and bodies are
+/// in the `api/account.rs` / `api/guild_admin.rs` doc comments.
+#[derive(Debug)]
+#[allow(dead_code, reason = "sent by the account/server UI, which is not built yet")]
+pub enum AccountCommand {
+    // ----- settings proto (§3.1, §3.9). GET settings-proto/1, edit one top-level field
+    // (unknown subfields kept), PATCH only that field; `out_of_date` -> one re-GET + re-PATCH.
+    /// Saved status (field 11.1): the PATCH only; the UI sends `ChatCommand::SetStatus` (op 3) first.
+    SetPersistentStatus { status: UserStatus },
+    /// Custom status (field 11.2): text ≤ 128 chars and/or emoji; both None clears it.
+    /// `expires_at_ms` unix ms, None = never. The op 3 follows the USER_SETTINGS_UPDATE echo
+    /// (the gateway re-sends presence when the saved custom status changes).
+    SetCustomStatus { text: Option<String>, emoji: Option<Emoji>, expires_at_ms: Option<u64> },
+    /// Server bar order and folders (field 14.1): the **whole** list, from
+    /// `AppState::move_guild` or an edited copy of `account.settings.folders`. Debounce drags
+    /// 1-2 s in the UI.
+    SetGuildFolders { folders: Vec<GuildFolder> },
+    /// Any other synced option (Settings pages, docs/SETTINGS_NOTES.md): these (path, value)
+    /// pairs inside top-level field `top`, nothing else. USER_SETTINGS_PROTO_UPDATE echoes it.
+    SetSetting { top: u32, values: Vec<(Vec<u32>, crate::api::settings_proto::SettingValue)> },
+    // ----- Settings lists (docs/SETTINGS_NOTES.md §1); each opening of the page fetches once.
+    /// `GET /auth/sessions` -> `SessionsLoaded` (Devices).
+    FetchSessions,
+    /// `POST /auth/sessions/logout {session_id_hashes}` (1-64; confirm first), then the list.
+    LogoutSessions { id_hashes: Vec<String> },
+    /// `GET /oauth2/tokens` -> `AuthorizedAppsLoaded`.
+    FetchAuthorizedApps,
+    /// `DELETE /oauth2/tokens/{id}` (confirm first), then the list.
+    RevokeAuthorizedApp { token_id: Id },
+    /// `GET /users/@me/consent` -> `ConsentsLoaded` (Data & Privacy).
+    FetchConsents,
+    /// `GET /safety-hub/@me` -> `StandingLoaded` (My Account > Account Standing, read-only).
+    FetchStanding,
+    /// `POST /users/@me/consent {grant, revoke}` ("usage_statistics", "personalization"), then
+    /// the consents.
+    SetConsents { grant: Vec<String>, revoke: Vec<String> },
+    // ----- own account and profile (§3.2). USER_UPDATE refreshes `AppState::me`.
+    /// `PATCH /users/@me {"global_name"}` (1-32 chars; None = clear).
+    UpdateGlobalName { name: Option<String> },
+    /// `PATCH /users/@me {"avatar"}`: a picked image file, None = remove.
+    UpdateAvatar { path: Option<PathBuf> },
+    /// `PATCH /users/@me/profile {"banner"}` (Nitro): a picked image file, None = remove.
+    UpdateBanner { path: Option<PathBuf> },
+    /// `PATCH /users/@me/profile {"bio"}` (≤ 190 chars, `""` clears).
+    UpdateBio { bio: String },
+    /// `PATCH /users/@me/profile {"pronouns"}` (≤ 40 chars, `""` clears).
+    UpdatePronouns { pronouns: String },
+    /// `PATCH /users/@me/profile {"accent_color"}` (0xRRGGBB, None = clear).
+    UpdateAccentColor { color: Option<u32> },
+    /// `PATCH /users/@me {"username","password"}` (needs the current password; may need the
+    /// 2FA re-check: `AccountEvent::Mfa`).
+    UpdateUsername { username: String, password: Secret },
+    // ----- Password and Authentication (SETTINGS_NOTES §1 Account, FEATURES_NOTES §0.2, §3.2).
+    // A rotated token replaces the session's everywhere: REST, the gateway (re-identify) and
+    // the keyring only if this login is remembered; never a file. Commands marked "2FA" may
+    // first answer `AccountEvent::Mfa(Some(prompt))`: the backend keeps the command (and the
+    // ticket) until `FinishMfa` (then retries it once) or `CancelMfa`.
+    /// `PATCH /users/@me {"password","new_password"}` (new: 8-72 chars). 2FA.
+    ChangePassword { password: Secret, new_password: Secret },
+    /// Authenticator step 1: is the password right (60005)? -> `Done`.
+    CheckTotpPassword { password: Secret },
+    /// Authenticator step 2 with the secret shown as QR code and the app's code ->
+    /// `BackupCodes` (to show once).
+    EnableTotp { password: Secret, secret: Secret, code: Secret },
+    /// Remove the authenticator app (confirm first). 2FA.
+    DisableTotp,
+    /// SMS backup on / off (needs the authenticator app and a verified phone). 2FA.
+    SetSmsMfa { enable: bool, password: Secret },
+    /// `GET …/mfa/webauthn/credentials` -> `SecurityKeysLoaded`.
+    FetchSecurityKeys,
+    /// Rename a security key, then the list.
+    RenameSecurityKey { id: Id, name: String },
+    /// Delete a security key (confirm first), then the list. 2FA.
+    DeleteSecurityKey { id: Id },
+    /// View Backup Codes step 1 (password) -> `CodesNonce`; Discord emails a key.
+    BackupCodesChallenge { password: Secret },
+    /// Step 2: the emailed key and step 1's nonce (`regenerate_nonce` for new codes) ->
+    /// `BackupCodes`.
+    ViewBackupCodes { key: Secret, nonce: Secret, regenerate: bool },
+    /// Pass the open 2FA prompt with this code (or password), then retry its action once.
+    FinishMfa { kind: crate::api::account::MfaKind, code: Secret },
+    /// Text the prompt's SMS code -> `Mfa(Some)` with `sms_phone`.
+    MfaSms,
+    /// Close the prompt: its action and ticket are dropped.
+    CancelMfa,
+    /// Equip / unequip a collectible, display-name style or profile theme for real
+    /// (`CosmeticsPatch`; only owned items, name style / theme only with Nitro: the editor
+    /// checks). Only on the editor's "Apply to account" / "Remove" click.
+    UpdateCosmetics { patch: crate::api::collectibles::CosmeticsPatch },
+    // ----- guilds (§3.3)
+    /// `POST /guilds` (name 2-100, optional icon file) -> `Done(Some(guild id))`; the state
+    /// opens the guild when its GUILD_CREATE arrives.
+    CreateGuild { name: String, icon: Option<PathBuf> },
+    /// `DELETE /users/@me/guilds/{g} {"lurking":false}` (not for the owner). GUILD_DELETE follows.
+    LeaveGuild { guild_id: Id },
+    /// `PATCH /guilds/{g}` with the set fields (MANAGE_GUILD). GUILD_UPDATE follows.
+    UpdateGuild { guild_id: Id, patch: GuildPatch },
+    // ----- channels (§3.4, MANAGE_CHANNELS)
+    /// `POST /guilds/{g}/channels {"name","type","parent_id"}`; `kind` 0/2/4/5/13/15 ->
+    /// `Done(Some(channel id))`; the state opens it (text-like kinds) once known.
+    CreateChannel { guild_id: Id, name: String, kind: u8, parent_id: Option<Id> },
+    /// `PATCH /channels/{c}` with the set fields. CHANNEL_UPDATE follows.
+    UpdateChannel { channel_id: Id, patch: ChannelPatch },
+    /// `DELETE /channels/{c}` (confirm first). CHANNEL_DELETE follows.
+    DeleteChannel { channel_id: Id },
+    /// `PATCH /guilds/{g}/channels [...]`: the whole affected sorting bucket, contiguous positions.
+    ReorderChannels { guild_id: Id, positions: Vec<ChannelPosition> },
+    /// `PUT /channels/{c}/permissions/{overwrite.id}` (MANAGE_ROLES; only bits I have).
+    SetPermissionOverwrite { channel_id: Id, overwrite: Overwrite },
+    /// `DELETE /channels/{c}/permissions/{target}`.
+    DeletePermissionOverwrite { channel_id: Id, target_id: Id },
+    // ----- roles (§3.5, MANAGE_ROLES; only roles below my highest role)
+    /// `POST /guilds/{g}/roles` -> `Done(Some(role id))`. GUILD_ROLE_CREATE follows.
+    CreateRole { guild_id: Id, role: RolePatch },
+    /// `PATCH /guilds/{g}/roles/{r}` with the set fields.
+    UpdateRole { guild_id: Id, role_id: Id, patch: RolePatch },
+    /// `DELETE /guilds/{g}/roles/{r}` (confirm first).
+    DeleteRole { guild_id: Id, role_id: Id },
+    /// `PATCH /guilds/{g}/roles [{"id","position"}]` (@everyone stays 0).
+    ReorderRoles { guild_id: Id, positions: Vec<(Id, i32)> },
+    /// `PUT /guilds/{g}/members/{u}/roles/{r}`.
+    AddMemberRole { guild_id: Id, user_id: Id, role_id: Id },
+    /// `DELETE /guilds/{g}/members/{u}/roles/{r}`.
+    RemoveMemberRole { guild_id: Id, user_id: Id, role_id: Id },
+    // ----- members and moderation (§3.6). `reason` -> `X-Audit-Log-Reason`.
+    /// `PATCH /guilds/{g}/members/@me {"nick"}` (CHANGE_NICKNAME; None/"" = reset).
+    SetMyNick { guild_id: Id, nick: Option<String> },
+    /// `PATCH /guilds/{g}/members/{u} {"nick"}` (MANAGE_NICKNAMES).
+    SetNick { guild_id: Id, user_id: Id, nick: Option<String> },
+    /// `DELETE /guilds/{g}/members/{u}` (KICK_MEMBERS; confirm first).
+    KickMember { guild_id: Id, user_id: Id, reason: Option<String> },
+    /// `PUT /guilds/{g}/bans/{u} {"delete_message_seconds"}` (0..=604800; BAN_MEMBERS; confirm
+    /// first). GUILD_BAN_ADD follows.
+    BanMember { guild_id: Id, user_id: Id, reason: Option<String>, delete_message_seconds: u32 },
+    /// `DELETE /guilds/{g}/bans/{u}`. GUILD_BAN_REMOVE follows.
+    Unban { guild_id: Id, user_id: Id },
+    /// `GET /guilds/{g}/bans?limit=1000[&after=<user id>]` -> `BansLoaded`.
+    FetchBans { guild_id: Id, after: Option<Id> },
+    // ----- emoji (§3.7, CREATE/MANAGE_GUILD_EXPRESSIONS)
+    /// `POST /guilds/{g}/emojis {"name","image"}` (name `[A-Za-z0-9_]{2,32}`, ≤ 256 KiB after
+    /// downscaling). GUILD_EMOJIS_UPDATE follows.
+    UploadEmoji { guild_id: Id, name: String, path: PathBuf },
+    /// `DELETE /guilds/{g}/emojis/{e}` (confirm first).
+    DeleteEmoji { guild_id: Id, emoji_id: Id },
+    // ----- invites (§3.8). INVITE_* dispatches never reach users: lists come from REST.
+    /// `POST /channels/{c}/invites` (`max_age` s 0..=5184000, 0 = never; `max_uses` 0..=100,
+    /// 0 = unlimited) -> `InviteCreated` (`Ok(None)` = invites paused for the guild).
+    CreateInvite { channel_id: Id, max_age: u32, max_uses: u32, temporary: bool },
+    /// `GET /invites/{code}?with_counts=true&with_expiration=true` -> `InviteResolved`. Only for
+    /// invites on screen, gated by `AppState::request_invite`.
+    ResolveInvite { code: String },
+    /// `POST /invites/{code}` after the user confirmed -> `Done(Some(guild id))` (opened once
+    /// GUILD_CREATE arrives). Captcha -> "join in the official app" text with the invite link.
+    /// The ids come from the resolved preview (`X-Context-Properties`); None when unknown.
+    AcceptInvite { code: String, guild_id: Option<Id>, channel_id: Option<Id>, channel_type: Option<u8> },
+    /// `DELETE /invites/{code}` (confirm first).
+    DeleteInvite { code: String },
+    /// `GET /guilds/{g}/invites` (MANAGE_GUILD) -> `InvitesLoaded`.
+    FetchGuildInvites { guild_id: Id },
+    // ----- notification settings (§3.10). USER_GUILD_SETTINGS_UPDATE follows.
+    /// `PATCH /users/@me/guilds/{g}/settings` (`None` = DMs: `/users/@me/guilds/@me/settings`).
+    UpdateGuildNotifications { guild_id: Option<Id>, patch: NotificationPatch },
+    /// Same route with `{"channel_overrides":{"<c>":{…}}}`; `guild_id` = the channel's guild
+    /// (None for a DM). `suppress_*` are ignored here.
+    UpdateChannelOverride { guild_id: Option<Id>, channel_id: Id, patch: NotificationPatch },
+    // ----- server tag card (docs/GUILD_CARD_NOTES.md), each on the user's click.
+    /// `GET /guilds/{g}/profile` -> `GuildProfileLoaded`. Gated by
+    /// `AppState::request_guild_profile`.
+    FetchGuildProfile { guild_id: Id },
+    /// `PUT /guilds/{g}/members/@me?lurker=false` (discoverable servers) -> `Done(Some(guild))`
+    /// (opened once GUILD_CREATE arrives). Captcha -> "join in the official app" text.
+    JoinGuild { guild_id: Id },
+    /// `GET /guilds/{g}/member-verification` -> `VerificationLoaded`.
+    FetchMemberVerification { guild_id: Id },
+    /// `PUT /guilds/{g}/requests/@me` with every form field and its `response` -> `Done(Some(g))`
+    /// when approved at once (rules only: I am in), `Done(None)` when it waits for review.
+    SubmitJoinRequest { guild_id: Id, version: Option<String>, form_fields: Vec<serde_json::Value> },
+}
+
+/// Fields of `AccountCommand::UpdateGuild`; None = unchanged.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GuildPatch {
+    /// 2-100 chars.
+    pub name: Option<String>,
+    /// `Some(None)` removes the icon.
+    pub icon: Option<Option<PathBuf>>,
+    /// ≤ 300 chars (community guilds).
+    pub description: Option<Option<String>>,
+    pub system_channel_id: Option<Option<Id>>,
+    pub afk_channel_id: Option<Option<Id>>,
+    /// Seconds: 60, 300, 900, 1800, 3600.
+    pub afk_timeout: Option<u32>,
+    /// 0 all messages, 1 only mentions.
+    pub default_message_notifications: Option<u8>,
+    /// 0-4.
+    pub verification_level: Option<u8>,
+    /// 0-2.
+    pub explicit_content_filter: Option<u8>,
+}
+
+/// Fields of `AccountCommand::UpdateChannel`; None = unchanged.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChannelPatch {
+    pub name: Option<String>,
+    /// ≤ 1024 chars (forums 4096); `""` clears.
+    pub topic: Option<String>,
+    pub nsfw: Option<bool>,
+    /// Slowmode seconds 0..=21600.
+    pub slowmode: Option<u32>,
+    /// `Some(None)` = out of its category.
+    pub parent_id: Option<Option<Id>>,
+    pub position: Option<i32>,
+}
+
+/// One entry of `AccountCommand::ReorderChannels`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChannelPosition {
+    pub id: Id,
+    pub position: i32,
+    /// None = not sent, `Some(None)` = top level.
+    pub parent_id: Option<Option<Id>>,
+    /// "Sync permissions" with the new category.
+    pub lock_permissions: bool,
+}
+
+/// Fields of a role create/update; None = unchanged / server default.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RolePatch {
+    pub name: Option<String>,
+    pub permissions: Option<u64>,
+    /// 0xRRGGBB, 0 = none (sent as `colors.primary_color`).
+    pub color: Option<u32>,
+    pub hoist: Option<bool>,
+    pub mentionable: Option<bool>,
+}
+
+/// Notification-settings change (§3.10); None = unchanged.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NotificationPatch {
+    /// Some(true) mutes (for `mute_secs`), Some(false) unmutes.
+    pub muted: Option<bool>,
+    /// With `muted: Some(true)`: 900, 3600, 10800, 28800, 86400 …; None = until unmuted.
+    pub mute_secs: Option<u32>,
+    /// 0 all, 1 only mentions, 2 nothing; 3 = inherit (channel overrides only).
+    pub level: Option<u8>,
+    pub suppress_everyone: Option<bool>,
+    pub suppress_roles: Option<bool>,
+}
+
+/// Which action an `AccountEvent::Done` answers: the command kind plus its main target (see
+/// `AccountCommand::op`). The UI keeps it to show progress (`AccountState::begin`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AccountOp {
+    pub kind: OpKind,
+    /// The guild / channel / role / member / emoji the command is about; None for my own
+    /// settings and profile, invite codes and DM notification settings.
+    pub target: Option<Id>,
+}
+
+/// One per `AccountCommand` variant, same names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OpKind {
+    SetPersistentStatus,
+    SetCustomStatus,
+    SetGuildFolders,
+    /// Target: the top-level field number.
+    SetSetting,
+    FetchSessions,
+    LogoutSessions,
+    FetchAuthorizedApps,
+    RevokeAuthorizedApp,
+    FetchConsents,
+    FetchStanding,
+    SetConsents,
+    UpdateGlobalName,
+    UpdateAvatar,
+    UpdateBanner,
+    UpdateBio,
+    UpdatePronouns,
+    UpdateAccentColor,
+    UpdateUsername,
+    ChangePassword,
+    CheckTotpPassword,
+    EnableTotp,
+    DisableTotp,
+    SetSmsMfa,
+    FetchSecurityKeys,
+    /// Target: the key.
+    RenameSecurityKey,
+    /// Target: the key.
+    DeleteSecurityKey,
+    BackupCodesChallenge,
+    ViewBackupCodes,
+    FinishMfa,
+    MfaSms,
+    CancelMfa,
+    UpdateCosmetics,
+    CreateGuild,
+    LeaveGuild,
+    UpdateGuild,
+    CreateChannel,
+    UpdateChannel,
+    DeleteChannel,
+    ReorderChannels,
+    SetPermissionOverwrite,
+    DeletePermissionOverwrite,
+    CreateRole,
+    UpdateRole,
+    DeleteRole,
+    ReorderRoles,
+    AddMemberRole,
+    RemoveMemberRole,
+    SetMyNick,
+    SetNick,
+    KickMember,
+    BanMember,
+    Unban,
+    FetchBans,
+    UploadEmoji,
+    DeleteEmoji,
+    CreateInvite,
+    ResolveInvite,
+    AcceptInvite,
+    DeleteInvite,
+    FetchGuildInvites,
+    UpdateGuildNotifications,
+    UpdateChannelOverride,
+    FetchGuildProfile,
+    JoinGuild,
+    FetchMemberVerification,
+    SubmitJoinRequest,
+}
+
+impl AccountCommand {
+    /// The key its `AccountEvent::Done` carries.
+    pub fn op(&self) -> AccountOp {
+        use AccountCommand as C;
+        let (kind, target) = match self {
+            C::SetPersistentStatus { .. } => (OpKind::SetPersistentStatus, None),
+            C::SetCustomStatus { .. } => (OpKind::SetCustomStatus, None),
+            C::SetGuildFolders { .. } => (OpKind::SetGuildFolders, None),
+            C::SetSetting { top, .. } => (OpKind::SetSetting, Some(Id(u64::from(*top)))),
+            C::FetchSessions => (OpKind::FetchSessions, None),
+            C::LogoutSessions { .. } => (OpKind::LogoutSessions, None),
+            C::FetchAuthorizedApps => (OpKind::FetchAuthorizedApps, None),
+            C::RevokeAuthorizedApp { token_id } => (OpKind::RevokeAuthorizedApp, Some(*token_id)),
+            C::FetchConsents => (OpKind::FetchConsents, None),
+            C::FetchStanding => (OpKind::FetchStanding, None),
+            C::SetConsents { .. } => (OpKind::SetConsents, None),
+            C::UpdateGlobalName { .. } => (OpKind::UpdateGlobalName, None),
+            C::UpdateAvatar { .. } => (OpKind::UpdateAvatar, None),
+            C::UpdateBanner { .. } => (OpKind::UpdateBanner, None),
+            C::UpdateBio { .. } => (OpKind::UpdateBio, None),
+            C::UpdatePronouns { .. } => (OpKind::UpdatePronouns, None),
+            C::UpdateAccentColor { .. } => (OpKind::UpdateAccentColor, None),
+            C::UpdateUsername { .. } => (OpKind::UpdateUsername, None),
+            C::ChangePassword { .. } => (OpKind::ChangePassword, None),
+            C::CheckTotpPassword { .. } => (OpKind::CheckTotpPassword, None),
+            C::EnableTotp { .. } => (OpKind::EnableTotp, None),
+            C::DisableTotp => (OpKind::DisableTotp, None),
+            C::SetSmsMfa { .. } => (OpKind::SetSmsMfa, None),
+            C::FetchSecurityKeys => (OpKind::FetchSecurityKeys, None),
+            C::RenameSecurityKey { id, .. } => (OpKind::RenameSecurityKey, Some(*id)),
+            C::DeleteSecurityKey { id } => (OpKind::DeleteSecurityKey, Some(*id)),
+            C::BackupCodesChallenge { .. } => (OpKind::BackupCodesChallenge, None),
+            C::ViewBackupCodes { .. } => (OpKind::ViewBackupCodes, None),
+            C::FinishMfa { .. } => (OpKind::FinishMfa, None),
+            C::MfaSms => (OpKind::MfaSms, None),
+            C::CancelMfa => (OpKind::CancelMfa, None),
+            C::UpdateCosmetics { .. } => (OpKind::UpdateCosmetics, None),
+            C::CreateGuild { .. } => (OpKind::CreateGuild, None),
+            C::LeaveGuild { guild_id } => (OpKind::LeaveGuild, Some(*guild_id)),
+            C::UpdateGuild { guild_id, .. } => (OpKind::UpdateGuild, Some(*guild_id)),
+            C::CreateChannel { guild_id, .. } => (OpKind::CreateChannel, Some(*guild_id)),
+            C::UpdateChannel { channel_id, .. } => (OpKind::UpdateChannel, Some(*channel_id)),
+            C::DeleteChannel { channel_id } => (OpKind::DeleteChannel, Some(*channel_id)),
+            C::ReorderChannels { guild_id, .. } => (OpKind::ReorderChannels, Some(*guild_id)),
+            C::SetPermissionOverwrite { channel_id, .. } => (OpKind::SetPermissionOverwrite, Some(*channel_id)),
+            C::DeletePermissionOverwrite { channel_id, .. } => (OpKind::DeletePermissionOverwrite, Some(*channel_id)),
+            C::CreateRole { guild_id, .. } => (OpKind::CreateRole, Some(*guild_id)),
+            C::UpdateRole { role_id, .. } => (OpKind::UpdateRole, Some(*role_id)),
+            C::DeleteRole { role_id, .. } => (OpKind::DeleteRole, Some(*role_id)),
+            C::ReorderRoles { guild_id, .. } => (OpKind::ReorderRoles, Some(*guild_id)),
+            C::AddMemberRole { user_id, .. } => (OpKind::AddMemberRole, Some(*user_id)),
+            C::RemoveMemberRole { user_id, .. } => (OpKind::RemoveMemberRole, Some(*user_id)),
+            C::SetMyNick { guild_id, .. } => (OpKind::SetMyNick, Some(*guild_id)),
+            C::SetNick { user_id, .. } => (OpKind::SetNick, Some(*user_id)),
+            C::KickMember { user_id, .. } => (OpKind::KickMember, Some(*user_id)),
+            C::BanMember { user_id, .. } => (OpKind::BanMember, Some(*user_id)),
+            C::Unban { user_id, .. } => (OpKind::Unban, Some(*user_id)),
+            C::FetchBans { guild_id, .. } => (OpKind::FetchBans, Some(*guild_id)),
+            C::UploadEmoji { guild_id, .. } => (OpKind::UploadEmoji, Some(*guild_id)),
+            C::DeleteEmoji { emoji_id, .. } => (OpKind::DeleteEmoji, Some(*emoji_id)),
+            C::CreateInvite { channel_id, .. } => (OpKind::CreateInvite, Some(*channel_id)),
+            C::ResolveInvite { .. } => (OpKind::ResolveInvite, None),
+            C::AcceptInvite { .. } => (OpKind::AcceptInvite, None),
+            C::DeleteInvite { .. } => (OpKind::DeleteInvite, None),
+            C::FetchGuildInvites { guild_id } => (OpKind::FetchGuildInvites, Some(*guild_id)),
+            C::UpdateGuildNotifications { guild_id, .. } => (OpKind::UpdateGuildNotifications, *guild_id),
+            C::UpdateChannelOverride { channel_id, .. } => (OpKind::UpdateChannelOverride, Some(*channel_id)),
+            C::FetchGuildProfile { guild_id } => (OpKind::FetchGuildProfile, Some(*guild_id)),
+            C::JoinGuild { guild_id } => (OpKind::JoinGuild, Some(*guild_id)),
+            C::FetchMemberVerification { guild_id } => (OpKind::FetchMemberVerification, Some(*guild_id)),
+            C::SubmitJoinRequest { guild_id, .. } => (OpKind::SubmitJoinRequest, Some(*guild_id)),
+        };
+        AccountOp { kind, target }
+    }
+
+    /// A copy to retry after the 2FA re-check, for the actions Discord may gate (FEATURES_NOTES
+    /// §0.2); None = a 60003 answer stays an error.
+    pub(super) fn mfa_retry(&self) -> Option<AccountCommand> {
+        use AccountCommand as C;
+        Some(match self {
+            C::LogoutSessions { id_hashes } => C::LogoutSessions { id_hashes: id_hashes.clone() },
+            C::RevokeAuthorizedApp { token_id } => C::RevokeAuthorizedApp { token_id: *token_id },
+            C::UpdateUsername { username, password } => C::UpdateUsername { username: username.clone(), password: password.clone() },
+            C::ChangePassword { password, new_password } => C::ChangePassword { password: password.clone(), new_password: new_password.clone() },
+            C::DisableTotp => C::DisableTotp,
+            C::SetSmsMfa { enable, password } => C::SetSmsMfa { enable: *enable, password: password.clone() },
+            C::DeleteSecurityKey { id } => C::DeleteSecurityKey { id: *id },
+            _ => return None,
+        })
+    }
+}
+
+/// The 2FA re-check a gated action waits for (`AccountEvent::Mfa`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MfaPrompt {
+    /// The waiting action (its progress entry stays `Pending`).
+    pub op: AccountOp,
+    /// Ways the ticket can be passed, in Discord's order.
+    pub methods: Vec<crate::api::account::MfaKind>,
+    /// Masked phone the SMS code went to (after `MfaSms`).
+    pub sms_phone: Option<String>,
+    /// The last code was wrong, or the SMS could not be sent.
+    pub error: Option<String>,
+    /// UI: `FinishMfa` / `MfaSms` sent, waiting (a new prompt from the backend clears it).
+    pub busy: bool,
+}
+
+/// Answers to `AccountCommand`s (inside `BackendEvent::Account`). Errors are full user-facing
+/// text ("Could not …: reason").
+#[derive(Debug)]
+pub enum AccountEvent {
+    /// Every write. `Ok(Some(id))`: the created guild / channel / role, or the guild an
+    /// accepted invite joined; `Ok(None)` otherwise.
+    Done { op: AccountOp, result: Result<Option<Id>, String> },
+    /// `Ok(None)` = invites are paused for this guild (HTTP 204).
+    InviteCreated { channel_id: Id, result: Result<Option<Invite>, String> },
+    InviteResolved { code: String, result: Result<Invite, String> },
+    /// One page (≤ 1000, by user id); `after` echoes the request.
+    BansLoaded { guild_id: Id, after: Option<Id>, result: Result<Vec<Ban>, String> },
+    InvitesLoaded { guild_id: Id, result: Result<Vec<Invite>, String> },
+    /// Devices (after a fetch or a logout).
+    SessionsLoaded(Result<Vec<crate::model::AuthSession>, String>),
+    /// Authorized Apps (after a fetch or a revoke).
+    AuthorizedAppsLoaded(Result<Vec<crate::model::AuthorizedApp>, String>),
+    /// Data & Privacy consents (after a fetch or a change).
+    ConsentsLoaded(Result<crate::model::Consents, String>),
+    /// Account Standing: `account_standing.state` (100 all good, 200 limited, 300 very
+    /// limited, 400 at risk, 500 suspended).
+    StandingLoaded(Result<u16, String>),
+    /// Security keys (after a fetch, rename or delete).
+    SecurityKeysLoaded(Result<Vec<crate::api::account::SecurityKey>, String>),
+    /// Backup codes to show once (`EnableTotp`, `ViewBackupCodes`); `op` as in `Done`.
+    BackupCodes { op: AccountOp, result: Result<Vec<crate::api::account::BackupCode>, String> },
+    /// View Backup Codes step 1: the nonces for step 2.
+    CodesNonce { op: AccountOp, result: Result<crate::api::account::CodesNonce, String> },
+    /// Some: an action waits for the 2FA re-check (show / update the prompt); None: close it.
+    Mfa(Option<MfaPrompt>),
+    /// `FetchGuildProfile`; `Ok(None)` = the server keeps its profile private (403 / 404).
+    GuildProfileLoaded { guild_id: Id, result: Result<Option<crate::model::GuildProfile>, String> },
+    /// `FetchMemberVerification`.
+    VerificationLoaded { guild_id: Id, result: Result<crate::model::MemberVerification, String> },
+}
+
+/// Answer of an account write: `Done` keyed by `op`, the error prefixed with `what`.
+fn done(op: AccountOp, what: &'static str) -> impl FnOnce(Result<(), String>) -> Option<BackendEvent> {
+    move |r| Some(BackendEvent::Account(AccountEvent::Done { op, result: r.map(|()| None).map_err(|e| format!("{what}: {e}")) }))
+}
+
+/// `done` for writes that create something (or join a guild): `Done(Ok(Some(id)))`.
+fn created(op: AccountOp, what: &'static str) -> impl FnOnce(Result<Id, String>) -> Option<BackendEvent> {
+    move |r| Some(BackendEvent::Account(AccountEvent::Done { op, result: r.map(Some).map_err(|e| format!("{what}: {e}")) }))
+}
+
+/// A request that rotates the login token (password, authenticator app): the gateway holds a
+/// 4004 and REST ignores old-token 401s meanwhile, then `TokenSwap` puts the new token in place.
+fn rotate<T: Send + 'static, F>(
+    session: &mut Option<Session>,
+    sink: &EventSink,
+    call: impl FnOnce(Arc<ApiClient>) -> F + Send + 'static,
+    report: impl FnOnce(Result<T, String>) -> Option<BackendEvent> + Send + 'static,
+) where
+    F: Future<Output = Result<(Token, T), ApiError>> + Send + 'static,
+{
+    let Some(swap) = session.as_ref().map(|s| s.token_swap(sink)) else {
+        if let Some(e) = report(Err("Not connected".into())) {
+            sink.send(e);
+        }
+        return;
+    };
+    rest(
+        session,
+        sink,
+        move |api| async move {
+            let _ = swap.gateway.send(GatewayCommand::ExpectToken);
+            let (token, value) = {
+                let _rotating = api.rotation();
+                let (token, value) = call(api.clone()).await?;
+                // Before the guard goes: an old-token 401 must still not count as a logout.
+                api.set_token(&token);
+                (token, value)
+            };
+            swap.apply(api, token).await;
+            Ok(value)
+        },
+        report,
+    );
+}
+
+/// `Command::Account`: every request goes through `rest` (answers + 401 handling); the calls
+/// live in `api/account.rs` (settings proto, profile, password and 2FA) and
+/// `api/guild_admin.rs` (guilds, channels, roles, members, emoji, invites, notification
+/// settings). `finish`: this command is the retry of a gated one, after this re-check.
+pub(super) fn handle_account(cmd: AccountCommand, session: &mut Option<Session>, sink: &EventSink, finish: Option<MfaFinish>) {
+    let op = cmd.op();
+    if let Some(s) = session.as_mut() {
+        s.gate = cmd.mfa_retry().map(|retry| Gate { op, retry, finish });
+    }
+    handle_account_cmd(cmd, op, session, sink);
+    // Every arm spawns at most once; nothing may inherit this command's gate.
+    if let Some(s) = session.as_mut() {
+        s.gate = None;
+    }
+}
+
+fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<Session>, sink: &EventSink) {
+    use AccountCommand as C;
+    let ev = BackendEvent::Account;
+    match cmd {
+        // The UI sends the op 3 (`ChatCommand::SetStatus`) just before this.
+        C::SetPersistentStatus { status } => {
+            rest(session, sink, move |api| async move { api.save_status(status).await }, done(op, "Could not save your status"))
+        }
+        C::SetCustomStatus { text, emoji, expires_at_ms } => rest(
+            session,
+            sink,
+            move |api| async move { api.save_custom_status(text.as_deref(), emoji.as_ref(), expires_at_ms).await },
+            done(op, "Could not save your custom status"),
+        ),
+        C::SetGuildFolders { folders } => rest(
+            session,
+            sink,
+            move |api| async move { api.save_guild_folders(&folders).await },
+            done(op, "Could not save the server list"),
+        ),
+        C::SetSetting { top, values } => {
+            rest(session, sink, move |api| async move { api.save_settings(top, &values).await }, done(op, "Could not save the setting"));
+        }
+        C::FetchSessions => rest(session, sink, |api| async move { api.auth_sessions().await }, move |r| {
+            Some(ev(AccountEvent::SessionsLoaded(r.map_err(|e| format!("Could not load your devices: {e}")))))
+        }),
+        C::LogoutSessions { id_hashes } => rest(
+            session,
+            sink,
+            move |api| async move {
+                api.logout_sessions(&id_hashes).await?;
+                api.auth_sessions().await
+            },
+            move |r| Some(ev(AccountEvent::SessionsLoaded(r.map_err(|e| format!("Could not log out the device: {e}"))))),
+        ),
+        C::FetchAuthorizedApps => rest(session, sink, |api| async move { api.authorized_apps().await }, move |r| {
+            Some(ev(AccountEvent::AuthorizedAppsLoaded(r.map_err(|e| format!("Could not load your authorized apps: {e}")))))
+        }),
+        C::RevokeAuthorizedApp { token_id } => rest(
+            session,
+            sink,
+            move |api| async move {
+                api.revoke_authorized_app(token_id).await?;
+                api.authorized_apps().await
+            },
+            move |r| Some(ev(AccountEvent::AuthorizedAppsLoaded(r.map_err(|e| format!("Could not deauthorize the app: {e}"))))),
+        ),
+        C::FetchStanding => rest(session, sink, |api| async move { api.account_standing().await }, move |r| {
+            Some(ev(AccountEvent::StandingLoaded(r.map_err(|e| format!("Could not load your account standing: {e}")))))
+        }),
+        C::FetchConsents => rest(session, sink, |api| async move { api.consents().await }, move |r| {
+            Some(ev(AccountEvent::ConsentsLoaded(r.map_err(|e| format!("Could not load your privacy settings: {e}")))))
+        }),
+        C::SetConsents { grant, revoke } => rest(
+            session,
+            sink,
+            move |api| async move {
+                api.set_consents(&grant, &revoke).await?;
+                api.consents().await
+            },
+            move |r| Some(ev(AccountEvent::ConsentsLoaded(r.map_err(|e| format!("Could not save your privacy settings: {e}"))))),
+        ),
+        C::UpdateGlobalName { name } => rest(
+            session,
+            sink,
+            move |api| async move { api.set_global_name(name.as_deref()).await },
+            done(op, "Could not change your display name"),
+        ),
+        C::UpdateAvatar { path } => {
+            rest(session, sink, move |api| async move { api.set_avatar(path).await }, done(op, "Could not change your avatar"));
+        }
+        C::UpdateBanner { path } => {
+            rest(session, sink, move |api| async move { api.set_banner(path).await }, done(op, "Could not change your banner"));
+        }
+        C::UpdateBio { bio } => {
+            rest(session, sink, move |api| async move { api.set_bio(&bio).await }, done(op, "Could not save your About Me"));
+        }
+        C::UpdatePronouns { pronouns } => {
+            rest(session, sink, move |api| async move { api.set_pronouns(&pronouns).await }, done(op, "Could not save your pronouns"));
+        }
+        C::UpdateAccentColor { color } => rest(
+            session,
+            sink,
+            move |api| async move { api.set_accent_color(color).await },
+            done(op, "Could not save your banner colour"),
+        ),
+        C::UpdateCosmetics { patch } => {
+            rest(session, sink, move |api| async move { api.update_cosmetics(&patch).await }, done(op, "Could not update your profile"));
+        }
+        C::UpdateUsername { username, password } => rest(
+            session,
+            sink,
+            move |api| async move { api.set_username(&username, &password).await },
+            done(op, "Could not change your username"),
+        ),
+        C::ChangePassword { password, new_password } => rotate(
+            session,
+            sink,
+            move |api| async move { Ok((api.change_password(&password, &new_password).await?, ())) },
+            done(op, "Could not change your password"),
+        ),
+        C::CheckTotpPassword { password } => {
+            rest(session, sink, move |api| async move { api.totp_check_password(&password).await }, done(op, "Could not enable the authenticator app"));
+        }
+        C::EnableTotp { password, secret, code } => rotate(
+            session,
+            sink,
+            move |api| async move { api.enable_totp(&password, &secret, &code).await },
+            move |r| Some(ev(AccountEvent::BackupCodes { op, result: r.map_err(|e| format!("Could not enable the authenticator app: {e}")) })),
+        ),
+        C::DisableTotp => rotate(
+            session,
+            sink,
+            |api| async move { Ok((api.disable_totp().await?, ())) },
+            done(op, "Could not remove the authenticator app"),
+        ),
+        C::SetSmsMfa { enable, password } => rest(
+            session,
+            sink,
+            move |api| async move { api.set_sms_mfa(enable, &password).await },
+            done(op, if enable { "Could not turn on SMS authentication" } else { "Could not remove SMS authentication" }),
+        ),
+        C::FetchSecurityKeys => rest(session, sink, |api| async move { api.security_keys().await }, move |r| {
+            Some(ev(AccountEvent::SecurityKeysLoaded(r.map_err(|e| format!("Could not load your security keys: {e}")))))
+        }),
+        C::RenameSecurityKey { id, name } => rest(
+            session,
+            sink,
+            move |api| async move {
+                api.rename_security_key(id, &name).await?;
+                api.security_keys().await
+            },
+            move |r| Some(ev(AccountEvent::SecurityKeysLoaded(r.map_err(|e| format!("Could not rename the key: {e}"))))),
+        ),
+        C::DeleteSecurityKey { id } => rest(
+            session,
+            sink,
+            move |api| async move {
+                api.delete_security_key(id).await?;
+                api.security_keys().await
+            },
+            move |r| Some(ev(AccountEvent::SecurityKeysLoaded(r.map_err(|e| format!("Could not remove the key: {e}"))))),
+        ),
+        C::BackupCodesChallenge { password } => rest(
+            session,
+            sink,
+            move |api| async move { api.backup_codes_challenge(&password).await },
+            move |r| Some(ev(AccountEvent::CodesNonce { op, result: r.map_err(|e| format!("Could not send the key: {e}")) })),
+        ),
+        C::ViewBackupCodes { key, nonce, regenerate } => rest(
+            session,
+            sink,
+            move |api| async move { api.backup_codes(&key, &nonce, regenerate).await },
+            move |r| Some(ev(AccountEvent::BackupCodes { op, result: r.map_err(|e| format!("Could not load your backup codes: {e}")) })),
+        ),
+        C::FinishMfa { kind, code } => {
+            let pending = session.as_ref().and_then(|s| mfa_slot(&s.mfa).take());
+            match pending {
+                Some(p) => handle_account(p.cmd, session, sink, Some((p.ticket, p.methods, kind, code, p.at))),
+                None => {
+                    sink.send(mfa_prompt(None));
+                    sink.send(BackendEvent::ActionFailed("That two-factor check expired. Try the action again.".into()));
+                }
+            }
+        }
+        C::MfaSms => {
+            let pending = session.as_ref().and_then(|s| mfa_slot(&s.mfa).as_ref().map(|p| (p.ticket.clone(), p.methods.clone(), p.op)));
+            let Some((ticket, methods, gated)) = pending else { return sink.send(mfa_prompt(None)) };
+            rest(session, sink, move |api| async move { api.mfa_send_sms(&ticket).await }, move |r| {
+                let (sms_phone, error) = match r {
+                    Ok(phone) => (Some(phone), None),
+                    Err(e) => (None, Some(format!("Could not send the code: {e}"))),
+                };
+                Some(mfa_prompt(Some(MfaPrompt { op: gated, methods, sms_phone, error, busy: false })))
+            });
+        }
+        C::CancelMfa => {
+            if let Some(s) = session.as_ref() {
+                mfa_slot(&s.mfa).take();
+            }
+        }
+        C::CreateGuild { name, icon } => {
+            rest(session, sink, move |api| async move { api.create_guild(&name, icon).await }, created(op, "Could not create the server"));
+        }
+        C::LeaveGuild { guild_id } => {
+            rest(session, sink, move |api| async move { api.leave_guild(guild_id).await }, done(op, "Could not leave the server"));
+        }
+        C::UpdateGuild { guild_id, patch } => rest(
+            session,
+            sink,
+            move |api| async move { api.update_guild(guild_id, patch).await },
+            done(op, "Could not save the server settings"),
+        ),
+        C::CreateChannel { guild_id, name, kind, parent_id } => rest(
+            session,
+            sink,
+            move |api| async move { api.create_channel(guild_id, &name, kind, parent_id).await },
+            created(op, "Could not create the channel"),
+        ),
+        C::UpdateChannel { channel_id, patch } => rest(
+            session,
+            sink,
+            move |api| async move { api.update_channel(channel_id, &patch).await },
+            done(op, "Could not save the channel"),
+        ),
+        C::DeleteChannel { channel_id } => {
+            rest(session, sink, move |api| async move { api.delete_channel(channel_id).await }, done(op, "Could not delete the channel"));
+        }
+        C::ReorderChannels { guild_id, positions } => rest(
+            session,
+            sink,
+            move |api| async move { api.reorder_channels(guild_id, &positions).await },
+            done(op, "Could not move the channels"),
+        ),
+        C::SetPermissionOverwrite { channel_id, overwrite } => rest(
+            session,
+            sink,
+            move |api| async move { api.set_overwrite(channel_id, &overwrite).await },
+            done(op, "Could not save the permissions"),
+        ),
+        C::DeletePermissionOverwrite { channel_id, target_id } => rest(
+            session,
+            sink,
+            move |api| async move { api.delete_overwrite(channel_id, target_id).await },
+            done(op, "Could not remove the permissions"),
+        ),
+        C::CreateRole { guild_id, role } => {
+            rest(session, sink, move |api| async move { api.create_role(guild_id, &role).await }, created(op, "Could not create the role"));
+        }
+        C::UpdateRole { guild_id, role_id, patch } => rest(
+            session,
+            sink,
+            move |api| async move { api.update_role(guild_id, role_id, &patch).await },
+            done(op, "Could not save the role"),
+        ),
+        C::DeleteRole { guild_id, role_id } => {
+            rest(session, sink, move |api| async move { api.delete_role(guild_id, role_id).await }, done(op, "Could not delete the role"));
+        }
+        C::ReorderRoles { guild_id, positions } => rest(
+            session,
+            sink,
+            move |api| async move { api.reorder_roles(guild_id, &positions).await },
+            done(op, "Could not move the roles"),
+        ),
+        C::AddMemberRole { guild_id, user_id, role_id } => rest(
+            session,
+            sink,
+            move |api| async move { api.member_role(guild_id, user_id, role_id, true).await },
+            done(op, "Could not add the role"),
+        ),
+        C::RemoveMemberRole { guild_id, user_id, role_id } => rest(
+            session,
+            sink,
+            move |api| async move { api.member_role(guild_id, user_id, role_id, false).await },
+            done(op, "Could not remove the role"),
+        ),
+        C::SetMyNick { guild_id, nick } => rest(
+            session,
+            sink,
+            move |api| async move { api.set_nick(guild_id, None, nick.as_deref()).await },
+            done(op, "Could not change your nickname"),
+        ),
+        C::SetNick { guild_id, user_id, nick } => rest(
+            session,
+            sink,
+            move |api| async move { api.set_nick(guild_id, Some(user_id), nick.as_deref()).await },
+            done(op, "Could not change the nickname"),
+        ),
+        C::KickMember { guild_id, user_id, reason } => rest(
+            session,
+            sink,
+            move |api| async move { api.kick(guild_id, user_id, reason.as_deref()).await },
+            done(op, "Could not kick the member"),
+        ),
+        C::BanMember { guild_id, user_id, reason, delete_message_seconds } => rest(
+            session,
+            sink,
+            move |api| async move { api.ban(guild_id, user_id, reason.as_deref(), delete_message_seconds).await },
+            done(op, "Could not ban the member"),
+        ),
+        C::Unban { guild_id, user_id } => {
+            rest(session, sink, move |api| async move { api.unban(guild_id, user_id).await }, done(op, "Could not revoke the ban"));
+        }
+        C::FetchBans { guild_id, after } => {
+            rest(session, sink, move |api| async move { api.bans(guild_id, after).await }, move |result| {
+                Some(ev(AccountEvent::BansLoaded { guild_id, after, result }))
+            });
+        }
+        C::UploadEmoji { guild_id, name, path } => rest(
+            session,
+            sink,
+            move |api| async move { api.upload_emoji(guild_id, &name, path).await },
+            done(op, "Could not upload the emoji"),
+        ),
+        C::DeleteEmoji { guild_id, emoji_id } => {
+            rest(session, sink, move |api| async move { api.delete_emoji(guild_id, emoji_id).await }, done(op, "Could not delete the emoji"));
+        }
+        C::CreateInvite { channel_id, max_age, max_uses, temporary } => rest(
+            session,
+            sink,
+            move |api| async move { api.create_invite(channel_id, max_age, max_uses, temporary).await },
+            move |r| Some(ev(AccountEvent::InviteCreated { channel_id, result: r.map_err(|e| format!("Could not create the invite: {e}")) })),
+        ),
+        C::ResolveInvite { code } => {
+            let c = code.clone();
+            rest(session, sink, move |api| async move { api.resolve_invite(&c).await }, move |result| {
+                Some(ev(AccountEvent::InviteResolved { code, result }))
+            });
+        }
+        C::AcceptInvite { code, guild_id, channel_id, channel_type } => rest(
+            session,
+            sink,
+            move |api| async move { api.accept_invite(&code, guild_id, channel_id, channel_type).await },
+            created(op, "Could not join the server"),
+        ),
+        C::DeleteInvite { code } => {
+            rest(session, sink, move |api| async move { api.delete_invite(&code).await }, done(op, "Could not delete the invite"));
+        }
+        C::FetchGuildInvites { guild_id } => {
+            rest(session, sink, move |api| async move { api.guild_invites(guild_id).await }, move |result| {
+                Some(ev(AccountEvent::InvitesLoaded { guild_id, result }))
+            });
+        }
+        C::UpdateGuildNotifications { guild_id, patch } => rest(
+            session,
+            sink,
+            move |api| async move { api.update_notifications(guild_id, None, &patch).await },
+            done(op, "Could not save the notification settings"),
+        ),
+        C::UpdateChannelOverride { guild_id, channel_id, patch } => rest(
+            session,
+            sink,
+            move |api| async move { api.update_notifications(guild_id, Some(channel_id), &patch).await },
+            done(op, "Could not save the notification settings"),
+        ),
+        C::FetchGuildProfile { guild_id } => rest(session, sink, move |api| async move { api.guild_profile(guild_id).await }, move |result| {
+            Some(ev(AccountEvent::GuildProfileLoaded { guild_id, result }))
+        }),
+        C::JoinGuild { guild_id } => rest(
+            session,
+            sink,
+            move |api| async move { api.join_guild(guild_id).await.map(|()| guild_id) },
+            created(op, "Could not join the server"),
+        ),
+        C::FetchMemberVerification { guild_id } => rest(session, sink, move |api| async move { api.member_verification(guild_id).await }, move |result| {
+            Some(ev(AccountEvent::VerificationLoaded { guild_id, result }))
+        }),
+        C::SubmitJoinRequest { guild_id, version, form_fields } => rest(
+            session,
+            sink,
+            move |api| async move { api.submit_join_request(guild_id, version, form_fields).await },
+            move |r| {
+                let result = r.map(|status| (status == "APPROVED").then_some(guild_id)).map_err(|e| format!("Could not send the application: {e}"));
+                Some(ev(AccountEvent::Done { op, result }))
+            },
+        ),
+    }
+}

@@ -1,0 +1,444 @@
+//! Social requests, answers and the handler behind `Command::Social`.
+
+use super::*;
+
+/// Social requests (FEATURES_NOTES Part 2). Each is the direct result of one user action; none
+/// is retried on 4xx, captcha answers become a "do it in the official app" error. Actions
+/// whose success shows up through the gateway (RELATIONSHIP_*, THREAD_*, CHANNEL_RECIPIENT_*,
+/// CHANNEL_DELETE, USER_NOTE_UPDATE, RECENT_MENTION_DELETE) only report failures, as
+/// `ActionFailed`.
+/// Most message requests one batch ignore takes (`batch-reject`).
+pub const MAX_REJECT_BATCH: usize = 50;
+
+#[derive(Debug)]
+#[allow(dead_code, reason = "sent by the social UI, which is not built yet")]
+pub enum SocialCommand {
+    // ----- threads and forums (§2.1, §2.2)
+    /// A thread list for the thread browser / forum view -> `ThreadsLoaded` echoing `list`.
+    /// Covers "FetchActiveThreads" (`ThreadList::Active`; guild-wide active threads come from
+    /// THREAD_LIST_SYNC instead, the per-guild REST list is not usable by users),
+    /// "FetchArchivedThreads" (`Archived`) and "FetchForumPosts" (`Forum`).
+    FetchThreads { channel_id: Id, list: ThreadList },
+    /// `PUT /channels/{t}/thread-members/@me` (unarchived threads only). THREAD_MEMBERS_UPDATE
+    /// / THREAD_MEMBER_UPDATE carry the result.
+    JoinThread { thread_id: Id },
+    /// `DELETE /channels/{t}/thread-members/@me`.
+    LeaveThread { thread_id: Id },
+    /// From a message: `POST /channels/{c}/messages/{m}/threads` (thread id = message id);
+    /// else `POST /channels/{c}/threads` with `type` 11 (public), 12 (`private`, text channels
+    /// only) or 10 (`parent_kind` = the parent's `Channel::kind` is an announcement channel);
+    /// always sent, the server defaults to private. `name` 1-100 chars;
+    /// `auto_archive_minutes` 60/1440/4320/10080 (preselect the parent's
+    /// `default_auto_archive_duration`). -> `ChannelOpened` (the new thread is opened).
+    CreateThread { channel_id: Id, name: String, from_message: Option<Id>, private: bool, parent_kind: u8, auto_archive_minutes: u32 },
+    /// `PATCH /channels/{t} {"archived"}` (unarchive: any member unless locked; archive:
+    /// creator or MANAGE_THREADS). THREAD_UPDATE carries the result.
+    SetThreadArchived { thread_id: Id, archived: bool },
+    /// New forum/media post: cloud uploads against the forum (the `SendWithFiles` pipeline),
+    /// then `POST /channels/{forum}/threads` with the first message. Needs SEND_MESSAGES on the
+    /// forum; REQUIRE_TAG forums need ≥ 1 tag. -> `ChannelOpened` (the post is opened).
+    CreateForumPost { channel_id: Id, post: ForumPost },
+    // ----- relationships (§2.3). Only on an explicit click; never in bulk.
+    /// Add Friend tab: `POST /users/@me/relationships {"username","discriminator":null}`
+    /// (`name#1234` sends the legacy discriminator) -> `FriendResult { Username }`.
+    SendFriendRequest { username: String },
+    /// Accept an incoming request or add by id (profile / menu): `PUT
+    /// /users/@me/relationships/{id} {}`; `confirm_stranger` re-sends after the user confirmed
+    /// a stranger request (80013) -> `FriendResult { User }`.
+    AcceptFriend { user_id: Id, confirm_stranger: bool, location: ContextLocation },
+    /// Decline / cancel / unfriend / unblock: `DELETE /users/@me/relationships/{id}`.
+    RemoveRelationship { user_id: Id, location: ContextLocation },
+    /// `PUT /users/@me/relationships/{id} {"type":2}` (also ends a friendship).
+    BlockUser { user_id: Id, location: ContextLocation },
+    // ----- DMs (§2.4). Open a cached DM first (`AppState::dm_with`).
+    /// `POST /users/@me/channels {"recipients":[id]}` -> `ChannelOpened`.
+    OpenDm { user_id: Id },
+    /// `POST /users/@me/channels {"recipients":[…]}` (≤ 9 others, friends) -> `ChannelOpened`.
+    CreateGroupDm { recipients: Vec<Id> },
+    /// `PUT /channels/{c}/recipients/{u}`. On a group: CHANNEL_RECIPIENT_ADD. On a 1:1 DM this
+    /// creates a new group -> `ChannelOpened`.
+    AddRecipient { channel_id: Id, user_id: Id },
+    /// `DELETE /channels/{c}/recipients/{u}` (group owner).
+    RemoveRecipient { channel_id: Id, user_id: Id },
+    /// `PATCH /channels/{c} {"name"}`; empty = no name.
+    RenameGroup { channel_id: Id, name: String },
+    /// Close a 1:1 DM (hidden, history kept) or leave a group: `DELETE /channels/{c}`
+    /// (`?silent=true` for a group skips the "left" message). CHANNEL_DELETE follows.
+    CloseDm { channel_id: Id, silent: bool },
+    // ----- inbox (§2.5)
+    /// `GET /users/@me/mentions?limit&roles&everyone[&guild_id][&before]` (last 7 days, newest
+    /// first) -> `MentionsLoaded`.
+    FetchMentions { filter: MentionFilter, before: Option<Id>, limit: u8 },
+    /// Inbox ×: `DELETE /users/@me/mentions/{m}` -> RECENT_MENTION_DELETE.
+    DeleteMention { message_id: Id },
+    /// "Mark all read": `POST /read-states/ack-bulk` with `(channel, message)` pairs from
+    /// `AppState::mark_all_read` (chunked by 100 in the API). Only when `send_read_acks` is on.
+    MarkAllRead { acks: Vec<(Id, Id)> },
+    // ----- profiles (§2.6)
+    /// `GET /users/{u}/profile?with_mutual_guilds=true&with_mutual_friends=true[&guild_id]&type=popout`
+    /// plus my note (`GET /users/@me/notes/{u}`, 404 = none) -> `ProfileLoaded`. Only on click,
+    /// gated by `AppState::request_profile`.
+    FetchProfile { user_id: Id, guild_id: Option<Id> },
+    /// `PUT /users/@me/notes/{u} {"note"}` (≤ 256 chars, `""` clears) -> USER_NOTE_UPDATE.
+    SetNote { user_id: Id, note: String },
+    /// `PATCH /users/@me/relationships/{id} {"nickname": name | null}`: my friend nickname for them (Edit name).
+    /// RELATIONSHIP_UPDATE carries the change back. One request per Save, only when it changed.
+    SetFriendNickname { user_id: Id, nickname: Option<String> },
+    /// Cosmetics editor (COSMETICS_NOTES §12): `GET /collectibles-categories/v2` (saved for
+    /// 24 h) -> `CollectiblesLoaded`. Only when the editor opens without a fresh saved copy.
+    FetchCollectibles,
+    /// `GET /users/@me/collectibles-purchases` -> `OwnedCollectiblesLoaded`. When the editor opens.
+    FetchOwnedCollectibles,
+    // ----- profile cosmetics display (COSMETICS_NOTES §5, §6, §10, §11; api/cosmetics.rs)
+    /// `GET /collectibles-products/{sku}` (profile effect / frame config) -> `ProductLoaded`.
+    /// Once per SKU per session, when a shown profile needs it (`AppState::request_product`).
+    FetchProduct { sku_id: Id },
+    /// `GET /games?game_ids=…` (≤ 25) for an open profile's widgets -> `GamesLoaded`
+    /// (`AppState::request_games`).
+    FetchGames { ids: Vec<Id> },
+    // ----- message requests (§2.4; api/social/people.rs). Only on a click on the requests page.
+    /// `GET /users/@me/message-requests/supplemental-data?channel_ids=…` (1-25) ->
+    /// `RequestPreviewsLoaded`.
+    FetchRequestPreviews { channel_ids: Vec<Id> },
+    /// `PUT /channels/{c}/recipients/@me {"consent_status":2}` -> `MessageRequestsDone { accepted: true }`.
+    AcceptMessageRequest { channel_id: Id },
+    /// Ignore: one id `DELETE /channels/{c}/recipients/@me`, 2..=50 `PUT
+    /// /channels/recipients/@me/batch-reject` (confirm batches first) ->
+    /// `MessageRequestsDone { accepted: false }`.
+    RejectMessageRequests { channel_ids: Vec<Id> },
+    /// `GET /users/@me/connections` -> `ConnectionsLoaded` (Settings → Connections opened).
+    FetchConnections,
+    /// `PATCH /users/@me/connections/{type}/{id}` with the set toggles, then the list again ->
+    /// `ConnectionsLoaded`.
+    UpdateConnection { kind: String, id: String, visibility: Option<bool>, show_activity: Option<bool> },
+    /// `DELETE /users/@me/connections/{type}/{id}` (confirm first), then the list again.
+    RemoveConnection { kind: String, id: String },
+}
+
+/// Which thread list `SocialCommand::FetchThreads` loads; echoed in `ThreadsLoaded`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ThreadList {
+    /// Active threads of a text/news channel (thread search `archived=false`, latest activity
+    /// first); next page `offset += 25`.
+    Active { offset: u32 },
+    /// Archived threads, newest first. `before`: public/private = the last thread's
+    /// `archive_timestamp`, joined = the last thread's id (`ThreadsView::next_page`).
+    Archived { kind: ArchivedThreads, before: Option<String> },
+    /// Forum / media posts (thread search).
+    Forum(ThreadQuery),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchivedThreads {
+    /// `GET /channels/{c}/threads/archived/public` (READ_MESSAGE_HISTORY).
+    Public,
+    /// `GET /channels/{c}/threads/archived/private` (+ MANAGE_THREADS).
+    Private,
+    /// `GET /channels/{c}/users/@me/threads/archived/private`: private threads I joined.
+    Joined,
+}
+
+/// `GET /channels/{forum}/threads/search` parameters (§2.2).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ThreadQuery {
+    /// Title search (≤ 100 chars).
+    pub name: Option<String>,
+    /// Tag filter (repeated `tag=`, ≤ 20).
+    pub tags: Vec<Id>,
+    /// `tag_setting=match_all` instead of `match_some`.
+    pub match_all_tags: bool,
+    /// None = active and archived.
+    pub archived: Option<bool>,
+    pub sort: ThreadSort,
+    /// 0, 25, 50, … ≤ 9975.
+    pub offset: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[allow(dead_code, reason = "chosen in the forum UI, which is not built yet")]
+pub enum ThreadSort {
+    /// "Recent activity": `sort_by=last_message_time`.
+    #[default]
+    LastActivity,
+    /// "Date posted": `sort_by=creation_time`.
+    Created,
+    /// With a `name` search: `sort_by=relevance`.
+    Relevance,
+}
+
+/// A new forum/media post.
+#[derive(Debug, Clone, Default)]
+pub struct ForumPost {
+    /// Title, 1-100 chars.
+    pub name: String,
+    /// First message (text, files or both).
+    pub content: String,
+    /// ≤ 5 ids from the forum's `available_tags` (moderated ones need MANAGE_THREADS).
+    pub applied_tags: Vec<Id>,
+    /// ≤ `api::upload::MAX_FILES`, pre-checked against `AppState::upload_limit(forum)`.
+    pub files: Vec<UploadFile>,
+    /// 60/1440/4320/10080; the dialog preselects the forum's
+    /// `default_auto_archive_duration.unwrap_or(4320)` (the server does not copy it).
+    pub auto_archive_minutes: u32,
+}
+
+/// Inbox mention filters; echoed in `MentionsLoaded`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MentionFilter {
+    /// "This server only".
+    pub guild_id: Option<Id>,
+    /// Include @role mentions.
+    pub roles: bool,
+    /// Include @everyone / @here.
+    pub everyone: bool,
+}
+
+impl Default for MentionFilter {
+    fn default() -> Self {
+        Self { guild_id: None, roles: true, everyone: true }
+    }
+}
+
+/// UI location sent as `X-Context-Properties` with relationship calls (FEATURES_NOTES §0.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code, reason = "chosen by the social UI, which is not built yet")]
+pub enum ContextLocation {
+    /// Friends list (Pending / All / Blocked rows).
+    Friends,
+    /// A user profile popout or modal.
+    UserProfile,
+    /// A right-click menu.
+    ContextMenu,
+    /// Inside a DM (header / message request bar).
+    DmChannel,
+}
+
+/// Whose friend request `FriendResult` answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FriendTarget {
+    /// `SendFriendRequest` (as typed).
+    Username(String),
+    /// `AcceptFriend`.
+    User(Id),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FriendReply {
+    Done,
+    /// 80013: a request from someone without shared context; ask the user, then send
+    /// `AcceptFriend { confirm_stranger: true }`.
+    ConfirmStranger,
+}
+
+/// Answers to `SocialCommand`s (inside `BackendEvent::Social`). Errors are user-facing text.
+#[derive(Debug)]
+#[allow(clippy::large_enum_variant)] // a few per user action
+pub enum SocialEvent {
+    ThreadsLoaded { channel_id: Id, list: ThreadList, result: Result<ThreadPage, String> },
+    /// A DM / group / thread / forum post the user asked to create or open; Err is the full
+    /// toast text. The state adds the channel and opens it.
+    ChannelOpened(Result<Channel, String>),
+    FriendResult { target: FriendTarget, result: Result<FriendReply, String> },
+    MentionsLoaded { filter: MentionFilter, before: Option<Id>, limit: u8, result: Result<Vec<Message>, String> },
+    ProfileLoaded { user_id: Id, guild_id: Option<Id>, result: Result<Box<UserProfile>, String> },
+    CollectiblesLoaded(Result<Vec<crate::api::collectibles::CatalogItem>, String>),
+    OwnedCollectiblesLoaded(Result<Vec<crate::api::collectibles::CatalogItem>, String>),
+    ProductLoaded { sku_id: Id, result: Result<crate::model::CollectibleProduct, String> },
+    GamesLoaded { ids: Vec<Id>, result: Result<Vec<crate::model::Game>, String> },
+    /// My connections (also after an update / removal).
+    ConnectionsLoaded(Result<Vec<crate::model::ConnectedAccount>, String>),
+    /// The trigger messages of the asked requests (those that have one).
+    RequestPreviewsLoaded { channel_ids: Vec<Id>, result: Result<Vec<Message>, String> },
+    /// Accept / ignore answered; Err is the bare error (the state adds the toast prefix).
+    MessageRequestsDone { channel_ids: Vec<Id>, accepted: bool, result: Result<(), String> },
+}
+
+
+/// Answer of a create/open call: the channel to open, or the full error text.
+fn opened(what: &'static str) -> impl FnOnce(Result<Channel, String>) -> Option<BackendEvent> {
+    move |r| Some(BackendEvent::Social(SocialEvent::ChannelOpened(r.map_err(|e| format!("{what}: {e}")))))
+}
+
+/// `Command::Social`: every request goes through `rest` (answers + 401 handling); the calls
+/// live in `api/social.rs`.
+pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, sink: &EventSink) {
+    use SocialCommand as C;
+    let ev = BackendEvent::Social;
+    match cmd {
+        C::FetchThreads { channel_id, list } => {
+            let l = list.clone();
+            rest(session, sink, move |api| async move { api.threads(channel_id, &l).await }, move |result| {
+                Some(ev(SocialEvent::ThreadsLoaded { channel_id, list, result }))
+            });
+        }
+        C::JoinThread { thread_id } => {
+            rest(session, sink, move |api| async move { api.join_thread(thread_id).await }, failed("Could not join the thread"));
+        }
+        C::LeaveThread { thread_id } => {
+            rest(session, sink, move |api| async move { api.leave_thread(thread_id).await }, failed("Could not leave the thread"));
+        }
+        C::CreateThread { channel_id, name, from_message, private, parent_kind, auto_archive_minutes } => rest(
+            session,
+            sink,
+            move |api| async move { api.create_thread(channel_id, &name, from_message, private, parent_kind, auto_archive_minutes).await },
+            opened("Could not create the thread"),
+        ),
+        C::SetThreadArchived { thread_id, archived } => rest(
+            session,
+            sink,
+            move |api| async move { api.set_thread_archived(thread_id, archived).await },
+            failed(if archived { "Could not archive the thread" } else { "Could not unarchive the thread" }),
+        ),
+        C::CreateForumPost { channel_id, post } => rest(
+            session,
+            sink,
+            move |api| async move { crate::api::threads::create_forum_post(&api, channel_id, post).await },
+            opened("Could not create the post"),
+        ),
+        C::SendFriendRequest { username } => {
+            let u = username.clone();
+            rest(session, sink, move |api| async move { api.send_friend_request(&u).await }, move |result| {
+                Some(ev(SocialEvent::FriendResult { target: FriendTarget::Username(username), result }))
+            });
+        }
+        C::AcceptFriend { user_id, confirm_stranger, location } => rest(
+            session,
+            sink,
+            move |api| async move { api.accept_friend(user_id, confirm_stranger, location).await },
+            move |result| Some(ev(SocialEvent::FriendResult { target: FriendTarget::User(user_id), result })),
+        ),
+        C::RemoveRelationship { user_id, location } => rest(
+            session,
+            sink,
+            move |api| async move { api.remove_relationship(user_id, location).await },
+            failed("Could not update the relationship"),
+        ),
+        C::BlockUser { user_id, location } => {
+            rest(session, sink, move |api| async move { api.block_user(user_id, location).await }, failed("Could not block the user"));
+        }
+        C::OpenDm { user_id } => {
+            rest(session, sink, move |api| async move { api.open_dm(user_id).await }, opened("Could not open the conversation"));
+        }
+        C::CreateGroupDm { recipients } => {
+            rest(session, sink, move |api| async move { api.create_group_dm(&recipients).await }, opened("Could not create the group"));
+        }
+        C::AddRecipient { channel_id, user_id } => {
+            rest(session, sink, move |api| async move { api.add_recipient(channel_id, user_id).await }, move |r| match r {
+                // A 1:1 DM became a new group.
+                Ok(Some(ch)) => Some(ev(SocialEvent::ChannelOpened(Ok(ch)))),
+                Ok(None) => None,
+                Err(e) => Some(BackendEvent::ActionFailed(format!("Could not add the member: {e}"))),
+            });
+        }
+        C::RemoveRecipient { channel_id, user_id } => rest(
+            session,
+            sink,
+            move |api| async move { api.remove_recipient(channel_id, user_id).await },
+            failed("Could not remove the member"),
+        ),
+        C::RenameGroup { channel_id, name } => {
+            rest(session, sink, move |api| async move { api.rename_group(channel_id, &name).await }, failed("Could not rename the group"));
+        }
+        C::CloseDm { channel_id, silent } => rest(
+            session,
+            sink,
+            move |api| async move { api.close_dm(channel_id, silent).await },
+            failed("Could not close the conversation"),
+        ),
+        C::FetchMentions { filter, before, limit } => {
+            rest(session, sink, move |api| async move { api.mentions(filter, before, limit).await }, move |result| {
+                Some(ev(SocialEvent::MentionsLoaded { filter, before, limit, result }))
+            });
+        }
+        C::DeleteMention { message_id } => {
+            rest(session, sink, move |api| async move { api.delete_mention(message_id).await }, failed("Could not remove the mention"));
+        }
+        C::MarkAllRead { acks } => {
+            rest(session, sink, move |api| async move { api.ack_bulk(&acks).await }, failed("Could not mark everything read"));
+        }
+        C::FetchProfile { user_id, guild_id } => rest(
+            session,
+            sink,
+            move |api| async move {
+                let mut p = api.profile(user_id, guild_id).await?;
+                // The note is extra: its failure must not hide the profile.
+                p.note = api.note(user_id).await.ok().flatten();
+                Ok(Box::new(p))
+            },
+            move |result| Some(ev(SocialEvent::ProfileLoaded { user_id, guild_id, result })),
+        ),
+        C::SetFriendNickname { user_id, nickname } => rest(
+            session,
+            sink,
+            move |api| async move { api.set_friend_nickname(user_id, nickname.as_deref()).await },
+            failed("Could not save the friend nickname"),
+        ),
+        C::SetNote { user_id, note } => {
+            rest(session, sink, move |api| async move { api.set_note(user_id, &note).await }, failed("Could not save the note"));
+        }
+        C::FetchCollectibles => rest(
+            session,
+            sink,
+            |api| async move { api.collectibles_catalog().await },
+            move |result| Some(ev(SocialEvent::CollectiblesLoaded(result))),
+        ),
+        C::FetchOwnedCollectibles => rest(
+            session,
+            sink,
+            |api| async move { api.owned_collectibles().await },
+            move |result| Some(ev(SocialEvent::OwnedCollectiblesLoaded(result))),
+        ),
+        C::FetchProduct { sku_id } => rest(
+            session,
+            sink,
+            move |api| async move { api.collectible_product(sku_id).await },
+            move |result| Some(BackendEvent::Social(SocialEvent::ProductLoaded { sku_id, result })),
+        ),
+        C::FetchGames { ids } => {
+            let asked = ids.clone();
+            rest(session, sink, move |api| async move { api.games(&asked).await }, move |result| Some(BackendEvent::Social(SocialEvent::GamesLoaded { ids, result })));
+        }
+        C::FetchRequestPreviews { channel_ids } => {
+            let asked = channel_ids.clone();
+            rest(session, sink, move |api| async move { api.message_request_previews(&asked).await }, move |result| {
+                Some(ev(SocialEvent::RequestPreviewsLoaded { channel_ids, result }))
+            });
+        }
+        C::AcceptMessageRequest { channel_id } => rest(
+            session,
+            sink,
+            move |api| async move { api.accept_message_request(channel_id).await },
+            move |result| Some(ev(SocialEvent::MessageRequestsDone { channel_ids: vec![channel_id], accepted: true, result })),
+        ),
+        C::RejectMessageRequests { channel_ids } => {
+            let asked = channel_ids.clone();
+            rest(session, sink, move |api| async move { api.reject_message_requests(&asked).await }, move |result| {
+                Some(ev(SocialEvent::MessageRequestsDone { channel_ids, accepted: false, result }))
+            });
+        }
+        C::FetchConnections => rest(
+            session,
+            sink,
+            |api| async move { api.connections().await },
+            |result| Some(BackendEvent::Social(SocialEvent::ConnectionsLoaded(result))),
+        ),
+        C::UpdateConnection { kind, id, visibility, show_activity } => rest(
+            session,
+            sink,
+            move |api| async move {
+                api.update_connection(&kind, &id, visibility, show_activity).await?;
+                api.connections().await
+            },
+            |result| Some(BackendEvent::Social(SocialEvent::ConnectionsLoaded(result.map_err(|e| format!("Could not change the connection: {e}"))))),
+        ),
+        C::RemoveConnection { kind, id } => rest(
+            session,
+            sink,
+            move |api| async move {
+                api.remove_connection(&kind, &id).await?;
+                api.connections().await
+            },
+            |result| Some(BackendEvent::Social(SocialEvent::ConnectionsLoaded(result.map_err(|e| format!("Could not remove the connection: {e}"))))),
+        ),
+    }
+}
