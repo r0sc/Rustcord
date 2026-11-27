@@ -146,9 +146,9 @@ const MOD_VIEW: &str = "You need a moderation permission (Kick, Ban, Time Out or
 /// Anyone of these opens the Mod View.
 const MOD_BITS: u64 = perm::KICK_MEMBERS | perm::BAN_MEMBERS | perm::MODERATE_MEMBERS | perm::MANAGE_GUILD;
 
-/// A cached member object: the member list's, mine, or the one a voice state carries.
+/// A cached member object: the member list's, mine, a member search answer, or the one a voice state carries.
 pub fn cached_member(s: &AppState, guild_id: Id, user_id: Id) -> Option<&Member> {
-    s.find_member(guild_id, user_id).or_else(|| {
+    s.find_member(guild_id, user_id).or_else(|| s.chat.member_search.iter().filter(|r| r.guild_id == guild_id).flat_map(|r| &r.members).find(|m| m.user.as_ref().is_some_and(|u| u.id == user_id))).or_else(|| {
         let g = Some(guild_id);
         s.voice_states.values().filter_map(|m| m.get(&user_id)).filter(|v| v.guild_id == g).find_map(|v| v.member.as_ref())
     })
