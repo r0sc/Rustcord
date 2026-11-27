@@ -47,4 +47,32 @@ impl<'de> Deserialize<'de> for Perms {
     pub const MANAGE_GUILD_EXPRESSIONS: u64 = 1 << 30;
     pub const MODERATE_MEMBERS: u64 = 1 << 40;
     pub const CREATE_GUILD_EXPRESSIONS: u64 = 1 << 43;
+    // Text and general (remaining documented bits).
+    pub const PRIORITY_SPEAKER: u64 = 1 << 8;
+    pub const STREAM: u64 = 1 << 9;
+    pub const SEND_TTS_MESSAGES: u64 = 1 << 12;
+    pub const EMBED_LINKS: u64 = 1 << 14;
+    pub const VIEW_GUILD_INSIGHTS: u64 = 1 << 19;
+    pub const USE_APPLICATION_COMMANDS: u64 = 1 << 31;
+    pub const USE_EXTERNAL_STICKERS: u64 = 1 << 37;
+    pub const USE_EMBEDDED_ACTIVITIES: u64 = 1 << 39;
+    pub const VIEW_CREATOR_MONETIZATION_ANALYTICS: u64 = 1 << 41;
+    pub const SEND_VOICE_MESSAGES: u64 = 1 << 46;
+    pub const SET_VOICE_CHANNEL_STATUS: u64 = 1 << 48;
+    pub const USE_EXTERNAL_APPS: u64 = 1 << 50;
+    pub const PIN_MESSAGES: u64 = 1 << 51;
+    // Voice.
+    pub const CONNECT: u64 = 1 << 20;
+    pub const SPEAK: u64 = 1 << 21;
+    pub const MUTE_MEMBERS: u64 = 1 << 22;
+    pub const DEAFEN_MEMBERS: u64 = 1 << 23;
+    pub const MOVE_MEMBERS: u64 = 1 << 24;
+    pub const USE_VAD: u64 = 1 << 25;
+    // Stage and events.
+    pub const REQUEST_TO_SPEAK: u64 = 1 << 32;
+    pub const MANAGE_EVENTS: u64 = 1 << 33;
+    pub const CREATE_EVENTS: u64 = 1 << 44;
+    // Soundboard.
+    pub const USE_SOUNDBOARD: u64 = 1 << 42;
+    pub const USE_EXTERNAL_SOUNDS: u64 = 1 << 45;
     pub const ALL: u64 = u64::MAX;
