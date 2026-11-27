@@ -97,7 +97,7 @@ cargo check
               + request_repaint_after) └──► cache::images::ImageLoader ── cdn/media.discordapp, static.klipy.com
 ```
 - `state::AppState` is owned by the UI thread; it is pure data + logic (no I/O, no egui).
-- `backend.rs` defines `Command`/`BackendEvent` (the only UI<->network contract).
+- `backend/` defines `Command`/`BackendEvent` (the only UI<->network contract); the chat, social and account request and event types live in `backend/{chat,social,account}.rs` and are re-exported from `backend`.
 - `gateway/` normalizes wire payloads into `model::GatewayEvent`; READY guild shape differences,
   DM recipients, member list ops are handled there.
 - `cache/` persists `cache::Snapshot` (JSON) and image bytes; `AppState::{from,to}_snapshot`.
@@ -130,7 +130,7 @@ cargo check
 ## Module ownership (one implementer per row; don't edit other rows' files)
 | Owner | Files |
 |---|---|
-| api | `src/api/*`, body of `backend::run` (+ private helpers in backend.rs) |
+| api | `src/api/*`, body of `backend::run` (+ private helpers in `backend/mod.rs`; the `handle_chat`, `handle_social` and `handle_account` bodies in `backend/{chat,social,account}.rs`) |
 | gateway | `src/gateway/*` (add `payloads.rs`, `inflate.rs`, ... as needed) |
 | state | `src/state.rs` |
 | cache | `src/cache/*`, `src/ui/images.rs` |
@@ -145,7 +145,7 @@ cargo check
 | phase2-profile | `src/overrides.rs` (local banner/avatar and local cosmetics: client-only, never uploaded) |
 | social / server / settings UI | `src/ui/{sidebar,friends,inbox,profile,profile_modal,threads,forum,server_menu,server_settings,user_settings}.rs`, `src/ui/user_settings/*`: split in `docs/SOCIAL_UI_DESIGN.md` |
 | profile | `src/ui/guild_card.rs` (server tag card: join / apply on click), badge popover and `tag_button` in `cosmetics.rs`, server marks (`icons::guild_mark`): see `docs/GUILD_CARD_NOTES.md` |
-| integrator | `src/model.rs`, `src/backend.rs` enums, `src/main.rs`, `src/config.rs`, `src/auth.rs`, `Cargo.toml` |
+| integrator | `src/model/*` (`mod.rs` Id, ReadyData, GatewayEvent; `perm.rs`, `user.rs`, `guild.rs`, `channel.rs`, `message.rs`), the enums and structs in `src/backend/*` (`Command` in `mod.rs`; chat, social and account requests and events in their own files), `src/main.rs`, `src/config.rs`, `src/auth.rs`, `Cargo.toml` |
 | voice | `src/voice/*`, split per file in `docs/VOICE_DESIGN.md` (audio) and `docs/VIDEO_DESIGN.md` (video, Go Live) |
 | chat essentials | `src/api/chat.rs`, `src/api/upload.rs`, `src/state/chat.rs`, `src/emoji.rs`, gateway typing/presence/op 3/op 8: split in `docs/CHAT_ESSENTIALS_DESIGN.md` |
 | social | `src/api/social.rs`, `src/state/social.rs`, gateway thread/recipient/note dispatches: split in `docs/SOCIAL_DESIGN.md` |
@@ -168,7 +168,7 @@ PNGs: Linux hicolor icons 16-512, the macOS `.icns` from 16-1024 (`iconutil` in
 bar template image). Package metadata: `assets/linux/rustcord.desktop`, `assets/macos/Info.plist`
 (`@VERSION@` is replaced with Cargo.toml's version).
 
-Shared-contract items (pub signatures in stubs, `model.rs`, `backend.rs` enums, `UiCx`,
+Shared-contract items (pub signatures in stubs, `model/`, `backend/` enums, `UiCx`,
 `ViewState`, `Snapshot`, `Theme` fields) must not be renamed or removed. You may add private
 helpers, new private modules inside your folder, extra pub helper fns, and `impl` blocks. If a
 contract change is unavoidable, make the smallest additive change and report it.
