@@ -47,6 +47,7 @@ pub(in crate::ui) fn restore(s: &Settings, cmd: &CommandSender) {
     crate::voice::audio::set_output_volume(s.voice_output_volume);
     crate::voice::audio::recover_ducking();
     crate::voice::audio::set_agc(s.voice_agc);
+    crate::voice::transport::qos::set_high_priority(s.voice_qos);
     crate::voice::audio::set_attenuation(s.voice_attenuation, s.attenuate_when_i_speak, s.attenuate_when_others_speak);
     crate::voice::audio::set_ptt_release(s.push_to_talk_release_ms);
     crate::voice::audio::set_auto_sensitivity(s.voice_auto_sensitivity);
@@ -242,6 +243,12 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
     // Live, also in a call: the audio thread reads the flag for every frame.
     if switch_row(ui, cx.theme, "Automatic gain control", Some("Levels your voice so quiet and loud speech reach others at a similar volume."), &mut s.voice_agc) {
         crate::voice::audio::set_agc(s.voice_agc);
+        cx.view.user_settings_ui.voice.dirty = true;
+    }
+
+    // Read when the next voice connection opens.
+    if switch_row(ui, cx.theme, "High packet priority", Some("Asks your network to treat voice packets as urgent. Applies to the next call you join."), &mut cx.settings.voice_qos) {
+        crate::voice::transport::qos::set_high_priority(cx.settings.voice_qos);
         cx.view.user_settings_ui.voice.dirty = true;
     }
 

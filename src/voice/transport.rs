@@ -18,6 +18,7 @@
 //! into `End::Failed` text. Memory: one reusable packet buffer per direction (≤1500 bytes).
 
 mod packet;
+pub mod qos;
 mod video;
 
 use self::packet::{Crypt, Mode, OPUS_PT, RTP_HEADER, RtpHeader, discovery_request, parse_discovery, parse_rtp, uuid_v4, write_rtp_header};
@@ -568,6 +569,7 @@ async fn open_udp(server: SocketAddr, ssrc: u32) -> Option<(UdpSocket, (String, 
     let local: SocketAddr = if server.is_ipv4() { ([0, 0, 0, 0], 0).into() } else { ([0u16; 8], 0).into() };
     let sock = UdpSocket::bind(local).await.ok()?;
     sock.connect(server).await.ok()?;
+    qos::apply(&sock);
     let mut buf = [0u8; MTU];
     for _ in 0..DISCOVERY_TRIES {
         sock.send(&discovery_request(ssrc)).await.ok()?;

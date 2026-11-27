@@ -125,6 +125,8 @@ pub struct Settings {
     pub push_to_talk_release_ms: u16,
     /// Voice & Video > Advanced: automatic gain control levels the mic (off unless switched on).
     pub voice_agc: bool,
+    /// Voice & Video > Advanced: the voice packets are marked high priority (QoS), off unless switched on.
+    pub voice_qos: bool,
     /// Voice & Video > Advanced > Attenuation (Windows): percent other apps are lowered (0 = off),
     /// when I speak, when others speak.
     pub voice_attenuation: u8,
@@ -378,6 +380,7 @@ impl Default for Settings {
             push_to_talk_key: 0,
             push_to_talk_release_ms: 20,
             voice_agc: false,
+            voice_qos: false,
             voice_attenuation: 0,
             attenuate_when_i_speak: false,
             attenuate_when_others_speak: true,
