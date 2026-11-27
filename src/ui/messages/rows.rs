@@ -9,7 +9,7 @@ use super::*;
 pub(super) fn command_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
     let Some((user, command)) = msg.command().filter(|_| !is_reply(msg)) else { return };
     let pal = lc.pal;
-    let member = message_member(cx.state, lc.guild_id, &Message { author: user.clone(), guild_id: msg.guild_id, ..Message::default() });
+    let member = lc.guild_id.and_then(|g| cx.state.find_member(g, user.id).cloned());
     let name = cx.state.member_display_name(lc.guild_id, user, member.as_ref());
     let line = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -25,7 +25,7 @@ pub(super) fn command_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: 
         let color = name_color(cx, lc.guild_id, user.id, member.as_ref(), row_bg(cx, &pal, msg)).unwrap_or(pal.text);
         ui.add(Label::new(RichText::new(name).size(pal.meta()).family(bold_family()).color(color)).selectable(false));
         ui.add(Label::new(RichText::new("used").size(pal.meta()).color(pal.muted)).selectable(false));
-        ui.add(Label::new(RichText::new(command_text(command, msg.kind)).size(pal.meta()).family(bold_family()).color(if command.is_some() { pal.link } else { pal.muted })).selectable(false));
+        ui.add(Label::new(RichText::new(command_text(command, msg.kind)).size(pal.meta()).family(bold_family()).color(if command.is_some() { pal.link } else { pal.muted })).truncate().selectable(false));
     });
     let resp = ui.interact(line.response.rect, ui.make_persistent_id(("rc_command_line", msg.id.0)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
     if resp.on_hover_text("View profile").clicked() {
@@ -70,7 +70,7 @@ pub(super) fn call_length(start: &str, end: &str) -> Option<String> {
     })
 }
 
-/// `RUSTCORD_MSG_DEMO` rows of this lane (`command`): synthetic messages at the end of the open
+/// `RUSTCORD_MSG_DEMO` rows of this lane (`command`, `call`, `thread`): synthetic messages at the end of the open
 /// channel, parsed from wire-shaped JSON like the gateway's. Local state only.
 pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
     let mut rows: Vec<serde_json::Value> = Vec::new();
