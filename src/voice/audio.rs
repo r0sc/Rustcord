@@ -199,6 +199,13 @@ pub fn set_agc(on: bool) {
     AGC_ON.store(on, Relaxed);
 }
 
+/// Automatic input sensitivity on/off (voice activity only), read for every frame.
+static AUTO_SENS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_auto_sensitivity(on: bool) {
+    AUTO_SENS.store(on, Relaxed);
+}
+
 /// Output volume slider maximum (percent; Settings > Voice & Video, the headphone menu).
 pub const MAX_OUTPUT_VOLUME: u16 = 200;
 
@@ -413,6 +420,7 @@ impl Engine {
         self.report_level(db);
         let open = !self.cfg.muted
             && match self.cfg.mode {
+                InputMode::VoiceActivity { .. } if AUTO_SENS.load(Relaxed) => self.vad.open_auto(db).0,
                 InputMode::VoiceActivity { threshold_db } => self.vad.open(db, threshold_db),
                 InputMode::PushToTalk { .. } => self.ptt_until.is_some_and(|t| now < t),
             };

@@ -46,6 +46,7 @@ pub(in crate::ui) fn restore(s: &Settings, cmd: &CommandSender) {
     crate::voice::audio::set_input_volume(s.voice_input_volume);
     crate::voice::audio::set_output_volume(s.voice_output_volume);
     crate::voice::audio::set_agc(s.voice_agc);
+    crate::voice::audio::set_auto_sensitivity(s.voice_auto_sensitivity);
     if s.voice_input.is_some() || s.voice_output.is_some() {
         cmd.send(Command::SetVoiceDevices { input: s.voice_input.clone(), output: s.voice_output.clone() });
     }
@@ -164,8 +165,15 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
     ui.add_space(16.0);
     match &mut mode {
         InputMode::VoiceActivity { threshold_db } => {
+            // Live, also in a call: the audio thread reads the flag for every frame.
+            if switch_row(ui, cx.theme, "Automatically determine input sensitivity", Some("Rustcord follows the noise in your room and opens the mic for louder sounds."), &mut s.voice_auto_sensitivity) {
+                crate::voice::audio::set_auto_sensitivity(s.voice_auto_sensitivity);
+                f.dirty = true;
+            }
+            ui.add_space(8.0);
             field_label(ui, &pal, "Input sensitivity");
-            sensitivity(ui, &pal, threshold_db, v.channel_id.is_some().then_some(v.level));
+            // Inactive while the automatic threshold is on; the meter still shows the level.
+            ui.add_enabled_ui(!s.voice_auto_sensitivity, |ui| sensitivity(ui, &pal, threshold_db, v.channel_id.is_some().then_some(v.level)));
         }
         InputMode::PushToTalk { .. } => {}
     }
