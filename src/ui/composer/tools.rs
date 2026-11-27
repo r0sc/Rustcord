@@ -29,7 +29,8 @@ pub(super) fn parse_quick(text: &str) -> Option<Quick> {
     if let Some(token) = t.strip_prefix('+') {
         let token = token.trim();
         let shortcode = token.len() > 2 && token.starts_with(':') && token.ends_with(':') && !token[1..token.len() - 1].contains([':', ' ']);
-        let wire = token.starts_with('<') && token.ends_with('>') && !token.contains(' ');
+        let wire = token.starts_with("<:") || token.starts_with("<a:");
+        let wire = wire && !token.contains(' ') && super::super::pickers::parse_emoji(token).is_some_and(|e| e.id.is_some());
         return (shortcode || wire || emojis::get(token).is_some()).then(|| Quick::React(token.to_owned()));
     }
     let rest = t.strip_prefix("s/").filter(|r| !r.contains('\n'))?;
@@ -64,12 +65,13 @@ pub(super) fn substitute(content: &str, old: &str, new: &str) -> Option<String> 
 
 /// The reaction for `token` of `+token`: a unicode emoji, a `:shortcode:` (unicode first, then
 /// `custom(name)`: the wire text of a custom emoji I can use here) or a custom emoji's wire text.
-pub(super) fn react_emoji(token: &str, custom: impl Fn(&str) -> Option<String>) -> Option<Emoji> {
+pub(super) fn react_emoji(token: &str, custom: impl Fn(&str) -> Option<String>, usable_id: impl Fn(Id) -> bool) -> Option<Emoji> {
     let wire = match token.strip_prefix(':').and_then(|t| t.strip_suffix(':')) {
-        Some(name) => emojis::get_by_shortcode(name).map(|e| e.as_str().to_owned()).or_else(|| custom(name))?,
+        Some(name) => crate::emoji::by_shortcode(name).map(|e| e.as_str().to_owned()).or_else(|| custom(name))?,
         None => token.to_owned(),
     };
-    super::super::pickers::parse_emoji(&wire)
+    // A custom emoji by wire text goes through the same Nitro / permission gate as the picker.
+    super::super::pickers::parse_emoji(&wire).filter(|e| e.id.is_none_or(&usable_id))
 }
 
 /// Emoticons Discord turns into emoji (typed as their own word).
@@ -78,8 +80,8 @@ const EMOTICONS: &[(&str, &str)] = &[
     (":-)", "🙂"),
     (":(", "🙁"),
     (":-(", "🙁"),
-    (":D", "😃"),
-    (":-D", "😃"),
+    (":D", "😄"),
+    (":-D", "😄"),
     (";)", "😉"),
     (";-)", "😉"),
     (":P", "😛"),
@@ -96,8 +98,8 @@ const EMOTICONS: &[(&str, &str)] = &[
     (":-*", "😘"),
     (":'(", "😢"),
     (">:(", "😠"),
-    ("8)", "😎"),
-    ("B)", "😎"),
+    ("8-)", "😎"),
+    ("B-)", "😎"),
     ("<3", "❤️"),
 ];
 
@@ -192,7 +194,8 @@ pub(super) fn run_quick(cx: &mut UiCx<'_>, ch: Id, quick: Quick) -> Result<(), S
             let custom = |name: &str| {
                 pickers::custom_emoji(state, ch).into_iter().flat_map(|(_, _, list)| list).find(|(e, usable)| *usable && e.name == name).map(|(e, _)| pickers::custom_text(e))
             };
-            let emoji = react_emoji(&token, custom).ok_or_else(|| format!("{token} is not an emoji you can use here"))?;
+            let usable_id = |id: Id| pickers::custom_emoji(state, ch).into_iter().flat_map(|(_, _, list)| list).any(|(e, usable)| usable && e.id == id);
+            let emoji = react_emoji(&token, custom, usable_id).ok_or_else(|| format!("{token} is not an emoji you can use here"))?;
             cx.cmd.send(Command::AddReaction { channel_id: ch, message_id: last, emoji });
         }
         Quick::Substitute { old, new } => {
@@ -242,6 +245,10 @@ mod tests {
         assert_eq!(parse_quick("+:smile:"), Some(Quick::React(":smile:".into())));
         assert_eq!(parse_quick(" +👍 "), Some(Quick::React("👍".into())));
         assert_eq!(parse_quick("+<:pog:123>"), Some(Quick::React("<:pog:123>".into())));
+        assert_eq!(parse_quick("+<a:wave:7>"), Some(Quick::React("<a:wave:7>".into())));
+        for not_emoji in ["+<@12>", "+<#34>", "+<https://x.y>", "+<t:1700000000:R>", "+<@&5>"] {
+            assert_eq!(parse_quick(not_emoji), None, "{not_emoji}");
+        }
         assert_eq!(parse_quick("+1"), None);
         assert_eq!(parse_quick("+ one more"), None);
         assert_eq!(parse_quick("+::"), None);
@@ -267,20 +274,25 @@ mod tests {
     #[test]
     fn reactions_resolve_unicode_shortcodes_and_custom_emoji() {
         let custom = |n: &str| (n == "pog").then(|| "<:pog:42>".to_owned());
-        assert_eq!(react_emoji("👍", custom).and_then(|e| e.name).as_deref(), Some("👍"));
-        assert_eq!(react_emoji(":+1:", custom).and_then(|e| e.name).as_deref(), Some("👍"));
-        let pog = react_emoji(":pog:", custom).unwrap();
+        let any = |_: Id| true;
+        assert_eq!(react_emoji("👍", custom, any).and_then(|e| e.name).as_deref(), Some("👍"));
+        assert_eq!(react_emoji(":+1:", custom, any).and_then(|e| e.name).as_deref(), Some("👍"));
+        let pog = react_emoji(":pog:", custom, any).unwrap();
         assert_eq!((pog.id.map(|i| i.0), pog.name.as_deref()), (Some(42), Some("pog")));
-        assert!(react_emoji(":nope:", custom).is_none());
-        assert!(react_emoji("<a:wave:7>", custom).is_some_and(|e| e.animated));
+        assert!(react_emoji(":nope:", custom, any).is_none());
+        assert!(react_emoji("<a:wave:7>", custom, any).is_some_and(|e| e.animated));
+        assert_eq!(react_emoji(":slight_smile:", custom, any).and_then(|e| e.name).as_deref(), Some("🙂"));
+        let only_42 = |id: Id| id.0 == 42;
+        assert!(react_emoji("<:pog:42>", custom, only_42).is_some());
+        assert!(react_emoji("<a:wave:7>", custom, only_42).is_none(), "wire text of an emoji I may not use");
     }
 
     #[test]
     fn emoticons_become_emoji_only_as_words_and_never_in_code() {
         assert_eq!(emoticons("hi :) bye"), "hi 🙂 bye");
-        assert_eq!(emoticons(":)\n<3 :D"), "🙂\n❤️ 😃");
+        assert_eq!(emoticons(":)\n<3 :D"), "🙂\n❤️ 😄");
         assert_eq!(emoticons("https://x.org :/"), "https://x.org 😕");
-        assert_eq!(emoticons("a:)b :)) 8)x"), "a:)b :)) 8)x");
+        assert_eq!(emoticons("a:)b :)) 8)x Option B)"), "a:)b :)) 8)x Option B)");
         assert_eq!(emoticons("`:)` :)"), "`:)` 🙂");
         assert_eq!(emoticons("``` :) ``` :)"), "``` :) ``` 🙂");
         assert_eq!(emoticons("  two  spaces :( "), "  two  spaces 🙁 ");

@@ -47,7 +47,6 @@ pub fn shortcode(e: &'static Emoji) -> Option<&'static str> {
 
 /// Emoji for a shortcode without colons: Discord or gemoji name, optionally with
 /// `::skin-tone-N` (N 1..=5) as in `thumbsup::skin-tone-2`.
-#[allow(dead_code, reason = "for `:shortcode:` conversion on send, which is not built yet")]
 pub fn by_shortcode(code: &str) -> Option<&'static Emoji> {
     let (name, tone) = match code.split_once("::skin-tone-") {
         Some((name, t)) => (name, t.parse::<u8>().ok().filter(|t| (1..=5).contains(t))?),
