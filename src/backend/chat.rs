@@ -56,6 +56,13 @@ pub enum ChatCommand {
     /// Who reacted (§1.9): `GET …/reactions/{emoji}?type=0|1&limit=100&after=` -> `ReactionUsers`.
     #[allow(dead_code, reason = "sent by the who-reacted popout, which is not built yet")]
     FetchReactionUsers { channel_id: Id, message_id: Id, emoji: Emoji, burst: bool, after: Option<Id> },
+    /// Manage Messages: remove one person's reaction (`burst` = a Super Reaction):
+    /// `DELETE …/reactions/{emoji}/{type}/{user}`. Failures: `ActionFailed`.
+    RemoveUserReaction { channel_id: Id, message_id: Id, emoji: Emoji, burst: bool, user_id: Id },
+    /// Manage Messages: `DELETE …/reactions/{emoji}`, everyone's. Failures: `ActionFailed`.
+    RemoveEmojiReactions { channel_id: Id, message_id: Id, emoji: Emoji },
+    /// Manage Messages: `DELETE …/reactions`. Failures: `ActionFailed`.
+    RemoveAllReactions { channel_id: Id, message_id: Id },
     /// Forward one message to one channel: `POST /channels/{dest}/messages` with a type 1
     /// `message_reference` to `message_id` in `channel_id`, no content -> `Forwarded`.
     Forward { channel_id: Id, guild_id: Option<Id>, message_id: Id, dest: Id, nonce: String },
@@ -330,6 +337,24 @@ pub(super) fn handle_chat(cmd: ChatCommand, session: &mut Option<Session>, sink:
                 move |result| Some(chat_ev(ChatEvent::ReactionUsers { channel_id, message_id, emoji, after, result })),
             );
         }
+        C::RemoveUserReaction { channel_id, message_id, emoji, burst, user_id } => rest(
+            session,
+            sink,
+            move |api| async move { api.remove_user_reaction(channel_id, message_id, &emoji, burst, user_id).await },
+            failed("Could not remove the reaction"),
+        ),
+        C::RemoveEmojiReactions { channel_id, message_id, emoji } => rest(
+            session,
+            sink,
+            move |api| async move { api.remove_emoji_reactions(channel_id, message_id, &emoji).await },
+            failed("Could not remove the reactions"),
+        ),
+        C::RemoveAllReactions { channel_id, message_id } => rest(
+            session,
+            sink,
+            move |api| async move { api.remove_all_reactions(channel_id, message_id).await },
+            failed("Could not remove the reactions"),
+        ),
         C::Forward { channel_id, guild_id, message_id, dest, nonce } => rest(
             session,
             sink,

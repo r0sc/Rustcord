@@ -114,6 +114,27 @@ impl ApiClient {
         self.send_json(Method::GET, url, None).await
     }
 
+    /// Manage Messages: `DELETE /channels/{c}/messages/{m}/reactions/{emoji}/{type}/{user}`
+    /// removes one person's reaction (type 1 = Super Reaction). The gateway's REACTION_REMOVE
+    /// carries the change.
+    pub async fn remove_user_reaction(&self, channel_id: Id, message_id: Id, emoji: &Emoji, burst: bool, user_id: Id) -> Result<(), ApiError> {
+        let url = reaction_removal_url(channel_id, message_id, &[&reaction_path_emoji(emoji)?, if burst { "1" } else { "0" }, &user_id.to_string()]);
+        self.send(Method::DELETE, url, None).await.map(drop)
+    }
+
+    /// Manage Messages: `DELETE /channels/{c}/messages/{m}/reactions/{emoji}` removes everyone's
+    /// reaction with that emoji (REACTION_REMOVE_EMOJI).
+    pub async fn remove_emoji_reactions(&self, channel_id: Id, message_id: Id, emoji: &Emoji) -> Result<(), ApiError> {
+        let url = reaction_removal_url(channel_id, message_id, &[&reaction_path_emoji(emoji)?]);
+        self.send(Method::DELETE, url, None).await.map(drop)
+    }
+
+    /// Manage Messages: `DELETE /channels/{c}/messages/{m}/reactions` clears every reaction
+    /// (REACTION_REMOVE_ALL).
+    pub async fn remove_all_reactions(&self, channel_id: Id, message_id: Id) -> Result<(), ApiError> {
+        self.send(Method::DELETE, reaction_removal_url(channel_id, message_id, &[]), None).await.map(drop)
+    }
+
     /// Forward: `POST /channels/{dest}/messages` with a type 1 `message_reference` to the
     /// message in `src_ch`, no content (MESSAGE_CREATE brings the forward).
     pub async fn forward(&self, src_ch: Id, src_guild: Option<Id>, src_mid: Id, dest: Id, nonce: &str) -> Result<(), ApiError> {
@@ -376,6 +397,13 @@ fn around_url(channel_id: Id, message_id: Id, limit: u8) -> Url {
     url
 }
 
+fn reaction_removal_url(channel_id: Id, message_id: Id, tail: &[&str]) -> Url {
+    let (c, m) = (channel_id.to_string(), message_id.to_string());
+    let mut path = vec!["channels", c.as_str(), "messages", m.as_str(), "reactions"];
+    path.extend_from_slice(tail);
+    ApiClient::url(&path)
+}
+
 fn reaction_users_url(channel_id: Id, message_id: Id, emoji: &str, burst: bool, after: Option<Id>) -> Url {
     let mut url = ApiClient::url(&["channels", &channel_id.to_string(), "messages", &message_id.to_string(), "reactions", emoji]);
     {
@@ -393,6 +421,14 @@ fn reaction_users_url(channel_id: Id, message_id: Id, emoji: &str, burst: bool, 
 mod tests {
     use super::*;
     use crate::api::ratelimit::route_key;
+
+    #[test]
+    fn reaction_removals_use_the_documented_paths() {
+        let p = |tail: &[&str]| reaction_removal_url(Id(1), Id(2), tail).path().to_owned();
+        assert_eq!(p(&[]), "/api/v9/channels/1/messages/2/reactions");
+        assert_eq!(p(&["👍"]), "/api/v9/channels/1/messages/2/reactions/%F0%9F%91%8D");
+        assert_eq!(p(&["blob:9", "1", "77"]), "/api/v9/channels/1/messages/2/reactions/blob:9/1/77");
+    }
 
     #[test]
     fn typing_cooldown_from_body() {

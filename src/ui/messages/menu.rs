@@ -1,5 +1,7 @@
 use super::*;
 
+mod reactions;
+
 /// Quick reactions | Add reaction, Reply, Edit, More ("…", the context menu) at the hovered
 /// message's top-right corner.
 pub(super) fn hover_toolbar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, h: &HoverRow) {
@@ -162,6 +164,7 @@ pub(super) fn message_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mu
     let (can_edit, forwardable) = (msg.can_edit(), msg.forwardable());
     let content = msg.content.clone();
     let (mid, pinned, flags, kind) = (msg.id, msg.pinned, msg.flags, msg.kind);
+    let has_reactions = !msg.reactions.is_empty();
     let embeds = !msg.embeds.is_empty() && flags & SUPPRESS_EMBEDS == 0;
     let ctx = ui.ctx().clone();
     let popup_id = egui::Id::unique(("rc_message_menu", mid.0));
@@ -223,6 +226,9 @@ pub(super) fn message_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mu
                     react(&ctx, cx, lc.ch, mid, e, false);
                 }
             }
+            if has_reactions && !system && menu_item(ui, "View reactions", MenuIcon::Glyph("☺"), pal.text) {
+                reactions::open(&ctx, lc.ch, mid);
+            }
             if own && !system && can_edit && menu_item(ui, "Edit message", MenuIcon::Glyph("✏"), pal.text) {
                 start_edit(cx, lc.ch, mid, &content);
             }
@@ -271,6 +277,14 @@ pub(super) fn message_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mu
                     cx.view.confirm("Remove embeds", "The links in this message stop showing previews for everyone. This can't be undone.", "Remove embeds", then);
                 }
             }
+            if moderator && has_reactions && menu_item(ui, "Remove all reactions", MenuIcon::Glyph("🚫"), pal.danger) {
+                cx.view.confirm(
+                    "Remove all reactions",
+                    "Every reaction is removed from the message, for everyone. This can't be undone.",
+                    "Remove all",
+                    Command::Chat(ChatCommand::RemoveAllReactions { channel_id: lc.ch, message_id: mid }),
+                );
+            }
             crate::plugins::menus::message_items(ui, cx, &plugin_msg, &mut |ui, text, glyph| menu_item(ui, text, MenuIcon::Glyph(glyph), pal.text));
             if can_delete(own, moderator, kind) {
                 ui.separator();
@@ -318,6 +332,11 @@ fn mark_unread(cx: &mut UiCx<'_>, ch: Id, mid: Id) {
     if cx.settings.send_read_acks {
         cx.cmd.send(Command::Chat(ChatCommand::MarkUnread { channel_id: ch, message_id: target, mention_count }));
     }
+}
+
+/// The "View reactions" dialog is open (Esc closes it and nothing else).
+pub(super) fn reactions_open(ctx: &egui::Context) -> bool {
+    reactions::is_open(ctx)
 }
 
 /// Manage Messages in a server channel (never in DMs, where the permission set is a stand-in for "all").
@@ -420,6 +439,7 @@ pub(super) fn on_screen(cx: &UiCx<'_>, ch: Id) -> bool {
 }
 
 pub(super) fn delete_modal(ctx: &egui::Context, cx: &mut UiCx<'_>, lc: &Lcx) {
+    reactions::dialog(ctx, cx, lc);
     let pal = &lc.pal;
     let Some((ch, mid)) = cx.view.confirm_delete else { return };
     // Asked by the other list (chat / thread panel); the chat's list drops one left on neither.

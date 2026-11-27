@@ -2597,6 +2597,7 @@ fn edit_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg
 pub(super) fn overlay_open(ctx: &egui::Context, cx: &UiCx<'_>) -> bool {
     cx.view.reaction_picker.is_some()
         || cx.view.confirm_delete.is_some()
+        || menu::reactions_open(ctx)
         || cx.view.profile_card.is_some()
         || egui::Popup::is_any_open(ctx)
         || composer::emoji_picker_open(ctx)
