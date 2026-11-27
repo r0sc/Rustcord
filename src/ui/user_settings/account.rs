@@ -14,7 +14,7 @@ pub(super) mod security;
 use super::{Page, field_label, finish_op, my_op, op_line, op_state, primary_button};
 mod format;
 
-use crate::api::account::BIO_MAX;
+use crate::api::account::{BIO_MAX, ImageKind, animated_ok};
 use crate::api::cdn;
 use crate::auth::Secret;
 use crate::backend::{AccountCommand, Command, OpKind};
@@ -322,6 +322,8 @@ fn close_editor(cx: &mut UiCx<'_>) {
 fn image_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, kind: OpKind, has_one: bool, allowed: Result<(), &str>) {
     let avatar = kind == OpKind::UpdateAvatar;
     let what = if avatar { "Avatar" } else { "Banner" };
+    let premium = cx.state.me.as_ref().map_or(0, |m| m.premium_type);
+    let animates = animated_ok(if avatar { ImageKind::Avatar } else { ImageKind::Banner }, premium);
     let state = op_state(cx, kind);
     let pending = state == Some(OpState::Pending);
     let mut pick = false;
@@ -336,7 +338,7 @@ fn image_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, kind: OpKind, has_
             }
             let change = crate::ui::messages::button(ui, pal, Btn::Secondary, "Change", !pending && allowed.is_ok());
             pick = match allowed {
-                Ok(()) => change.on_hover_text(if avatar { "PNG, JPG, GIF or WebP up to 10 MB, cropped to a square" } else { "Cropped to 1024×409" }).clicked(),
+                Ok(()) => change.on_hover_text(image_hint(avatar, animates)).clicked(),
                 Err(why) => change.on_disabled_hover_text(why).clicked(),
             };
         });
@@ -348,6 +350,16 @@ fn image_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, kind: OpKind, has_
     if remove {
         let then = Command::Account(image_command(kind, None));
         cx.view.confirm(format!("Remove {}?", what.to_lowercase()), format!("Your {} goes back to the default for everyone.", what.to_lowercase()), "Remove", then);
+    }
+}
+
+/// The Change button's tooltip: what is accepted, and whether a GIF keeps moving (Nitro) or becomes a still.
+fn image_hint(avatar: bool, animates: bool) -> &'static str {
+    match (avatar, animates) {
+        (true, true) => "PNG, JPG, GIF or WebP up to 10 MB, cropped to a square. A GIF keeps its animation.",
+        (true, false) => "PNG, JPG, GIF or WebP up to 10 MB, cropped to a square. A GIF becomes a still picture; animated avatars need Nitro.",
+        (false, true) => "Cropped to 1024×409. A GIF keeps its animation.",
+        (false, false) => "Cropped to 1024×409. A GIF becomes a still picture; animated banners need Nitro.",
     }
 }
 
@@ -386,6 +398,8 @@ pub(super) fn profiles(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     }
     let pal = Pal::new(cx.theme);
     prefill(cx, &me);
+    // The upload call decides GIF or still from the real Nitro type, noted here where it is offered.
+    crate::api::account::note_premium_type(me.premium_type);
     image_row(ui, cx, &pal, OpKind::UpdateAvatar, me.avatar.is_some(), Ok(()));
     // Uploading a banner needs Nitro (§3.2); removing one never does.
     let banner_ok = if me.premium_type != 0 { Ok(()) } else { Err("Profile banners need Nitro") };
@@ -646,7 +660,13 @@ fn preview(ui: &mut egui::Ui, images_cache: &mut images::ImageCache, pal: &Pal, 
 
 #[cfg(test)]
 mod tests {
-    use super::{mask_email, mask_phone};
+    use super::{image_hint, mask_email, mask_phone};
+
+    #[test]
+    fn the_image_hint_says_whether_a_gif_moves() {
+        assert!(image_hint(true, true).contains("keeps its animation") && image_hint(false, true).contains("keeps its animation"));
+        assert!(image_hint(true, false).contains("need Nitro") && image_hint(false, false).contains("need Nitro"));
+    }
 
     #[test]
     fn masks_keep_only_the_domain_and_last_digits() {

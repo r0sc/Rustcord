@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::Read as _;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU8, Ordering};
 use zeroize::Zeroizing;
 
 /// Largest picked image file read at all (it is downscaled before upload).
@@ -61,16 +62,74 @@ impl ImageKind {
 /// Reads a file the user picked (never any other path), refuses it over `MAX_IMAGE_FILE` or
 /// when it is no image, crops/downscales it for `kind` with the `image` crate on a blocking
 /// thread, encodes PNG and returns `data:image/png;base64,…`. Errors are user-facing text.
-// shortcut: animated avatars/emoji are flattened to their first frame; keep GIF bytes untouched
-// for Nitro accounts once the UI offers it.
+/// A GIF stays animated (re-encoded frame by frame, `data:image/gif`) only for an avatar or banner
+/// on an account whose Nitro allows it (`animated_ok`); everything else is flattened to its
+/// first frame.
 pub async fn image_data_uri(path: PathBuf, kind: ImageKind) -> Result<String, ApiError> {
-    let png = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, ApiError> {
+    let animated = animated_ok(kind, PREMIUM_TYPE.load(Ordering::Relaxed));
+    let (mime, bytes) = tokio::task::spawn_blocking(move || -> Result<(&'static str, Vec<u8>), ApiError> {
         let bytes = read_picked(&path)?;
-        to_png(&bytes, kind)
+        if animated && bytes.starts_with(b"GIF8") {
+            return to_gif(&bytes, kind).map(|g| ("gif", g));
+        }
+        to_png(&bytes, kind).map(|p| ("png", p))
     })
     .await
     .map_err(|_| local("Reading the image failed."))??;
-    Ok(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)))
+    Ok(format!("data:image/{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+/// My `premium_type`, noted by the settings page that offers the upload (the call itself has no
+/// account to ask). 0 = no Nitro: every upload is flattened.
+static PREMIUM_TYPE: AtomicU8 = AtomicU8::new(0);
+
+pub fn note_premium_type(premium_type: u8) {
+    PREMIUM_TYPE.store(premium_type, Ordering::Relaxed);
+}
+
+/// Animated avatars need Nitro or Nitro Classic; an animated banner only full Nitro (type 2).
+/// Nitro Basic (3) and no Nitro (0) never animate. Anything else (emoji, icons) is a still.
+pub fn animated_ok(kind: ImageKind, premium_type: u8) -> bool {
+    match kind {
+        ImageKind::Avatar => matches!(premium_type, 1 | 2),
+        ImageKind::Banner => premium_type == 2,
+        ImageKind::GuildIcon | ImageKind::Emoji => false,
+    }
+}
+
+/// Frames kept of an animated upload (a longer GIF is cut, never refused).
+const MAX_GIF_FRAMES: usize = 300;
+
+/// Crops and resizes every frame of a GIF for `kind` and encodes a looping GIF, at most
+/// `MAX_IMAGE_FILE` bytes.
+fn to_gif(bytes: &[u8], kind: ImageKind) -> Result<Vec<u8>, ApiError> {
+    use image::codecs::gif::{GifDecoder, GifEncoder, Repeat};
+    use image::{AnimationDecoder as _, Frame, ImageDecoder as _};
+    let not_image = || local("That file is not an image Rustcord can read (PNG, JPEG, GIF, WebP).");
+    let decoder = GifDecoder::new(std::io::Cursor::new(bytes)).map_err(|_| not_image())?;
+    let (sw, sh) = decoder.dimensions();
+    if sw > 16_384 || sh > 16_384 {
+        return Err(local("That image is too large (over 16384 px)."));
+    }
+    let (w, h) = kind.size();
+    let mut out = Vec::new();
+    {
+        let mut encoder = GifEncoder::new(&mut out);
+        encoder.set_repeat(Repeat::Infinite).map_err(|_| local("Could not convert the image."))?;
+        for frame in decoder.into_frames().take(MAX_GIF_FRAMES) {
+            let frame = frame.map_err(|_| not_image())?;
+            let delay = frame.delay();
+            let still = image::DynamicImage::ImageRgba8(frame.into_buffer()).resize_to_fill(w, h, image::imageops::FilterType::Triangle).into_rgba8();
+            encoder.encode_frame(Frame::from_parts(still, 0, 0, delay)).map_err(|_| local("Could not convert the image."))?;
+        }
+    }
+    if out.is_empty() {
+        return Err(not_image());
+    }
+    if out.len() as u64 > MAX_IMAGE_FILE {
+        return Err(local("That animation is too large (over 10 MB) once resized."));
+    }
+    Ok(out)
 }
 
 /// The picked file, at most `MAX_IMAGE_FILE` bytes (checked before and while reading).
@@ -628,6 +687,34 @@ mod tests {
     fn dims(png: &[u8]) -> (u32, u32) {
         let img = image::load_from_memory(png).unwrap();
         (img.width(), img.height())
+    }
+
+    #[test]
+    fn animated_uploads_follow_the_real_nitro_type() {
+        for (premium, avatar, banner) in [(0, false, false), (1, true, false), (2, true, true), (3, false, false)] {
+            assert_eq!(animated_ok(ImageKind::Avatar, premium), avatar, "avatar, type {premium}");
+            assert_eq!(animated_ok(ImageKind::Banner, premium), banner, "banner, type {premium}");
+        }
+        assert!(!animated_ok(ImageKind::GuildIcon, 2) && !animated_ok(ImageKind::Emoji, 2));
+    }
+
+    #[test]
+    fn a_gif_keeps_its_frames_and_is_cropped_to_the_kind() {
+        use image::codecs::gif::GifEncoder;
+        use image::{AnimationDecoder as _, Frame, RgbaImage};
+        let mut gif = Vec::new();
+        {
+            let mut enc = GifEncoder::new(&mut gif);
+            for shade in [40u8, 200] {
+                enc.encode_frame(Frame::new(RgbaImage::from_pixel(60, 30, image::Rgba([shade, 80, 20, 255])))).unwrap();
+            }
+        }
+        let out = to_gif(&gif, ImageKind::Avatar).unwrap();
+        assert!(out.starts_with(b"GIF8"));
+        let frames = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(out)).unwrap().into_frames().collect_frames().unwrap();
+        assert_eq!(frames.len(), 2);
+        assert_eq!((frames[0].buffer().width(), frames[0].buffer().height()), (512, 512));
+        assert!(to_gif(b"GIF89a-not-really", ImageKind::Avatar).is_err());
     }
 
     #[test]
