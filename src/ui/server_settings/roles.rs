@@ -197,6 +197,8 @@ pub(super) const PERMS: &[(&str, &[PermRow])] = &[
             (7, "View Audit Log", "See who changed what in the server", G),
             (29, "Manage Webhooks", "Create, edit or delete webhooks", G | T),
             (5, "Manage Server", "Change the server's name, icon and settings", G),
+            (19, "View Server Insights", "See the server's growth and engagement numbers", G),
+            (41, "View Creator Monetization Analytics", "See earnings and subscriber numbers for server subscriptions", G),
         ],
     ),
     (
@@ -246,6 +248,8 @@ pub(super) const PERMS: &[(&str, &[PermRow])] = &[
             (22, "Mute Members", "Mute others in voice channels", G | V),
             (23, "Deafen Members", "Deafen others in voice channels", G | V),
             (24, "Move Members", "Move or disconnect members between voice channels", G | V),
+            (32, "Request to Speak", "Ask to speak in Stage channels", G | V),
+            (48, "Set Voice Channel Status", "Set the status line shown under a voice channel", G | V),
         ],
     ),
     (
@@ -518,6 +522,20 @@ pub(super) fn swatch(ui: &mut egui::Ui, pal: &Pal, color: u32, selected: bool) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_permission_is_listed_once_with_its_discord_bit() {
+        let bits: Vec<u8> = PERMS.iter().flat_map(|(_, rows)| rows.iter().map(|r| r.0)).collect();
+        let mut sorted = bits.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), bits.len());
+        let name = |bit| PERMS.iter().flat_map(|(_, r)| r.iter()).find(|r| r.0 == bit).map(|r| r.1);
+        assert_eq!(name(19), Some("View Server Insights"));
+        assert_eq!(name(32), Some("Request to Speak"));
+        assert_eq!(name(41), Some("View Creator Monetization Analytics"));
+        assert_eq!(name(48), Some("Set Voice Channel Status"));
+    }
 
     #[test]
     fn role_styles_switch_and_paint() {
