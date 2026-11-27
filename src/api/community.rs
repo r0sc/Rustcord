@@ -233,7 +233,6 @@ fn clone_body(source: &Value, name: &str) -> Result<Value, ApiError> {
 struct Wire {
     user: WireUser,
     guild_member: Option<WireMember>,
-    premium_guild_since: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -259,6 +258,7 @@ struct WireMember {
 
 fn parse_mod_member(v: &Value, asked: Id) -> ModMember {
     let w: Wire = serde_json::from_value(v.clone()).unwrap_or_default();
+    let in_server = w.guild_member.is_some();
     let m = w.guild_member.unwrap_or_default();
     ModMember {
         user_id: if w.user.id.is_zero() { asked } else { w.user.id },
@@ -266,12 +266,12 @@ fn parse_mod_member(v: &Value, asked: Id) -> ModMember {
         global_name: w.user.global_name,
         avatar: w.user.avatar,
         bot: w.user.bot,
-        in_server: !m.roles.is_empty() || m.joined_at.is_some() || m.nick.is_some(),
+        in_server,
         nick: m.nick,
         roles: m.roles,
         joined_at: m.joined_at,
         timeout_until: m.communication_disabled_until,
-        booster_since: m.premium_since.or(w.premium_guild_since),
+        booster_since: m.premium_since,
     }
 }
 
@@ -345,7 +345,10 @@ mod tests {
         let m = parse_mod_member(&v, Id(5));
         assert_eq!((m.username.as_str(), m.nick.as_deref(), m.roles.len()), ("ann", Some("A"), 2));
         assert_eq!(m.joined_at.as_deref(), Some("2024-01-02T03:04:05+00:00"));
-        assert!(m.in_server && m.timeout_until.is_none() && m.booster_since.is_some());
+        assert!(m.in_server && m.timeout_until.is_none());
+        assert!(m.booster_since.is_none(), "the account-wide boost date is not this server's");
+        let plain = parse_mod_member(&json!({ "user": { "id": "5", "username": "ann" }, "guild_member": {} }), Id(5));
+        assert!(plain.in_server, "a member without roles, nick or join date is still a member");
         // Not in the server: no member object, only the account.
         let gone = parse_mod_member(&json!({ "user": { "id": "6", "username": "bob" } }), Id(6));
         assert!(!gone.in_server && gone.roles.is_empty() && gone.joined_at.is_none());
