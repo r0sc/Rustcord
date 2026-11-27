@@ -119,24 +119,34 @@ pub fn level(db: f32) -> f32 {
 }
 
 /// Voice-activity gate (RMS threshold with hangover).
-#[derive(Default)]
 pub struct Vad {
     hang: u8,
     /// Noise floor estimate (dBFS) for the automatic threshold; None until the first frame.
     floor: Option<f32>,
+    /// Lowest level of each of the last `MIN_WINDOWS` half seconds (minimum statistics), and of
+    /// the half second running now.
+    mins: [f32; MIN_WINDOWS],
+    cur_min: f32,
+    cur_frames: u8,
+}
+
+impl Default for Vad {
+    fn default() -> Self {
+        Vad { hang: 0, floor: None, mins: [f32::INFINITY; MIN_WINDOWS], cur_min: f32::INFINITY, cur_frames: 0 }
+    }
 }
 
 /// Automatic threshold: this far above the noise floor, kept within sensible bounds.
 const AUTO_MARGIN_DB: f32 = 10.0;
 const AUTO_MIN_DB: f32 = -70.0;
 const AUTO_MAX_DB: f32 = -30.0;
-/// Noise floor follow rates per 20 ms frame: down fast (a quiet moment shows the real floor),
-/// up fast while the gate is shut (the room got noisier), up slowly while it is open, and not at
-/// all for a level more than twice the margin above the floor (that is speech: a long speech must
-/// not drag the floor up to the voice).
+/// The floor drops fast to a quieter level (a quiet moment shows the real floor) and rises
+/// slowly toward the lowest level of the last `MIN_WINDOWS` half seconds: speech has pauses
+/// that keep that minimum at the room noise, a steady fan (however loud) does not.
 const FLOOR_DOWN: f32 = 0.3;
-const FLOOR_UP_SHUT: f32 = 0.02;
-const FLOOR_UP_OPEN: f32 = 0.005;
+const FLOOR_UP: f32 = 0.05;
+const MIN_WINDOWS: usize = 6;
+const MIN_WINDOW_FRAMES: u8 = 25;
 
 impl Vad {
     /// One 20 ms frame: open at or above the threshold and for `HANGOVER_FRAMES` frames after.
@@ -155,20 +165,23 @@ impl Vad {
     /// `open` with the threshold chosen from the noise floor ("automatically determine input
     /// sensitivity"): the floor tracks the quietest level lately seen. Returns the gate and the
     /// threshold used.
-    // shortcut: a single-statistic floor (no spectral voice detection); a steady hum louder
-    // than -30 dB needs the manual slider.
+    // shortcut: a single-statistic floor (no spectral voice detection); speech without a pause
+    // for 3 s raises the floor and shuts the gate; the manual slider fixes it.
     pub fn open_auto(&mut self, db: f32) -> (bool, f32) {
         let floor = self.floor.get_or_insert(db.clamp(AUTO_MIN_DB - AUTO_MARGIN_DB, AUTO_MAX_DB - AUTO_MARGIN_DB));
-        let rate = if db < *floor {
-            FLOOR_DOWN
-        } else if db > *floor + 2.0 * AUTO_MARGIN_DB {
-            0.0
-        } else if self.hang > 0 {
-            FLOOR_UP_OPEN
-        } else {
-            FLOOR_UP_SHUT
-        };
-        *floor += (db - *floor) * rate;
+        self.cur_min = self.cur_min.min(db);
+        self.cur_frames += 1;
+        if self.cur_frames >= MIN_WINDOW_FRAMES {
+            self.mins.rotate_left(1);
+            self.mins[MIN_WINDOWS - 1] = self.cur_min;
+            (self.cur_min, self.cur_frames) = (f32::INFINITY, 0);
+        }
+        let lowest = self.mins.iter().fold(self.cur_min, |m, &x| m.min(x));
+        if db < *floor {
+            *floor += (db - *floor) * FLOOR_DOWN;
+        } else if lowest > *floor {
+            *floor += (lowest - *floor) * FLOOR_UP;
+        }
         let threshold = (*floor + AUTO_MARGIN_DB).clamp(AUTO_MIN_DB, AUTO_MAX_DB);
         (self.open(db, threshold), threshold)
     }
@@ -486,16 +499,28 @@ mod tests {
     }
 
     #[test]
-    fn auto_sensitivity_follows_a_noisier_room_but_not_a_long_speech() {
+fn auto_sensitivity_follows_a_noisier_room_but_not_speech_with_pauses() {
         let mut vad = Vad::default();
         auto(&mut vad, -62.0, 100);
-        // Ten seconds of speech at -25 dB: the threshold stays far below it and the floor stays put.
-        let (open, threshold) = auto(&mut vad, -25.0, 500);
+        // Ten seconds of speech at -25 dB with a 100 ms pause every second: the floor stays put.
+        for _ in 0..10 {
+            auto(&mut vad, -25.0, 45);
+            auto(&mut vad, -62.0, 5);
+        }
+        let (open, threshold) = auto(&mut vad, -25.0, 1);
         assert!(open && threshold < -45.0, "threshold {threshold}");
         auto(&mut vad, -62.0, 50);
         // A fan switches on at -45 dB: the gate opens at first, then the floor catches up and it shuts.
         assert!(auto(&mut vad, -45.0, 1).0);
         assert!(!auto(&mut vad, -45.0, 400).0, "the new floor is learned");
+    }
+
+    #[test]
+    fn auto_sensitivity_learns_a_fan_more_than_20_db_over_the_floor() {
+        let mut vad = Vad::default();
+        auto(&mut vad, -65.0, 100);
+        assert!(auto(&mut vad, -44.0, 1).0);
+        assert!(!auto(&mut vad, -44.0, 500).0, "10 s later the fan is the floor");
     }
 
     #[test]
