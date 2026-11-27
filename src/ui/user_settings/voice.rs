@@ -7,7 +7,7 @@
 
 use super::{field_label, switch_row};
 use crate::backend::{Command, CommandSender};
-use crate::config::Settings;
+use crate::config::{InputProfile, Settings};
 use crate::ui::messages::Pal;
 use crate::ui::{hint, section};
 use crate::voice::InputMode;
@@ -40,6 +40,13 @@ impl VoiceForm {
 fn demo(what: &str) -> bool {
     std::env::var_os("RUSTCORD_OFFLINE").is_some() && std::env::var("RUSTCORD_VOICE_DEMO").is_ok_and(|v| v.split(',').any(|w| w == what))
 }
+
+/// The input profiles with what each does here (no echo cancellation yet).
+const PROFILES: [(InputProfile, &str, &str); 3] = [
+    (InputProfile::VoiceIsolation, "Voice isolation", "Noise suppression and automatic gain control: for a room with a fan, keys or other people."),
+    (InputProfile::Studio, "Studio", "No processing at all: your microphone as it is, for a quiet room and a good microphone."),
+    (InputProfile::Custom, "Custom", "Choose noise suppression and gain control yourself."),
+];
 
 /// The saved input mode (push-to-talk only with a key).
 fn input_mode(s: &Settings) -> InputMode {
@@ -307,20 +314,38 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
         }
     }
 
-    section(ui, cx.theme, "Noise suppression");
-    // Live, also in a call: the audio thread reads the flag for every frame.
-    if switch_row(ui, cx.theme, "Noise suppression", Some("Takes keyboard clicks, fans and other background sound out of your voice before it is sent. Also a button in the voice panel."), &mut s.noise_suppression) {
+    section(ui, cx.theme, "Input profile");
+    let old_profile = s.input_profile;
+    let mut profile = old_profile;
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
+        ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.5, pal.tk.edge);
+        for (p, label, text) in PROFILES {
+            if ui.radio(profile == p, label).clicked() {
+                profile = p;
+            }
+            hint(ui, cx.theme, text);
+        }
+    });
+    if profile != old_profile {
+        s.set_input_profile(profile);
+        // Live, also in a call: the audio thread reads the flags for every frame.
         crate::voice::audio::set_noise_suppression(s.noise_suppression);
-        cx.view.user_settings_ui.voice.dirty = true;
-    }
-
-    section(ui, cx.theme, "Advanced");
-    // Live, also in a call: the audio thread reads the flag for every frame.
-    if switch_row(ui, cx.theme, "Automatic gain control", Some("Levels your voice so quiet and loud speech reach others at a similar volume."), &mut s.voice_agc) {
         crate::voice::audio::set_agc(s.voice_agc);
         cx.view.user_settings_ui.voice.dirty = true;
     }
+    if s.input_profile == InputProfile::Custom {
+        ui.add_space(8.0);
+        let ns = switch_row(ui, cx.theme, "Noise suppression", Some("Takes keyboard clicks, fans and other background sound out of your voice before it is sent. Also a button in the voice panel."), &mut s.noise_suppression);
+        let agc = switch_row(ui, cx.theme, "Automatic gain control", Some("Levels your voice so quiet and loud speech reach others at a similar volume."), &mut s.voice_agc);
+        if ns || agc {
+            crate::voice::audio::set_noise_suppression(s.noise_suppression);
+            crate::voice::audio::set_agc(s.voice_agc);
+            cx.view.user_settings_ui.voice.dirty = true;
+        }
+    }
 
+    section(ui, cx.theme, "Advanced");
     // Read when the next voice connection opens.
     if switch_row(ui, cx.theme, "High packet priority", Some("Asks your network to treat voice packets as urgent. Applies to the next call you join."), &mut cx.settings.voice_qos) {
         crate::voice::transport::qos::set_high_priority(cx.settings.voice_qos);

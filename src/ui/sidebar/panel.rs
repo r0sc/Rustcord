@@ -342,6 +342,7 @@ fn noise_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
     resp.widget_info(|| WidgetInfo::selected(Role::Button, true, on, "Noise suppression"));
     if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         cx.settings.noise_suppression = !on;
+        cx.settings.keep_input_profile_honest();
         crate::voice::audio::set_noise_suppression(!on);
         if let Err(e) = cx.settings.save() {
             cx.view.toast(format!("Could not save settings: {e}"), true);

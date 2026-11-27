@@ -84,6 +84,19 @@ pub enum PeopleColors {
     Off,
 }
 
+/// Voice & Video > Input profile: presets over the microphone processing switches.
+/// Custom (the default) keeps whatever the switches say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum InputProfile {
+    /// Noise suppression and automatic gain control on.
+    VoiceIsolation,
+    /// Everything off: the microphone as it is.
+    Studio,
+    #[default]
+    Custom,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AnimateMode {
@@ -123,6 +136,8 @@ pub struct Settings {
     pub push_to_talk_key: u16,
     /// Push-to-talk keeps the mic open this long (ms, 0-2000) after the key is released.
     pub push_to_talk_release_ms: u16,
+    /// Voice & Video > Input profile.
+    pub input_profile: InputProfile,
     /// Voice & Video > Noise suppression: RNNoise takes non-voice sound out of the microphone (on unless switched off, like Discord's Krisp).
     pub noise_suppression: bool,
     /// Voice & Video > Advanced: automatic gain control levels the mic (off unless switched on).
@@ -381,6 +396,7 @@ impl Default for Settings {
             push_to_talk: false,
             push_to_talk_key: 0,
             push_to_talk_release_ms: 20,
+            input_profile: InputProfile::Custom,
             noise_suppression: true,
             voice_agc: false,
             voice_qos: false,
@@ -445,6 +461,7 @@ impl Settings {
         self.push_to_talk = d.push_to_talk;
         self.push_to_talk_key = d.push_to_talk_key;
         self.push_to_talk_release_ms = d.push_to_talk_release_ms;
+        self.input_profile = d.input_profile;
         self.noise_suppression = d.noise_suppression;
         self.voice_agc = d.voice_agc;
         self.voice_qos = d.voice_qos;
@@ -453,6 +470,28 @@ impl Settings {
         self.attenuate_when_others_speak = d.attenuate_when_others_speak;
         self.voice_auto_sensitivity = d.voice_auto_sensitivity;
         self.camera = d.camera;
+    }
+
+    /// Picks an input profile: the presets set the processing switches, Custom leaves them.
+    pub fn set_input_profile(&mut self, profile: InputProfile) {
+        match profile {
+            InputProfile::VoiceIsolation => (self.noise_suppression, self.voice_agc) = (true, true),
+            InputProfile::Studio => (self.noise_suppression, self.voice_agc) = (false, false),
+            InputProfile::Custom => {}
+        }
+        self.input_profile = profile;
+    }
+
+    /// After a processing switch changed on its own: a preset the switches no longer match turns into Custom.
+    pub fn keep_input_profile_honest(&mut self) {
+        let matches = match self.input_profile {
+            InputProfile::VoiceIsolation => self.noise_suppression && self.voice_agc,
+            InputProfile::Studio => !self.noise_suppression && !self.voice_agc,
+            InputProfile::Custom => true,
+        };
+        if !matches {
+            self.input_profile = InputProfile::Custom;
+        }
     }
 
     /// Hands the options read deep in renderers to their globals (role colours, saturation).
@@ -539,6 +578,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn input_profiles_set_the_switches_and_fall_back_to_custom() {
+        let mut s = Settings::default();
+        assert_eq!((s.input_profile, s.noise_suppression, s.voice_agc), (InputProfile::Custom, true, false), "the old behaviour is Custom");
+        s.set_input_profile(InputProfile::VoiceIsolation);
+        assert_eq!((s.noise_suppression, s.voice_agc), (true, true));
+        s.keep_input_profile_honest();
+        assert_eq!(s.input_profile, InputProfile::VoiceIsolation);
+        s.noise_suppression = false;
+        s.keep_input_profile_honest();
+        assert_eq!(s.input_profile, InputProfile::Custom, "a switch changed: no longer the preset");
+        s.set_input_profile(InputProfile::Studio);
+        assert_eq!((s.noise_suppression, s.voice_agc), (false, false));
+        s.set_input_profile(InputProfile::Custom);
+        assert_eq!((s.noise_suppression, s.voice_agc), (false, false), "Custom keeps the switches");
+        let old: Settings = toml::from_str("theme = \"Ember Dark\"
+").unwrap();
+        assert_eq!(old.input_profile, InputProfile::Custom);
+    }
+
+    #[test]
     fn reset_voice_restores_every_voice_default_and_nothing_else() {
         let mut s = Settings {
             voice_input: Some("Mic".into()),
@@ -549,6 +608,7 @@ mod tests {
             push_to_talk: true,
             push_to_talk_key: 0x56,
             push_to_talk_release_ms: 900,
+            input_profile: InputProfile::Studio,
             noise_suppression: false,
             voice_agc: true,
             voice_qos: true,
