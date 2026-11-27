@@ -76,6 +76,12 @@ pub struct CallUi {
     frames: Option<Arc<VideoFrames>>,
     /// Screen share picker form (screen_share.rs).
     pub(super) share: ShareForm,
+    /// Header menu: tiles of people with no video or stream are left out (while anyone has one).
+    hide_voice_only: bool,
+    /// Header menu: an expanded tile hides the strip of the others.
+    hide_strip: bool,
+    /// How many tiles the last pass left out, for the menu's label.
+    hidden: usize,
     demo_done: bool,
 }
 
@@ -259,6 +265,12 @@ struct Tile {
     ringing: bool,
 }
 
+/// Which tiles show: with `hide` only those with video (a camera or a stream), unless nobody has any (an empty stage helps no one).
+fn shown(hide: bool, has_media: &[bool]) -> Vec<bool> {
+    let any = has_media.iter().any(|m| *m);
+    has_media.iter().map(|m| !hide || !any || *m).collect()
+}
+
 /// Stream tiles first, then everyone in the call by name; me even before my voice state echoes.
 fn tiles(cx: &UiCx<'_>, ch: Id) -> Vec<Tile> {
     let s = &*cx.state;
@@ -357,10 +369,32 @@ fn header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
         let pill = Rect::from_min_size(pos2(x, cy - 8.0), vec2(w, 16.0));
         ui.interact(pill, ui.make_persistent_id("call_live"), Sense::hover()).on_hover_text("You are sharing your screen");
     }
+    let more = stage_button(ui, toggle.translate(vec2(-36.0, 0.0)), "call_more", Icon::More, "More options", false);
+    view_menu(cx, &more);
     let chat = cx.view.call_ui.chat;
     if stage_button(ui, toggle, "call_chat_toggle", Icon::Message, if chat { "Hide chat" } else { "Show chat" }, chat).clicked() {
         cx.view.call_ui.chat = !chat;
     }
+}
+
+/// The header's ⋯ menu: what the stage shows. Kept for this session only.
+fn view_menu(cx: &mut UiCx<'_>, more: &egui::Response) {
+    let text = cx.theme.colors.text.to_color32();
+    let ui_state = &mut cx.view.call_ui;
+    let (label, focused) = (
+        if ui_state.hidden > 0 { format!("Show non-video participants ({} hidden)", ui_state.hidden) } else { "Show non-video participants".to_owned() },
+        ui_state.focus.is_some(),
+    );
+    egui::Popup::menu(more).align(egui::RectAlign::BOTTOM_END).gap(4.0).show(|ui| {
+        messages::menu_setup(ui);
+        if messages::menu_item(ui, &label, messages::MenuIcon::Check(!ui_state.hide_voice_only), text) {
+            ui_state.hide_voice_only = !ui_state.hide_voice_only;
+        }
+        // The strip only exists while a tile is expanded.
+        if focused && messages::menu_item(ui, "Show members", messages::MenuIcon::Check(!ui_state.hide_strip), text) {
+            ui_state.hide_strip = !ui_state.hide_strip;
+        }
+    });
 }
 
 /// The "Live" tag (badge role on `red`, the `danger_fill`; chip radius) whose left edge is
@@ -397,7 +431,11 @@ fn stage_button(ui: &mut egui::Ui, rect: Rect, salt: &str, icon: Icon, tip: &str
 /// call area above a DM's chat (dm_call.rs).
 pub(super) fn stage(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
     let rect = ui.max_rect();
-    let tiles = tiles(cx, ch);
+    let mut tiles = tiles(cx, ch);
+    let mask = shown(cx.view.call_ui.hide_voice_only, &tiles.iter().map(|t| t.video.is_some() || t.stream.is_some()).collect::<Vec<_>>());
+    cx.view.call_ui.hidden = mask.iter().filter(|s| !**s).count();
+    let mut keep = mask.into_iter();
+    tiles.retain(|_| keep.next().unwrap_or(true));
     let focus = cx.view.call_ui.focus.clone().and_then(|f| tiles.iter().position(|t| t.key == f));
     if focus.is_none() {
         cx.view.call_ui.focus = None;
@@ -487,7 +525,7 @@ fn fade(p: &egui::Painter, r: Rect) {
 /// Tile `i` large, the others in a strip below (scrolls sideways when even square tiles don't fit).
 fn focused(ui: &mut egui::Ui, cx: &mut UiCx<'_>, tiles: &[Tile], i: usize, area: Rect, glow: &mut Vec<Shape>) {
     // A short stage has no room for the strip: the focused tile alone.
-    let others = if area.height() < 200.0 { 0 } else { tiles.len() - 1 };
+    let others = if area.height() < 200.0 || cx.view.call_ui.hide_strip { 0 } else { tiles.len() - 1 };
     let strip_h = if others == 0 { 0.0 } else { (area.height() * 0.2).clamp(72.0, 132.0) };
     let main = area.with_max_y(area.bottom() - if others == 0 { 0.0 } else { strip_h + GAP });
     // First, so it gets one of the 4 remote videos.
@@ -858,7 +896,7 @@ fn arrow_button(ui: &mut egui::Ui, rect: Rect, salt: &str, tip: &str, enabled: b
 /// users join: one speaking, one muted, one deafened and live, one with the camera on),
 /// `video` (their camera as a 4:3 test picture, my camera on, the live stream watched),
 /// `share` (I share my screen), `focus` (the first tile expanded), `chat` (text chat open),
-/// `connecting` (still joining), `picker` (the screen share picker with sample sources),
+/// `hidevoice` / `hidestrip` (the header menu's two switches on), `connecting` (still joining), `picker` (the screen share picker with sample sources),
 /// `stream:<picture>` (with `people`: the third user's stream, watched, showing that local PNG /
 /// JPEG instead of `video`'s test desktop; README screenshots), `connect` (joining for the first
 /// 2 s after start, then connected: the island's dot and width; local state only), `speak` (with
@@ -920,6 +958,8 @@ pub(super) fn demo(cx: &mut UiCx<'_>) {
             }
             "focus" => cx.view.call_ui.focus = tiles(cx, ch).first().map(|t| t.key.clone()),
             "chat" => cx.view.call_ui.chat = true,
+            "hidevoice" => cx.view.call_ui.hide_voice_only = true,
+            "hidestrip" => cx.view.call_ui.hide_strip = true,
             "connecting" => cx.state.voice.connected = false,
             "connect" => {}
             "picker" => {
@@ -1008,6 +1048,14 @@ fn demo_frame(frames: &VideoFrames, key: VideoKey, (w, h): (u32, u32), desktop: 
 mod tests {
     use super::*;
     use crate::voice::video::VideoEvent;
+
+    #[test]
+    fn voice_only_tiles_hide_only_while_someone_has_video() {
+        assert_eq!(shown(false, &[true, false]), [true, true]);
+        assert_eq!(shown(true, &[true, false, false, true]), [true, false, false, true]);
+        assert_eq!(shown(true, &[false, false]), [true, true], "nobody has video: everyone stays");
+        assert!(shown(true, &[]).is_empty());
+    }
 
     #[test]
     fn grid_picks_the_largest_tiles() {
