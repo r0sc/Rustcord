@@ -74,6 +74,11 @@ impl AppState {
                 let (allow, deny) = old.map_or((0, 0), |o| (o.allow.0, o.deny.0));
                 check(((allow ^ overwrite.allow.0) | (deny ^ overwrite.deny.0)) & !have == 0, GRANT)
             }
+            // Every overwrite it would write must be one I could write myself.
+            C::SyncChannelPermissions { channel_id, overwrites } => {
+                need(channel(*channel_id), perm::MANAGE_ROLES, MANAGE_ROLE)?;
+                overwrites.iter().try_for_each(|o| self.account_check(&C::SetPermissionOverwrite { channel_id: *channel_id, overwrite: o.clone() }))
+            }
             C::DeletePermissionOverwrite { channel_id, .. } => need(channel(*channel_id), perm::MANAGE_ROLES, MANAGE_ROLE),
             C::CreateRole { guild_id, role } => {
                 let have = guild(*guild_id);
@@ -229,6 +234,15 @@ mod tests {
         // A MANAGE_ROLES overwrite for me here lifts the rule.
         text(&mut s).permission_overwrites = vec![ow(MOD_ROLE, perm::MANAGE_ROLES)];
         assert_eq!(s.account_check(&set(ow(HIGH_ROLE, perm::BAN_MEMBERS))), Ok(()));
+        // Sync now writes the category's list: every entry must be writable by me.
+        let sync = |overwrites| AccountCommand::SyncChannelPermissions { channel_id: TEXT, overwrites };
+        text(&mut s).permission_overwrites.clear();
+        assert_eq!(s.account_check(&sync(vec![ow(LOW_ROLE, perm::SEND_MESSAGES)])), Ok(()));
+        assert_eq!(s.account_check(&sync(vec![ow(LOW_ROLE, perm::BAN_MEMBERS)])), Err(GRANT), "a bit I do not have");
+        text(&mut s).permission_overwrites = vec![ow(MOD_ROLE, 0)];
+        let mut plain = state(perm::ATTACH_FILES);
+        plain.channels.get_mut(&TEXT).unwrap().permission_overwrites.clear();
+        assert_eq!(plain.account_check(&sync(vec![])), Err(MANAGE_ROLE));
     }
 
     #[test]

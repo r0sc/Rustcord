@@ -118,6 +118,9 @@ pub enum AccountCommand {
     UpdateChannel { channel_id: Id, patch: ChannelPatch },
     /// `DELETE /channels/{c}` (confirm first). CHANNEL_DELETE follows.
     DeleteChannel { channel_id: Id },
+    /// `PATCH /channels/{c} {"permission_overwrites"}`: the channel's overwrites become exactly
+    /// these (the category's, for "Sync now"). MANAGE_ROLES.
+    SyncChannelPermissions { channel_id: Id, overwrites: Vec<crate::model::Overwrite> },
     /// `PATCH /guilds/{g}/channels [...]`: the whole affected sorting bucket, contiguous positions.
     ReorderChannels { guild_id: Id, positions: Vec<ChannelPosition> },
     /// `PUT /channels/{c}/permissions/{overwrite.id}` (MANAGE_ROLES; only bits I have).
@@ -338,6 +341,7 @@ pub enum OpKind {
     CreateChannel,
     UpdateChannel,
     DeleteChannel,
+    SyncChannelPermissions,
     ReorderChannels,
     SetPermissionOverwrite,
     DeletePermissionOverwrite,
@@ -413,6 +417,7 @@ impl AccountCommand {
             C::CreateChannel { guild_id, .. } => (OpKind::CreateChannel, Some(*guild_id)),
             C::UpdateChannel { channel_id, .. } => (OpKind::UpdateChannel, Some(*channel_id)),
             C::DeleteChannel { channel_id } => (OpKind::DeleteChannel, Some(*channel_id)),
+            C::SyncChannelPermissions { channel_id, .. } => (OpKind::SyncChannelPermissions, Some(*channel_id)),
             C::ReorderChannels { guild_id, .. } => (OpKind::ReorderChannels, Some(*guild_id)),
             C::SetPermissionOverwrite { channel_id, .. } => (OpKind::SetPermissionOverwrite, Some(*channel_id)),
             C::DeletePermissionOverwrite { channel_id, .. } => (OpKind::DeletePermissionOverwrite, Some(*channel_id)),
@@ -480,6 +485,7 @@ impl AccountCommand {
                 | C::CreateChannel { .. }
                 | C::UpdateChannel { .. }
                 | C::DeleteChannel { .. }
+                | C::SyncChannelPermissions { .. }
                 | C::SetPermissionOverwrite { .. }
                 | C::DeletePermissionOverwrite { .. }
                 | C::UpdateGuild { .. }
@@ -819,6 +825,12 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
         C::DeleteChannel { channel_id } => {
             rest(session, sink, move |api| async move { api.delete_channel(channel_id).await }, done(op, "Could not delete the channel"));
         }
+        C::SyncChannelPermissions { channel_id, overwrites } => rest(
+            session,
+            sink,
+            move |api| async move { api.sync_channel_permissions(channel_id, &overwrites).await },
+            done(op, "Could not sync the permissions"),
+        ),
         C::ReorderChannels { guild_id, positions } => rest(
             session,
             sink,

@@ -140,6 +140,13 @@ impl ApiClient {
         self.send_admin(Method::PATCH, channel_url(channel_id), Some(body.into()), &[]).await.map(drop)
     }
 
+    /// `PATCH /channels/{c} {"permission_overwrites": [...]}`: replaces the whole list (an empty
+    /// one clears it). Unverified live: Discord's own "Sync now" may send more fields.
+    pub async fn sync_channel_permissions(&self, channel_id: Id, overwrites: &[crate::model::Overwrite]) -> Result<(), ApiError> {
+        let body = json!({ "permission_overwrites": overwrites });
+        self.send_admin(Method::PATCH, channel_url(channel_id), Some(body), &[]).await.map(drop)
+    }
+
     /// `DELETE /channels/{c}`. 50074 -> readable text.
     pub async fn delete_channel(&self, channel_id: Id) -> Result<(), ApiError> {
         self.send_admin(Method::DELETE, channel_url(channel_id), None, &[]).await.map(drop)

@@ -140,6 +140,16 @@ pub(super) fn tristate(ui: &mut egui::Ui, pal: &Pal, value: i8) -> Option<i8> {
     out
 }
 
+/// Overwrites compared as sets: their order and all-zero entries don't count.
+pub(super) fn same_overwrites(a: &[Overwrite], b: &[Overwrite]) -> bool {
+    let norm = |v: &[Overwrite]| {
+        let mut k: Vec<_> = v.iter().filter(|o| o.allow.0 | o.deny.0 != 0).map(|o| (o.id.0, o.kind, o.allow.0, o.deny.0)).collect();
+        k.sort_unstable();
+        k
+    };
+    norm(a) == norm(b)
+}
+
 /// Edit Channel > Permissions: the overwrite targets (@everyone, roles, members; "+" adds a
 /// role) and deny / inherit / allow per permission of the selected one.
 pub(super) fn channel_permissions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, channel_id: Id) {
@@ -158,6 +168,30 @@ pub(super) fn channel_permissions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id
     page_title(ui, theme, "Channel permissions");
     if let Err(why) = manage {
         hint(ui, theme, why);
+    }
+    // Under a category: does this channel still follow it?
+    if ch.kind != ct::GUILD_CATEGORY
+        && let Some(cat) = ch.parent_id.and_then(|p| state.channels.get(&p)).filter(|c| c.kind == ct::GUILD_CATEGORY)
+    {
+        let cat_name = cat.name.clone().unwrap_or_default();
+        let synced = same_overwrites(&ch.permission_overwrites, &cat.permission_overwrites);
+        let sync = AccountCommand::SyncChannelPermissions { channel_id, overwrites: cat.permission_overwrites.clone() };
+        ui.horizontal(|ui| {
+            if synced {
+                hint(ui, theme, &format!("Synced with {cat_name}"));
+            } else {
+                hint(ui, theme, &format!("Permissions differ from {cat_name}"));
+                let allowed = state.account_check(&sync);
+                let mut b = button(ui, &pal, Btn::Secondary, "Sync now", allowed.is_ok());
+                if let Err(why) = allowed {
+                    b = b.on_disabled_hover_text(why);
+                }
+                if b.on_hover_text("Use the category's permissions here").clicked() {
+                    let body = "This channel's own permissions are replaced by the category's.".to_owned();
+                    acts.push(Act::Ask { title: format!("Sync with {cat_name}?"), body, button: "Sync now", then: sync, danger: false, watch: false });
+                }
+            }
+        });
     }
     // Targets: @everyone, roles with an overwrite (highest first, plus a newly added one), members.
     let (target, kind) = s.target.unwrap_or((guild_id, 0));
@@ -268,4 +302,23 @@ pub(super) fn channel_permissions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id
         None => {}
     }
     apply(cx, guild_id, acts);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ow(id: u64, kind: u8, allow: u64, deny: u64) -> Overwrite {
+        Overwrite { id: Id(id), kind, allow: Perms(allow), deny: Perms(deny) }
+    }
+
+    #[test]
+    fn a_channel_is_synced_when_its_overwrites_match_the_categorys_in_any_order() {
+        let cat = [ow(1, 0, 4, 0), ow(2, 1, 0, 8)];
+        assert!(same_overwrites(&[ow(2, 1, 0, 8), ow(1, 0, 4, 0)], &cat));
+        assert!(same_overwrites(&[ow(2, 1, 0, 8), ow(1, 0, 4, 0), ow(9, 0, 0, 0)], &cat), "an empty overwrite counts for nothing");
+        assert!(!same_overwrites(&[ow(1, 0, 4, 0)], &cat), "a missing one");
+        assert!(!same_overwrites(&[ow(1, 0, 5, 0), ow(2, 1, 0, 8)], &cat), "a different bit");
+        assert!(same_overwrites(&[], &[]));
+    }
 }
