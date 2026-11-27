@@ -273,6 +273,10 @@ impl Message {
 
     /// The person who ran the command this message answers, and the command's name.
     pub fn command(&self) -> Option<(&User, Option<&str>)> {
+        // Only slash and context command replies; a button or form answer is a plain message.
+        if !matches!(self.kind, 20 | 23) {
+            return None;
+        }
         let i = self.interaction.as_ref().filter(|i| i.user.is_some()).or(self.interaction_metadata.as_ref())?;
         let name = [&self.interaction, &self.interaction_metadata].into_iter().flatten().find_map(|i| i.name.as_deref()).map(|n| n.trim_start_matches('/')).filter(|n| !n.is_empty());
         Some((i.user.as_ref()?, name))
@@ -586,8 +590,11 @@ mod tests {
         // The newer field alone has the user; the name is unverified, so none is invented.
         let m: Message = serde_json::from_str(r#"{"id":"5","type":20,"interaction_metadata":{"id":"1","type":2,"user":{"id":"9","username":"ann"}}}"#).unwrap();
         assert_eq!(m.command().map(|(u, n)| (u.id.0, n)), Some((9, None)));
-        let m: Message = serde_json::from_str(r#"{"id":"5","interaction_metadata":{"name":"/ping","user":{"id":"9"}}}"#).unwrap();
+        let m: Message = serde_json::from_str(r#"{"id":"5","type":23,"interaction_metadata":{"name":"/ping","user":{"id":"9"}}}"#).unwrap();
         assert_eq!(m.command().and_then(|c| c.1), Some("ping"));
+        // A button or form answer (kind 0) is no command reply.
+        let m: Message = serde_json::from_str(r#"{"id":"5","type":0,"interaction_metadata":{"type":3,"user":{"id":"9"}}}"#).unwrap();
+        assert!(m.command().is_none());
         // A wrong shape is no command, not a lost message.
         let m: Message = serde_json::from_str(r#"{"id":"5","interaction":"x"}"#).unwrap();
         assert!(m.command().is_none());
