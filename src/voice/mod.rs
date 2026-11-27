@@ -216,7 +216,7 @@ impl Target {
         let (endpoint, token) = self.server.take()?;
         let server_id = self.guild_id.unwrap_or(self.channel_id);
         let channel_id = self.channel_id;
-        Some(transport::ConnectInfo { server_id, channel_id, user_id: me, session_id, token, endpoint, dave_group: channel_id, video: None })
+        Some(transport::ConnectInfo { server_id, channel_id, user_id: me, session_id, token, endpoint, dave_group: channel_id, video: None, mark_priority: true })
     }
 }
 

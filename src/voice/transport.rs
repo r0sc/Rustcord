@@ -89,6 +89,8 @@ pub struct ConnectInfo {
     pub dave_group: Id,
     /// Video of this connection (docs/VIDEO_DESIGN.md); None = audio only (no H264 declared).
     pub video: Option<VideoLink>,
+    /// The voice call (not Go Live, whose video must not ride the voice priority class) may mark its packets (`qos`).
+    pub mark_priority: bool,
 }
 
 /// How a connection ended; the manager decides what follows.
@@ -421,7 +423,7 @@ impl Conn {
         }
         let ready = data::<Ready>(text).ok_or_else(|| failed("The voice server sent an unreadable reply."))?;
         let mode = Mode::pick(&ready.modes).ok_or_else(|| failed("The voice server offers no supported encryption."))?;
-        let sock = open_udp(SocketAddr::new(ready.ip, ready.port), ready.ssrc)
+        let sock = open_udp(SocketAddr::new(ready.ip, ready.port), ready.ssrc, self.info.mark_priority)
             .await
             .ok_or_else(|| failed("Could not reach the voice server over UDP. A firewall may be blocking it."))?;
         let (ip, port) = sock.1;
@@ -565,11 +567,13 @@ async fn send_replies(ws: &mut Ws, replies: Vec<Reply>) -> Result<(), Exit> {
 
 /// A UDP socket connected to the voice server, and my external `(ip, port)` from IP discovery
 /// (3 tries, 1 s each).
-async fn open_udp(server: SocketAddr, ssrc: u32) -> Option<(UdpSocket, (String, u16))> {
+async fn open_udp(server: SocketAddr, ssrc: u32, mark: bool) -> Option<(UdpSocket, (String, u16))> {
     let local: SocketAddr = if server.is_ipv4() { ([0, 0, 0, 0], 0).into() } else { ([0u16; 8], 0).into() };
     let sock = UdpSocket::bind(local).await.ok()?;
     sock.connect(server).await.ok()?;
-    qos::apply(&sock);
+    if mark {
+        qos::apply(&sock);
+    }
     let mut buf = [0u8; MTU];
     for _ in 0..DISCOVERY_TRIES {
         sock.send(&discovery_request(ssrc)).await.ok()?;
@@ -816,6 +820,7 @@ mod tests {
             endpoint: "host:443".into(),
             dave_group: Id(2),
             video: None,
+            mark_priority: false,
         }
     }
 
@@ -919,7 +924,7 @@ mod tests {
     #[tokio::test]
     async fn udp_discovery_and_send_path() {
         let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let client = tokio::spawn(open_udp(server.local_addr().unwrap(), 77));
+        let client = tokio::spawn(open_udp(server.local_addr().unwrap(), 77, false));
         let mut buf = [0u8; MTU];
         let (n, from) = server.recv_from(&mut buf).await.unwrap();
         assert_eq!(buf[..n], discovery_request(77));

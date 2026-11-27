@@ -162,7 +162,7 @@ impl GoLive {
         let channel_id = rtc_channel_id.or_else(|| parse_stream_key(&self.key).map(|k| k.1))?;
         let (endpoint, token) = self.endpoint.take()?;
         let dave_group = Id(server_id.0.saturating_sub(1));
-        Some(transport::ConnectInfo { server_id, channel_id, user_id: me, session_id, token, endpoint, dave_group, video: None })
+        Some(transport::ConnectInfo { server_id, channel_id, user_id: me, session_id, token, endpoint, dave_group, video: None, mark_priority: false })
     }
 }
 

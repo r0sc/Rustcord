@@ -1,4 +1,4 @@
-//! Attenuation (Settings > Voice & Video > Advanced): other applications get quieter while
+//! Attenuation (Settings > Voice & Video > Attenuation): other applications get quieter while
 //! people talk. Windows only: the per-application volume of each audio session on the default
 //! output (`ISimpleAudioVolume`, the same knob as the Volume Mixer) is lowered by the chosen
 //! percentage and put back a second after the talking stops, when the call ends, when the audio

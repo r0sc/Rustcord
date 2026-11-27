@@ -35,19 +35,24 @@ fn mark(sock: &UdpSocket) -> bool {
 #[cfg(windows)]
 fn mark(sock: &UdpSocket) -> bool {
     use std::os::windows::io::AsRawSocket;
-    use std::sync::OnceLock;
+    use std::sync::atomic::AtomicUsize;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::NetworkManagement::QoS::{QOS_NON_ADAPTIVE_FLOW, QOS_VERSION, QOSAddSocketToFlow, QOSCreateHandle, QOSTrafficTypeVoice};
     use windows::Win32::Networking::WinSock::SOCKET;
-    // One qWAVE handle for the process (the flows go away with their sockets).
-    static HANDLE_BITS: OnceLock<Option<usize>> = OnceLock::new();
-    let handle = HANDLE_BITS.get_or_init(|| {
+    // One qWAVE handle for the process (the flows go away with their sockets); 0 = not made yet,
+    // so a stopped service is retried at the next call.
+    static HANDLE_BITS: AtomicUsize = AtomicUsize::new(0);
+    let mut bits = HANDLE_BITS.load(Relaxed);
+    if bits == 0 {
         let version = QOS_VERSION { MajorVersion: 1, MinorVersion: 0 };
         let mut h = HANDLE::default();
         // SAFETY: both pointers are to live locals.
-        unsafe { QOSCreateHandle(&version, &mut h) }.as_bool().then_some(h.0 as usize)
-    });
-    let Some(bits) = *handle else { return false };
+        if !unsafe { QOSCreateHandle(&version, &mut h) }.as_bool() {
+            return false;
+        }
+        bits = h.0 as usize;
+        HANDLE_BITS.store(bits, Relaxed);
+    }
     let mut flow = 0u32;
     // SAFETY: the handle is the one made above, the socket is live and connected (no destination
     // needed), `flow` is a live local.
