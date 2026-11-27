@@ -202,7 +202,7 @@ impl Md<'_, '_> {
                     let mut rest = t.as_str();
                     while let Some((range, code)) = super::messages::missing_emoji(ui, rest) {
                         self.append_text(ui, &mut job, &rest[..range.start], self.text_format(look, *st));
-                        flush(ui, &mut job, look);
+                        flush(ui, self.cx, &mut job, look);
                         pill(ui, &format!(":{code}:"), self.pal.muted, self.pal.muted, look.size.min(self.pal.size));
                         rest = &rest[range.end..];
                     }
@@ -211,12 +211,12 @@ impl Md<'_, '_> {
                 Inline::InlineCode(t) => job.append(t, 0.0, self.code_format(look)),
                 Inline::LineBreak => job.append("\n", 0.0, self.text_format(look, Style::default())),
                 other => {
-                    flush(ui, &mut job, look);
+                    flush(ui, self.cx, &mut job, look);
                     self.widget(ui, other, look);
                 }
             }
         }
-        flush(ui, &mut job, look);
+        flush(ui, self.cx, &mut job, look);
     }
 
     /// Appends `text` with the search terms (`MdOpts::highlight`) on the text-selection colour.
@@ -432,7 +432,7 @@ pub fn is_web_scheme(url: &str) -> bool {
 }
 
 /// Emit the batched text run as one label (a link label when inside a link).
-fn flush(ui: &mut Ui, job: &mut LayoutJob, look: Look<'_>) {
+fn flush(ui: &mut Ui, cx: &mut UiCx<'_>, job: &mut LayoutJob, look: Look<'_>) {
     if job.text.is_empty() {
         return;
     }
@@ -444,8 +444,11 @@ fn flush(ui: &mut Ui, job: &mut LayoutJob, look: Look<'_>) {
         Some((url, masked)) => {
             let r = ui.add(Label::new(job).selectable(false).sense(Sense::click()));
             let web = is_web_scheme(url);
+            let inside = inside_target(cx.state, url);
             let tip = if !web {
                 format!("Not opened (unsupported link type): {url}")
+            } else if inside.is_some() {
+                "Open here".to_owned()
             } else if masked {
                 format!("Leaving to {url}")
             } else {
@@ -453,10 +456,24 @@ fn flush(ui: &mut Ui, job: &mut LayoutJob, look: Look<'_>) {
             };
             let r = r.on_hover_text(tip);
             if web && r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                match inside {
+                    Some((ch, Some(mid))) => super::messages::jump_to(ui.ctx(), cx, ch, mid),
+                    Some((ch, None)) => {
+                        cx.state.select_channel(ch);
+                        cx.view.settings_open = false;
+                    }
+                    None => ui.ctx().open_url(egui::OpenUrl::new_tab(url)),
+                }
             }
         }
     }
+}
+
+/// A discord.com link to a text channel I can read opens inside Rustcord: its channel and
+/// message. Any other link (a channel I do not know, a voice channel, another host) goes to the browser.
+fn inside_target(state: &AppState, url: &str) -> Option<(Id, Option<Id>)> {
+    let l = crate::plugins::link_embeds::channel_link(url)?;
+    (state.channels.get(&l.channel)?.is_text_chat() && state.can_view(l.channel)).then_some((l.channel, l.message))
 }
 
 /// Mention chip (docs/DESIGN.md §9): `fill` behind the text, flowing inline with the paragraph;

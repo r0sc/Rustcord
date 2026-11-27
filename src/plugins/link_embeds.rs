@@ -58,6 +58,19 @@ pub fn links(text: &str) -> Vec<(Id, Id)> {
 
 /// `http(s)://[sub.]discord[app].com/channels/<guild|@me>/<channel>/<message>…`
 fn parse(url: &str) -> Option<(Id, Id)> {
+    channel_link(url).and_then(|l| Some((l.channel, l.message?)))
+}
+
+/// A discord.com link to a channel, with the message it names, if any.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ChannelLink {
+    pub channel: Id,
+    pub message: Option<Id>,
+}
+
+/// The channel (and message) of a `discord.com/channels/<guild|@me>/<channel>[/<message>]` link
+/// on discord.com, discordapp.com or one of their subdomains (ptb, canary); anything else is None.
+pub fn channel_link(url: &str) -> Option<ChannelLink> {
     let url = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
     let (host, path) = url.split_once('/')?;
     let sub_ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
@@ -72,10 +85,11 @@ fn parse(url: &str) -> Option<(Id, Id)> {
     if guild != "@me" {
         snowflake(guild)?;
     }
-    let channel = snowflake(seg.next()?)?;
-    let m = seg.next()?;
-    let message = snowflake(&m[..m.find(|c: char| !c.is_ascii_digit()).unwrap_or(m.len())])?;
-    Some((channel, message))
+    // A query or fragment ends an id.
+    let digits = |s: &str| snowflake(&s[..s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len())]);
+    let channel = digits(seg.next()?)?;
+    let message = seg.next().and_then(digits);
+    Some(ChannelLink { channel, message })
 }
 
 fn snowflake(s: &str) -> Option<Id> {
@@ -262,6 +276,28 @@ mod tests {
         // At most five.
         let many: Vec<String> = (0..7).map(|i| format!("https://discord.com/channels/@me/{c}/33445566778899001{i}")).collect();
         assert_eq!(links(&many.join(" ")).len(), MAX_LINKS);
+    }
+
+    #[test]
+    fn channel_links_name_a_channel_and_maybe_a_message() {
+        let (g, c, m) = ("112233445566778899", "223344556677889900", "334455667788990011");
+        let ids = |m: Option<&str>| ChannelLink { channel: Id(c.parse().unwrap()), message: m.map(|m| Id(m.parse().unwrap())) };
+        assert_eq!(channel_link(&format!("https://discord.com/channels/{g}/{c}")), Some(ids(None)));
+        assert_eq!(channel_link(&format!("https://canary.discord.com/channels/{g}/{c}/")), Some(ids(None)));
+        assert_eq!(channel_link(&format!("https://discord.com/channels/@me/{c}/{m}?x=1#y")), Some(ids(Some(m))));
+        assert_eq!(channel_link(&format!("https://discord.com/channels/{g}/{c}?x=1")), Some(ids(None)));
+        // Not a message id: the channel still opens.
+        assert_eq!(channel_link(&format!("https://discord.com/channels/{g}/{c}/threads")), Some(ids(None)));
+        for bad in [
+            format!("https://discord.com/channels/{g}"),
+            format!("https://discord.gg/channels/{g}/{c}"),
+            format!("https://notdiscord.com/channels/{g}/{c}"),
+            format!("https://discord.com.evil.com/channels/{g}/{c}"),
+            format!("https://discord.com/channels/{g}/12"),
+            format!("ftp://discord.com/channels/{g}/{c}"),
+        ] {
+            assert_eq!(channel_link(&bad), None, "{bad}");
+        }
     }
 
     #[test]
