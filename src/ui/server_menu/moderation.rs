@@ -94,12 +94,15 @@ pub(super) fn voice_actions(state: &AppState, guild_id: Id, user_id: Id) -> Opti
     })
 }
 
-/// Server mute, Server deafen, Move to ▸ and Disconnect for a member in voice.
+/// "Voice ▸" with Server mute, Server deafen, Move to ▸ and Disconnect for a member in voice: one row
+/// so the member menu still fits a small window.
 pub(super) fn voice_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, user_id: Id, v: &VoiceActions) {
     let c = &cx.theme.colors;
     let (text, danger) = (c.text.to_color32(), c.danger.to_color32());
     let mut change = None;
-    if v.mute && menu_item(ui, "Server mute", MenuIcon::Check(v.muted), text) {
+    SubMenuButton::new(RichText::new("Voice").color(text)).ui(ui, |ui| {
+        menu_setup(ui);
+        if v.mute && menu_item(ui, "Server mute", MenuIcon::Check(v.muted), text) {
         change = Some(VoiceChange::Mute(!v.muted));
     }
     if v.deafen && menu_item(ui, "Server deafen", MenuIcon::Check(v.deaf), text) {
@@ -120,6 +123,7 @@ pub(super) fn voice_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, us
     if v.disconnect && menu_item(ui, "Disconnect", MenuIcon::Icon(Icon::Hangup), danger) {
         change = Some(VoiceChange::Move(None));
     }
+    });
     if let Some(change) = change {
         send(cx, CommunityCommand::VoiceMember { guild_id, user_id, change });
     }

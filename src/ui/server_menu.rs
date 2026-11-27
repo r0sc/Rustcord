@@ -624,7 +624,7 @@ pub fn member_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, use
     let voice = moderation::voice_actions(cx.state, guild_id, user_id).filter(moderation::VoiceActions::any);
     if roles.is_empty() && !can_nick && !can_kick && !can_ban && !can_timeout
         && voice.is_none()
-        && !can_view
+        && !(can_view && !me)
     {
         return;
     }
