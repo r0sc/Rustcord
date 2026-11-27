@@ -70,7 +70,79 @@ pub(super) fn call_length(start: &str, end: &str) -> Option<String> {
     })
 }
 
-/// `RUSTCORD_MSG_DEMO` rows of this lane (`command`, `call`, `thread`): synthetic messages at the end of the open
+/// Where a message sits in a run of messages from blocked or ignored people that folds into one row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Fold {
+    No,
+    /// Draws the row: how many messages it covers, and whether all of them are from ignored people.
+    First { count: usize, ignored: bool },
+    /// Covered by the row above: draws nothing.
+    Rest,
+}
+
+/// Whether `m` hides behind a fold: its author is blocked (`Some(false)`) or ignored
+/// (`Some(true)`) and its run was not opened with "Show".
+pub(super) fn folded(state: &AppState, m: &Message, opened: &HashSet<Id>) -> Option<bool> {
+    let r = state.social.relationships.get(&m.author.id).filter(|r| r.hides_author())?;
+    (!opened.contains(&m.id)).then_some(r.kind != 2)
+}
+
+/// The fold role of `msgs[i]`, given which messages are folded (`Some(ignored)`).
+pub(super) fn fold_at(msgs: &[Message], i: usize, folded: impl Fn(&Message) -> Option<bool>) -> Fold {
+    let Some(first) = msgs.get(i).and_then(&folded) else { return Fold::No };
+    if i > 0 && folded(&msgs[i - 1]).is_some() {
+        return Fold::Rest;
+    }
+    let run = msgs[i + 1..].iter().map_while(&folded).collect::<Vec<_>>();
+    Fold::First { count: run.len() + 1, ignored: first && run.iter().all(|x| *x) }
+}
+
+/// "1 blocked message", "3 ignored messages".
+pub(super) fn fold_label(count: usize, ignored: bool) -> String {
+    format!("{count} {} message{}", if ignored { "ignored" } else { "blocked" }, if count == 1 { "" } else { "s" })
+}
+
+/// The row of a fold: icon, count, "Show". A click opens every message of the run (`ids`).
+pub(super) fn fold_row(ui: &mut egui::Ui, pal: &Pal, lc: &Lcx, memo: &mut Memo, first: Id, ids: &[Id], label: &str) {
+    for id in ids {
+        // Folded: the fade of a later "Show" starts from 0.
+        super::super::motion::anim(ui.ctx(), egui::Id::unique("rc_unhidden").with(id.0), false, super::super::motion::FAST, 0.0);
+    }
+    let bg = ui.painter().add(Shape::Noop);
+    let rect = Frame::new()
+        .inner_margin(Margin { left: 16, right: 16, top: 2, bottom: 2 })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover()).0
+        })
+        .response
+        .rect;
+    let line = rect.shrink2(vec2(16.0, 2.0));
+    let resp = ui.interact(rect, ui.make_persistent_id(("rc_fold_row", first.0)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Show {label}")));
+    let p = ui.painter();
+    if resp.hovered() {
+        p.set(bg, Shape::rect_filled(rect, 0.0, pal.hover));
+    }
+    let icon_x = if lc.compact { line.left() + 8.0 } else { line.left() + AVATAR / 2.0 };
+    super::icons::paint(p, Icon::EyeOff, Rect::from_center_size(pos2(icon_x, line.center().y), Vec2::splat(16.0)), pal.muted, pal.bg);
+    let meta = pal.meta();
+    let text = p.layout_no_wrap(label.to_owned(), FontId::proportional(meta), pal.muted);
+    let show = p.layout_no_wrap("Show".into(), FontId::new(meta, crate::theme::semibold_family()), pal.link);
+    let x = line.left() + lc.gutter();
+    let end = x + text.size().x + 8.0;
+    p.galley(pos2(x, line.center().y - text.size().y / 2.0), text, pal.muted);
+    p.galley(pos2(end, line.center().y - show.size().y / 2.0), show, pal.link);
+    if resp.has_focus() {
+        focus_ring(ui, pal, rect, 0.0);
+    }
+    if resp.clicked() {
+        memo.unhidden.extend(ids.iter().copied());
+        ui.ctx().request_repaint();
+    }
+}
+
+/// `RUSTCORD_MSG_DEMO` rows of this lane (`command`, `call`, `thread`, `blocked`): synthetic messages at the end of the open
 /// channel, parsed from wire-shaped JSON like the gateway's. Local state only.
 pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
     let mut rows: Vec<serde_json::Value> = Vec::new();
@@ -96,6 +168,18 @@ pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
         let (a, b) = (base + (1 << 22), base + (2 << 22));
         rows.push(serde_json::json!({"content": "Who wants to plan the next meetup?", "thread": {"id": a.to_string(), "type": 11, "name": "Meetup plans", "parent_id": ch_id.to_string(), "message_count": 12, "last_message_id": (base + (1 << 22)).to_string()}}));
         rows.push(serde_json::json!({"content": "Release checklist, add what is missing", "thread": {"id": b.to_string(), "type": 11, "name": "Checklist", "parent_id": ch_id.to_string(), "message_count": 0}}));
+    }
+    if demo("blocked") {
+        // Two blocked people (3 messages: 2 + a fold of 1 later) and an ignored one.
+        let who = |id: u64, name: &str| serde_json::json!({"id": id.to_string(), "username": name});
+        let (troll, pest) = (1565443437363200090u64, 1565443437363200091u64);
+        for (id, kind, ignored) in [(troll, 2, false), (pest, 1, true)] {
+            cx.state.social.relationships.insert(Id(id), crate::model::Relationship { id: Id(id), kind, user_ignored: ignored, ..Default::default() });
+        }
+        rows.push(serde_json::json!({"content": "buy my coins", "author": who(troll, "troll")}));
+        rows.push(serde_json::json!({"content": "buy my coins!!", "author": who(troll, "troll")}));
+        rows.push(serde_json::json!({"content": "A message from someone you can read."}));
+        rows.push(serde_json::json!({"content": "well, actually", "author": who(pest, "pest")}));
     }
     push_demo(cx, ch, rows);
 }
@@ -133,6 +217,49 @@ mod tests {
         assert_eq!(command_text(Some("roll"), 20), "/roll");
         assert_eq!(command_text(Some("Translate Message"), 23), "Translate Message", "a context command has no slash");
         assert_eq!(command_text(None, 20), "a command");
+    }
+
+    #[test]
+    fn blocked_runs_fold_into_one_row() {
+        let msg = |author: u64| Message { id: Id(author * 10), author: User { id: Id(author), ..Default::default() }, ..Default::default() };
+        // Authors 2 and 3 are blocked, 4 is ignored.
+        let state = |m: &Message| match m.author.id.0 {
+            2 | 3 => Some(false),
+            4 => Some(true),
+            _ => None,
+        };
+        let msgs: Vec<Message> = [1, 2, 3, 1, 4, 4, 1, 2].into_iter().map(msg).collect();
+        let at = |i| fold_at(&msgs, i, state);
+        assert_eq!(at(0), Fold::No);
+        assert_eq!(at(1), Fold::First { count: 2, ignored: false });
+        assert_eq!(at(2), Fold::Rest);
+        assert_eq!(at(3), Fold::No);
+        assert_eq!(at(4), Fold::First { count: 2, ignored: true });
+        assert_eq!(at(5), Fold::Rest);
+        assert_eq!(at(6), Fold::No);
+        assert_eq!(at(7), Fold::First { count: 1, ignored: false });
+        // An opened message leaves the run.
+        let opened = |m: &Message| state(m).filter(|_| m.id != Id(20));
+        assert_eq!(fold_at(&msgs, 1, opened), Fold::No);
+        assert_eq!(fold_at(&msgs, 2, opened), Fold::First { count: 1, ignored: false });
+        assert_eq!(fold_label(1, false), "1 blocked message");
+        assert_eq!(fold_label(3, true), "3 ignored messages");
+    }
+
+    #[test]
+    fn only_blocked_or_ignored_authors_fold() {
+        let mut s = AppState::default();
+        let rel = |kind: u8, ignored: bool| crate::model::Relationship { id: Id(2), kind, user_ignored: ignored, ..Default::default() };
+        let m = Message { id: Id(7), author: User { id: Id(2), ..Default::default() }, ..Default::default() };
+        let none = HashSet::new();
+        assert_eq!(folded(&s, &m, &none), None);
+        s.social.relationships.insert(Id(2), rel(1, false));
+        assert_eq!(folded(&s, &m, &none), None, "a friend");
+        s.social.relationships.insert(Id(2), rel(2, false));
+        assert_eq!(folded(&s, &m, &none), Some(false));
+        s.social.relationships.insert(Id(2), rel(1, true));
+        assert_eq!(folded(&s, &m, &none), Some(true));
+        assert_eq!(folded(&s, &m, &HashSet::from([Id(7)])), None, "opened");
     }
 
     #[test]

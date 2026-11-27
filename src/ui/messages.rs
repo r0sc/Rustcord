@@ -1557,14 +1557,15 @@ fn list_contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo
             let date_sep = with_times(&ctx, |t| prev.is_none_or(|p| t.day(p.id) != t.day(m.id)));
             // A folded line ends its group: the next shown message gets its header again.
             let collapsed = hidden_word(cx, m) && !memo.unhidden.contains(&m.id);
-            let group_start = is_group_start(prev, m, date_sep) || (prev_collapsed && !collapsed);
-            prev_collapsed = collapsed;
+            let fold = rows::fold_at(msgs, i, |x| rows::folded(cx.state, x, &memo.unhidden));
+            let group_start = is_group_start(prev, m, date_sep) || (prev_collapsed && !collapsed && fold == rows::Fold::No);
+            prev_collapsed = collapsed || fold != rows::Fold::No;
             // First unread message; at the list top only if nothing older can be paged in.
             let new_sep = lc.unread_after.is_some_and(|b| m.id > b && prev.map_or(!more_before, |p| p.id <= b));
             let revealed = cx.view.revealed_spoilers.iter().filter(|(mid, _)| *mid == m.id).count();
-            let layout = (lc.compact, lc.pal.size.to_bits(), group_start, date_sep, new_sep, revealed, editing == Some(m.id), collapsed, super::threads::card_lines(cx.state, m));
+            let layout = (lc.compact, lc.pal.size.to_bits(), group_start, date_sep, new_sep, revealed, editing == Some(m.id), collapsed, fold, super::threads::card_lines(cx.state, m));
             last_author = Some(m.author.id);
-            (m.id, group_start, (date_sep, new_sep, collapsed), fingerprint(m, layout))
+            (m.id, group_start, (date_sep, new_sep, collapsed, fold), fingerprint(m, layout))
         };
         let top = ui.cursor().top() - origin;
         let cached = memo.heights.get(&id).filter(|r| r.fp == fp);
@@ -1913,13 +1914,23 @@ fn message_block(
     memo: &mut Memo,
     msg: &Message,
     group_start: bool,
-    (date_sep, new_sep, collapsed): (bool, bool, bool),
+    (date_sep, new_sep, collapsed, fold): (bool, bool, bool, rows::Fold),
     toolbar_hit: Option<Id>,
     flashing: f32,
 ) -> Option<HoverRow> {
     let pal = lc.pal;
     if date_sep || new_sep {
         separator(ui, &pal, msg.id, date_sep, new_sep);
+    }
+    if fold != rows::Fold::No {
+        if let rows::Fold::First { count, ignored } = fold {
+            if group_start && !date_sep && !new_sep {
+                ui.add_space(if lc.compact { 4.0 } else { cx.settings.message_group_spacing });
+            }
+            let ids: Vec<Id> = shown(cx.state, lc.ch).iter().skip_while(|m| m.id != msg.id).take(count).map(|m| m.id).collect();
+            rows::fold_row(ui, &pal, lc, memo, msg.id, &ids, &rows::fold_label(count, ignored));
+        }
+        return None;
     }
     // A thread's starter stub shows the message the thread was created from.
     let stub = msg.kind == 21;
@@ -2036,40 +2047,7 @@ fn hidden_word(cx: &UiCx<'_>, msg: &Message) -> bool {
 
 /// A hidden-word message folded to one thin line; the whole line is a button that shows it.
 fn hidden_row(ui: &mut egui::Ui, pal: &Pal, lc: &Lcx, memo: &mut Memo, msg: &Message) {
-    // Folded: the fade of a later "Show" starts from 0.
-    super::motion::anim(ui.ctx(), egui::Id::unique("rc_unhidden").with(msg.id.0), false, super::motion::FAST, 0.0);
-    let bg = ui.painter().add(Shape::Noop);
-    let rect = Frame::new()
-        .inner_margin(Margin { left: 16, right: 16, top: 2, bottom: 2 })
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover()).0
-        })
-        .response
-        .rect;
-    let line = rect.shrink2(vec2(16.0, 2.0));
-    let resp = ui.interact(rect, ui.make_persistent_id(("rc_hidden_row", msg.id.0)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Show hidden message"));
-    let p = ui.painter();
-    if resp.hovered() {
-        p.set(bg, Shape::rect_filled(rect, 0.0, pal.hover));
-    }
-    let icon_x = if lc.compact { line.left() + 8.0 } else { line.left() + AVATAR / 2.0 };
-    icons::paint(p, Icon::EyeOff, Rect::from_center_size(pos2(icon_x, line.center().y), Vec2::splat(16.0)), pal.muted, pal.bg);
-    let meta = pal.meta();
-    let label = p.layout_no_wrap("Hidden message".into(), FontId::proportional(meta), pal.muted);
-    let show = p.layout_no_wrap("Show".into(), FontId::new(meta, crate::theme::semibold_family()), pal.link);
-    let x = line.left() + lc.gutter();
-    let end = x + label.size().x + 8.0;
-    p.galley(pos2(x, line.center().y - label.size().y / 2.0), label, pal.muted);
-    p.galley(pos2(end, line.center().y - show.size().y / 2.0), show, pal.link);
-    if resp.has_focus() {
-        focus_ring(ui, pal, rect, 0.0);
-    }
-    if resp.clicked() {
-        memo.unhidden.insert(msg.id);
-        ui.ctx().request_repaint();
-    }
+    rows::fold_row(ui, pal, lc, memo, msg.id, &[msg.id], "Hidden message");
 }
 
 /// Whether a picture of a message sits under its cover: a spoiler (unless spoilers are open) or
@@ -3863,6 +3841,27 @@ mod tests {
         }
         let texts = h.texts();
         assert!(texts.iter().any(|t| t.contains("async")) && !texts.iter().any(|t| t == "Hidden message"), "{texts:?}");
+    }
+
+    #[test]
+    fn blocked_messages_fold_and_show() {
+        let mut h = Harness::new();
+        let ch = h.state.selected_channel.unwrap();
+        h.state.messages.get_mut(&ch).unwrap().msgs.truncate(3);
+        let blocked = h.state.messages[&ch].msgs[0].author.id;
+        let n = h.state.messages[&ch].msgs.iter().filter(|m| m.author.id == blocked).count();
+        h.state.social.relationships.insert(blocked, crate::model::Relationship { id: blocked, kind: 2, ..Default::default() });
+        h.frame();
+        let texts = h.texts();
+        assert!(texts.iter().any(|t| t.starts_with("1 blocked message") || t.starts_with(&format!("{n} blocked"))), "{texts:?}");
+        // "Show" is `memo.unhidden`: the messages draw normally again.
+        let mut memo = h.memo();
+        memo.unhidden = h.state.messages[&ch].msgs.iter().map(|m| m.id).collect();
+        h.ctx.data_mut(|d| d.insert_temp(memo_id(), memo));
+        for _ in 0..3 {
+            h.frame();
+        }
+        assert!(!h.texts().iter().any(|t| t.contains("blocked message")), "{:?}", h.texts());
     }
 
     #[test]
