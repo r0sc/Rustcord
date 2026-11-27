@@ -534,13 +534,26 @@ fn add_friend_page(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
             ui.painter().rect_stroke(field.response.rect, pal.card_radius(), Stroke::new(2.0, pal.tk.focus), egui::StrokeKind::Inside);
         }
         // A short note travels with the request; the other side may hide notes (their setting).
-        let note_edit = egui::TextEdit::singleline(&mut cx.view.friends_ui.add_note)
-            .hint_text("Add a note (optional)")
-            .char_limit(NOTE_MAX)
-            .font(FontId::proportional(pal.size))
-            .margin(Margin::symmetric(12, 8))
-            .desired_width(f32::INFINITY);
-        let note = ui.add(note_edit);
+        let note_id = ui.make_persistent_id("rc_add_friend_note");
+        let note_focused = ui.memory(|m| m.has_focus(note_id));
+        let width = field.response.rect.width();
+        let frame = Frame::new().fill(pal.surface).stroke(Stroke::new(1.0, pal.tk.edge)).corner_radius(pal.card_radius()).inner_margin(Margin::symmetric(12, 8));
+        let boxed = frame.show(ui, |ui| {
+            ui.set_width(width - 26.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut cx.view.friends_ui.add_note)
+                    .id(note_id)
+                    .hint_text("Add a note (optional)")
+                    .char_limit(NOTE_MAX)
+                    .frame(Frame::NONE)
+                    .font(FontId::proportional(pal.size))
+                    .desired_width(f32::INFINITY),
+            )
+        });
+        let note = boxed.inner;
+        if note_focused {
+            ui.painter().rect_stroke(boxed.response.rect, pal.card_radius(), Stroke::new(2.0, pal.tk.focus), egui::StrokeKind::Inside);
+        }
         send |= note.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && ready;
         let left = NOTE_MAX.saturating_sub(cx.view.friends_ui.add_note.chars().count());
         if left <= 20 {

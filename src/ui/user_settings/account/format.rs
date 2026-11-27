@@ -4,10 +4,10 @@
 //! a selection; this box is a settings field).
 
 use crate::ui::icons::Icon;
-use crate::ui::messages::{Pal, icon_button, vector_button};
+use crate::ui::messages::{Pal, focus_ring, vector_button};
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
-use egui::{Key, Modifiers, TextEdit};
+use egui::{Align2, Color32, FontId, Key, Modifiers, Sense, Stroke, TextEdit, vec2};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +60,38 @@ pub(super) fn apply(text: &str, sel: Range<usize>, mark: Mark) -> (String, Range
     }
 }
 
+/// A 28 px bar button whose letter wears its own style: B bold, I italic, U underlined, S struck.
+fn letter_button(ui: &mut egui::Ui, pal: &Pal, m: Mark) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), false, m.tip()));
+    if ui.is_rect_visible(rect) {
+        let rect = crate::ui::motion::pressed(&resp, rect);
+        let fill = if resp.is_pointer_button_down_on() { pal.tk.selected } else if resp.hovered() { pal.tk.hover } else { Color32::TRANSPARENT };
+        ui.painter().rect_filled(rect, pal.radius, fill);
+        let color = if resp.hovered() || resp.has_focus() { pal.text } else { pal.muted };
+        let (letter, family) = match m {
+            Mark::Bold => ("B", crate::theme::bold_family()),
+            _ => (if m == Mark::Italic { "I" } else if m == Mark::Underline { "U" } else { "S" }, egui::FontFamily::Proportional),
+        };
+        let line = Stroke::new(1.5, color);
+        let format = egui::TextFormat {
+            font_id: FontId::new(16.0, family),
+            color,
+            italics: m == Mark::Italic,
+            underline: if m == Mark::Underline { line } else { Stroke::NONE },
+            strikethrough: if m == Mark::Strike { line } else { Stroke::NONE },
+            ..Default::default()
+        };
+        let galley = ui.painter().layout_job(egui::text::LayoutJob::single_section(letter.into(), format));
+        let pos = Align2::CENTER_CENTER.align_size_within_rect(galley.size(), rect).min;
+        ui.painter().galley(pos, galley, color);
+        if resp.has_focus() {
+            focus_ring(ui, pal, rect, f32::from(pal.radius));
+        }
+    }
+    resp.on_hover_text(m.tip()).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// The bar, then the box. `max` chars: a mark that would not fit changes nothing. Returns the box's
 /// response. The selection comes from the box's stored state, so a click on a button (which takes
 /// the focus) still marks what was selected.
@@ -68,15 +100,16 @@ pub(super) fn bio_box(ui: &mut egui::Ui, pal: &Pal, text: &mut String, max: usiz
     let ctx = ui.ctx().clone();
     let mut state = TextEditState::load(&ctx, id).unwrap_or_default();
     let mut mark = None;
+    let mut applied = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         for m in Mark::ALL {
             let hot = pal.text;
             let clicked = match m {
-                Mark::Bold => icon_button(ui, pal, "B", m.tip(), 28.0, false, hot),
-                Mark::Italic => icon_button(ui, pal, "I", m.tip(), 28.0, false, hot),
-                Mark::Underline => icon_button(ui, pal, "U", m.tip(), 28.0, false, hot),
-                Mark::Strike => icon_button(ui, pal, "S", m.tip(), 28.0, false, hot),
+                Mark::Bold => letter_button(ui, pal, m),
+                Mark::Italic => letter_button(ui, pal, m),
+                Mark::Underline => letter_button(ui, pal, m),
+                Mark::Strike => letter_button(ui, pal, m),
                 Mark::Spoiler => vector_button(ui, pal, Icon::EyeOff, m.tip(), 28.0, false, hot),
                 Mark::Code => vector_button(ui, pal, Icon::Code, m.tip(), 28.0, false, hot),
                 Mark::Link => vector_button(ui, pal, Icon::Link, m.tip(), 28.0, false, hot),
@@ -107,10 +140,20 @@ pub(super) fn bio_box(ui: &mut egui::Ui, pal: &Pal, text: &mut String, max: usiz
             *text = out;
             state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(keep.start), CCursor::new(keep.end))));
             state.store(&ctx, id);
-            ctx.memory_mut(|mem| mem.request_focus(id));
+            applied = true;
         }
     }
-    ui.add(TextEdit::multiline(text).id(id).char_limit(max).desired_rows(4).desired_width(f32::INFINITY))
+    // The click on a button takes the focus away on its own pass: give it back on the next one.
+    let refocus = id.with("refocus");
+    if ctx.data_mut(|d| d.remove_temp::<bool>(refocus)).unwrap_or(false) {
+        ctx.memory_mut(|mem| mem.request_focus(id));
+    }
+    let resp = ui.add(TextEdit::multiline(text).id(id).char_limit(max).desired_rows(4).desired_width(f32::INFINITY));
+    if applied {
+        ctx.data_mut(|d| d.insert_temp(refocus, true));
+        ctx.request_repaint();
+    }
+    resp
 }
 
 #[cfg(test)]
