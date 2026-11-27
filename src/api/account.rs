@@ -116,7 +116,12 @@ fn to_gif(bytes: &[u8], kind: ImageKind) -> Result<Vec<u8>, ApiError> {
     use image::codecs::gif::{GifDecoder, GifEncoder, Repeat};
     use image::{AnimationDecoder as _, Frame, ImageDecoder as _};
     let not_image = || local("That file is not an image Rustcord can read (PNG, JPEG, GIF, WebP).");
-    let decoder = GifDecoder::new(std::io::Cursor::new(bytes)).map_err(|_| not_image())?;
+    let mut decoder = GifDecoder::new(std::io::Cursor::new(bytes)).map_err(|_| not_image())?;
+    let mut limits = image::Limits::default(); // non_exhaustive: start from default
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(512 << 20);
+    decoder.set_limits(limits).map_err(|_| local("That image is too large (over 16384 px)."))?;
     let (sw, sh) = decoder.dimensions();
     if sw > 16_384 || sh > 16_384 {
         return Err(local("That image is too large (over 16384 px)."));
@@ -124,7 +129,7 @@ fn to_gif(bytes: &[u8], kind: ImageKind) -> Result<Vec<u8>, ApiError> {
     let (w, h) = kind.size();
     let mut out = Vec::new();
     {
-        let mut encoder = GifEncoder::new(&mut out);
+        let mut encoder = GifEncoder::new_with_speed(&mut out, 10); // the default speed 1 takes minutes on 300 frames
         encoder.set_repeat(Repeat::Infinite).map_err(|_| local("Could not convert the image."))?;
         for frame in decoder.into_frames().take(MAX_GIF_FRAMES) {
             let frame = frame.map_err(|_| not_image())?;
