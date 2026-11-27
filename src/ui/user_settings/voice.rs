@@ -107,18 +107,35 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
         f.dirty = true;
     }
 
+    // Volumes: side by side under their devices, stacked when narrow, like the row above.
     ui.add_space(16.0);
-    field_label(ui, &pal, "Input volume");
-    ui.spacing_mut().slider_width = (col - 64.0).max(120.0);
-    if ui.add(egui::Slider::new(&mut s.voice_input_volume, 0..=crate::voice::audio::MAX_INPUT_VOLUME).suffix(" %")).changed() {
-        // Live, also in a call: the audio thread reads it for every frame.
+    let slider_w = (col - 76.0).max(120.0);
+    let (mut input_changed, mut output_changed) = (false, false);
+    let volumes = |ui: &mut egui::Ui| {
+        ui.spacing_mut().item_spacing = vec2(12.0, 6.0);
+        ui.spacing_mut().slider_width = slider_w;
+        ui.vertical(|ui| {
+            ui.set_width(col);
+            field_label(ui, &pal, "Input volume");
+            input_changed = ui.add(egui::Slider::new(&mut s.voice_input_volume, 0..=crate::voice::audio::MAX_INPUT_VOLUME).suffix(" %")).changed();
+        });
+        ui.vertical(|ui| {
+            ui.set_width(col);
+            field_label(ui, &pal, "Output volume");
+            output_changed = ui.add(egui::Slider::new(&mut s.voice_output_volume, 0..=crate::voice::audio::MAX_OUTPUT_VOLUME).suffix(" %")).changed();
+        });
+    };
+    if two {
+        ui.horizontal_wrapped(volumes);
+    } else {
+        ui.vertical(volumes);
+    }
+    // Live, also in a call: the audio thread reads them for every frame.
+    if input_changed {
         crate::voice::audio::set_input_volume(s.voice_input_volume);
         f.dirty = true;
     }
-
-    ui.add_space(16.0);
-    field_label(ui, &pal, "Output volume");
-    if ui.add(egui::Slider::new(&mut s.voice_output_volume, 0..=crate::voice::audio::MAX_OUTPUT_VOLUME).suffix(" %")).changed() {
+    if output_changed {
         crate::voice::audio::set_output_volume(s.voice_output_volume);
         f.dirty = true;
     }
