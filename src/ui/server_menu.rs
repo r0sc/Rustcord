@@ -30,6 +30,7 @@ use super::server_settings::{self, Page};
 use super::sidebar::{mark_read, row_fills};
 use super::{Modal, UiCx, ViewState, bold, dialog, dialog_buttons, dialog_text, one_line};
 use crate::backend::{AccountCommand, AccountOp, Command, NotificationPatch};
+use crate::backend::CommunityCommand;
 use crate::model::{Id, MuteConfig, Overwrite, Perms, channel_type as ct, perm};
 use crate::state::account::{CreatedInvite, OpState};
 use crate::state::{AppState, SidebarItem};
@@ -67,12 +68,20 @@ const BAN_DELETE: [(u32, &str); 7] = [
     (604_800, "Previous 7 days"),
 ];
 /// Create channel: the kinds offered and what each is for (its one-line description).
-const KINDS: [(u8, &str, &str); 4] = [
+const KINDS: [(u8, &str, &str); 6] = [
     (ct::GUILD_TEXT, "Text", "Messages, images and links in one channel"),
     (ct::GUILD_VOICE, "Voice", "Talk live, with cameras and screen sharing"),
     (ct::GUILD_FORUM, "Forum", "One post per topic, each with its own replies"),
     (ct::GUILD_ANNOUNCEMENT, "Announcement", "Updates that other servers can follow"),
+    (ct::GUILD_STAGE_VOICE, "Stage", "Host live events with speakers and an audience"),
+    (ct::GUILD_MEDIA, "Media", "A gallery of posts for images, videos and files"),
 ];
+
+/// The kinds Create Channel offers in a server: Stage and Media only in Community servers.
+fn kinds_for(state: &AppState, guild_id: Id) -> Vec<(u8, &'static str, &'static str)> {
+    let community = state.guild(guild_id).is_some_and(|g| g.features.iter().any(|f| f == "COMMUNITY"));
+    KINDS.iter().copied().filter(|k| community || !matches!(k.0, ct::GUILD_STAGE_VOICE | ct::GUILD_MEDIA)).collect()
+}
 
 /// Drafts of the server dialogs (in `ViewState::server_menu_ui`); reset when a dialog opens.
 #[derive(Debug)]
@@ -876,7 +885,8 @@ pub fn create_channel_modal(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id
     let m = &mut cx.view.server_menu_ui;
     // Also when opened without `open` (test hook): a category is always kind 4.
     let kind = if category { ct::GUILD_CATEGORY } else { m.kind };
-    let text_like = matches!(kind, ct::GUILD_TEXT | ct::GUILD_ANNOUNCEMENT | ct::GUILD_FORUM);
+    let text_like = matches!(kind, ct::GUILD_TEXT | ct::GUILD_ANNOUNCEMENT | ct::GUILD_FORUM | ct::GUILD_MEDIA);
+    let kinds = kinds_for(state, guild_id);
     let cmd = AccountCommand::CreateChannel { guild_id, name: m.text.trim().to_owned(), kind, parent_id };
     let allowed = state.account_check(&cmd);
     // Private needs MANAGE_ROLES; offered to owners and admins only: anyone else would lock
@@ -899,7 +909,7 @@ pub fn create_channel_modal(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id
             let bg = ui.visuals().window_fill.blend(pal.tk.hover);
             egui::Frame::new().fill(pal.tk.hover).corner_radius(pal.radius).inner_margin(4).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                for (i, kinds) in KINDS.chunks(per_row).enumerate() {
+                for (i, kinds) in kinds.chunks(per_row).enumerate() {
                     if i > 0 {
                         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
                         ui.painter().hline(r.shrink2(vec2(12.0, 0.0)).x_range(), r.center().y, Stroke::new(1.0, pal.tk.rule));
@@ -958,6 +968,13 @@ pub fn create_channel_modal(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id
     // the channel stay public).
     let keep = busy && cx.view.server_menu_ui.private;
     match resp.inner {
+        // Media is not a kind the account command takes: its own request, private in one go.
+        Some(true) if kind == ct::GUILD_MEDIA => {
+            let m = &cx.view.server_menu_ui;
+            let media = CommunityCommand::CreateChannel { guild_id, name: m.text.trim().to_owned(), kind, parent_id, private: m.private };
+            moderation::send(cx, media);
+            close(cx);
+        }
         Some(true) => send_tracked(cx, cmd),
         Some(false) if !keep => close(cx),
         None if resp.should_close() && !keep => close(cx),

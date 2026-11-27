@@ -25,6 +25,8 @@ pub enum CommunityCommand {
     VoiceMember { guild_id: Id, user_id: Id, change: VoiceChange },
     /// A copy of a channel (settings, permission overwrites) under `name`.
     CloneChannel { guild_id: Id, channel_id: Id, name: String },
+    /// Create Channel for the kinds the account commands refuse (Media), `private` in one request.
+    CreateChannel { guild_id: Id, name: String, kind: u8, parent_id: Option<Id>, private: bool },
 }
 
 pub(super) fn handle_community(cmd: CommunityCommand, session: &mut Option<Session>, sink: &EventSink) {
@@ -46,6 +48,11 @@ pub(super) fn handle_community(cmd: CommunityCommand, session: &mut Option<Sessi
         C::CloneChannel { guild_id, channel_id, name } => {
             rest(session, sink, move |api| async move { api.clone_channel(guild_id, channel_id, &name).await }, |r| {
                 r.err().map(|e| BackendEvent::ActionFailed(format!("Could not clone the channel: {e}")))
+            });
+        }
+        C::CreateChannel { guild_id, name, kind, parent_id, private } => {
+            rest(session, sink, move |api| async move { api.create_channel_with(guild_id, &name, kind, parent_id, private).await }, |r| {
+                r.err().map(|e| BackendEvent::ActionFailed(format!("Could not create the channel: {e}")))
             });
         }
     }
@@ -107,6 +114,10 @@ impl CommunityCommand {
             C::CloneChannel { guild_id, channel_id, .. } => {
                 let parent = s.channels.get(channel_id).and_then(|c| c.parent_id);
                 let have = parent.map_or_else(|| s.guild_permissions(*guild_id), |p| s.channel_permissions(p));
+                ok(have & perm::MANAGE_CHANNELS != 0, CHANNELS)
+            }
+            C::CreateChannel { guild_id, parent_id, .. } => {
+                let have = parent_id.map_or_else(|| s.guild_permissions(*guild_id), |p| s.channel_permissions(p));
                 ok(have & perm::MANAGE_CHANNELS != 0, CHANNELS)
             }
         }
@@ -206,6 +217,13 @@ mod tests {
         let clone = CommunityCommand::CloneChannel { guild_id: G, channel_id: VC1, name: "x".into() };
         assert_eq!(clone.check(&state(perm::MANAGE_CHANNELS)), Ok(()));
         assert!(clone.check(&state(perm::MODERATE_MEMBERS)).is_err());
+    }
+
+    #[test]
+    fn creating_needs_manage_channels() {
+        let create = CommunityCommand::CreateChannel { guild_id: G, name: "x".into(), kind: 16, parent_id: None, private: false };
+        assert_eq!(create.check(&state(perm::ADMINISTRATOR)), Ok(()));
+        assert!(create.check(&state(0)).is_err());
     }
 
 }

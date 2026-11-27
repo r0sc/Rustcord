@@ -18,6 +18,8 @@ use serde_json::{Value, json};
 pub const MAX_TIMEOUT_SECS: u32 = 28 * 86_400;
 /// Channel kinds a create or a clone takes: the ones the plain create takes plus Media.
 const KINDS: [u8; 7] = [0, 2, 4, 5, 13, 15, 16];
+/// View Channel: what "Private" denies @everyone.
+const VIEW_CHANNEL: u64 = 1 << 10;
 
 impl ApiClient {
     /// `PATCH /guilds/{g}/members/{u} {"communication_disabled_until": <ISO time> | null}` +
@@ -40,6 +42,13 @@ impl ApiClient {
     pub async fn clone_channel(&self, guild_id: Id, channel_id: Id, name: &str) -> Result<Id, ApiError> {
         let source: Value = self.admin_json(Method::GET, channel_url(channel_id)).await?;
         let body = clone_body(&source, name)?;
+        self.create_raw(guild_id, body).await
+    }
+
+    /// `POST /guilds/{g}/channels` for kinds the plain create refuses (Media). Private denies
+    /// @everyone View Channel in the same request.
+    pub async fn create_channel_with(&self, guild_id: Id, name: &str, kind: u8, parent_id: Option<Id>, private: bool) -> Result<Id, ApiError> {
+        let body = create_body(guild_id, name, kind, parent_id, private)?;
         self.create_raw(guild_id, body).await
     }
 
@@ -99,6 +108,21 @@ fn channel_name(name: &str) -> Result<String, ApiError> {
         1..=100 => Ok(name.to_owned()),
         _ => Err(text("Channel names can be at most 100 characters long.")),
     }
+}
+
+/// Body of a create with the optional `permission_overwrites`.
+fn create_body(guild_id: Id, name: &str, kind: u8, parent_id: Option<Id>, private: bool) -> Result<Value, ApiError> {
+    if !KINDS.contains(&kind) {
+        return Err(text("That type of channel can't be created here."));
+    }
+    let mut body = json!({ "name": channel_name(name)?, "type": kind });
+    if let Some(p) = parent_id {
+        body["parent_id"] = json!(p);
+    }
+    if private {
+        body["permission_overwrites"] = json!([{ "id": guild_id, "type": 0, "allow": "0", "deny": VIEW_CHANNEL.to_string() }]);
+    }
+    Ok(body)
 }
 
 /// The create body of a copy of `source` (a `GET /channels/{c}` answer): the settings a channel
@@ -178,6 +202,20 @@ mod tests {
         assert_eq!(voice_body(VoiceChange::Deafen(false)), json!({ "deaf": false }));
         assert_eq!(voice_body(VoiceChange::Move(Some(Id(5)))), json!({ "channel_id": "5" }));
         assert_eq!(voice_body(VoiceChange::Move(None)), json!({ "channel_id": null }), "disconnect");
+    }
+
+    #[test]
+    fn create_takes_media_and_private() {
+        let b = create_body(Id(1), " gallery ", 16, Some(Id(7)), true).unwrap();
+        assert_eq!(b["name"], "gallery");
+        assert_eq!(b["type"], 16);
+        assert_eq!(b["parent_id"], "7");
+        assert_eq!(b["permission_overwrites"][0]["deny"], "1024");
+        assert_eq!(b["permission_overwrites"][0]["id"], "1");
+        assert!(create_body(Id(1), "x", 3, None, false).is_err(), "a group DM is no guild channel");
+        assert!(create_body(Id(1), "  ", 0, None, false).is_err());
+        assert!(create_body(Id(1), &"a".repeat(101), 0, None, false).is_err());
+        assert!(create_body(Id(1), "x", 0, None, false).unwrap().get("permission_overwrites").is_none());
     }
 
     #[test]
