@@ -12,6 +12,8 @@
 pub(super) mod security;
 
 use super::{Page, field_label, finish_op, my_op, op_line, op_state, primary_button};
+mod format;
+
 use crate::api::account::BIO_MAX;
 use crate::api::cdn;
 use crate::auth::Secret;
@@ -416,7 +418,7 @@ pub(super) fn profiles(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
             ui.add(TextEdit::singleline(&mut form.draft.pronouns).char_limit(PRONOUNS_MAX).hint_text("Add your pronouns").desired_width(f32::INFINITY));
             ui.add_space(10.0);
             field_label(ui, &pal, "About me");
-            ui.add(TextEdit::multiline(&mut form.draft.bio).char_limit(BIO_MAX).desired_rows(4).desired_width(f32::INFINITY));
+            format::bio_box(ui, &pal, &mut form.draft.bio, BIO_MAX);
             let n = form.draft.bio.chars().count();
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| ui.label(RichText::new(format!("{}", BIO_MAX - n)).size(pal.meta()).color(pal.muted)));
             field_label(ui, &pal, "Banner colour");
