@@ -9,7 +9,7 @@
 //! the New Group DM / Add Friends picker, or Rename Group (`FriendsUi::rename`).
 //!
 //! Hook-up guide: docs/SOCIAL_DESIGN.md (Friends tabs, Add Friend, Accept, Remove, Block, DMs).
-//! Remove Friend, Block, Leave Group go through `ViewState::confirm`.
+//! Remove Friend and Leave Group go through `ViewState::confirm`; Block asks with `Ask` (it offers Ignore instead).
 //! OWNERSHIP: friends/DMs/inbox/profile engineer (docs/SOCIAL_UI_DESIGN.md).
 
 use super::icons::{self, Icon};
@@ -50,6 +50,17 @@ pub struct FriendsUi {
     pub rename: Option<String>,
     /// The open Edit name form of a person's menu.
     pub name_edit: Option<NameDraft>,
+    /// The open question of this page (Block), drawn by `group_dm_modal`; the modal
+    /// that was open under it comes back when it closes.
+    pub ask: Option<Ask>,
+    ask_prev: Option<Modal>,
+}
+
+/// A question with more than the stock confirm's one button: `Modal::GroupDm` draws it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ask {
+    /// Block, with "Ignore instead" next to it.
+    Block { user: Id, location: ContextLocation },
 }
 
 /// Group DMs hold 10 people, me included (§2.4).
@@ -75,6 +86,7 @@ pub fn open(state: &mut AppState) {
 /// in windows at least `ACTIVE_NOW_MIN_WINDOW_W` wide.
 pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     demo_tab(cx);
+    demo_ask(cx);
     let pal = Pal::new(cx.theme);
     header(ui, cx, &pal);
     if ui.ctx().content_rect().width() >= ACTIVE_NOW_MIN_WINDOW_W {
@@ -177,6 +189,12 @@ fn list_page(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, tab: FriendsTab) {
     if tab == FriendsTab::Pending {
         sections.push(("Spam", cx.state.friends_tab(FriendsTab::Spam)));
     }
+    if tab == FriendsTab::Blocked {
+        // The tab lists both; the people I only ignore get their own section.
+        let blocked = |s: &AppState, id: &Id| s.social.relationships.get(id).is_some_and(|r| r.kind == relationship_type::BLOCKED);
+        let (blocked_ids, ignored_ids): (Vec<Id>, Vec<Id>) = sections.remove(0).1.into_iter().partition(|id| blocked(cx.state, id));
+        sections = vec![("Blocked", blocked_ids), ("Ignored", ignored_ids)];
+    }
     let total: usize = sections.iter().map(|(_, ids)| ids.len()).sum();
     for (_, ids) in &mut sections {
         ids.retain(|id| matches(cx.state, id));
@@ -194,7 +212,7 @@ fn list_page(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, tab: FriendsTab) {
             FriendsTab::Online => "No one's around to play with.",
             FriendsTab::All => "No friends yet. Select Add friend to send a request.",
             FriendsTab::Pending | FriendsTab::Spam => "No pending friend requests.",
-            FriendsTab::Blocked => "You haven't blocked anyone.",
+            FriendsTab::Blocked => "You haven't blocked or ignored anyone.",
         };
         empty_state(ui, cx, 48.0, text);
         return;
@@ -211,7 +229,7 @@ fn list_page(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, tab: FriendsTab) {
                 ui.painter().galley(pos2(row.right() - 10.0 - n.size().x, row.center().y - n.size().y / 2.0), n, pal.muted);
                 ui.painter().galley(pos2(row.left() + 10.0, row.center().y - g.size().y / 2.0), g, pal.muted);
                 for &id in ids {
-                    friend_row(ui, cx, pal, id);
+                    friend_row(ui, cx, pal, id, tab);
                 }
                 shown += ids.len();
             }
@@ -234,13 +252,16 @@ fn section_title(tab: FriendsTab) -> &'static str {
 
 /// One user: avatar with status, name (username on hover), status line, and the actions of
 /// their relationship as round buttons. Off-screen rows only take their space.
-fn friend_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, id: Id) {
+fn friend_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, id: Id, tab: FriendsTab) {
     use relationship_type::*;
+    /// A person I only ignore, in the Blocked tab (they may be a friend, but no friend row then).
+    const IGNORED: u8 = u8::MAX;
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
     if !ui.is_rect_visible(row) {
         return;
     }
     let kind = cx.state.social.relationships.get(&id).map_or(0, |r| r.kind);
+    let kind = if tab == FriendsTab::Blocked && kind != BLOCKED { IGNORED } else { kind };
     let bg_slot = ui.painter().add(Shape::Noop);
     let hot = ui.rect_contains_pointer(row);
     let ring = if hot { pal.bg.blend(pal.tint()) } else { pal.bg };
@@ -262,6 +283,7 @@ fn friend_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, id: Id) {
         INCOMING => &[(Action::Remove, "Ignore"), (Action::Accept, "Accept")],
         OUTGOING => &[(Action::Remove, "Cancel")],
         BLOCKED => &[(Action::Unblock, "Unblock")],
+        IGNORED => &[(Action::Unignore, "Unignore")],
         _ => &[],
     };
     let mut right = row.right() - 10.0;
@@ -298,6 +320,7 @@ fn friend_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, id: Id) {
         INCOMING => Some((None, "Incoming friend request".to_owned())),
         OUTGOING => Some((None, "Outgoing friend request".to_owned())),
         BLOCKED => Some((None, "Blocked".to_owned())),
+        IGNORED => Some((None, "Ignored".to_owned())),
         _ => None,
     };
     name_and_status(ui, cx, name_g, pal.text, ring, status.as_ref(), pos2(text_left, row.center().y), max_w);
@@ -404,6 +427,8 @@ pub(super) enum Action {
     /// Ignore an incoming request / cancel an outgoing one.
     Remove,
     Unblock,
+    /// Stop ignoring (Blocked tab).
+    Unignore,
 }
 
 fn run(cx: &mut UiCx<'_>, action: Action, user: Id) {
@@ -412,6 +437,7 @@ fn run(cx: &mut UiCx<'_>, action: Action, user: Id) {
         Action::Message => message_user(cx, user),
         Action::Accept => add_friend(cx, user, location),
         Action::Remove | Action::Unblock => remove(cx, user, location),
+        Action::Unignore => set_ignored(cx, user, false, location),
         Action::More => {}
     }
 }
@@ -437,6 +463,7 @@ pub(super) fn round_button(ui: &mut egui::Ui, cx: &UiCx<'_>, pal: &Pal, (user, r
         Action::Remove => Icon::Close,
         Action::Message => Icon::Message,
         Action::Unblock => Icon::Block,
+        Action::Unignore => Icon::Eye,
     };
     icons::paint(p, icon, Rect::from_center_size(rect.center(), Vec2::splat(20.0)), color, fill);
     resp.on_hover_text(tip).on_hover_cursor(CursorIcon::PointingHand)
@@ -545,12 +572,86 @@ pub(super) fn ask_remove(cx: &mut UiCx<'_>, user: Id, location: ContextLocation)
     cx.view.confirm(format!("Remove {name} as a friend?"), "To be friends again, one of you sends a new friend request.", "Remove friend", then);
 }
 
-/// Block, after asking (it also ends a friendship).
+/// Block, after asking (it also ends a friendship); not-yet-ignored people can be ignored instead.
 pub(super) fn ask_block(cx: &mut UiCx<'_>, user: Id, location: ContextLocation) {
-    let name = cx.state.friend_name(user);
-    let then = Command::Social(SocialCommand::BlockUser { user_id: user, location });
-    cx.view.confirm(format!("Block {name}?"), "They won't be able to message you, and they are removed from your friends.", "Block", then);
+    open_ask(cx, Ask::Block { user, location });
 }
+
+/// Whether I ignore `user` (their messages, notifications and activity are hidden from me).
+pub fn is_ignored(state: &AppState, user: Id) -> bool {
+    state.social.relationships.get(&user).is_some_and(|r| r.user_ignored)
+}
+
+fn set_ignored(cx: &mut UiCx<'_>, user: Id, ignored: bool, location: ContextLocation) {
+    cx.cmd.send(Command::Social(SocialCommand::SetIgnored { user_id: user, ignored, location }));
+}
+
+fn open_ask(cx: &mut UiCx<'_>, ask: Ask) {
+    let f = &mut cx.view.friends_ui;
+    // A picker or another question under it is not worth coming back to.
+    f.ask_prev = cx.view.modal.filter(|m| !matches!(m, Modal::GroupDm { .. }));
+    f.ask = Some(ask);
+    cx.view.modal = Some(Modal::GroupDm { channel_id: None });
+}
+
+fn close_ask(cx: &mut UiCx<'_>) {
+    cx.view.friends_ui.ask = None;
+    cx.view.modal = cx.view.friends_ui.ask_prev.take();
+}
+
+/// What the footer of a question answered.
+#[derive(Clone, Copy)]
+enum Pick {
+    Primary,
+    Secondary,
+    Cancel,
+}
+
+/// The open `Ask`: title and text, its extra row, then the buttons (the action in the danger or
+/// accent colour, a second one, Cancel). Esc, × and a click beside it cancel.
+fn ask_modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
+    use super::messages::{Btn, button};
+    let Some(ask) = cx.view.friends_ui.ask.clone() else { return };
+    let theme = cx.theme.clone();
+    let pal = Pal::new(&theme);
+    let (title, body, primary, secondary) = match &ask {
+        Ask::Block { user, .. } => {
+            let name = cx.state.friend_name(*user);
+            let body = "They won't be able to message you, and they are removed from your friends.";
+            (format!("Block {name}?"), body.to_owned(), "Block", (!is_ignored(cx.state, *user)).then_some("Ignore instead"))
+        }
+    };
+    let resp = dialog(ctx, &theme, "rc_friends_ask", 440.0, &title, |ui| {
+        dialog_text(ui, &theme, &body);
+        ui.add_space(8.0);
+        super::dialog_footer(ui, |ui| {
+            if button(ui, &pal, Btn::Danger, primary, true).clicked() {
+                return Some(Pick::Primary);
+            }
+            if let Some(label) = secondary
+                && button(ui, &pal, Btn::Secondary, label, true).clicked()
+            {
+                return Some(Pick::Secondary);
+            }
+            button(ui, &pal, Btn::Ghost, "Cancel", true).clicked().then_some(Pick::Cancel)
+        })
+    });
+    let ask = cx.view.friends_ui.ask.clone().unwrap_or(ask);
+    match (resp.inner, ask) {
+        (Some(Pick::Primary), Ask::Block { user, location }) => {
+            cx.cmd.send(Command::Social(SocialCommand::BlockUser { user_id: user, location }));
+            close_ask(cx);
+        }
+        (Some(Pick::Secondary), Ask::Block { user, location }) => {
+            set_ignored(cx, user, true, location);
+            close_ask(cx);
+        }
+        (Some(_), _) => close_ask(cx),
+        (None, _) if resp.should_close() => close_ask(cx),
+        _ => {}
+    }
+}
+
 
 /// The 80013 answer: "accept a request from someone you share no server with?" (accent
 /// button). Clears `confirm_stranger` either way. Call every frame (profile.rs does).
@@ -629,8 +730,15 @@ fn relationship_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id, location: 
         if menu_item(ui, "Unblock", MenuIcon::Glyph("🔓"), text) {
             remove(cx, user, location);
         }
-    } else if menu_item(ui, "Block", MenuIcon::Glyph("🚫"), danger) {
-        ask_block(cx, user, location);
+    } else {
+        let ignored = is_ignored(cx.state, user);
+        let (label, glyph) = if ignored { ("Unignore", "👁") } else { ("Ignore", "🙈") };
+        if menu_item(ui, label, MenuIcon::Glyph(glyph), text) {
+            set_ignored(cx, user, !ignored, location);
+        }
+        if menu_item(ui, "Block", MenuIcon::Glyph("🚫"), danger) {
+            ask_block(cx, user, location);
+        }
     }
 }
 
@@ -779,6 +887,7 @@ fn open_picker(cx: &mut UiCx<'_>, channel_id: Option<Id>) {
 
 fn close_modal(cx: &mut UiCx<'_>) {
     let f = &mut cx.view.friends_ui;
+    f.ask = None;
     (f.picked, f.pick_query, f.rename) = (Vec::new(), String::new(), None);
     cx.view.modal = None;
 }
@@ -786,6 +895,9 @@ fn close_modal(cx: &mut UiCx<'_>) {
 /// `Modal::GroupDm`: Rename Group (`FriendsUi::rename` set), else pick friends for a new group
 /// (one friend: their DM) or to add to `channel_id` (a 1:1 DM becomes a new group with them).
 pub fn group_dm_modal(ctx: &egui::Context, cx: &mut UiCx<'_>, channel_id: Option<Id>) {
+    if cx.view.friends_ui.ask.is_some() {
+        return ask_modal(ctx, cx);
+    }
     if let (Some(c), Some(_)) = (channel_id, &cx.view.friends_ui.rename) {
         return rename_modal(ctx, cx, c);
     }
@@ -942,6 +1054,12 @@ pub fn demo(state: &mut AppState) {
         }
         state.social.relationships.insert(id, Relationship { id, kind, is_spam_request, ..Default::default() });
     }
+    // A blocked person, a friend I ignore and a stranger I ignore (the Blocked tab's two sections).
+    for (n, (name, kind, user_ignored)) in [("Dana", BLOCKED, false), ("Eli", FRIEND, true), ("Fay", 0, true)].into_iter().enumerate() {
+        let id = Id(9_000 + n as u64);
+        state.users.insert(id, crate::model::User { id, username: name.to_lowercase(), global_name: Some(name.into()), ..Default::default() });
+        state.social.relationships.insert(id, Relationship { id, kind, user_ignored, ..Default::default() });
+    }
     let custom = CustomStatus { text: Some("Reviewing PRs".into()), emoji: Some(Emoji { name: Some("👀".into()), ..Default::default() }) };
     let mut presences = vec![
         UserPresence { status: Presence::Online, custom_status: Some(custom), ..Default::default() },
@@ -968,4 +1086,38 @@ fn demo_tab(cx: &mut UiCx<'_>) {
         };
         cx.view.friends_ui.tab = tab;
     });
+}
+
+/// `RUSTCORD_NAV_DEMO=ask:block` (sidebar::nav_demo): the Block question for the first friend.
+fn demo_ask(cx: &mut UiCx<'_>) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let first_friend = cx.state.friends_tab(FriendsTab::All).first().copied();
+        match (sidebar::nav_demo_value("ask"), first_friend) {
+            (Some("block"), Some(user)) => open_ask(cx, Ask::Block { user, location: ContextLocation::Friends }),
+            _ => {}
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state_with(list: Vec<Relationship>) -> AppState {
+        let mut s = AppState::default();
+        for r in list {
+            s.social.relationships.insert(r.id, r);
+        }
+        s
+    }
+
+    #[test]
+    fn ignored_people_are_known_and_listed_with_the_blocked() {
+        let rel = |id, kind, user_ignored| Relationship { id: Id(id), kind, user_ignored, ..Default::default() };
+        let s = state_with(vec![rel(1, relationship_type::FRIEND, true), rel(2, relationship_type::BLOCKED, false), rel(3, relationship_type::FRIEND, false), rel(4, 0, true)]);
+        assert!(is_ignored(&s, Id(1)) && is_ignored(&s, Id(4)));
+        assert!(!is_ignored(&s, Id(2)) && !is_ignored(&s, Id(3)) && !is_ignored(&s, Id(99)));
+        assert_eq!(s.friends_tab(FriendsTab::Blocked), vec![Id(1), Id(2), Id(4)]);
+    }
 }

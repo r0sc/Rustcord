@@ -61,6 +61,15 @@ impl ApiClient {
         self.send_coded(Method::PUT, relationship_url(user_id), Some(body), &ctx).await.map(drop).map_err(readable)
     }
 
+    /// `PUT` (ignore) / `DELETE` (unignore) `/users/@me/relationships/{u}/ignore` with
+    /// `X-Context-Properties` -> 204; RELATIONSHIP_UPDATE carries `user_ignored` back. They are
+    /// never told.
+    pub async fn set_ignored(&self, user_id: Id, ignored: bool, location: ContextLocation) -> Result<(), ApiError> {
+        let ctx = context(Some(location_name(location)));
+        let method = if ignored { Method::PUT } else { Method::DELETE };
+        self.send_coded(method, ignore_url(user_id), None, &ctx).await.map(drop).map_err(readable)
+    }
+
     /// `POST /users/@me/channels {"recipients":["<u>"]}` with `X-Context-Properties: e30=` -> the DM
     /// (the existing one if any). 50007 -> readable text.
     pub async fn open_dm(&self, user_id: Id) -> Result<Channel, ApiError> {
@@ -264,6 +273,10 @@ fn relationship_url(user_id: Id) -> Url {
     ApiClient::url(&["users", "@me", "relationships", &user_id.to_string()])
 }
 
+fn ignore_url(user_id: Id) -> Url {
+    ApiClient::url(&["users", "@me", "relationships", &user_id.to_string(), "ignore"])
+}
+
 fn recipient_url(channel_id: Id, user_id: Id) -> Url {
     ApiClient::url(&["channels", &channel_id.to_string(), "recipients", &user_id.to_string()])
 }
@@ -383,6 +396,7 @@ mod tests {
     fn routes_and_bodies() {
         let base = "https://discord.com/api/v9";
         assert_eq!(relationship_url(Id(2)).as_str(), format!("{base}/users/@me/relationships/2"));
+        assert_eq!(ignore_url(Id(2)).as_str(), format!("{base}/users/@me/relationships/2/ignore"));
         assert_eq!(recipient_url(Id(5), Id(2)).as_str(), format!("{base}/channels/5/recipients/2"));
         assert_eq!(note_url(Id(2)).as_str(), format!("{base}/users/@me/notes/2"));
         let f = MentionFilter { guild_id: Some(Id(10)), roles: false, everyone: true };

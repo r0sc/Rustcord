@@ -50,6 +50,9 @@ pub enum SocialCommand {
     RemoveRelationship { user_id: Id, location: ContextLocation },
     /// `PUT /users/@me/relationships/{id} {"type":2}` (also ends a friendship).
     BlockUser { user_id: Id, location: ContextLocation },
+    /// Ignore / unignore: `PUT` / `DELETE /users/@me/relationships/{id}/ignore`. RELATIONSHIP_UPDATE
+    /// carries `user_ignored` back.
+    SetIgnored { user_id: Id, ignored: bool, location: ContextLocation },
     // ----- DMs (§2.4). Open a cached DM first (`AppState::dm_with`).
     /// `POST /users/@me/channels {"recipients":[id]}` -> `ChannelOpened`.
     OpenDm { user_id: Id },
@@ -316,6 +319,12 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
         C::BlockUser { user_id, location } => {
             rest(session, sink, move |api| async move { api.block_user(user_id, location).await }, failed("Could not block the user"));
         }
+        C::SetIgnored { user_id, ignored, location } => rest(
+            session,
+            sink,
+            move |api| async move { api.set_ignored(user_id, ignored, location).await },
+            failed(if ignored { "Could not ignore the user" } else { "Could not unignore the user" }),
+        ),
         C::OpenDm { user_id } => {
             rest(session, sink, move |api| async move { api.open_dm(user_id).await }, opened("Could not open the conversation"));
         }
