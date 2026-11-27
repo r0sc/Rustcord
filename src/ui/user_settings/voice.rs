@@ -373,7 +373,6 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
     field_label(ui, &pal, "Camera");
     if !capture::SUPPORTED {
         hint(ui, cx.theme, capture::NO_CAMERA);
-        reset_section(ui, cx, &pal);
         let f = &mut cx.view.user_settings_ui.voice;
         let save = f.dirty && !ui.input(|i| i.pointer.any_down());
         f.dirty &= !save;
@@ -406,7 +405,6 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
         let text = if me.is_some() { "Starting camera…" } else { "Turn your camera on in a call" };
         ui.painter().text(rect.center() + vec2(0.0, 24.0), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(pal.meta()), pal.muted);
     }
-    reset_section(ui, cx, &pal);
     let f = &mut cx.view.user_settings_ui.voice;
     f.dirty |= picked;
     let save = f.dirty && !ui.input(|i| i.pointer.any_down());
@@ -415,7 +413,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
 }
 
 /// The last section, as in Discord: Reset voice settings, with its question.
-fn reset_section(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>, pal: &Pal) {
+pub(super) fn reset_section(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>, pal: &Pal) -> bool {
     section(ui, cx.theme, "Reset");
     hint(ui, cx.theme, "Puts every voice and video choice on this device back to its default.");
     ui.add_space(8.0);
@@ -426,6 +424,10 @@ fn reset_section(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>, pal: &Pal) {
         let done = reset_dialog(ui, cx);
         cx.view.user_settings_ui.voice.dirty |= done;
     }
+    let f = &mut cx.view.user_settings_ui.voice;
+    let save = f.dirty && !ui.input(|i| i.pointer.any_down());
+    f.dirty &= !save;
+    save
 }
 
 /// Threshold slider (-100..=0 dB) over my live input level (`level` 0..=1 on the same scale;

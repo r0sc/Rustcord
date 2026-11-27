@@ -637,6 +637,11 @@ fn page(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     if !(p == Page::Profiles && cx.view.user_settings_ui.server_tab.is_some()) {
         changed |= synced::show(ui, cx, synced::groups(p));
     }
+    if p == Page::VoiceVideo {
+        // Last on the page, as in Discord, below the synced video rows.
+        let pal = Pal::new(cx.theme);
+        changed |= voice::reset_section(ui, cx, &pal);
+    }
     if p == Page::Notifications {
         guild_notifications(ui, cx);
     }
