@@ -14,6 +14,8 @@ pub(in crate::ui::messages) struct Tile<'a> {
     pub url: Box<dyn Fn(u32, u32) -> Option<String> + 'a>,
     pub natural: Option<Vec2>,
     pub gif: bool,
+    /// A video: its first frame with a play disc; a click opens the lightbox, which plays it.
+    pub video: bool,
     pub spoiler: bool,
     pub alt: Option<&'a str>,
     /// Whether the ALT chip shows ("With image descriptions").
@@ -109,6 +111,12 @@ pub(in crate::ui::messages) fn draw(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &L
             None => {
                 ui.painter().rect_filled(rect, radius, ui.visuals().widgets.inactive.bg_fill);
             }
+        }
+        if tile.video {
+            let d = Rect::from_center_size(rect.center(), Vec2::splat(44.0f32.min(rect.width().min(rect.height()) - 8.0)));
+            ui.painter().circle_filled(d.center(), d.width() / 2.0, pal.tk.media_scrim);
+            icons::paint(ui.painter(), Icon::Play, Rect::from_center_size(d.center(), Vec2::splat(d.width() / 2.0)), pal.tk.on_media, Color32::BLACK);
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Play video"));
         }
         if let Some(alt) = tile.alt {
             alt_badge(ui, &pal, &resp, alt, tile.chip, (tile.key.0, tile.key.1 + i));

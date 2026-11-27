@@ -43,9 +43,9 @@ fn open_viewer(ctx: &egui::Context, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, 
     super::super::viewer::open(ctx, cx, msg, Some(author), item);
 }
 
-/// The pictures of an upload shown as one mosaic: two or more, never videos or files.
+/// The pictures and videos of an upload shown as one mosaic: two or more, never files.
 fn mosaic_indices(msg: &Message, uploads_shown: bool) -> Vec<usize> {
-    let all: Vec<usize> = msg.attachments.iter().enumerate().filter(|(_, a)| a.is_image() && !a.is_video()).map(|(i, _)| i).take(mosaic::MAX_TILES).collect();
+    let all: Vec<usize> = msg.attachments.iter().enumerate().filter(|(_, a)| a.is_image() || a.is_video()).map(|(i, _)| i).take(mosaic::MAX_TILES).collect();
     if uploads_shown && all.len() >= 2 { all } else { Vec::new() }
 }
 
@@ -59,7 +59,7 @@ fn attachments(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
             .iter()
             .map(|&i| {
                 let a = &msg.attachments[i];
-                mosaic::Tile { url: Box::new(move |w, h| Some(cdn::attachment_preview_url(a, w, h))), natural: natural_size(a.width, a.height), gif: is_gif(a), spoiler: a.is_spoiler(), alt: a.alt(), chip, key: (msg.id, 1000 + i) }
+                mosaic::Tile { url: Box::new(move |w, h| Some(cdn::attachment_preview_url(a, w, h))), natural: natural_size(a.width, a.height), gif: is_gif(a), video: a.is_video(), spoiler: a.is_spoiler(), alt: a.alt(), chip, key: (msg.id, 1000 + i) }
             })
             .collect();
         let width = ui.available_width().min(MOSAIC_WIDTH);
@@ -372,7 +372,7 @@ fn embed_mosaic(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e
     let tiles: Vec<mosaic::Tile> = all
         .iter()
         .enumerate()
-        .map(|(k, m)| mosaic::Tile { url: Box::new(move |w, h| cdn::embed_media_url(m, w, h)), natural: natural_size(m.width, m.height), gif: false, spoiler: false, alt: None, chip: false, key: (msg.id, 2000 + k) })
+        .map(|(k, m)| mosaic::Tile { url: Box::new(move |w, h| cdn::embed_media_url(m, w, h)), natural: natural_size(m.width, m.height), gif: false, video: false, spoiler: false, alt: None, chip: false, key: (msg.id, 2000 + k) })
         .collect();
     if let Some(k) = mosaic::draw(ui, cx, lc, msg, &tiles, width.min(MOSAIC_WIDTH))
         && let Some(item) = super::super::viewer::embed_image_item(e, all[k])
@@ -460,7 +460,8 @@ mod tests {
         let mp4 = Attachment { filename: "v.mp4".into(), content_type: Some("video/mp4".into()), ..Default::default() };
         let msg = |a: Vec<Attachment>| Message { attachments: a, ..Default::default() };
         assert!(mosaic_indices(&msg(vec![png("a.png")]), true).is_empty());
-        assert_eq!(mosaic_indices(&msg(vec![png("a.png"), mp4.clone(), png("b.png")]), true), [0, 2], "videos stay out");
+        assert_eq!(mosaic_indices(&msg(vec![png("a.png"), mp4.clone(), png("b.png")]), true), [0, 1, 2], "videos join the grid");
+        assert!(mosaic_indices(&msg(vec![mp4.clone()]), true).is_empty(), "one video keeps its player");
         assert!(mosaic_indices(&msg(vec![png("a.png"), png("b.png")]), false).is_empty(), "uploads off: file cards");
     }
 }

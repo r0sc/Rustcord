@@ -226,6 +226,9 @@ pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
             let atts: Vec<_> = (0..count).map(|n| pic(n, if n % 2 == 0 { 960 } else { 600 }, if n % 2 == 0 { 600 } else { 900 })).collect();
             rows.push(serde_json::json!({"content": format!("{count} pictures"), "attachments": atts}));
         }
+        // A picture beside a video: the video is a tile with a play disc.
+        let clip = serde_json::json!({"id": "7100", "filename": "clip.mp4", "url": "https://cdn.discordapp.com/attachments/1/1/clip.mp4", "content_type": "video/mp4", "width": 960, "height": 540, "size": 1000});
+        rows.push(serde_json::json!({"content": "a picture and a clip", "attachments": [pic(0, 960, 600), clip]}));
         let img = |n: u32| serde_json::json!({"url": format!("https://pbs.example.com/{n}.jpg"), "proxy_url": format!("https://images-ext-1.discordapp.net/external/demo/{n}.jpg"), "width": 800, "height": 600});
         rows.push(serde_json::json!({"content": "https://example.com/post/1", "embeds": [
             {"type": "rich", "url": "https://example.com/post/1", "title": "ann (@ann)", "description": "Three shots from the trip", "image": img(1)},
