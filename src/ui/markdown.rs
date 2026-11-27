@@ -4,6 +4,7 @@
 //! custom emoji, timestamps, escapes.
 //! OWNERSHIP: markdown implementer.
 
+mod highlight;
 mod parse;
 
 use super::{ProfileTarget, UiCx};
@@ -418,8 +419,14 @@ impl Md<'_, '_> {
                     ui.add(Label::new(RichText::new(lang).size(pal.size - 3.0).color(pal.muted)).selectable(false));
                 }
                 egui::ScrollArea::horizontal().id_salt(salt).auto_shrink([false, true]).show(ui, |ui| {
-                    let text = RichText::new(code).family(FontFamily::Monospace).size(pal.size * 0.9).color(pal.text);
-                    ui.add(Label::new(text).extend());
+                    // Keywords, strings, comments and numbers in the theme's own token colours (highlight.rs).
+                    let colors = highlight::Colors::new(self.cx.theme, pal.code_bg);
+                    let font = FontId::new(pal.size * 0.9, FontFamily::Monospace);
+                    let mut job = LayoutJob::default();
+                    for (kind, run) in highlight::tokenize(lang.unwrap_or(""), code) {
+                        job.append(run, 0.0, TextFormat { font_id: font.clone(), color: colors.of(kind), ..Default::default() });
+                    }
+                    ui.add(Label::new(job).extend());
                 });
             });
     }
