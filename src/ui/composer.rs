@@ -40,11 +40,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod keys;
+mod handoff;
 mod text_menu;
 mod tools;
 mod typing;
 pub(in crate::ui) use text_menu::text_menu;
 use typing::typing_line;
+pub(in crate::ui) use handoff::{focus_box, queue_quote};
 
 /// The input grows up to this many rows, then scrolls.
 const MAX_ROWS: f32 = 8.0;
@@ -231,6 +233,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
         remember_mention(&ctx, ch, &readable, &wire);
         insert_at_cursor(&ctx, edit_id, draft, &padded(before, &readable));
     }
+    handoff::take_quote(&ctx, cx, ch, edit_id);
     let pass = ctx.cumulative_pass_nr();
     // The panel's box comes first in a pass (its panel is laid out before the chat).
     let panel_box = if panel {
@@ -498,8 +501,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
             forget_mentions(&ctx, ch);
         }
         resp.request_focus();
-    } else if esc && !overlay && (reply_here.is_some() || resp.lost_focus()) {
-        // egui drops focus on Esc; keep typing possible without a click.
+    } else if esc && !overlay && (reply_here.is_some() || (resp.lost_focus() && !empty)) {
+        // egui drops focus on Esc; keep typing possible without a click. An empty box lets go
+        // instead, so the arrow keys can walk the messages (keyboard mode, messages/keys.rs).
         if reply_here.is_some() {
             cx.view.reply_to = None;
         }

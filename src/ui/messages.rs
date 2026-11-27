@@ -874,6 +874,8 @@ struct Memo {
     view_h: f32,
     /// Open message context menu.
     menu: Option<MsgMenu>,
+    /// The message keyboard mode has focused (`keys.rs`).
+    kbd: Option<Id>,
     /// Hidden-word messages the user clicked open, until the channel is left.
     unhidden: HashSet<Id>,
     /// The newest shown message of the last pass, ctx time of the last arrival, and the arrival
@@ -1523,6 +1525,8 @@ fn list_contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo
     }
     top_row(ui, cx, lc);
     note_arrivals(cx, lc, memo, now);
+    let pointer_over = ctx.pointer_hover_pos().is_some_and(|p| ui.clip_rect().contains(p));
+    let kbd_moved = keys::handle(ui, cx, lc, memo, pointer_over);
 
     let n = shown(cx.state, lc.ch).len();
     let more_before = lc.detached || cx.state.messages.get(&lc.ch).is_some_and(|c| c.has_more_before);
@@ -1599,6 +1603,10 @@ fn list_contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo
         if hovered.is_some() {
             hover_row = hovered;
         }
+    }
+    // Keyboard mode moved to a message: bring it into view (a row off screen kept its height, so its place is known).
+    if kbd_moved && let Some(r) = memo.kbd.and_then(|k| rows.iter().find(|r| r.0 == k)) {
+        ui.scroll_to_rect(Rect::from_min_size(pos2(ui.max_rect().left(), origin + r.1), vec2(width, r.2)), None);
     }
     // Drawn after this list's own Ui in its layer: inside the list.
     let list = ui.unique_id();
@@ -2025,6 +2033,11 @@ fn message_block(
         shapes.push(Shape::rect_filled(bar, 0.0, pal.tk.accent_ink));
     } else if h > 0.0 {
         shapes.push(Shape::rect_filled(rect, 0.0, pal.hover.gamma_multiply(h)));
+    }
+    // Keyboard mode's message: the hover tint and a 2 px `link` bar (the keys are in `keys.rs`).
+    if memo.kbd == Some(msg.id) {
+        shapes.push(Shape::rect_filled(rect, 0.0, pal.hover));
+        shapes.push(Shape::rect_filled(Rect::from_min_size(rect.min, vec2(2.0, rect.height())), 0.0, pal.link));
     }
     ui.painter().set(bg, Shape::Vec(shapes));
     hovered.then(|| HoverRow {
@@ -3238,6 +3251,7 @@ fn local_format(iso: &str, fmt: &str) -> String {
 }
 
 mod header;
+mod keys;
 mod media;
 mod menu;
 mod rows;
@@ -3850,6 +3864,76 @@ mod tests {
         }
         let texts = h.texts();
         assert!(texts.iter().any(|t| t.contains("async")) && !texts.iter().any(|t| t == "Hidden message"), "{texts:?}");
+    }
+
+    fn key(k: egui::Key, modifiers: egui::Modifiers) -> Vec<egui::Event> {
+        vec![egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers }]
+    }
+
+    #[test]
+    fn keyboard_mode_walks_the_messages_and_acts_on_one() {
+        use egui::{Key, Modifiers as M};
+        let mut h = Harness::new();
+        let ch = h.state.selected_channel.unwrap();
+        // My own message is the newest.
+        let me = h.state.me.clone().unwrap();
+        let last = h.state.messages[&ch].msgs.last().unwrap().id;
+        let mine = Message { id: Id(last.0 + (1 << 22)), channel_id: ch, author: me, content: "my words".into(), ..Default::default() };
+        h.state.messages.get_mut(&ch).unwrap().msgs.push(mine.clone());
+        for _ in 0..3 {
+            h.frame();
+        }
+        let ids: Vec<Id> = h.state.messages[&ch].msgs.iter().map(|m| m.id).collect();
+        let n = ids.len();
+        assert!(n >= 3 && h.memo().kbd.is_none());
+        // The composer has the focus after opening a channel and keeps its keys; Esc on its empty
+        // box lets go.
+        h.frame_with(key(Key::ArrowDown, M::NONE));
+        assert!(h.memo().kbd.is_none());
+        h.frame_with(key(Key::Escape, M::NONE));
+        h.frame_with(key(Key::ArrowUp, M::NONE));
+        assert_eq!(h.memo().kbd, Some(ids[n - 1]), "up from nothing: the newest");
+        h.frame_with(key(Key::ArrowUp, M::NONE));
+        assert_eq!(h.memo().kbd, Some(ids[n - 2]));
+        h.frame_with(key(Key::ArrowDown, M::NONE));
+        assert_eq!(h.memo().kbd, Some(ids[n - 1]));
+        // Esc leaves; Up goes back in.
+        h.frame_with(key(Key::Escape, M::NONE));
+        assert_eq!(h.memo().kbd, None);
+        h.frame_with(key(Key::ArrowUp, M::NONE));
+        h.frame_with(key(Key::ArrowUp, M::NONE));
+        // R replies and hands the keys to the composer.
+        h.frame_with(key(Key::R, M::NONE));
+        assert_eq!(h.view.reply_to.map(|r| (r.0, r.1)), Some((ch, ids[n - 2])));
+        assert_eq!(h.memo().kbd, None);
+        // Backspace on my message asks before deleting: nothing is requested yet. (Esc cancels the
+        // reply, the box takes the focus back once the reply is gone, the next Esc lets go.)
+        for _ in 0..3 {
+            h.frame_with(key(Key::Escape, M::NONE));
+        }
+        h.frame_with(key(Key::ArrowUp, M::NONE));
+        h.frame_with(key(Key::Backspace, M::NONE));
+        assert_eq!(h.view.confirm_delete, Some((ch, mine.id)));
+        while let Ok(c) = h._rx.try_recv() {
+            assert!(!matches!(c, Command::DeleteMessage { .. }), "no request without the confirmation: {c:?}");
+        }
+        h.view.confirm_delete = None;
+        h.frame(); // the modal layer of the last pass goes
+        // E edits it.
+        h.frame_with(key(Key::ArrowUp, M::NONE));
+        h.frame_with(key(Key::E, M::NONE));
+        assert_eq!((h.view.editing, h.view.edit_text.as_str()), (Some((ch, mine.id)), "my words"));
+        h.view.editing = None;
+        // A character that is no action starts a message: the mode ends and the box is focused.
+        h.frame_with(key(Key::Escape, M::NONE));
+        h.frame_with(key(Key::ArrowUp, M::NONE));
+        assert!(h.memo().kbd.is_some());
+        h.frame_with(vec![egui::Event::Text("x".into())]);
+        assert_eq!(h.memo().kbd, None);
+        assert!(h.ctx.memory(|m| m.focused()).is_some(), "the composer is focused again");
+        // With a widget focused, the keys are not taken.
+        h.frame_with(key(Key::ArrowUp, M::NONE));
+        assert_eq!(h.memo().kbd, None);
     }
 
     #[test]
