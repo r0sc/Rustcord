@@ -1,5 +1,7 @@
 use super::*;
 
+mod mosaic;
+
 /// Attachments, stickers and embeds, filtered by Settings > Chat.
 pub(super) fn media_parts(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
     let view = &cx.state.account.settings;
@@ -9,7 +11,10 @@ pub(super) fn media_parts(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &
     if msg.flags & SUPPRESS_EMBEDS == 0 {
         let media = |e: &Embed| matches!(e.kind.as_deref(), Some("image" | "gifv")) || super::super::viewer::plays_inline(e);
         for (i, e) in msg.embeds.iter().enumerate().filter(|(_, e)| if media(e) { links } else { embeds }) {
-            embed(ui, cx, lc, msg, e, i);
+            if merged_into_lead(&msg.embeds, i) {
+                continue;
+            }
+            embed(ui, cx, lc, msg, e, i, &merged_images(&msg.embeds, i));
         }
     }
 }
@@ -26,9 +31,32 @@ fn open_viewer(ctx: &egui::Context, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, 
     super::super::viewer::open(ctx, cx, msg, Some(author), item);
 }
 
+/// The pictures of an upload shown as one mosaic: two or more, never videos or files.
+fn mosaic_indices(msg: &Message, uploads_shown: bool) -> Vec<usize> {
+    let all: Vec<usize> = msg.attachments.iter().enumerate().filter(|(_, a)| a.is_image() && !a.is_video()).map(|(i, _)| i).take(mosaic::MAX_TILES).collect();
+    if uploads_shown && all.len() >= 2 { all } else { Vec::new() }
+}
+
 fn attachments(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
     let pal = lc.pal;
+    let grid = mosaic_indices(msg, cx.state.account.settings.chat_shows(9));
+    if !grid.is_empty() {
+        let tiles: Vec<mosaic::Tile> = grid
+            .iter()
+            .map(|&i| {
+                let a = &msg.attachments[i];
+                mosaic::Tile { url: Box::new(move |w, h| Some(cdn::attachment_preview_url(a, w, h))), natural: natural_size(a.width, a.height), gif: is_gif(a), spoiler: a.is_spoiler(), alt: a.alt(), key: (msg.id, 1000 + i) }
+            })
+            .collect();
+        let width = ui.available_width().min(MOSAIC_WIDTH);
+        if let Some(k) = mosaic::draw(ui, cx, lc, msg, &tiles, width) {
+            open_viewer(ui.ctx(), cx, lc, msg, &super::super::viewer::attachment_item(&msg.attachments[grid[k]]));
+        }
+    }
     for (i, a) in msg.attachments.iter().enumerate() {
+        if grid.contains(&i) {
+            continue;
+        }
         // Settings > Chat > "When uploaded" off: every upload as a file card.
         if !(a.is_image() || a.is_video()) || !cx.state.account.settings.chat_shows(9) {
             if !crate::plugins::voice_messages::player(ui, msg, a, cx.settings.voice_output.as_deref()) {
@@ -136,7 +164,30 @@ fn stickers(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
     }
 }
 
-fn embed(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e: &Embed, idx: usize) {
+/// Widest a mosaic grows (an image alone stays at `MAX_MEDIA`).
+const MOSAIC_WIDTH: f32 = 520.0;
+
+/// A post that came as several embeds (X, Bluesky, Mastodon: one `url`, the first with the text
+/// and its first picture, the others only another picture) is drawn as one card with a mosaic.
+/// Whether embed `i` is such a bare follower of an earlier embed.
+fn merged_into_lead(embeds: &[Embed], i: usize) -> bool {
+    let e = &embeds[i];
+    let bare = e.title.is_none() && e.description.is_none() && e.author.is_none() && e.footer.is_none() && e.fields.is_empty() && e.provider.is_none();
+    let Some(url) = e.url.as_deref().filter(|_| bare && e.image.is_some()) else { return false };
+    embeds[..i].iter().any(|l| l.url.as_deref() == Some(url) && l.image.is_some() && (l.title.is_some() || l.description.is_some() || l.author.is_some()))
+}
+
+/// The pictures of the bare followers of `embeds[i]` (empty when it leads none).
+fn merged_images(embeds: &[Embed], i: usize) -> Vec<&EmbedMedia> {
+    let lead = &embeds[i];
+    if merged_into_lead(embeds, i) || lead.url.is_none() {
+        return Vec::new();
+    }
+    let bare_followers = embeds.iter().enumerate().skip(i + 1).filter(|(j, e)| e.url == lead.url && merged_into_lead(embeds, *j));
+    bare_followers.filter_map(|(_, e)| e.image.as_ref()).take(mosaic::MAX_TILES - 1).collect()
+}
+
+fn embed(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e: &Embed, idx: usize, extras: &[&EmbedMedia]) {
     let kind = e.kind.as_deref().unwrap_or("rich");
     // gifv and proxied videos play in place, images open the lightbox (viewer.rs).
     let item = matches!(kind, "image" | "gifv" | "video").then(|| super::super::viewer::embed_item(e)).flatten();
@@ -171,11 +222,12 @@ fn embed(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e: &Embe
             }
         }
         ("poll_result", _) => super::super::polls::result_card(ui, cx, &lc.pal, lc.ch, msg, e),
-        _ => embed_card(ui, cx, lc, msg, e, kind, idx),
+        _ => embed_card(ui, cx, lc, msg, e, kind, idx, extras),
     }
 }
 
-fn embed_card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e: &Embed, kind: &str, idx: usize) {
+#[allow(clippy::too_many_arguments)]
+fn embed_card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e: &Embed, kind: &str, idx: usize, extras: &[&EmbedMedia]) {
     let pal = lc.pal;
     let small_thumb = e.thumbnail.is_some() && !matches!(kind, "article" | "video");
     let bg = ui.painter().add(Shape::Noop);
@@ -196,7 +248,9 @@ fn embed_card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e: 
                 }
             });
             let big = media_box(ui, vec2(400.0, 300.0));
-            if let Some(img) = &e.image {
+            if let (Some(img), false) = (&e.image, extras.is_empty()) {
+                embed_mosaic(ui, cx, lc, msg, e, img, extras, big.x);
+            } else if let Some(img) = &e.image {
                 embed_media(ui, cx, lc, msg, e, img, big);
             }
             if !small_thumb && let Some(t) = &e.thumbnail {
@@ -294,6 +348,22 @@ fn embed_media(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e:
     }
 }
 
+/// The lead embed's picture and its followers' as one mosaic; a click opens the lightbox on it.
+#[allow(clippy::too_many_arguments)]
+fn embed_mosaic(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e: &Embed, first: &EmbedMedia, extras: &[&EmbedMedia], width: f32) {
+    let all: Vec<&EmbedMedia> = std::iter::once(first).chain(extras.iter().copied()).collect();
+    let tiles: Vec<mosaic::Tile> = all
+        .iter()
+        .enumerate()
+        .map(|(k, m)| mosaic::Tile { url: Box::new(move |w, h| cdn::embed_media_url(m, w, h)), natural: natural_size(m.width, m.height), gif: false, spoiler: false, alt: None, key: (msg.id, 2000 + k) })
+        .collect();
+    if let Some(k) = mosaic::draw(ui, cx, lc, msg, &tiles, width.min(MOSAIC_WIDTH))
+        && let Some(item) = super::super::viewer::embed_image_item(e, all[k])
+    {
+        open_viewer(ui.ctx(), cx, lc, msg, &item);
+    }
+}
+
 /// A hidden-word message's embed pictures sit under one cover (`(msg.id, 2000)`). True while covered.
 fn embed_covered(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, size: Vec2) -> bool {
     let key = (msg.id, 2000);
@@ -345,4 +415,35 @@ pub(super) fn fit_size(natural: Option<Vec2>, max: Vec2) -> Vec2 {
 
 fn is_gif(a: &Attachment) -> bool {
     a.content_type.as_deref() == Some("image/gif") || a.filename.to_ascii_lowercase().ends_with(".gif")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn embed(url: &str, title: Option<&str>, image: bool) -> Embed {
+        let img = EmbedMedia { url: "https://p/x.jpg".into(), proxy_url: Some("https://images-ext-1.discordapp.net/x.jpg".into()), ..Default::default() };
+        Embed { url: Some(url.into()), title: title.map(str::to_owned), image: image.then_some(img), ..Default::default() }
+    }
+
+    #[test]
+    fn bare_embeds_of_one_post_merge_into_its_first() {
+        let embeds = [embed("u1", Some("ann"), true), embed("u1", None, true), embed("u1", None, true), embed("u2", None, true), embed("u2", Some("other"), true)];
+        assert!(!merged_into_lead(&embeds, 0));
+        assert!(merged_into_lead(&embeds, 1) && merged_into_lead(&embeds, 2));
+        assert_eq!(merged_images(&embeds, 0).len(), 2);
+        assert!(merged_images(&embeds, 1).is_empty(), "a follower leads nothing");
+        assert!(!merged_into_lead(&embeds, 3), "no lead with that url before it");
+        assert!(merged_images(&embeds, 4).is_empty());
+    }
+
+    #[test]
+    fn only_two_or_more_pictures_make_a_mosaic() {
+        let png = |n: &str| Attachment { filename: n.into(), content_type: Some("image/png".into()), ..Default::default() };
+        let mp4 = Attachment { filename: "v.mp4".into(), content_type: Some("video/mp4".into()), ..Default::default() };
+        let msg = |a: Vec<Attachment>| Message { attachments: a, ..Default::default() };
+        assert!(mosaic_indices(&msg(vec![png("a.png")]), true).is_empty());
+        assert_eq!(mosaic_indices(&msg(vec![png("a.png"), mp4.clone(), png("b.png")]), true), [0, 2], "videos stay out");
+        assert!(mosaic_indices(&msg(vec![png("a.png"), png("b.png")]), false).is_empty(), "uploads off: file cards");
+    }
 }

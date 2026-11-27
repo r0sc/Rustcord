@@ -178,7 +178,7 @@ pub(super) fn fold_row(ui: &mut egui::Ui, pal: &Pal, lc: &Lcx, memo: &mut Memo, 
     }
 }
 
-/// `RUSTCORD_MSG_DEMO` rows of this lane (`command`, `call`, `thread`, `blocked`, `webhook`, `crosspost`): synthetic messages at the end of the open
+/// `RUSTCORD_MSG_DEMO` rows of this lane (`command`, `call`, `thread`, `blocked`, `webhook`, `crosspost`, `mosaic`): synthetic messages at the end of the open
 /// channel, parsed from wire-shaped JSON like the gateway's. Local state only.
 pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
     let mut rows: Vec<serde_json::Value> = Vec::new();
@@ -217,6 +217,20 @@ pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
         let src = serde_json::json!({"id": "1565443437363200096", "username": "Rust Announcements", "bot": true});
         rows.push(serde_json::json!({"content": "Release 1.99 is out.", "flags": 2, "webhook_id": "1565443437363200096", "author": src}));
         rows.push(serde_json::json!({"content": "Maintenance tonight.", "flags": 2 | 8, "webhook_id": "1565443437363200096", "author": src}));
+    }
+    if demo("mosaic") {
+        // 2, 3, 4 and 5 pictures (the offline cache has one picture, shown in every cell), then a post
+        // that came as three embeds with the same url.
+        let pic = |n: usize, w: u32, h: u32| serde_json::json!({"id": (7000 + n).to_string(), "filename": format!("p{n}.png"), "url": "https://cdn.discordapp.com/attachments/1/1/demo.png", "content_type": "image/png", "width": w, "height": h, "size": 1000, "description": (n == 1).then_some("A landscape, hills under a sun")});
+        for count in [2usize, 3, 4, 5] {
+            let atts: Vec<_> = (0..count).map(|n| pic(n, if n % 2 == 0 { 960 } else { 600 }, if n % 2 == 0 { 600 } else { 900 })).collect();
+            rows.push(serde_json::json!({"content": format!("{count} pictures"), "attachments": atts}));
+        }
+        let img = |n: u32| serde_json::json!({"url": format!("https://pbs.example.com/{n}.jpg"), "proxy_url": format!("https://images-ext-1.discordapp.net/external/demo/{n}.jpg"), "width": 800, "height": 600});
+        rows.push(serde_json::json!({"content": "https://example.com/post/1", "embeds": [
+            {"type": "rich", "url": "https://example.com/post/1", "title": "ann (@ann)", "description": "Three shots from the trip", "image": img(1)},
+            {"type": "rich", "url": "https://example.com/post/1", "image": img(2)},
+            {"type": "rich", "url": "https://example.com/post/1", "image": img(3)}]}));
     }
     if demo("blocked") {
         // Two blocked people (3 messages: 2 + a fold of 1 later) and an ignored one.
