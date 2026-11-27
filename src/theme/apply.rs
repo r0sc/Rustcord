@@ -118,6 +118,8 @@ fn visuals(theme: &Theme) -> egui::Visuals {
     v.window_shadow = shadow(24, 64, 0.65, 0.18);
     v.popup_shadow = shadow(12, 32, 0.55, 0.12);
     v.text_cursor.stroke = Stroke::new(2.0, tk.accent_ink);
+    v.slider_trailing_fill = true;
+    v.handle_shape = egui::style::HandleShape::Circle;
 
     // Selected text in a purple tint; the stroke is also the label colour of selected buttons and
     // the border of a focused text field (recoloured to `focus` by ui::text_field_focus_ring).
@@ -132,7 +134,9 @@ fn visuals(theme: &Theme) -> egui::Visuals {
 
     // `bg_fill`: checkbox boxes, slider rails. `weak_bg_fill`: buttons. `bg_stroke`: input,
     // checkbox and combo box borders (and buttons, which share it in egui).
-    w.inactive.bg_fill = well;
+    // An opaque track a step above menus and cards, so a rail shows on every surface (the well
+    // vanished on menus and in High Contrast); sliders fill it in the accent up to a round handle.
+    w.inactive.bg_fill = tk.raised.lerp_to_gamma(text, if hc { 0.35 } else { 0.16 });
     w.inactive.weak_bg_fill = fill(0.0);
     w.inactive.bg_stroke = edge;
     w.inactive.fg_stroke = Stroke::new(1.0, text);
