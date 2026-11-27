@@ -490,7 +490,7 @@ impl<'a> Engine<'a> {
         if !a.active {
             return Ok(());
         }
-        a.out.set_volume(f32::from_bits(self.sh.volume.load(Relaxed)));
+        a.out.set_volume(f32::from_bits(self.sh.volume.load(Relaxed)) * crate::voice::audio::output_factor());
         let ahead = u64::from(a.out.rate()) * AUDIO_AHEAD_MS / 1000;
         while (a.out.queued_frames() as u64) < ahead && a.i < a.a.samples.len() {
             let s = a.a.samples[a.i];

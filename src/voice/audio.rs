@@ -192,6 +192,29 @@ pub fn set_input_volume(percent: u16) {
     INPUT_GAIN.store(dsp::volume_gain(percent).to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Output volume slider maximum (percent; Settings > Voice & Video, the headphone menu).
+pub const MAX_OUTPUT_VOLUME: u16 = 200;
+
+/// Output gain as f32 bits, read for every mixed frame so a change applies at once (also mid-call).
+static OUTPUT_GAIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1.0f32.to_bits());
+
+/// Output volume in percent (clamped to `MAX_OUTPUT_VOLUME`) of the voice mix and of stream audio, from now on.
+pub fn set_output_volume(percent: u16) {
+    OUTPUT_GAIN.store(dsp::volume_gain(percent.min(MAX_OUTPUT_VOLUME)).to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The output volume as a plain factor (0.0 ..= 2.0) for stream audio, which has its own volume on top.
+pub fn output_factor() -> f32 {
+    f32::from_bits(OUTPUT_GAIN.load(std::sync::atomic::Ordering::Relaxed)).sqrt()
+}
+
+/// Scales the mixed frame by the output gain (the caller clips); gain 1 leaves it untouched.
+fn apply_output(mix: &mut [f32], gain: f32) {
+    if gain != 1.0 {
+        mix.iter_mut().for_each(|s| *s *= gain);
+    }
+}
+
 /// Events of the audio thread and the cpal callbacks, handed to the UI by "rustcord-audio-ev".
 #[derive(Clone)]
 struct Events(std_mpsc::Sender<VoiceEvent>);
@@ -518,6 +541,7 @@ fn mix_frame(streams: &mut HashMap<u32, Remote>, decoded: &mut [f32], mix: &mut 
             dsp::mix_into(mix, pcm);
         }
     }
+    apply_output(mix, f32::from_bits(OUTPUT_GAIN.load(std::sync::atomic::Ordering::Relaxed)));
     dsp::clip(mix);
     playing
 }
@@ -558,6 +582,17 @@ mod tests {
 
     pub(super) fn remote(user: u64) -> Remote {
         Remote { user_id: Id(user), jitter: Jitter::default(), decoder: None, speaking: Speaking::default(), last_packet: Instant::now() }
+    }
+
+    #[test]
+    fn output_gain_scales_the_mix() {
+        let mut m = [0.2, -0.4];
+        apply_output(&mut m, dsp::volume_gain(100));
+        assert_eq!(m, [0.2, -0.4]);
+        apply_output(&mut m, dsp::volume_gain(50));
+        assert_eq!(m, [0.05, -0.1]);
+        apply_output(&mut m, dsp::volume_gain(0));
+        assert_eq!(m, [0.0, -0.0]);
     }
 
     #[test]

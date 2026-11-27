@@ -221,7 +221,7 @@ impl Page {
                 "Stream start",
                 "Stream end",
             ],
-            Page::VoiceVideo => &["Input volume", "Input mode", "Voice activity", "Push to talk", "Input sensitivity", "Microphone and sound", "Mute", "Deafen", "Video", "Camera"],
+            Page::VoiceVideo => &["Input volume", "Output volume", "Input mode", "Voice activity", "Push to talk", "Input sensitivity", "Microphone and sound", "Mute", "Deafen", "Video", "Camera"],
             Page::Advanced => &["Hardware acceleration"],
             Page::ActivityPrivacy => &["Let games show their activity"],
             Page::GameOverlay => &["Enable in-game overlay", "Position", "Avatar size", "Show names", "Show users"],

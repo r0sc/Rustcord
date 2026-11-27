@@ -117,6 +117,8 @@ pub struct Settings {
     pub voice_output: Option<String>,
     pub voice_threshold_db: f32,
     pub voice_input_volume: u16,
+    /// Output volume (percent, 0-200, 100 = unchanged) of voices and streams.
+    pub voice_output_volume: u16,
     pub push_to_talk: bool,
     pub push_to_talk_key: u16,
     pub camera: Option<String>,
@@ -360,6 +362,7 @@ impl Default for Settings {
             voice_output: None,
             voice_threshold_db: -50.0,
             voice_input_volume: 100,
+            voice_output_volume: 100,
             push_to_talk: false,
             push_to_talk_key: 0,
             camera: None,
@@ -497,13 +500,14 @@ mod tests {
             push_to_talk: true,
             push_to_talk_key: 0x05,
             voice_input_volume: 150,
+            voice_output_volume: 60,
             favorite_gifs: vec![crate::model::GifItem { url: "https://x/1".into(), ..Default::default() }],
             ..Default::default()
         };
         let back: Settings = toml::from_str(&toml::to_string_pretty(&s).unwrap()).unwrap();
         assert_eq!((back.voice_input.as_deref(), back.push_to_talk, back.push_to_talk_key), (Some("Mic (USB)"), true, 5));
         assert_eq!((back.voice_output, back.voice_threshold_db, back.favorite_gifs.len()), (None, -50.0, 1));
-        assert_eq!(back.voice_input_volume, 150);
+        assert_eq!((back.voice_input_volume, back.voice_output_volume), (150, 60));
         // Status presets: none in an old file; a unicode emoji survives the round trip.
         let preset = StatusPreset { text: Some("Rewriting it in Rust".into()), emoji: Some(crate::model::Emoji { name: Some("🦀".into()), ..Default::default() }), clear: "1h".into() };
         let with: Settings = toml::from_str(&toml::to_string_pretty(&Settings { status_presets: vec![preset.clone()], ..Default::default() }).unwrap()).unwrap();
@@ -511,7 +515,7 @@ mod tests {
         // Older files lack the settings pages' fields: their defaults apply.
         let old: Settings = toml::from_str("theme = \"Ember Dark\"\n[streamer]\nenabled = true\n").unwrap();
         assert_eq!((old.zoom, old.flash_taskbar, old.streamer.enabled, old.streamer.hide_personal_info), (1.0, true, true, true));
-        assert_eq!(old.voice_input_volume, 100);
+        assert_eq!((old.voice_input_volume, old.voice_output_volume), (100, 100));
         assert!(old.status_presets.is_empty() && old.music_controls, "music controls: on for old files");
         assert_eq!(crate::theme::Theme::find(&old.theme).name, "Nightshade");
         assert!(old.streamer.hides_invites() && !old.streamer.hide_from_capture && !old.autostart_default_done);
