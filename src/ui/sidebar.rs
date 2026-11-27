@@ -2918,7 +2918,8 @@ fn device_menu(cx: &mut UiCx<'_>, chevron: &egui::Response, output: bool) {
     let (text, muted) = (cx.theme.colors.text.to_color32(), cx.theme.colors.text_muted.to_color32());
     let (list, current) = if output { (&cx.state.voice.outputs, &cx.settings.voice_output) } else { (&cx.state.voice.inputs, &cx.settings.voice_input) };
     let (mut pick, mut page, mut volume) = (None, false, false);
-    egui::Popup::menu(chevron).align(egui::RectAlign::TOP_START).gap(8.0).show(|ui| {
+    // Close on a click outside only: a click on the slider must not close the menu, a row closes it by hand.
+    egui::Popup::menu(chevron).align(egui::RectAlign::TOP_START).gap(8.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         menu_setup(ui);
         ui.set_max_width(280.0);
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
@@ -2927,25 +2928,46 @@ fn device_menu(cx: &mut UiCx<'_>, chevron: &egui::Response, output: bool) {
             let glyph = if current.as_ref() == name { "✔" } else { "" };
             if menu_item(ui, name.map_or("Default", String::as_str), MenuIcon::Glyph(glyph), text) {
                 pick = Some(name.cloned());
-            }
-        }
-        if output {
-            ui.separator();
-            ui.label(egui::RichText::new("Output volume").size(12.0).color(muted));
-            ui.spacing_mut().slider_width = 200.0;
-            if ui.add(egui::Slider::new(&mut cx.settings.voice_output_volume, 0..=crate::voice::audio::MAX_OUTPUT_VOLUME).suffix(" %")).changed() {
-                crate::voice::audio::set_output_volume(cx.settings.voice_output_volume);
-                volume = true;
+                ui.close();
             }
         }
         ui.separator();
-        page = menu_item(ui, "Voice settings", MenuIcon::Glyph("⚙"), text);
-    });
-    if volume {
-        // shortcut: saved on every change while dragging (a small toml write), like the device pick.
-        if let Err(e) = cx.settings.save() {
-            cx.view.toast(format!("Could not save settings: {e}"), true);
+        ui.label(egui::RichText::new(if output { "Output volume" } else { "Input volume" }).size(12.0).color(muted));
+        let (value, max) = if output {
+            (&mut cx.settings.voice_output_volume, crate::voice::audio::MAX_OUTPUT_VOLUME)
+        } else {
+            (&mut cx.settings.voice_input_volume, crate::voice::audio::MAX_INPUT_VOLUME)
+        };
+        // Indented like the row text, the value box ending on the icon column.
+        // A fixed value box, so the menu keeps its width from 0 to 200 %.
+        let pad = ui.spacing().button_padding.x;
+        ui.spacing_mut().interact_size.x = 52.0;
+        let sp = ui.spacing();
+        let width = ui.available_width() - 2.0 * pad - sp.item_spacing.x - sp.interact_size.x;
+        let r = ui
+            .horizontal(|ui| {
+                ui.add_space(pad);
+                ui.spacing_mut().slider_width = width.max(60.0);
+                ui.add(egui::Slider::new(value, 0..=max).suffix(" %"))
+            })
+            .inner;
+        if r.changed() {
+            if output {
+                crate::voice::audio::set_output_volume(*value);
+            } else {
+                crate::voice::audio::set_input_volume(*value);
+            }
         }
+        // shortcut: saved when a drag ends or a click/typed value lands (a small toml write), not per drag frame.
+        volume = r.drag_stopped() || (r.changed() && !r.dragged());
+        ui.separator();
+        page = menu_item(ui, "Voice settings", MenuIcon::Glyph("⚙"), text);
+        if page {
+            ui.close();
+        }
+    });
+    if volume && let Err(e) = cx.settings.save() {
+        cx.view.toast(format!("Could not save settings: {e}"), true);
     }
     if let Some(name) = pick {
         *(if output { &mut cx.settings.voice_output } else { &mut cx.settings.voice_input }) = name;
