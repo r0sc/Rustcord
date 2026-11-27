@@ -9,7 +9,7 @@
 //! the New Group DM / Add Friends picker, or Rename Group (`FriendsUi::rename`).
 //!
 //! Hook-up guide: docs/SOCIAL_DESIGN.md (Friends tabs, Add Friend, Accept, Remove, Block, DMs).
-//! Remove Friend and Leave Group go through `ViewState::confirm`; Block asks with `Ask` (it offers Ignore instead).
+//! Remove Friend goes through `ViewState::confirm`; Block (with Ignore instead) and Leave Group ask with `Ask`.
 //! OWNERSHIP: friends/DMs/inbox/profile engineer (docs/SOCIAL_UI_DESIGN.md).
 
 use super::icons::{self, Icon};
@@ -50,7 +50,7 @@ pub struct FriendsUi {
     pub rename: Option<String>,
     /// The open Edit name form of a person's menu.
     pub name_edit: Option<NameDraft>,
-    /// The open question of this page (Block), drawn by `group_dm_modal`; the modal
+    /// The open question of this page (Block, Leave Group), drawn by `group_dm_modal`; the modal
     /// that was open under it comes back when it closes.
     pub ask: Option<Ask>,
     ask_prev: Option<Modal>,
@@ -61,6 +61,8 @@ pub struct FriendsUi {
 pub enum Ask {
     /// Block, with "Ignore instead" next to it.
     Block { user: Id, location: ContextLocation },
+    /// Leave Group, with a check box to skip the "left" message.
+    Leave { channel: Id, quiet: bool },
 }
 
 /// Group DMs hold 10 people, me included (§2.4).
@@ -620,9 +622,16 @@ fn ask_modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             let body = "They won't be able to message you, and they are removed from your friends.";
             (format!("Block {name}?"), body.to_owned(), "Block", (!is_ignored(cx.state, *user)).then_some("Ignore instead"))
         }
+        Ask::Leave { channel, .. } => {
+            let name = cx.state.channel_name(*channel);
+            (format!("Leave {name}?"), "You can come back only if someone in the group adds you again.".to_owned(), "Leave group", None)
+        }
     };
     let resp = dialog(ctx, &theme, "rc_friends_ask", 440.0, &title, |ui| {
         dialog_text(ui, &theme, &body);
+        if let Some(Ask::Leave { quiet, .. }) = &mut cx.view.friends_ui.ask {
+            super::server_menu::check_row(ui, &pal, "Don't tell the group that I left", quiet, true);
+        }
         ui.add_space(8.0);
         super::dialog_footer(ui, |ui| {
             if button(ui, &pal, Btn::Danger, primary, true).clicked() {
@@ -646,12 +655,27 @@ fn ask_modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             set_ignored(cx, user, true, location);
             close_ask(cx);
         }
+        (Some(Pick::Primary), Ask::Leave { channel, quiet }) => {
+            let then = Command::Social(SocialCommand::CloseDm { channel_id: channel, silent: quiet });
+            send_as_mine(cx, then);
+            close_ask(cx);
+        }
         (Some(_), _) => close_ask(cx),
         (None, _) if resp.should_close() => close_ask(cx),
         _ => {}
     }
 }
 
+/// Sends a removal I asked for in my own dialog. RelationshipNotifier must not announce it, and
+/// it only learns of mine from the stock confirm's command, so show it the command that way.
+fn send_as_mine(cx: &mut UiCx<'_>, then: Command) {
+    let mut view = super::ViewState::default();
+    view.confirm("", "", "", then);
+    crate::plugins::notifier::watch_confirm(&view);
+    if let Some(c) = view.confirm {
+        cx.cmd.send(c.then);
+    }
+}
 
 /// The 80013 answer: "accept a request from someone you share no server with?" (accent
 /// button). Clears `confirm_stranger` either way. Call every frame (profile.rs does).
@@ -763,9 +787,7 @@ pub fn dm_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, channel_id: Id) {
         cx.view.modal = Some(Modal::GroupDm { channel_id: Some(channel_id) });
     }
     if menu_item(ui, "Leave group", MenuIcon::Glyph("🚪"), danger) {
-        let name = cx.state.channel_name(channel_id);
-        let then = Command::Social(SocialCommand::CloseDm { channel_id, silent: false });
-        cx.view.confirm(format!("Leave {name}?"), "You can come back only if someone in the group adds you again.", "Leave group", then);
+        open_ask(cx, Ask::Leave { channel: channel_id, quiet: false });
     }
 }
 
@@ -1088,13 +1110,16 @@ fn demo_tab(cx: &mut UiCx<'_>) {
     });
 }
 
-/// `RUSTCORD_NAV_DEMO=ask:block` (sidebar::nav_demo): the Block question for the first friend.
+/// `RUSTCORD_NAV_DEMO=ask:<block|leave>` (sidebar::nav_demo): the Block question for the first
+/// friend, or Leave Group for the first group DM.
 fn demo_ask(cx: &mut UiCx<'_>) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let first_friend = cx.state.friends_tab(FriendsTab::All).first().copied();
-        match (sidebar::nav_demo_value("ask"), first_friend) {
-            (Some("block"), Some(user)) => open_ask(cx, Ask::Block { user, location: ContextLocation::Friends }),
+        let group = cx.state.dm_order.iter().copied().find(|c| cx.state.channels.get(c).is_some_and(|c| c.kind == channel_type::GROUP_DM));
+        match (sidebar::nav_demo_value("ask"), first_friend, group) {
+            (Some("block"), Some(user), _) => open_ask(cx, Ask::Block { user, location: ContextLocation::Friends }),
+            (Some("leave"), _, Some(channel)) => open_ask(cx, Ask::Leave { channel, quiet: false }),
             _ => {}
         }
     });
