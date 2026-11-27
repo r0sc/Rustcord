@@ -2110,6 +2110,7 @@ fn cozy_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg
     let member = message_member(cx.state, lc.guild_id, msg);
     reply_line(ui, cx, lc, msg);
     rows::command_line(ui, cx, lc, msg);
+    rows::source_deleted_line(ui, lc, msg);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         if group_start {
@@ -2140,7 +2141,7 @@ fn cozy_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg
             if group_start {
                 let bg = row_bg(cx, &lc.pal, msg);
                 let t = time_labels(ui.ctx(), &msg.timestamp);
-                author_line(ui, cx, lc, &msg.author, member.as_ref(), (&t.header, &t.full), bg, msg.webhook_id.is_none());
+                author_line(ui, cx, lc, &msg.author, member.as_ref(), (&t.header, &t.full), bg, (msg.webhook_id.is_none(), rows::author_chip(msg)));
             }
             body(ui, cx, lc, memo, msg, hovered);
         });
@@ -2152,6 +2153,7 @@ fn compact_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, 
     let member = message_member(cx.state, lc.guild_id, msg);
     reply_line(ui, cx, lc, msg);
     rows::command_line(ui, cx, lc, msg);
+    rows::source_deleted_line(ui, lc, msg);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let row_h = ui.text_style_height(&egui::TextStyle::Body);
@@ -2160,9 +2162,9 @@ fn compact_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, 
         ui.painter().text(r.left_center(), Align2::LEFT_CENTER, &t.short, FontId::proportional(pal.meta()), pal.muted);
         resp.on_hover_text(t.full.as_str());
         // Compact puts the tag before the name.
-        if msg.author.bot {
+        if let Some(chip) = rows::author_chip(msg) {
             // The app tag: `chip` fill, `link` badge text, chip radius.
-            let g = ui.painter().layout_no_wrap("Bot".into(), FontId::new(pal.badge(), bold_family()), pal.link);
+            let g = ui.painter().layout_no_wrap(chip.into(), FontId::new(pal.badge(), bold_family()), pal.link);
             let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 8.0, row_h), Sense::hover());
             let chip = Rect::from_center_size(r.center(), vec2(r.width(), g.size().y + 2.0));
             ui.painter().rect_filled(chip, pal.radius / 2, pal.tk.chip);
@@ -2196,9 +2198,10 @@ fn compact_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, 
 }
 
 /// `bg`: the colour under the line (`row_bg`).
-/// `profile`: a click on the name opens the profile (a webhook has none).
+/// `profile`: a click on the name opens the profile (a webhook has none); `chip`: the tag after
+/// the name ("Bot", "Server"; `rows::author_chip`).
 #[allow(clippy::too_many_arguments)]
-fn author_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, user: &User, member: Option<&Member>, (time, time_tip): (&str, &str), bg: Color32, profile: bool) {
+fn author_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, user: &User, member: Option<&Member>, (time, time_tip): (&str, &str), bg: Color32, (profile, chip): (bool, Option<&str>)) {
     let pal = lc.pal;
     let name = cx.state.member_display_name(lc.guild_id, user, member);
     let color = name_color(cx, lc.guild_id, user.id, member, bg).or_else(|| crate::plugins::people::irc_color(lc.guild_id, user.id, pal.dark).map(|c| cx.theme.readable_on_pane(c, bg))).unwrap_or(pal.text);
@@ -2214,7 +2217,7 @@ fn author_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, user: &User, memb
     let my_tag = crate::names::tag(user.id);
     let tag = super::cosmetics::guild_tag(current, member).cloned();
     let time_g = p.layout_no_wrap(time.to_owned(), FontId::proportional(pal.meta()), pal.muted);
-    let bot_g = user.bot.then(|| p.layout_no_wrap("Bot".into(), FontId::new(pal.badge(), bold_family()), pal.link));
+    let bot_g = chip.map(|c| p.layout_no_wrap(c.into(), FontId::new(pal.badge(), bold_family()), pal.link));
     let h = name_g.size().y;
     let base = baseline(&name_g);
     ui.horizontal(|ui| {
@@ -2764,7 +2767,7 @@ fn pending_rows(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, last_author: Opt
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
                     if let Some(me) = header_user {
-                        author_line(ui, cx, lc, me, my_member.as_ref(), (if p.failed.is_some() { "" } else { "Sending…" }, ""), pal.bg, true);
+                        author_line(ui, cx, lc, me, my_member.as_ref(), (if p.failed.is_some() { "" } else { "Sending…" }, ""), pal.bg, (true, me.bot.then_some("Bot")));
                     }
                     // Muted in both states: the "Not sent" chip alone carries the error.
                     let opts = MdOpts { guild_id: lc.guild_id, mentions: &[], id_salt: Id(p.nonce.parse().unwrap_or_default()), color: Some(pal.muted), highlight: &[], bg: None };
@@ -2876,6 +2879,7 @@ fn is_group_start(prev: Option<&Message>, m: &Message, new_day: bool) -> bool {
         || is_reply(m)
         || m.command().is_some()
         || rows::other_webhook_voice(p, m)
+        || rows::source_gone(m)
         || m.id.timestamp_ms().saturating_sub(p.id.timestamp_ms()) >= GROUP_GAP_MS
         || new_day
 }

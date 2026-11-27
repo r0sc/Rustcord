@@ -70,6 +70,36 @@ pub(super) fn call_length(start: &str, end: &str) -> Option<String> {
     })
 }
 
+/// `flags` bits of a message that moved between servers (an announcement channel's followers).
+const IS_CROSSPOST: u64 = 1 << 1;
+const SOURCE_MESSAGE_DELETED: u64 = 1 << 3;
+
+/// The tag after an author's name: "Server" for a crossposted announcement (its author is the
+/// source server's webhook), "Bot" for an app.
+pub(super) fn author_chip(msg: &Message) -> Option<&'static str> {
+    if msg.flags & IS_CROSSPOST != 0 {
+        Some("Server")
+    } else {
+        msg.author.bot.then_some("Bot")
+    }
+}
+
+/// A crosspost whose source message was deleted; it starts its own group, under that note.
+pub(super) fn source_gone(msg: &Message) -> bool {
+    msg.flags & (IS_CROSSPOST | SOURCE_MESSAGE_DELETED) == IS_CROSSPOST | SOURCE_MESSAGE_DELETED
+}
+
+/// "The original message was deleted" above a crosspost whose source is gone.
+pub(super) fn source_deleted_line(ui: &mut egui::Ui, lc: &Lcx, msg: &Message) {
+    if !source_gone(msg) {
+        return;
+    }
+    ui.horizontal(|ui| {
+        ui.add_space(lc.gutter());
+        ui.add(Label::new(RichText::new("The original message was deleted").size(lc.pal.meta()).italics().color(lc.pal.muted)).selectable(false));
+    });
+}
+
 /// Two webhook messages in a row do not group when the webhook posted under another name or
 /// avatar (one webhook id serves many "people"); a webhook and an account never group either.
 pub(super) fn other_webhook_voice(prev: &Message, m: &Message) -> bool {
@@ -148,7 +178,7 @@ pub(super) fn fold_row(ui: &mut egui::Ui, pal: &Pal, lc: &Lcx, memo: &mut Memo, 
     }
 }
 
-/// `RUSTCORD_MSG_DEMO` rows of this lane (`command`, `call`, `thread`, `blocked`, `webhook`): synthetic messages at the end of the open
+/// `RUSTCORD_MSG_DEMO` rows of this lane (`command`, `call`, `thread`, `blocked`, `webhook`, `crosspost`): synthetic messages at the end of the open
 /// channel, parsed from wire-shaped JSON like the gateway's. Local state only.
 pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
     let mut rows: Vec<serde_json::Value> = Vec::new();
@@ -181,6 +211,12 @@ pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
         rows.push(serde_json::json!({"content": "Build 412 passed.", "webhook_id": "1565443437363200095", "author": hook("CI")}));
         rows.push(serde_json::json!({"content": "Deploy started.", "webhook_id": "1565443437363200095", "author": hook("Deploy")}));
         rows.push(serde_json::json!({"content": "Deploy finished.", "webhook_id": "1565443437363200095", "author": hook("Deploy")}));
+    }
+    if demo("crosspost") {
+        // A followed announcement, one whose source is gone, and one published (not a crosspost).
+        let src = serde_json::json!({"id": "1565443437363200096", "username": "Rust Announcements", "bot": true});
+        rows.push(serde_json::json!({"content": "Release 1.99 is out.", "flags": 2, "webhook_id": "1565443437363200096", "author": src}));
+        rows.push(serde_json::json!({"content": "Maintenance tonight.", "flags": 2 | 8, "webhook_id": "1565443437363200096", "author": src}));
     }
     if demo("blocked") {
         // Two blocked people (3 messages: 2 + a fold of 1 later) and an ignored one.
@@ -230,6 +266,16 @@ mod tests {
         assert_eq!(command_text(Some("roll"), 20), "/roll");
         assert_eq!(command_text(Some("Translate Message"), 23), "Translate Message", "a context command has no slash");
         assert_eq!(command_text(None, 20), "a command");
+    }
+
+    #[test]
+    fn crossposts_say_server_and_original_deleted() {
+        let m = |flags: u64, bot: bool| Message { flags, author: User { bot, ..Default::default() }, ..Default::default() };
+        assert_eq!(author_chip(&m(IS_CROSSPOST, true)), Some("Server"));
+        assert_eq!(author_chip(&m(0, true)), Some("Bot"));
+        assert_eq!(author_chip(&m(1, false)), None, "a published post of mine is no crosspost");
+        assert!(source_gone(&m(IS_CROSSPOST | SOURCE_MESSAGE_DELETED, true)));
+        assert!(!source_gone(&m(SOURCE_MESSAGE_DELETED, true)) && !source_gone(&m(IS_CROSSPOST, true)));
     }
 
     #[test]
