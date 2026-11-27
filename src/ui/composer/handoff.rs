@@ -12,6 +12,16 @@ pub(in crate::ui) fn quoted(content: &str) -> String {
     content.trim().lines().map(|l| format!("> {l}\n")).collect()
 }
 
+fn text_id() -> egui::Id {
+    egui::Id::unique("rc_composer_typed")
+}
+
+/// Keyboard mode ends on a typed character: the box of `ch` gets the focus and this text on its next pass.
+pub(in crate::ui) fn queue_text(ctx: &egui::Context, ch: Id, text: &str) {
+    ctx.data_mut(|d| d.insert_temp(text_id(), (ch, text.to_owned())));
+    focus_box(ctx, ch);
+}
+
 /// Puts the quote of `content` into the box of `ch` on its next pass; never sends.
 pub(in crate::ui) fn queue_quote(ctx: &egui::Context, ch: Id, content: &str) {
     let text = quoted(content);
@@ -40,6 +50,9 @@ pub(in crate::ui) fn focus_box(ctx: &egui::Context, ch: Id) {
 /// Inserts a queued quote for `ch` at the cursor (on its own line) and focuses the box.
 pub(super) fn take_quote(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, edit_id: egui::Id) {
     note_box(ctx, ch, edit_id);
+    if let Some((_, text)) = ctx.data_mut(|d| d.remove_temp::<(Id, String)>(text_id()).filter(|q| q.0 == ch)) {
+        insert_at_cursor(ctx, edit_id, cx.view.drafts.entry(ch).or_default(), &text);
+    }
     if !ctx.data(|d| d.get_temp::<(Id, String)>(queue_id()).is_some_and(|q| q.0 == ch)) {
         return;
     }

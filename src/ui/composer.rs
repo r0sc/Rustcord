@@ -46,7 +46,7 @@ mod tools;
 mod typing;
 pub(in crate::ui) use text_menu::text_menu;
 use typing::typing_line;
-pub(in crate::ui) use handoff::{focus_box, queue_quote};
+pub(in crate::ui) use handoff::{focus_box, queue_quote, queue_text};
 
 /// The input grows up to this many rows, then scrolls.
 const MAX_ROWS: f32 = 8.0;
@@ -501,9 +501,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
             forget_mentions(&ctx, ch);
         }
         resp.request_focus();
-    } else if esc && !overlay && (reply_here.is_some() || (resp.lost_focus() && !empty)) {
-        // egui drops focus on Esc; keep typing possible without a click. An empty box lets go
-        // instead, so the arrow keys can walk the messages (keyboard mode, messages/keys.rs).
+    } else if esc && !overlay && (reply_here.is_some() || resp.lost_focus()) {
+        // egui drops focus on Esc; keep typing possible without a click (keyboard mode is
+        // entered with Tab, messages/keys.rs).
         if reply_here.is_some() {
             cx.view.reply_to = None;
         }

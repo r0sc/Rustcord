@@ -1,5 +1,5 @@
 //! Keyboard message mode. With nothing focused, Up/Down pick a message of the open chat (the
-//! newest first); then R replies, E edits (own), Q quotes, P pins, Backspace deletes (after the
+//! newest first, or Tab onto the list); then R replies, E edits (own), Q quotes, P pins, Backspace deletes (after the
 //! usual confirmation), Alt+Enter marks it unread, Ctrl+C copies its text, Esc or a click leaves.
 //! The decisions (`step`, `action`) are pure and tested; `handle` reads the keys and acts.
 
@@ -59,10 +59,15 @@ fn owner_id() -> egui::Id {
     egui::Id::unique("rc_msg_kbd_owner")
 }
 
-/// Whether Up/Down and the letters may be taken: nothing has focus (not the composer, not a
-/// button), no popup, modal, confirmation, inline edit or lightbox is up.
+/// The list's Tab stop: focused, the list walks messages (Tab from the composer lands on it).
+pub(super) fn stop_id(panel: bool) -> egui::Id {
+    egui::Id::unique("rc_msg_kbd_stop").with(panel)
+}
+
+/// Whether Up/Down and the letters may be taken: nothing has focus but the list's own Tab stop
+/// (not the composer, not a button), no popup, modal, confirmation, inline edit or lightbox is up.
 fn free(ctx: &egui::Context, cx: &UiCx<'_>, memo: &Memo) -> bool {
-    ctx.memory(|m| m.focused().is_none() && m.top_modal_layer().is_none()) && !egui::Popup::is_any_open(ctx)
+    ctx.memory(|m| m.focused().is_none_or(|f| f == stop_id(false) || f == stop_id(true)) && m.top_modal_layer().is_none()) && !egui::Popup::is_any_open(ctx)
         && memo.menu.is_none()
         && memo.picker.is_none()
         && cx.view.editing.is_none()
@@ -87,6 +92,10 @@ fn focusable(cx: &UiCx<'_>, lc: &Lcx, memo: &Memo) -> Vec<Id> {
 pub(super) fn handle(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, pointer_over: bool) -> bool {
     let ctx = ui.ctx();
     demo(ctx, cx, lc, memo);
+    // The Tab stop: a widget with no look (the focused message is the mark) that Tab reaches.
+    let stop = stop_id(lc.panel);
+    ui.interact(ui.clip_rect(), stop, egui::Sense::focusable_noninteractive());
+    let tabbed = ctx.memory(|m| m.has_focus(stop));
     let owner = ctx.data(|d| d.get_temp::<bool>(owner_id()));
     if memo.kbd.is_some() && owner != Some(lc.panel) {
         // The other list took the keys.
@@ -96,22 +105,32 @@ pub(super) fn handle(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo
     let gone = memo.kbd.is_some_and(|k| !shown(cx.state, lc.ch).iter().any(|m| m.id == k));
     if memo.kbd.is_some() && (gone || ctx.input(|i| i.pointer.any_pressed()) || !free(ctx, cx, memo)) {
         memo.kbd = None;
+        release(ctx, lc);
         ctx.request_repaint();
     }
     // The main chat takes the keys unless the pointer is over the thread panel's list.
+    let mut moved = false;
     let mine = match owner {
+        _ if tabbed => true,
         Some(o) => o == lc.panel,
         None => pointer_over || !lc.panel,
     };
     if !mine || !free(ctx, cx, memo) || cx.state.selected_channel.is_none() {
         return false;
     }
+    if tabbed && memo.kbd.is_none() {
+        memo.kbd = focusable(cx, lc, memo).last().copied();
+        ctx.data_mut(|d| d.insert_temp(owner_id(), lc.panel));
+        ctx.request_repaint();
+        moved = memo.kbd.is_some();
+    }
     let events = ctx.input(|i| i.events.clone());
-    let (mut moved, mut acted) = (false, false);
+    let mut acted = false;
     for e in &events {
         match e {
             egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } if memo.kbd.is_some() => {
                 memo.kbd = None;
+                composer::focus_box(ctx, lc.ch);
                 ctx.request_repaint();
             }
             egui::Event::Key { key: key @ (egui::Key::ArrowUp | egui::Key::ArrowDown), pressed: true, modifiers, .. } if !modifiers.any() => {
@@ -132,11 +151,11 @@ pub(super) fn handle(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo
                     acted |= act_on(ctx, cx, lc, memo, id, Some((*key, *modifiers)));
                 }
             }
-            // A character that is no action starts a message: the composer takes over, and its box,
-            // focused now, still gets this very character.
+            // A character that is no action starts a message: the composer gets it (it runs before this
+            // list, so the character goes through the hand-off) and the focus.
             egui::Event::Text(t) if memo.kbd.is_some() && !acted && !t.trim().is_empty() => {
                 memo.kbd = None;
-                composer::focus_box(ctx, lc.ch);
+                composer::queue_text(ctx, lc.ch, t);
                 ctx.request_repaint();
             }
             egui::Event::Copy => {
@@ -147,7 +166,15 @@ pub(super) fn handle(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo
             _ => {}
         }
     }
+    if memo.kbd.is_none() {
+        release(ctx, lc);
+    }
     moved
+}
+
+/// The mode is over: the Tab stop gives the focus up (the composer or the action takes it).
+fn release(ctx: &egui::Context, lc: &Lcx) {
+    ctx.memory_mut(|m| m.surrender_focus(stop_id(lc.panel)));
 }
 
 /// `RUSTCORD_MSG_DEMO=kbd`: once, the second newest message is the focused one.

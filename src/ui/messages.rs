@@ -3886,12 +3886,25 @@ mod tests {
         let ids: Vec<Id> = h.state.messages[&ch].msgs.iter().map(|m| m.id).collect();
         let n = ids.len();
         assert!(n >= 3 && h.memo().kbd.is_none());
-        // The composer has the focus after opening a channel and keeps its keys; Esc on its empty
-        // box lets go.
+        // The composer has the focus after opening a channel and keeps its keys, Esc included;
+        // Tab moves on to the list and lands on the newest message.
         h.frame_with(key(Key::ArrowDown, M::NONE));
         assert!(h.memo().kbd.is_none());
         h.frame_with(key(Key::Escape, M::NONE));
-        h.frame_with(key(Key::ArrowUp, M::NONE));
+        assert!(h.ctx.memory(|m| m.focused()).is_some(), "Esc on the empty box keeps its focus");
+        h.frame_with(key(Key::Tab, M::NONE));
+        h.frame();
+        assert_eq!(h.memo().kbd, Some(ids[n - 1]), "Tab onto the list: the newest");
+        h.frame_with(key(Key::Escape, M::NONE));
+        assert_eq!(h.memo().kbd, None);
+        assert!(h.ctx.memory(|m| m.focused()).is_some_and(|f| f != keys::stop_id(false)), "Esc hands the focus to the composer");
+        // A click on the list (no widget focused) and Up goes in as well.
+        let enter = |h: &mut Harness| {
+            h.ctx.memory_mut(|m| m.focused().inspect(|f| m.surrender_focus(*f)));
+            h.frame_with(key(Key::ArrowUp, M::NONE));
+        };
+        h.frame_with(key(Key::Escape, M::NONE));
+        enter(&mut h);
         assert_eq!(h.memo().kbd, Some(ids[n - 1]), "up from nothing: the newest");
         h.frame_with(key(Key::ArrowUp, M::NONE));
         assert_eq!(h.memo().kbd, Some(ids[n - 2]));
@@ -3900,7 +3913,7 @@ mod tests {
         // Esc leaves; Up goes back in.
         h.frame_with(key(Key::Escape, M::NONE));
         assert_eq!(h.memo().kbd, None);
-        h.frame_with(key(Key::ArrowUp, M::NONE));
+        enter(&mut h);
         h.frame_with(key(Key::ArrowUp, M::NONE));
         // R replies and hands the keys to the composer.
         h.frame_with(key(Key::R, M::NONE));
@@ -3911,7 +3924,7 @@ mod tests {
         for _ in 0..3 {
             h.frame_with(key(Key::Escape, M::NONE));
         }
-        h.frame_with(key(Key::ArrowUp, M::NONE));
+        enter(&mut h);
         h.frame_with(key(Key::Backspace, M::NONE));
         assert_eq!(h.view.confirm_delete, Some((ch, mine.id)));
         while let Ok(c) = h._rx.try_recv() {
@@ -3920,17 +3933,20 @@ mod tests {
         h.view.confirm_delete = None;
         h.frame(); // the modal layer of the last pass goes
         // E edits it.
-        h.frame_with(key(Key::ArrowUp, M::NONE));
+        enter(&mut h);
         h.frame_with(key(Key::E, M::NONE));
         assert_eq!((h.view.editing, h.view.edit_text.as_str()), (Some((ch, mine.id)), "my words"));
         h.view.editing = None;
-        // A character that is no action starts a message: the mode ends and the box is focused.
+        // A character that is no action starts a message: the mode ends, the box is focused and the
+        // draft holds that very character.
         h.frame_with(key(Key::Escape, M::NONE));
-        h.frame_with(key(Key::ArrowUp, M::NONE));
+        enter(&mut h);
         assert!(h.memo().kbd.is_some());
         h.frame_with(vec![egui::Event::Text("x".into())]);
+        h.frame();
         assert_eq!(h.memo().kbd, None);
         assert!(h.ctx.memory(|m| m.focused()).is_some(), "the composer is focused again");
+        assert_eq!(h.view.drafts.get(&ch).map(String::as_str), Some("x"));
         // With a widget focused, the keys are not taken.
         h.frame_with(key(Key::ArrowUp, M::NONE));
         assert_eq!(h.memo().kbd, None);
