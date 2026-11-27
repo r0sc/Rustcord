@@ -221,7 +221,7 @@ const CHAT: &[Group] = &[
         title: "Emoji",
         rows: &[
             Row::on("Show emoji reactions", "", &[w(6, &[13])], true),
-            Row::on("Convert emoticons to emoji", "Like :) to 🙂 (official apps).", &[w(6, &[21])], true),
+            Row::on("Convert emoticons to emoji", "Like :) to 🙂 when you send a message.", &[w(6, &[21])], true),
             Row::on("Show expression suggestions", "", &[w(6, &[22])], true),
         ],
     },
