@@ -106,7 +106,7 @@ pub(super) fn my_account(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     let Some(mut me) = cx.state.me.clone() else { return };
     // Test hook `RUSTCORD_NAV_DEMO=age:<adult|teen|unconfirmed>`: my age group, which the wire may not carry yet.
     if let Some(group) = crate::ui::sidebar::nav_demo_value("age") {
-        me.age_group = Some(group.to_owned());
+        me.age_group = crate::model::age_from_name(group);
     }
     let pal = Pal::new(cx.theme);
     // Esc closes an open editor first, not the whole layer (a dialog or popup above goes first).

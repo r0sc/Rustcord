@@ -29,10 +29,11 @@ pub struct User {
     #[serde(skip_serializing)]
     #[allow(clippy::box_collection, reason = "8 bytes per cached user, not 24")]
     pub phone: Option<Box<String>>,
-    /// Age group of my account ("adult", "teen", "unconfirmed"). UNCONFIRMED wire field: until
-    /// Discord sends it under this name nothing shows (My Account > Age group).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub age_group: Option<String>,
+    /// Age group of my account: 0 unknown, 1 adult, 2 teen, 3 unconfirmed. UNCONFIRMED wire
+    /// field: `age_verification_status` (1 unverified, 2 teen, 3 adult) or a string `age_group`;
+    /// until Discord sends one of them nothing shows. Personal data: never written to the cache.
+    #[serde(alias = "age_verification_status", deserialize_with = "age_from_wire", skip_serializing)]
+    pub age_group: u8,
     /// Private flags (only sent for me): 1 << 4 = SMS 2FA on (My Account > SMS Backup).
     #[serde(deserialize_with = "null_default", skip_serializing_if = "is_zero")]
     pub flags: u64,
@@ -122,15 +123,33 @@ pub fn expiry<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> 
     })
 }
 
+/// `age_group` ("adult", "teen", "unconfirmed") or the numeric `age_verification_status`.
+pub fn age_from_name(name: &str) -> u8 {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "adult" => 1,
+        "teen" => 2,
+        "unconfirmed" | "unknown" => 3,
+        _ => 0,
+    }
+}
+
+fn age_from_wire<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(s) => age_from_name(&s),
+        serde_json::Value::Number(n) => match n.as_u64() {
+            Some(1) => 3,
+            Some(2) => 2,
+            Some(3) => 1,
+            _ => 0,
+        },
+        _ => 0,
+    })
+}
+
 impl User {
-    /// "Adult", "Teen" or "Unconfirmed" from `age_group`; None when it is absent or unknown to us.
+    /// "Adult", "Teen" or "Unconfirmed"; None while the account does not tell.
     pub fn age_group_label(&self) -> Option<&'static str> {
-        match self.age_group.as_deref()?.trim().to_ascii_lowercase().as_str() {
-            "adult" => Some("Adult"),
-            "teen" => Some("Teen"),
-            "unconfirmed" | "unknown" => Some("Unconfirmed"),
-            _ => None,
-        }
+        [None, Some("Adult"), Some("Teen"), Some("Unconfirmed")].get(usize::from(self.age_group)).copied().flatten()
     }
 
     /// Name shown in the UI when no guild nickname applies.
@@ -873,6 +892,12 @@ mod tests {
         assert_eq!(user(r#"{"id":"1","age_group":"unknown"}"#).age_group_label(), Some("Unconfirmed"));
         assert_eq!(user(r#"{"id":"1","age_group":"x"}"#).age_group_label(), None);
         assert_eq!(user(r#"{"id":"1"}"#).age_group_label(), None, "no field, no row");
+        assert_eq!(user(r#"{"id":"1","age_verification_status":3}"#).age_group_label(), Some("Adult"));
+        assert_eq!(user(r#"{"id":"1","age_verification_status":2}"#).age_group_label(), Some("Teen"));
+        assert_eq!(user(r#"{"id":"1","age_verification_status":1}"#).age_group_label(), Some("Unconfirmed"));
+        assert_eq!(user(r#"{"id":"1","age_verification_status":null}"#).age_group_label(), None);
+        let json = serde_json::to_string(&user(r#"{"id":"1","age_group":"teen"}"#)).unwrap();
+        assert!(!json.contains("age"), "personal data never reaches the cache");
     }
 
     use super::*;
