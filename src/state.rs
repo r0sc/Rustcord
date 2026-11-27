@@ -1001,7 +1001,7 @@ impl AppState {
 
     // ----- private helpers -------------------------------------------------------
 
-    fn is_me(&self, user_id: Id) -> bool {
+    pub fn is_me(&self, user_id: Id) -> bool {
         self.me.as_ref().is_some_and(|u| u.id == user_id)
     }
 

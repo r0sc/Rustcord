@@ -1,0 +1,134 @@
+//! The owner's part of Server overview: "Server ownership" (hand the server to a member, behind
+//! an acknowledgement and the 2FA prompt) and the danger zone. The drafts live in egui memory
+//! under the guild's id; nothing is sent until the dialog's own button is clicked.
+
+use super::*;
+use crate::ui::{dialog_closable, dialog_text};
+
+#[derive(Clone, Default)]
+struct Form {
+    transfer: Option<Transfer>,
+}
+
+#[derive(Clone, Default)]
+struct Transfer {
+    query: String,
+    pick: Option<Id>,
+    ack: bool,
+}
+
+fn form_id(guild_id: Id) -> egui::Id {
+    egui::Id::unique(("rc_server_danger", guild_id.0))
+}
+
+/// Members I could hand the server to: not me, not a bot, matching `q` by name, nick or id.
+fn candidates(state: &AppState, guild_id: Id, q: &str) -> Vec<Id> {
+    let q = q.trim().to_lowercase();
+    let listed = (state.member_lists.get(&guild_id).into_iter().flat_map(|l| &l.items)).filter_map(|it| match it {
+        MemberListItem::Member { member, .. } => Some(member),
+        MemberListItem::Group { .. } => None,
+    });
+    let found = (state.chat.member_search.iter()).filter(|s| !q.is_empty() && s.guild_id == guild_id).flat_map(|s| &s.members);
+    let mut ids = Vec::new();
+    for m in listed.chain(found) {
+        let Some(u) = &m.user else { continue };
+        let hit = q.is_empty() || [Some(u.username.as_str()), u.global_name.as_deref(), m.nick.as_deref()].into_iter().flatten().any(|n| n.to_lowercase().contains(&q)) || u.id.to_string() == q;
+        if hit && !u.bot && !state.is_me(u.id) && !ids.contains(&u.id) {
+            ids.push(u.id);
+        }
+    }
+    ids
+}
+
+/// The page's owner-only block. Nothing for anyone else.
+pub(super) fn ownership(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
+    let pal = Pal::new(cx.theme);
+    let give = AccountCommand::TransferOwnership { guild_id, user_id: Id(0) };
+    if cx.state.guild(guild_id).is_none_or(|g| !cx.state.is_me(g.owner_id)) {
+        return;
+    }
+    section(ui, cx.theme, "Server ownership");
+    hint(ui, cx.theme, "Give this server to another member. Only they can give it back.");
+    ui.add_space(8.0);
+    let fid = form_id(guild_id);
+    let mut form: Form = ui.data(|d| d.get_temp(fid)).unwrap_or_default();
+    if button(ui, &pal, Btn::Secondary, "Transfer ownership", true).on_hover_text("Choose the new owner").clicked() {
+        form.transfer = Some(Transfer::default());
+    }
+    transfer_dialog(ui.ctx(), cx, guild_id, &mut form, give.op());
+    ui.data_mut(|d| d.insert_temp(fid, form));
+}
+
+fn transfer_dialog(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, form: &mut Form, op: AccountOp) {
+    let Some(t) = form.transfer.as_mut() else { return };
+    let (theme, pal) = (cx.theme.clone(), Pal::new(cx.theme));
+    let mut status = cx.state.account.ops.get(&op).cloned();
+    // Done: the gateway's GUILD_UPDATE already moved the crown; the block disappears with it.
+    if matches!(status, Some(OpState::Done(_))) {
+        cx.state.account.ops.remove(&op);
+        form.transfer = None;
+        return;
+    }
+    let busy = status == Some(OpState::Pending);
+    let ids = candidates(cx.state, guild_id, &t.query);
+    let server = cx.state.guild(guild_id).map(|g| g.name.clone()).unwrap_or_default();
+    let mut query_changed = false;
+    let esc = !cx.view.dialog_open() && !busy && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let mut shown: Vec<(Id, String, String)> = Vec::new();
+    for &id in ids.iter().take(8) {
+        let Some(m) = super::super::members::member_of(cx.state, guild_id, id) else { continue };
+        let Some(u) = m.user.as_ref().or_else(|| cx.state.users.get(&id)) else { continue };
+        shown.push((id, cx.state.member_display_name(Some(guild_id), u, Some(m)), format!("@{}", u.username)));
+    }
+    let resp = dialog_closable(ctx, &theme, "rc_transfer_owner", 520.0, "Transfer ownership", !busy, |ui| {
+        dialog_text(ui, &theme, &format!("Choose who owns {server} from now on."));
+        ui.add_enabled_ui(!busy, |ui| {
+            query_changed = search_field(ui, &mut t.query, "Search by name or ID");
+            if shown.is_empty() {
+                empty(ui, &pal, if t.query.trim().is_empty() { "Search to find members." } else { "No members found." });
+            }
+            for (id, name, user) in &shown {
+                if radio_row(ui, &pal, &format!("{name}  {user}"), t.pick == Some(*id), true).clicked() {
+                    t.pick = Some(*id);
+                }
+            }
+            ui.add_space(8.0);
+            ui.checkbox(&mut t.ack, format!("I understand this is permanent: only the new owner can give {server} back."));
+        });
+        if let Some(OpState::Failed(e)) = &status {
+            error_text(ui, &theme, e);
+        }
+        crate::ui::dialog_buttons(ui, &theme, if busy { "Transferring…" } else { "Transfer ownership" }, true, t.pick.is_some() && t.ack && !busy)
+    });
+    let pick = t.pick;
+    let (go, cancel) = (resp.inner == Some(true), !busy && (esc || resp.inner == Some(false) || resp.should_close()));
+    if query_changed {
+        let q = t.query.trim().to_lowercase();
+        if cx.state.need_member_search(guild_id, &q, 100) {
+            cx.cmd.send(Command::Chat(ChatCommand::SearchMembers { guild_id, query: q, limit: 100 }));
+        }
+    }
+    if go && let Some(user_id) = pick {
+        let cmd = AccountCommand::TransferOwnership { guild_id, user_id };
+        if cx.state.account_check(&cmd).is_ok() && cx.state.account.begin(op) {
+            cx.cmd.send(Command::Account(cmd));
+        }
+        status = Some(OpState::Pending);
+    }
+    let _ = status;
+    if cancel {
+        cx.state.account.ops.remove(&op);
+        form.transfer = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_form_id_is_per_server() {
+        assert_ne!(form_id(Id(1)), form_id(Id(2)));
+        assert_eq!(form_id(Id(1)), form_id(Id(1)));
+    }
+}

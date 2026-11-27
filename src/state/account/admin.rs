@@ -23,6 +23,8 @@ const MY_NICK: &str = "You need the Change Nickname permission.";
 const EXPRESSIONS: &str = "You need the Create Expressions or Manage Expressions permission.";
 const MANAGE_EXPRESSIONS: &str = "You need the Manage Expressions permission.";
 const INVITE: &str = "You need the Create Invite permission in this channel.";
+const OWNER_ONLY: &str = "Only the server owner can do this.";
+const TRANSFER_SELF: &str = "You already own this server.";
 const OWNER_LEAVE: &str = "You own this server. Transfer it or delete it in the official app before leaving.";
 
 impl AppState {
@@ -44,6 +46,10 @@ impl AppState {
                 check(self.guild(*guild_id).is_none_or(|g| self.me.as_ref().is_none_or(|me| me.id != g.owner_id)), OWNER_LEAVE)
             }
             C::UpdateGuild { guild_id, .. } => need(guild(*guild_id), perm::MANAGE_GUILD, MANAGE_GUILD),
+            C::TransferOwnership { guild_id, user_id } => {
+                check(self.guild(*guild_id).is_some_and(|g| self.me.as_ref().is_some_and(|me| me.id == g.owner_id)), OWNER_ONLY)?;
+                check(!self.is_me(*user_id), TRANSFER_SELF)
+            }
             // In a category its overwrites count.
             C::CreateChannel { guild_id, parent_id, .. } => {
                 need(parent_id.map_or_else(|| guild(*guild_id), channel), perm::MANAGE_CHANNELS, CREATE_CHANNELS)
@@ -271,6 +277,12 @@ mod tests {
         s.guilds[0].owner_id = ME;
         assert_eq!(s.account_check(&AccountCommand::LeaveGuild { guild_id: G }), Err(OWNER_LEAVE));
         assert_eq!(s.account_check(&AccountCommand::DeleteRole { guild_id: G, role_id: HIGH_ROLE }), Ok(()));
+        let give = |user_id| AccountCommand::TransferOwnership { guild_id: G, user_id };
+        assert_eq!(s.account_check(&give(Id(7))), Ok(()));
+        assert_eq!(s.account_check(&give(ME)), Err(TRANSFER_SELF));
+        s.guilds[0].owner_id = Id(7);
+        assert_eq!(s.account_check(&give(Id(8))), Err(OWNER_ONLY), "only the owner hands it over");
+        s.guilds[0].owner_id = ME;
         let reorder = AccountCommand::ReorderRoles { guild_id: G, positions: vec![(LOW_ROLE, 9)] };
         assert_eq!(s.account_check(&reorder), Ok(()), "anywhere above @everyone");
         let ban = AccountCommand::BanMember { guild_id: G, user_id: Id(7), reason: None, delete_message_seconds: 0 };

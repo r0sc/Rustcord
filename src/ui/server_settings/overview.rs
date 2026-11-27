@@ -1,5 +1,7 @@
 use super::*;
 
+mod danger;
+
 pub(super) fn overview(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     settled(cx);
     let pal = Pal::new(cx.theme);
@@ -62,6 +64,7 @@ pub(super) fn overview(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     hint(ui, theme, "For members who haven't chosen their own.");
     let dirty = s.guild != GuildPatch::default();
     let name_ok = s.guild.name.as_ref().is_none_or(|n| (2..=100).contains(&n.trim().chars().count()));
+    danger::ownership(ui, cx, guild_id);
     match save_bar(ui, cx, dirty, (!name_ok).then_some("Server names are 2-100 characters.")) {
         Some(true) => {
             let mut patch = cx.view.server_settings_ui.guild.clone();

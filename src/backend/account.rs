@@ -106,6 +106,8 @@ pub enum AccountCommand {
     LeaveGuild { guild_id: Id },
     /// `PATCH /guilds/{g}` with the set fields (MANAGE_GUILD). GUILD_UPDATE follows.
     UpdateGuild { guild_id: Id, patch: GuildPatch },
+    /// `PATCH /guilds/{g} {"owner_id"}` (owner only; 2FA ticket when I have 2FA). Not undoable.
+    TransferOwnership { guild_id: Id, user_id: Id },
     // ----- channels (§3.4, MANAGE_CHANNELS)
     /// `POST /guilds/{g}/channels {"name","type","parent_id"}`; `kind` 0/2/4/5/13/15 ->
     /// `Done(Some(channel id))`; the state opens it (text-like kinds) once known.
@@ -324,6 +326,7 @@ pub enum OpKind {
     CreateGuild,
     LeaveGuild,
     UpdateGuild,
+    TransferOwnership,
     CreateChannel,
     UpdateChannel,
     DeleteChannel,
@@ -397,6 +400,7 @@ impl AccountCommand {
             C::CreateGuild { .. } => (OpKind::CreateGuild, None),
             C::LeaveGuild { guild_id } => (OpKind::LeaveGuild, Some(*guild_id)),
             C::UpdateGuild { guild_id, .. } => (OpKind::UpdateGuild, Some(*guild_id)),
+            C::TransferOwnership { guild_id, .. } => (OpKind::TransferOwnership, Some(*guild_id)),
             C::CreateChannel { guild_id, .. } => (OpKind::CreateChannel, Some(*guild_id)),
             C::UpdateChannel { channel_id, .. } => (OpKind::UpdateChannel, Some(*channel_id)),
             C::DeleteChannel { channel_id } => (OpKind::DeleteChannel, Some(*channel_id)),
@@ -470,6 +474,7 @@ impl AccountCommand {
                 | C::SetPermissionOverwrite { .. }
                 | C::DeletePermissionOverwrite { .. }
                 | C::UpdateGuild { .. }
+                | C::TransferOwnership { .. }
         )
         .then(|| self.clone())
     }
@@ -780,6 +785,12 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
             move |api| async move { api.update_guild(guild_id, patch).await },
             done(op, "Could not save the server settings"),
         ),
+        C::TransferOwnership { guild_id, user_id } => rest(
+            session,
+            sink,
+            move |api| async move { api.transfer_ownership(guild_id, user_id).await },
+            done(op, "Could not transfer the server"),
+        ),
         C::CreateChannel { guild_id, name, kind, parent_id } => rest(
             session,
             sink,
@@ -962,6 +973,7 @@ mod tests {
             AccountCommand::UpdateChannel { channel_id: u, patch: ChannelPatch::default() },
             AccountCommand::DeleteChannel { channel_id: u },
             AccountCommand::UpdateGuild { guild_id: g, patch: GuildPatch::default() },
+            AccountCommand::TransferOwnership { guild_id: g, user_id: u },
         ] {
             assert_eq!(c.moderation_retry().expect("gated").op(), c.op());
         }

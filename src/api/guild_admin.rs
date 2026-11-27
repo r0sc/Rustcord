@@ -107,6 +107,12 @@ impl ApiClient {
         self.send_admin(Method::PATCH, url, Some(body.into()), &[]).await.map(drop)
     }
 
+    /// `PATCH /guilds/{g} {"owner_id"}`; the 2FA ticket header comes from `with_mfa`.
+    pub async fn transfer_ownership(&self, guild_id: Id, user_id: Id) -> Result<(), ApiError> {
+        let url = Self::url(&["guilds", &guild_id.to_string()]);
+        self.send_admin(Method::PATCH, url, Some(json!({ "owner_id": user_id.to_string() })), &[]).await.map(drop)
+    }
+
     // ----- channels (§3.4)
 
     /// `POST /guilds/{g}/channels {"name","type","parent_id"?}` -> the new channel's id.
