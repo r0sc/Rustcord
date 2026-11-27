@@ -3,7 +3,10 @@
 //! output (`ISimpleAudioVolume`, the same knob as the Volume Mixer) is lowered by the chosen
 //! percentage and put back a second after the talking stops, when the call ends, when the audio
 //! engine stops, and at the next start after a crash (`recover`: the original volumes are kept in
-//! `duck-restore.txt` next to the cache while they are lowered). Rustcord's own session is never
+//! `duck-restore.txt` next to the cache while they are lowered). Sessions are told apart by their
+//! session identifier (the same for an app that quits and starts again, unlike the instance id),
+//! and the original of an app that quit while lowered is kept until the app is seen again, since
+//! Windows remembers a lowered volume for it. Rustcord's own session is never
 //! touched. Linux and macOS have no such API without a new dependency: no-op there.
 //! The COM calls run on their own thread so the audio thread never waits for them.
 
@@ -109,8 +112,20 @@ pub fn recover() {}
 pub fn recover() {
     let Ok(text) = std::fs::read_to_string(restore_file()) else { return };
     win::init();
-    win::put_back(&mut decode(&text));
-    let _ = std::fs::remove_file(restore_file());
+    let mut saved = decode(&text);
+    win::put_back(&mut saved);
+    save_file(&saved);
+}
+
+/// The recovery file holds what is still lowered or not yet seen again (none: no file).
+#[cfg(windows)]
+#[cfg_attr(test, allow(dead_code, reason = "only the thread calls it"))]
+fn save_file(saved: &[(String, f32)]) {
+    if saved.is_empty() {
+        let _ = std::fs::remove_file(restore_file());
+    } else {
+        let _ = std::fs::write(restore_file(), encode(saved));
+    }
 }
 
 #[cfg(all(windows, not(test)))]
@@ -124,28 +139,32 @@ fn spawn() -> Option<mpsc::Sender<Option<u8>>> {
 #[cfg_attr(test, allow(dead_code, reason = "unit tests start no thread"))]
 fn run(rx: &mpsc::Receiver<Option<u8>>) {
     win::init();
-    let (mut saved, mut level): (Vec<(String, f32)>, Option<u8>) = (Vec::new(), None);
+    // Originals of apps that quit while lowered (left by `recover`) are known from the start.
+    let mut saved = decode(&std::fs::read_to_string(restore_file()).unwrap_or_default());
+    let mut level: Option<u8> = None;
     loop {
-        let gone = match rx.recv_timeout(RESCAN) {
+        let (gone, changed) = match rx.recv_timeout(RESCAN) {
             Ok(l) => {
                 level = l;
-                false
+                (false, true)
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => false,
+            Err(mpsc::RecvTimeoutError::Timeout) => (false, false),
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 level = None;
-                true
+                (true, true)
             }
         };
         match level {
             Some(p) => {
                 if win::lower(&mut saved, p) {
-                    let _ = std::fs::write(restore_file(), encode(&saved));
+                    save_file(&saved);
                 }
             }
-            None if !saved.is_empty() => {
+            // shortcut: apps still missing stay in `saved` and are put back at the next end of
+            // ducking (no polling while idle).
+            None if changed && !saved.is_empty() => {
                 win::put_back(&mut saved);
-                let _ = std::fs::remove_file(restore_file());
+                save_file(&saved);
             }
             None => {}
         }
@@ -168,7 +187,7 @@ mod win {
         }
     }
 
-    /// The other applications' sessions on the default output: (instance id, volume control).
+    /// The other applications' sessions on the default output: (session id, volume control).
     fn sessions() -> windows::core::Result<Vec<(String, ISimpleAudioVolume)>> {
         // SAFETY: COM calls on interfaces this function created; the id string is freed once.
         unsafe {
@@ -183,7 +202,7 @@ mod win {
                 if control2.GetProcessId().unwrap_or(0) == me || control2.IsSystemSoundsSession().0 == 0 {
                     continue;
                 }
-                let (Ok(id), Ok(volume)) = (control2.GetSessionInstanceIdentifier(), control.cast::<ISimpleAudioVolume>()) else { continue };
+                let (Ok(id), Ok(volume)) = (control2.GetSessionIdentifier(), control.cast::<ISimpleAudioVolume>()) else { continue };
                 let text = id.to_string().ok();
                 CoTaskMemFree(Some(id.0.cast()));
                 if let Some(text) = text {
@@ -218,17 +237,19 @@ mod win {
         added
     }
 
-    /// Puts the remembered volumes back and forgets them (a session that ended is skipped).
+    /// Puts the remembered volumes back and forgets those it reached; the sessions that are not
+    /// there (the app quit) stay in `saved` for when they come back.
     pub fn put_back(saved: &mut Vec<(String, f32)>) {
-        if let Ok(list) = sessions() {
-            for (id, volume) in list {
-                if let Some((_, original)) = saved.iter().find(|(s, _)| *s == id) {
-                    // SAFETY: as in `lower`.
-                    let _ = unsafe { volume.SetMasterVolume(*original, std::ptr::null()) };
-                }
+        let Ok(list) = sessions() else { return };
+        let mut reached = Vec::new();
+        for (id, volume) in list {
+            if let Some((_, original)) = saved.iter().find(|(s, _)| *s == id) {
+                // SAFETY: as in `lower`.
+                let _ = unsafe { volume.SetMasterVolume(*original, std::ptr::null()) };
+                reached.push(id);
             }
         }
-        saved.clear();
+        saved.retain(|(s, _)| !reached.contains(s));
     }
 }
 
