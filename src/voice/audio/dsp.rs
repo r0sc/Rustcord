@@ -60,6 +60,23 @@ const AGC_FLOOR_DB: f32 = -60.0;
 const AGC_MIN_GAIN: f32 = 0.1;
 const AGC_MAX_GAIN: f32 = 16.0;
 
+/// Push-to-talk gate: open while the key is held and for the release delay after it.
+#[derive(Default)]
+pub struct PttGate {
+    until: Option<Instant>,
+}
+
+impl PttGate {
+    /// The key is down at `now`.
+    pub fn held(&mut self, now: Instant, release: Duration) {
+        self.until = Some(now + release);
+    }
+
+    pub fn open(&self, now: Instant) -> bool {
+        self.until.is_some_and(|t| now < t)
+    }
+}
+
 /// Automatic gain control: levels the voice toward `AGC_TARGET_DB`. The gain follows the speech
 /// level slowly upward (a quiet speaker is raised over about a second) and quickly downward (a
 /// shout is caught within a few frames); it only adapts while the gate is open and the frame is
@@ -479,6 +496,19 @@ mod tests {
         // A fan switches on at -45 dB: the gate opens at first, then the floor catches up and it shuts.
         assert!(auto(&mut vad, -45.0, 1).0);
         assert!(!auto(&mut vad, -45.0, 400).0, "the new floor is learned");
+    }
+
+    #[test]
+    fn push_to_talk_stays_open_for_the_release_delay() {
+        let (t0, mut gate) = (Instant::now(), PttGate::default());
+        let ms = Duration::from_millis;
+        assert!(!gate.open(t0), "never pressed");
+        gate.held(t0, ms(1500));
+        assert!(gate.open(t0 + ms(1499)) && !gate.open(t0 + ms(1500)));
+        gate.held(t0 + ms(1400), ms(1500));
+        assert!(gate.open(t0 + ms(2899)), "a new press restarts the delay");
+        gate.held(t0, ms(0));
+        assert!(!gate.open(t0), "0 ms closes with the key");
     }
 
     #[test]

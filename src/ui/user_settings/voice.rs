@@ -46,6 +46,7 @@ pub(in crate::ui) fn restore(s: &Settings, cmd: &CommandSender) {
     crate::voice::audio::set_input_volume(s.voice_input_volume);
     crate::voice::audio::set_output_volume(s.voice_output_volume);
     crate::voice::audio::set_agc(s.voice_agc);
+    crate::voice::audio::set_ptt_release(s.push_to_talk_release_ms);
     crate::voice::audio::set_auto_sensitivity(s.voice_auto_sensitivity);
     if s.voice_input.is_some() || s.voice_output.is_some() {
         cmd.send(Command::SetVoiceDevices { input: s.voice_input.clone(), output: s.voice_output.clone() });
@@ -199,6 +200,14 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
         }
         if !cfg!(windows) {
             hint(ui, cx.theme, "Push to talk works while the Rustcord window is in front.");
+        }
+        ui.add_space(8.0);
+        field_label(ui, &pal, "Push to talk release delay");
+        ui.spacing_mut().slider_width = slider_w;
+        // Live, also in a call: the audio thread reads it for every frame.
+        if ui.add(egui::Slider::new(&mut s.push_to_talk_release_ms, 0..=crate::voice::audio::MAX_PTT_RELEASE_MS).suffix(" ms").step_by(10.0)).changed() {
+            crate::voice::audio::set_ptt_release(s.push_to_talk_release_ms);
+            f.dirty = true;
         }
     }
     if mode != old_mode {

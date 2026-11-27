@@ -24,7 +24,7 @@ mod dsp;
 use super::{InputMode, VoiceEvent, VoiceEvents};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use crate::model::Id;
-use dsp::{Agc, Jitter, Pop, Speaking, Trailer, Tx, Vad};
+use dsp::{Agc, Jitter, Pop, PttGate, Speaking, Trailer, Tx, Vad};
 use opus_rs::{OpusDecoder, OpusEncoder};
 use std::collections::HashMap;
 use std::sync::mpsc as std_mpsc;
@@ -47,8 +47,6 @@ const TICK: Duration = Duration::from_millis(10);
 const PACKET_QUEUE: usize = 64;
 /// Decode scratch per channel: the longest Opus packet (120 ms).
 const MAX_DECODE: usize = 5760;
-/// Push-to-talk stays open this long after the key is released.
-const PTT_RELEASE: Duration = Duration::from_millis(20);
 /// A remote stream without packets this long is dropped with its decoder.
 const STREAM_IDLE: Duration = Duration::from_secs(10);
 /// `VoiceEvent::LocalLevel` every 10 frames (200 ms).
@@ -206,6 +204,16 @@ pub fn set_auto_sensitivity(on: bool) {
     AUTO_SENS.store(on, Relaxed);
 }
 
+/// Push-to-talk release delay slider maximum (ms; Settings > Voice & Video).
+pub const MAX_PTT_RELEASE_MS: u16 = 2000;
+
+/// Push-to-talk stays open this long (ms) after the key is released (20: just the poll jitter).
+static PTT_RELEASE_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(20);
+
+pub fn set_ptt_release(ms: u16) {
+    PTT_RELEASE_MS.store(u32::from(ms.min(MAX_PTT_RELEASE_MS)), Relaxed);
+}
+
 /// Output volume slider maximum (percent; Settings > Voice & Video, the headphone menu).
 pub const MAX_OUTPUT_VOLUME: u16 = 200;
 
@@ -297,8 +305,7 @@ struct Engine {
     vad: Vad,
     agc: Agc,
     trailer: Trailer,
-    /// Push-to-talk open until then.
-    ptt_until: Option<Instant>,
+    ptt: PttGate,
     /// 48 kHz mono not yet cut into frames.
     pending: Vec<f32>,
     level_frames: u8,
@@ -326,7 +333,7 @@ impl Engine {
             vad: Vad::default(),
             agc: Agc::default(),
             trailer: Trailer::default(),
-            ptt_until: None,
+            ptt: PttGate::default(),
             pending: Vec::new(),
             level_frames: 0,
             level_peak: -100.0,
@@ -401,7 +408,7 @@ impl Engine {
         if let InputMode::PushToTalk { vk } = self.cfg.mode
             && key_down(vk)
         {
-            self.ptt_until = Some(now + PTT_RELEASE);
+            self.ptt.held(now, Duration::from_millis(u64::from(PTT_RELEASE_MS.load(Relaxed))));
         }
         let gain = f32::from_bits(INPUT_GAIN.load(std::sync::atomic::Ordering::Relaxed));
         let mut frame = [0.0; FRAME_SAMPLES];
@@ -422,7 +429,7 @@ impl Engine {
             && match self.cfg.mode {
                 InputMode::VoiceActivity { .. } if AUTO_SENS.load(Relaxed) => self.vad.open_auto(db).0,
                 InputMode::VoiceActivity { threshold_db } => self.vad.open(db, threshold_db),
-                InputMode::PushToTalk { .. } => self.ptt_until.is_some_and(|t| now < t),
+                InputMode::PushToTalk { .. } => self.ptt.open(now),
             };
         let was_talking = self.trailer.talking();
         match self.trailer.next(open) {
