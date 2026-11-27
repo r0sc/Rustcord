@@ -7,6 +7,7 @@
 
 use super::guild_admin::audit_reason;
 use super::{ApiClient, ApiError};
+use crate::backend::VoiceChange;
 use crate::model::Id;
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -21,6 +22,12 @@ impl ApiClient {
     pub async fn timeout_member(&self, guild_id: Id, user_id: Id, secs: Option<u32>, reason: Option<&str>) -> Result<(), ApiError> {
         let body = json!({ "communication_disabled_until": secs.map(|s| timeout_end(chrono::Utc::now(), s)) });
         self.admin(Method::PATCH, member_url(guild_id, user_id), Some(body), &audit_reason(reason)).await.map(drop)
+    }
+
+    /// `PATCH /guilds/{g}/members/{u}` with `{"mute"}`, `{"deaf"}` or `{"channel_id": id | null}`
+    /// (null = disconnect). Move Members / Mute Members / Deafen Members.
+    pub async fn voice_member(&self, guild_id: Id, user_id: Id, change: VoiceChange) -> Result<(), ApiError> {
+        self.admin(Method::PATCH, member_url(guild_id, user_id), Some(voice_body(change)), &[]).await.map(drop)
     }
 
     /// `send_coded` with a few codes in plain words.
@@ -48,6 +55,14 @@ fn timeout_end(now: chrono::DateTime<chrono::Utc>, secs: u32) -> String {
     (now + chrono::Duration::seconds(i64::from(secs.min(MAX_TIMEOUT_SECS)))).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
+fn voice_body(change: VoiceChange) -> Value {
+    match change {
+        VoiceChange::Mute(on) => json!({ "mute": on }),
+        VoiceChange::Deafen(on) => json!({ "deaf": on }),
+        VoiceChange::Move(to) => json!({ "channel_id": to }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,6 +72,14 @@ mod tests {
         let now = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z").unwrap().with_timezone(&chrono::Utc);
         assert_eq!(timeout_end(now, 3600), "2026-01-01T01:00:00.000Z");
         assert_eq!(timeout_end(now, u32::MAX), "2026-01-29T00:00:00.000Z");
+    }
+
+    #[test]
+    fn voice_changes_have_one_field() {
+        assert_eq!(voice_body(VoiceChange::Mute(true)), json!({ "mute": true }));
+        assert_eq!(voice_body(VoiceChange::Deafen(false)), json!({ "deaf": false }));
+        assert_eq!(voice_body(VoiceChange::Move(Some(Id(5)))), json!({ "channel_id": "5" }));
+        assert_eq!(voice_body(VoiceChange::Move(None)), json!({ "channel_id": null }), "disconnect");
     }
 
 }

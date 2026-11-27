@@ -8,10 +8,21 @@ use super::*;
 use crate::model::{Member, perm};
 use crate::state::AppState;
 
+/// One change of a member's voice state (`PATCH /guilds/{g}/members/{u}`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoiceChange {
+    Mute(bool),
+    Deafen(bool),
+    /// A voice channel, or None to disconnect.
+    Move(Option<Id>),
+}
+
 #[derive(Debug)]
 pub enum CommunityCommand {
     /// Time a member out for `secs` (at most 28 days), or lift it (None).
     Timeout { guild_id: Id, user_id: Id, secs: Option<u32>, reason: Option<String> },
+    /// Server mute, server deafen, move to a voice channel, disconnect.
+    VoiceMember { guild_id: Id, user_id: Id, change: VoiceChange },
 }
 
 pub(super) fn handle_community(cmd: CommunityCommand, session: &mut Option<Session>, sink: &EventSink) {
@@ -20,6 +31,15 @@ pub(super) fn handle_community(cmd: CommunityCommand, session: &mut Option<Sessi
         C::Timeout { guild_id, user_id, secs, reason } => {
             let what = if secs.is_some() { "Could not time out the member" } else { "Could not remove the timeout" };
             rest(session, sink, move |api| async move { api.timeout_member(guild_id, user_id, secs, reason.as_deref()).await }, failed(what));
+        }
+        C::VoiceMember { guild_id, user_id, change } => {
+            let what = match change {
+                VoiceChange::Mute(_) => "Could not change the server mute",
+                VoiceChange::Deafen(_) => "Could not change the server deafen",
+                VoiceChange::Move(Some(_)) => "Could not move the member",
+                VoiceChange::Move(None) => "Could not disconnect the member",
+            };
+            rest(session, sink, move |api| async move { api.voice_member(guild_id, user_id, change).await }, failed(what));
         }
     }
 }
@@ -30,12 +50,22 @@ pub(super) fn handle_community(cmd: CommunityCommand, session: &mut Option<Sessi
 // ---------------------------------------------------------------------------
 
 const TIMEOUT: &str = "You need the Time Out Members permission, a higher role than this member, and they can't be an admin.";
+const MUTE: &str = "You need the Mute Members permission in their voice channel.";
+const DEAFEN: &str = "You need the Deafen Members permission in their voice channel.";
+const MOVE: &str = "You need the Move Members permission in their voice channel.";
+const CONNECT: &str = "You can't connect to that channel, so you can't move anyone there.";
+const NOT_IN_VOICE: &str = "That member is not in a voice channel.";
 /// A cached member object: the member list's, mine, or the one a voice state carries.
 pub fn cached_member(s: &AppState, guild_id: Id, user_id: Id) -> Option<&Member> {
     s.find_member(guild_id, user_id).or_else(|| {
         let g = Some(guild_id);
         s.voice_states.values().filter_map(|m| m.get(&user_id)).filter(|v| v.guild_id == g).find_map(|v| v.member.as_ref())
     })
+}
+
+/// The voice channel a member is in, in this server.
+pub fn voice_channel_of(s: &AppState, guild_id: Id, user_id: Id) -> Option<Id> {
+    s.voice_states.iter().find(|(_, m)| m.get(&user_id).is_some_and(|v| v.guild_id == Some(guild_id))).map(|(c, _)| *c)
 }
 
 /// Do the roles hold ADMINISTRATOR (the owner aside)? Admins can't be timed out.
@@ -48,10 +78,23 @@ impl CommunityCommand {
     pub fn check(&self, s: &AppState) -> Result<(), &'static str> {
         use CommunityCommand as C;
         let ok = |yes: bool, why| if yes { Ok(()) } else { Err(why) };
+        let has = |channel: Id, bit| s.channel_permissions(channel) & bit != 0;
         match self {
             C::Timeout { guild_id, user_id, .. } => {
                 let Some(m) = cached_member(s, *guild_id, *user_id) else { return Err(TIMEOUT) };
                 ok(s.guild_permissions(*guild_id) & perm::MODERATE_MEMBERS != 0 && s.outranks(*guild_id, *user_id, &m.roles) && !has_admin(s, *guild_id, &m.roles), TIMEOUT)
+            }
+            C::VoiceMember { guild_id, user_id, change } => {
+                let Some(from) = voice_channel_of(s, *guild_id, *user_id) else { return Err(NOT_IN_VOICE) };
+                match *change {
+                    VoiceChange::Mute(_) => ok(has(from, perm::MUTE_MEMBERS), MUTE),
+                    VoiceChange::Deafen(_) => ok(has(from, perm::DEAFEN_MEMBERS), DEAFEN),
+                    VoiceChange::Move(None) => ok(has(from, perm::MOVE_MEMBERS), MOVE),
+                    VoiceChange::Move(Some(to)) => {
+                        ok(has(from, perm::MOVE_MEMBERS), MOVE)?;
+                        ok(to != from && has(to, perm::CONNECT), CONNECT)
+                    }
+                }
             }
         }
     }
@@ -116,6 +159,33 @@ mod tests {
         assert!(timeout(99).check(&s).is_err(), "not the owner");
         assert!(timeout(55).check(&s).is_err(), "an uncached member has unknown roles");
         assert!(timeout(7).check(&state(perm::KICK_MEMBERS)).is_err(), "kicking is another bit");
+    }
+
+    #[test]
+    fn voice_moderation_follows_the_channel_permissions() {
+        let s = state(perm::MUTE_MEMBERS);
+        let vm = |user, change| CommunityCommand::VoiceMember { guild_id: G, user_id: Id(user), change };
+        assert_eq!(vm(7, VoiceChange::Mute(true)).check(&s), Ok(()));
+        // Hierarchy does not apply to voice: an admin can be muted.
+        assert_eq!(vm(8, VoiceChange::Mute(true)).check(&s), Ok(()));
+        assert!(vm(7, VoiceChange::Deafen(true)).check(&s).is_err());
+        assert!(vm(7, VoiceChange::Move(None)).check(&s).is_err());
+        assert_eq!(vm(55, VoiceChange::Mute(true)).check(&s), Err(NOT_IN_VOICE));
+        let movers = state(perm::MOVE_MEMBERS);
+        assert_eq!(vm(7, VoiceChange::Move(None)).check(&movers), Ok(()));
+        assert_eq!(vm(7, VoiceChange::Move(Some(VC2))).check(&movers), Ok(()));
+        assert!(vm(7, VoiceChange::Move(Some(VC1))).check(&movers).is_err(), "already there");
+        assert_eq!(voice_channel_of(&movers, G, Id(7)), Some(VC1));
+    }
+
+    #[test]
+    fn a_move_needs_connect_at_the_target() {
+        let mut s = state(perm::MOVE_MEMBERS);
+        // @everyone can't connect to the second channel.
+        s.channels.get_mut(&VC2).unwrap().permission_overwrites.push(Overwrite { id: G, kind: 0, allow: Perms(0), deny: Perms(perm::CONNECT) });
+        let mv = CommunityCommand::VoiceMember { guild_id: G, user_id: Id(7), change: VoiceChange::Move(Some(VC2)) };
+        // The moderator role carries no Connect of its own, so the overwrite decides.
+        assert_eq!(mv.check(&s), Err(CONNECT));
     }
 
 }

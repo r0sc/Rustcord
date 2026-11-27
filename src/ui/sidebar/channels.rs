@@ -488,6 +488,17 @@ fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, plate: &mut Plate) 
         }
     }
 
+    // A member dragged here from a voice row: a ring where the move is allowed.
+    if let (true, Some(drag)) = (voice, resp.dnd_hover_payload::<server_menu::VoiceDrag>()) {
+        if server_menu::can_drop_voice(cx.state, &drag, id) {
+            row_focus(ui, cx, row);
+        } else {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
+        }
+    }
+    if let (true, Some(drag)) = (voice, resp.dnd_release_payload::<server_menu::VoiceDrag>()) {
+        server_menu::drop_voice(cx, &drag, id);
+    }
     resp.widget_info(|| WidgetInfo::selected(Role::Button, supported, selected || connected, &name));
     resp.context_menu(|ui| channel_menu(ui, cx, id, guild_id, voice.then_some(connected)));
     if !supported {
@@ -591,8 +602,16 @@ fn voice_user_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, u: &VoiceU
     let deco = who.and_then(|w| crate::overrides::effective_for(w, None).decoration);
     super::super::images::decoration_at(ui, cx.images, avatar, deco.as_ref(), false, 1.0);
     // Registered after the avatar widget so the whole row stays clickable.
-    let resp = ui.interact(row, ui.make_persistent_id(("voice_user", u.id)), Sense::click());
-    let hovered = resp.hovered();
+    // A moderator drags the row onto another voice channel to move the member there.
+    let draggable = server_menu::can_drag_voice(cx.state, guild_id, u.id);
+    let resp = ui.interact(row, ui.make_persistent_id(("voice_user", u.id)), if draggable { Sense::click_and_drag() } else { Sense::click() });
+    if draggable {
+        resp.dnd_set_drag_payload(server_menu::VoiceDrag { guild_id, user_id: u.id });
+        if resp.dragged() {
+            server_menu::voice_drag_ghost(ui, &Pal::new(cx.theme), &u.name);
+        }
+    }
+    let hovered = resp.hovered() && !resp.dragged();
     // The hover fill starts 8 px left of the avatar.
     let fill = row_chrome(ui, cx, bg_slot, row.with_min_x(row.left() + 20.0), resp.id, hovered, false, plate);
 

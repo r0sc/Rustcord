@@ -39,6 +39,8 @@ use std::path::PathBuf;
 
 mod moderation;
 
+pub(super) use moderation::{VoiceDrag, can_drag_voice, can_drop_voice, drop_voice, voice_drag_ghost};
+
 /// Mute presets (FEATURES_NOTES §4.11); None = until I unmute.
 const MUTE_FOR: [(&str, Option<u32>); 6] = [
     ("For 15 minutes", Some(900)),
@@ -592,7 +594,9 @@ pub fn member_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, use
     let ban = AccountCommand::BanMember { guild_id, user_id, reason: None, delete_message_seconds: 0 };
     let (can_kick, can_ban) = (cx.state.account_check(&kick).is_ok(), cx.state.account_check(&ban).is_ok());
     let can_timeout = moderation::can_timeout(cx.state, guild_id, user_id);
+    let voice = moderation::voice_actions(cx.state, guild_id, user_id).filter(moderation::VoiceActions::any);
     if roles.is_empty() && !can_nick && !can_kick && !can_ban && !can_timeout
+        && voice.is_none()
     {
         return;
     }
@@ -604,7 +608,14 @@ pub fn member_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, use
         nick_submenu(ui, cx, guild_id, user_id, me);
     }
     let name = user_name(cx.state, guild_id, user_id);
+    if let Some(v) = &voice {
+        ui.separator();
+        moderation::voice_items(ui, cx, guild_id, user_id, v);
+    }
     if can_timeout {
+        if voice.is_some() {
+            ui.separator();
+        }
         moderation::timeout_menu(ui, cx, guild_id, user_id);
     }
     if can_kick && menu_item(ui, &format!("Kick {name}"), MenuIcon::Icon(Icon::PersonRemove), danger) {
