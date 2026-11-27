@@ -8,6 +8,8 @@ use crate::ui::{dialog_closable, dialog_text};
 #[derive(Clone, Default)]
 struct Form {
     transfer: Option<Transfer>,
+    /// Delete server: what has been typed of the name.
+    delete: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -56,13 +58,64 @@ pub(super) fn ownership(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         form.transfer = Some(Transfer::default());
     }
     transfer_dialog(ui.ctx(), cx, guild_id, &mut form, give.op());
+    section(ui, cx.theme, "Delete server");
+    hint(ui, cx.theme, "Deletes the server, its channels and messages for everyone. This can't be undone.");
+    ui.add_space(8.0);
+    if danger_button(ui, &pal, "Delete server", true).clicked() {
+        form.delete = Some(String::new());
+    }
+    delete_dialog(ui.ctx(), cx, guild_id, &mut form);
     ui.data_mut(|d| d.insert_temp(fid, form));
+}
+
+/// Whether `typed` is the server's name (case and edge spaces count the way Discord's field does: exactly).
+fn name_matches(typed: &str, name: &str) -> bool {
+    !name.is_empty() && typed.trim() == name
+}
+
+fn delete_dialog(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, form: &mut Form) {
+    let Some(typed) = form.delete.as_mut() else { return };
+    let theme = cx.theme.clone();
+    let op = AccountCommand::DeleteGuild { guild_id }.op();
+    let status = cx.state.account.ops.get(&op).cloned();
+    // Gone: the gateway's GUILD_DELETE removed it; leave its settings.
+    if matches!(status, Some(OpState::Done(_))) {
+        cx.state.account.ops.remove(&op);
+        form.delete = None;
+        cx.view.server_settings = None;
+        return;
+    }
+    let busy = status == Some(OpState::Pending);
+    let name = cx.state.guild(guild_id).map(|g| g.name.clone()).unwrap_or_default();
+    let esc = !cx.view.dialog_open() && !busy && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let ok = name_matches(typed, &name) && !busy;
+    let mut enter = false;
+    let resp = dialog_closable(ctx, &theme, "rc_delete_server", 440.0, &format!("Delete {name}"), !busy, |ui| {
+        dialog_text(ui, &theme, &format!("This deletes {name} for everyone. Type the server's name to confirm."));
+        ui.add_enabled_ui(!busy, |ui| {
+            let r = ui.add(TextEdit::singleline(typed).hint_text("Server name").desired_width(f32::INFINITY));
+            if r.ctx.memory(|m| m.focused().is_none()) {
+                r.request_focus();
+            }
+            enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        });
+        if let Some(OpState::Failed(e)) = &status {
+            error_text(ui, &theme, e);
+        }
+        crate::ui::dialog_buttons(ui, &theme, if busy { "Deleting…" } else { "Delete server" }, true, ok)
+    });
+    if (resp.inner == Some(true) || enter && ok) && cx.state.account_check(&AccountCommand::DeleteGuild { guild_id }).is_ok() && cx.state.account.begin(op) {
+        cx.cmd.send(Command::Account(AccountCommand::DeleteGuild { guild_id }));
+    } else if !busy && (esc || resp.inner == Some(false) || resp.should_close()) {
+        cx.state.account.ops.remove(&op);
+        form.delete = None;
+    }
 }
 
 fn transfer_dialog(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, form: &mut Form, op: AccountOp) {
     let Some(t) = form.transfer.as_mut() else { return };
     let (theme, pal) = (cx.theme.clone(), Pal::new(cx.theme));
-    let mut status = cx.state.account.ops.get(&op).cloned();
+    let status = cx.state.account.ops.get(&op).cloned();
     // Done: the gateway's GUILD_UPDATE already moved the crown; the block disappears with it.
     if matches!(status, Some(OpState::Done(_))) {
         cx.state.account.ops.remove(&op);
@@ -113,9 +166,7 @@ fn transfer_dialog(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, form: &
         if cx.state.account_check(&cmd).is_ok() && cx.state.account.begin(op) {
             cx.cmd.send(Command::Account(cmd));
         }
-        status = Some(OpState::Pending);
     }
-    let _ = status;
     if cancel {
         cx.state.account.ops.remove(&op);
         form.transfer = None;
@@ -125,6 +176,14 @@ fn transfer_dialog(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, form: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deleting_needs_the_exact_name() {
+        assert!(name_matches("Rust Workshop", "Rust Workshop"));
+        assert!(name_matches("  Rust Workshop ", "Rust Workshop"));
+        assert!(!name_matches("rust workshop", "Rust Workshop"));
+        assert!(!name_matches("", ""));
+    }
 
     #[test]
     fn the_form_id_is_per_server() {

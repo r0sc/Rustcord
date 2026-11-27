@@ -113,6 +113,13 @@ impl ApiClient {
         self.send_admin(Method::PATCH, url, Some(json!({ "owner_id": user_id.to_string() })), &[]).await.map(drop)
     }
 
+    /// `POST /guilds/{g}/delete {}` (the user-side delete; the 2FA ticket header comes from
+    /// `with_mfa`). Unverified live: the route is from Discord's own client.
+    pub async fn delete_guild(&self, guild_id: Id) -> Result<(), ApiError> {
+        let url = Self::url(&["guilds", &guild_id.to_string(), "delete"]);
+        self.send_admin(Method::POST, url, Some(json!({})), &[]).await.map(drop)
+    }
+
     // ----- channels (§3.4)
 
     /// `POST /guilds/{g}/channels {"name","type","parent_id"?}` -> the new channel's id.

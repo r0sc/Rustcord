@@ -108,6 +108,8 @@ pub enum AccountCommand {
     UpdateGuild { guild_id: Id, patch: GuildPatch },
     /// `PATCH /guilds/{g} {"owner_id"}` (owner only; 2FA ticket when I have 2FA). Not undoable.
     TransferOwnership { guild_id: Id, user_id: Id },
+    /// `POST /guilds/{g}/delete` (owner only; 2FA ticket when I have 2FA). GUILD_DELETE follows.
+    DeleteGuild { guild_id: Id },
     // ----- channels (§3.4, MANAGE_CHANNELS)
     /// `POST /guilds/{g}/channels {"name","type","parent_id"}`; `kind` 0/2/4/5/13/15 ->
     /// `Done(Some(channel id))`; the state opens it (text-like kinds) once known.
@@ -327,6 +329,7 @@ pub enum OpKind {
     LeaveGuild,
     UpdateGuild,
     TransferOwnership,
+    DeleteGuild,
     CreateChannel,
     UpdateChannel,
     DeleteChannel,
@@ -401,6 +404,7 @@ impl AccountCommand {
             C::LeaveGuild { guild_id } => (OpKind::LeaveGuild, Some(*guild_id)),
             C::UpdateGuild { guild_id, .. } => (OpKind::UpdateGuild, Some(*guild_id)),
             C::TransferOwnership { guild_id, .. } => (OpKind::TransferOwnership, Some(*guild_id)),
+            C::DeleteGuild { guild_id } => (OpKind::DeleteGuild, Some(*guild_id)),
             C::CreateChannel { guild_id, .. } => (OpKind::CreateChannel, Some(*guild_id)),
             C::UpdateChannel { channel_id, .. } => (OpKind::UpdateChannel, Some(*channel_id)),
             C::DeleteChannel { channel_id } => (OpKind::DeleteChannel, Some(*channel_id)),
@@ -475,6 +479,7 @@ impl AccountCommand {
                 | C::DeletePermissionOverwrite { .. }
                 | C::UpdateGuild { .. }
                 | C::TransferOwnership { .. }
+                | C::DeleteGuild { .. }
         )
         .then(|| self.clone())
     }
@@ -791,6 +796,9 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
             move |api| async move { api.transfer_ownership(guild_id, user_id).await },
             done(op, "Could not transfer the server"),
         ),
+        C::DeleteGuild { guild_id } => {
+            rest(session, sink, move |api| async move { api.delete_guild(guild_id).await }, done(op, "Could not delete the server"));
+        }
         C::CreateChannel { guild_id, name, kind, parent_id } => rest(
             session,
             sink,
@@ -974,6 +982,7 @@ mod tests {
             AccountCommand::DeleteChannel { channel_id: u },
             AccountCommand::UpdateGuild { guild_id: g, patch: GuildPatch::default() },
             AccountCommand::TransferOwnership { guild_id: g, user_id: u },
+            AccountCommand::DeleteGuild { guild_id: g },
         ] {
             assert_eq!(c.moderation_retry().expect("gated").op(), c.op());
         }

@@ -25,7 +25,7 @@ const MANAGE_EXPRESSIONS: &str = "You need the Manage Expressions permission.";
 const INVITE: &str = "You need the Create Invite permission in this channel.";
 const OWNER_ONLY: &str = "Only the server owner can do this.";
 const TRANSFER_SELF: &str = "You already own this server.";
-const OWNER_LEAVE: &str = "You own this server. Transfer it or delete it in the official app before leaving.";
+const OWNER_LEAVE: &str = "You own this server. Transfer it or delete it in Server Settings before leaving.";
 
 impl AppState {
     /// May I send this account/admin command? `Err` = why not (user-facing; show it on the
@@ -46,6 +46,7 @@ impl AppState {
                 check(self.guild(*guild_id).is_none_or(|g| self.me.as_ref().is_none_or(|me| me.id != g.owner_id)), OWNER_LEAVE)
             }
             C::UpdateGuild { guild_id, .. } => need(guild(*guild_id), perm::MANAGE_GUILD, MANAGE_GUILD),
+            C::DeleteGuild { guild_id } => check(self.guild(*guild_id).is_some_and(|g| self.is_me(g.owner_id)), OWNER_ONLY),
             C::TransferOwnership { guild_id, user_id } => {
                 check(self.guild(*guild_id).is_some_and(|g| self.me.as_ref().is_some_and(|me| me.id == g.owner_id)), OWNER_ONLY)?;
                 check(!self.is_me(*user_id), TRANSFER_SELF)
@@ -280,8 +281,11 @@ mod tests {
         let give = |user_id| AccountCommand::TransferOwnership { guild_id: G, user_id };
         assert_eq!(s.account_check(&give(Id(7))), Ok(()));
         assert_eq!(s.account_check(&give(ME)), Err(TRANSFER_SELF));
+        let delete = AccountCommand::DeleteGuild { guild_id: G };
+        assert_eq!(s.account_check(&delete), Ok(()));
         s.guilds[0].owner_id = Id(7);
         assert_eq!(s.account_check(&give(Id(8))), Err(OWNER_ONLY), "only the owner hands it over");
+        assert_eq!(s.account_check(&delete), Err(OWNER_ONLY));
         s.guilds[0].owner_id = ME;
         let reorder = AccountCommand::ReorderRoles { guild_id: G, positions: vec![(LOW_ROLE, 9)] };
         assert_eq!(s.account_check(&reorder), Ok(()), "anywhere above @everyone");
