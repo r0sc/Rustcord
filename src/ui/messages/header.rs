@@ -1,0 +1,100 @@
+use super::*;
+
+/// Chat header over the message area and the member list (the shell adds it before both): type
+/// icon, name, topic and the toolbar at the window's right edge: threads (threads.rs), pinned
+/// messages (Ctrl+P), the member-list toggle and the search box (Ctrl+F); the inbox sits in the
+/// title bar. Nothing while the settings page is open or no channel is.
+pub fn chat_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    let Some(ch) = cx.state.selected_channel.filter(|_| !cx.view.settings_open) else { return };
+    let Some(channel) = cx.state.channels.get(&ch) else { return };
+    let (kind, topic) = (channel.kind, channel.topic.clone().unwrap_or_default());
+    // Threads and forum posts: "parent › thread" (threads.rs).
+    let parent = channel.parent_id.filter(|_| channel.is_thread());
+    let header_icon = parent.and_then(|p| cx.state.channels.get(&p)).map_or_else(|| icons::of(channel, cx.state), |p| icons::of(p, cx.state));
+    let name = cx.state.channel_name(ch);
+    let (pal, name, topic) = (&Pal::new(cx.theme), name.as_str(), topic.as_str());
+    // Results of another server or DM close with the switch.
+    if cx.state.chat.search.as_ref().is_some_and(|v| Some(v.scope) != search::scope(cx.state)) {
+        cx.state.chat.search = None;
+    }
+    let pressed = |b| super::super::user_settings::shortcut(cx.settings, b).is_some_and(|k| ui.input_mut(|i| i.consume_shortcut(&k)));
+    let (find, pins_key) = (pressed(super::super::user_settings::Bind::Search), pressed(super::super::user_settings::Bind::Pins));
+    // 49 px incl. the bottom hairline, level with the channel list's header.
+    let panel = egui::Panel::top("rc_chat_header")
+        .exact_size(49.0)
+        .resizable(false)
+        .show_separator_line(false)
+        .frame(Frame::new().fill(pal.bg).inner_margin(Margin { left: 16, right: 12, top: 0, bottom: 0 }))
+        .show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if matches!(kind, channel_type::DM | channel_type::GROUP_DM) {
+                    // The other user's avatar (with their status when known) or the group's icon.
+                    let (slot, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
+                    if super::super::sidebar::dm_avatar_at(ui, cx, ch, slot).is_some()
+                        && let Some(&u) = cx.state.channels.get(&ch).and_then(|c| c.recipient_ids.first())
+                    {
+                        super::super::sidebar::user_dot(ui.painter(), slot, cx.state, u, &cx.theme.colors, pal.bg);
+                    }
+                } else {
+                    // Fixed icon slot so every channel title starts at one x.
+                    let (slot, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+                    icons::paint_channel(ui.painter(), header_icon, slot, pal.muted, pal.bg);
+                }
+                if let Some(p) = parent {
+                    super::super::threads::breadcrumb(ui, cx, pal, p);
+                }
+                // Search box width as on the web: clamp(64px, 100% - 320px, 244px), at least 96 here.
+                let search_w = (ui.available_width() - 320.0).clamp(96.0, 244.0);
+                // No toggle without a member list or when the window is too narrow for it anyway.
+                let toggle = super::super::members::available(cx.state) && ui.ctx().content_rect().width() >= super::super::MEMBER_LIST_MIN_WINDOW_W;
+                let threads = super::super::threads::has_threads(kind);
+                // Pins always; threads and the member toggle when shown.
+                let tools_w = search_w + 48.0 + if toggle { 40.0 } else { 0.0 } + if threads { 40.0 } else { 0.0 } + super::super::dm_call::header_w(cx.state, ch);
+                // Heading 16/600, a 1x20 rule, the topic in the ui role (docs/DESIGN.md §10.3).
+                // The split pane holds the focus: this header dims (and the split's lights up).
+                let tint = if cx.state.split_channel.is_some() && cx.view.tabs_ui.split_focus { pal.muted } else { pal.text };
+                let title = RichText::new(name).font(FontId::new(pal.heading(), crate::theme::semibold_family())).color(tint);
+                ui.scope(|ui| {
+                    ui.set_max_width((ui.available_width() - tools_w).max(40.0));
+                    ui.add(Label::new(title).selectable(false).truncate());
+                });
+                let first = topic.lines().next().unwrap_or_default().trim();
+                if !first.is_empty() && ui.available_width() > tools_w + 80.0 {
+                    let (r, _) = ui.allocate_exact_size(vec2(1.0, 20.0), Sense::hover());
+                    ui.painter().vline(r.center().x, r.y_range(), Stroke::new(1.0, pal.tk.rule));
+                    let w = (ui.available_width() - tools_w).max(0.0);
+                    ui.scope(|ui| {
+                        ui.set_max_width(w);
+                        let text = RichText::new(first).size(pal.ui()).color(pal.muted);
+                        ui.add(Label::new(text).selectable(false).truncate()).on_hover_text(topic);
+                    });
+                }
+                // Right to left: the search box rightmost.
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    // A scope: the box's text field must not move the row's cursor, so the
+                    // buttons keep the 8 px gap to the whole well.
+                    ui.scope(|ui| search::search_box(ui, cx, pal, search_w, find));
+                    if toggle {
+                        let on = cx.settings.show_member_list;
+                        let hint = if on { "Hide member list" } else { "Show member list" };
+                        // The shell subscribes to the member list once it is switched on.
+                        if icon_button(ui, pal, "👥", hint, 32.0, on, pal.text).clicked() {
+                            cx.settings.show_member_list = !on;
+                            if let Err(e) = cx.settings.save() {
+                                cx.view.toast(format!("Could not save settings: {e}"), true);
+                            }
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                    pins::button(ui, cx, pal, ch, pins_key);
+                    super::super::dm_call::header_buttons(ui, cx, pal, ch);
+                    if threads {
+                        super::super::threads::header_button(ui, cx, pal, ch);
+                    }
+                });
+            });
+        });
+    let r = panel.response.rect;
+    ui.painter().hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, pal.tk.rule));
+}
