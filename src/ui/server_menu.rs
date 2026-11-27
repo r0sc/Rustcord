@@ -103,6 +103,8 @@ pub struct ServerMenuUi {
     apply: Vec<Answer>,
     /// Timeout ▸ in a member menu: the reason typed (the audit log's).
     reason: String,
+    /// Clone channel ▸: (channel, the name typed).
+    clone_name: Option<(Id, String)>,
 }
 
 impl Default for ServerMenuUi {
@@ -123,6 +125,7 @@ impl Default for ServerMenuUi {
             nick: None,
             apply: Vec::new(),
             reason: String::new(),
+            clone_name: None,
         }
     }
 }
@@ -538,6 +541,7 @@ pub fn channel_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, channel_id: Id) 
     if edit && menu_item(ui, &format!("Edit {noun}"), MenuIcon::Icon(Icon::Gear), text) {
         server_settings::open(cx, guild_id, Page::Channel(channel_id));
     }
+    moderation::clone_menu(ui, cx, channel_id);
     if delete && menu_item(ui, &format!("Delete {noun}"), MenuIcon::Icon(Icon::Trash), danger) {
         ask_delete_channel(cx.view, cx.state, channel_id);
     }

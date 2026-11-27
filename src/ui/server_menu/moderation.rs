@@ -161,10 +161,61 @@ pub(in crate::ui) fn voice_drag_ghost(ui: &egui::Ui, pal: &Pal, name: &str) {
     });
 }
 
+/// Channel kinds a clone can copy (not threads).
+fn clonable(kind: u8) -> bool {
+    matches!(kind, ct::GUILD_TEXT | ct::GUILD_VOICE | ct::GUILD_CATEGORY | ct::GUILD_ANNOUNCEMENT | ct::GUILD_STAGE_VOICE | ct::GUILD_FORUM | ct::GUILD_MEDIA)
+}
+
+/// "Clone channel ▸" (Clone category for a category): a name field filled with the channel's own
+/// name, Enter or Clone sends. The copy keeps the settings and permission overwrites; for a
+/// category not its channels.
+pub(super) fn clone_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, channel_id: Id) {
+    let Some((guild_id, kind, name)) = cx.state.channels.get(&channel_id).and_then(|c| Some((c.guild_id?, c.kind, c.name.clone().unwrap_or_default()))) else { return };
+    let cmd = |name: String| CommunityCommand::CloneChannel { guild_id, channel_id, name };
+    if !clonable(kind) || cmd(String::new()).check(cx.state).is_err() {
+        return;
+    }
+    let pal = Pal::new(cx.theme);
+    let noun = if kind == ct::GUILD_CATEGORY { "category" } else { "channel" };
+    let keep_open = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    SubMenuButton::new(RichText::new(format!("Clone {noun}")).color(pal.text)).config(keep_open).ui(ui, |ui| {
+        menu_setup(ui);
+        ui.set_width(240.0);
+        let m = &mut cx.view.server_menu_ui;
+        let fresh = m.clone_name.as_ref().is_none_or(|(c, _)| *c != channel_id);
+        if fresh {
+            m.clone_name = Some((channel_id, name));
+        }
+        let Some((_, draft)) = m.clone_name.as_mut() else { return };
+        let field = ui.add(TextEdit::singleline(draft).char_limit(100).hint_text("New name").desired_width(f32::INFINITY));
+        if fresh {
+            field.request_focus();
+        }
+        if field.changed() && !matches!(kind, ct::GUILD_VOICE | ct::GUILD_STAGE_VOICE | ct::GUILD_CATEGORY) {
+            *draft = draft.to_lowercase().replace(' ', "-");
+        }
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let ready = !draft.trim().is_empty();
+        let name = draft.trim().to_owned();
+        let clone = ui.horizontal(|ui| button(ui, &pal, Btn::Primary, "Clone", ready).clicked()).inner;
+        if (clone || enter) && ready {
+            cx.view.server_menu_ui.clone_name = None;
+            send(cx, cmd(name));
+            ui.close();
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::{Channel, Guild, Member, Perms, Role, User, VoiceState};
+
+    #[test]
+    fn only_real_channels_clone() {
+        assert!(clonable(ct::GUILD_MEDIA) && clonable(ct::GUILD_CATEGORY) && clonable(ct::GUILD_STAGE_VOICE));
+        assert!(!clonable(ct::PUBLIC_THREAD) && !clonable(ct::DM));
+    }
 
     #[test]
     fn a_member_in_voice_offers_the_moves_the_gate_allows() {

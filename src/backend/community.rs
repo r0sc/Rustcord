@@ -23,6 +23,8 @@ pub enum CommunityCommand {
     Timeout { guild_id: Id, user_id: Id, secs: Option<u32>, reason: Option<String> },
     /// Server mute, server deafen, move to a voice channel, disconnect.
     VoiceMember { guild_id: Id, user_id: Id, change: VoiceChange },
+    /// A copy of a channel (settings, permission overwrites) under `name`.
+    CloneChannel { guild_id: Id, channel_id: Id, name: String },
 }
 
 pub(super) fn handle_community(cmd: CommunityCommand, session: &mut Option<Session>, sink: &EventSink) {
@@ -41,6 +43,11 @@ pub(super) fn handle_community(cmd: CommunityCommand, session: &mut Option<Sessi
             };
             rest(session, sink, move |api| async move { api.voice_member(guild_id, user_id, change).await }, failed(what));
         }
+        C::CloneChannel { guild_id, channel_id, name } => {
+            rest(session, sink, move |api| async move { api.clone_channel(guild_id, channel_id, &name).await }, |r| {
+                r.err().map(|e| BackendEvent::ActionFailed(format!("Could not clone the channel: {e}")))
+            });
+        }
     }
 }
 
@@ -55,6 +62,7 @@ const DEAFEN: &str = "You need the Deafen Members permission in their voice chan
 const MOVE: &str = "You need the Move Members permission in their voice channel.";
 const CONNECT: &str = "You can't connect to that channel, so you can't move anyone there.";
 const NOT_IN_VOICE: &str = "That member is not in a voice channel.";
+const CHANNELS: &str = "You need the Manage Channels permission.";
 /// A cached member object: the member list's, mine, or the one a voice state carries.
 pub fn cached_member(s: &AppState, guild_id: Id, user_id: Id) -> Option<&Member> {
     s.find_member(guild_id, user_id).or_else(|| {
@@ -95,6 +103,11 @@ impl CommunityCommand {
                         ok(to != from && has(to, perm::CONNECT), CONNECT)
                     }
                 }
+            }
+            C::CloneChannel { guild_id, channel_id, .. } => {
+                let parent = s.channels.get(channel_id).and_then(|c| c.parent_id);
+                let have = parent.map_or_else(|| s.guild_permissions(*guild_id), |p| s.channel_permissions(p));
+                ok(have & perm::MANAGE_CHANNELS != 0, CHANNELS)
             }
         }
     }
@@ -186,6 +199,13 @@ mod tests {
         let mv = CommunityCommand::VoiceMember { guild_id: G, user_id: Id(7), change: VoiceChange::Move(Some(VC2)) };
         // The moderator role carries no Connect of its own, so the overwrite decides.
         assert_eq!(mv.check(&s), Err(CONNECT));
+    }
+
+    #[test]
+    fn cloning_needs_manage_channels() {
+        let clone = CommunityCommand::CloneChannel { guild_id: G, channel_id: VC1, name: "x".into() };
+        assert_eq!(clone.check(&state(perm::MANAGE_CHANNELS)), Ok(()));
+        assert!(clone.check(&state(perm::MODERATE_MEMBERS)).is_err());
     }
 
 }

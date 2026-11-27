@@ -7,13 +7,17 @@
 
 use super::guild_admin::audit_reason;
 use super::{ApiClient, ApiError};
+use super::net_err;
 use crate::backend::VoiceChange;
 use crate::model::Id;
 use reqwest::Method;
+use serde_json::Map;
 use serde_json::{Value, json};
 
 /// The longest timeout Discord takes: 28 days.
 pub const MAX_TIMEOUT_SECS: u32 = 28 * 86_400;
+/// Channel kinds a create or a clone takes: the ones the plain create takes plus Media.
+const KINDS: [u8; 7] = [0, 2, 4, 5, 13, 15, 16];
 
 impl ApiClient {
     /// `PATCH /guilds/{g}/members/{u} {"communication_disabled_until": <ISO time> | null}` +
@@ -30,6 +34,23 @@ impl ApiClient {
         self.admin(Method::PATCH, member_url(guild_id, user_id), Some(voice_body(change)), &[]).await.map(drop)
     }
 
+    /// Clones a channel: `GET /channels/{c}` for everything the cache does not hold (bitrate,
+    /// user limit, region, forum tags …), then `POST /guilds/{g}/channels` with the same settings
+    /// and permission overwrites under `name`. Returns the new channel's id.
+    pub async fn clone_channel(&self, guild_id: Id, channel_id: Id, name: &str) -> Result<Id, ApiError> {
+        let source: Value = self.admin_json(Method::GET, channel_url(channel_id)).await?;
+        let body = clone_body(&source, name)?;
+        self.create_raw(guild_id, body).await
+    }
+
+    async fn create_raw(&self, guild_id: Id, body: Value) -> Result<Id, ApiError> {
+        let url = Self::url(&["guilds", &guild_id.to_string(), "channels"]);
+        let resp = self.admin(Method::POST, url, Some(body), &[]).await?;
+        let bytes = resp.bytes().await.map_err(net_err)?;
+        let made: Value = serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))?;
+        made.get("id").and_then(Value::as_str).and_then(|s| s.parse().ok()).map(Id).ok_or_else(|| ApiError::Decode("no id in the answer".into()))
+    }
+
     /// `send_coded` with a few codes in plain words.
     async fn admin(&self, method: Method, url: reqwest::Url, body: Option<Value>, extra: &[(&'static str, String)]) -> Result<reqwest::Response, ApiError> {
         self.send_coded(method, url, body, extra).await.map_err(|(e, code)| match code {
@@ -40,6 +61,10 @@ impl ApiClient {
         })
     }
 
+    async fn admin_json<T: serde::de::DeserializeOwned>(&self, method: Method, url: reqwest::Url) -> Result<T, ApiError> {
+        let bytes = self.admin(method, url, None, &[]).await?.bytes().await.map_err(net_err)?;
+        serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))
+    }
 }
 
 fn text(message: &str) -> ApiError {
@@ -48,6 +73,10 @@ fn text(message: &str) -> ApiError {
 
 fn member_url(guild_id: Id, user_id: Id) -> reqwest::Url {
     ApiClient::url(&["guilds", &guild_id.to_string(), "members", &user_id.to_string()])
+}
+
+fn channel_url(channel_id: Id) -> reqwest::Url {
+    ApiClient::url(&["channels", &channel_id.to_string()])
 }
 
 /// The end of a timeout `secs` after `now`, as Discord reads it.
@@ -61,6 +90,75 @@ fn voice_body(change: VoiceChange) -> Value {
         VoiceChange::Deafen(on) => json!({ "deaf": on }),
         VoiceChange::Move(to) => json!({ "channel_id": to }),
     }
+}
+
+fn channel_name(name: &str) -> Result<String, ApiError> {
+    let name = name.trim();
+    match name.chars().count() {
+        0 => Err(text("Give the channel a name.")),
+        1..=100 => Ok(name.to_owned()),
+        _ => Err(text("Channel names can be at most 100 characters long.")),
+    }
+}
+
+/// The create body of a copy of `source` (a `GET /channels/{c}` answer): the settings a channel
+/// of its kind carries, its permission overwrites, and the new name. Tags lose their ids.
+fn clone_body(source: &Value, name: &str) -> Result<Value, ApiError> {
+    let kind = source.get("type").and_then(Value::as_u64).and_then(|k| u8::try_from(k).ok()).unwrap_or(u8::MAX);
+    if !KINDS.contains(&kind) {
+        return Err(text("That type of channel can't be cloned."));
+    }
+    let mut body = Map::new();
+    body.insert("name".into(), channel_name(name)?.into());
+    body.insert("type".into(), kind.into());
+    for key in [
+        "topic",
+        "nsfw",
+        "bitrate",
+        "user_limit",
+        "rate_limit_per_user",
+        "parent_id",
+        "rtc_region",
+        "video_quality_mode",
+        "default_auto_archive_duration",
+        "default_thread_rate_limit_per_user",
+        "default_reaction_emoji",
+        "default_sort_order",
+        "default_forum_layout",
+    ] {
+        if let Some(v) = source.get(key).filter(|v| !v.is_null()) {
+            body.insert(key.into(), v.clone());
+        }
+    }
+    // Forum: "Require tag" is the only channel flag a create takes.
+    if let Some(f) = source.get("flags").and_then(Value::as_u64).map(|f| f & (1 << 4)).filter(|f| *f != 0) {
+        body.insert("flags".into(), f.into());
+    }
+    if let Some(tags) = source.get("available_tags").and_then(Value::as_array) {
+        let tags: Vec<Value> = (tags.iter())
+            .map(|t| {
+                let mut m = Map::new();
+                for key in ["name", "moderated", "emoji_id", "emoji_name"] {
+                    if let Some(v) = t.get(key).filter(|v| !v.is_null()) {
+                        m.insert(key.into(), v.clone());
+                    }
+                }
+                Value::Object(m)
+            })
+            .collect();
+        if !tags.is_empty() {
+            body.insert("available_tags".into(), tags.into());
+        }
+    }
+    if let Some(over) = source.get("permission_overwrites").and_then(Value::as_array) {
+        let over: Vec<Value> = (over.iter())
+            .filter_map(|o| Some(json!({ "id": o.get("id")?, "type": o.get("type")?, "allow": o.get("allow")?, "deny": o.get("deny")? })))
+            .collect();
+        if !over.is_empty() {
+            body.insert("permission_overwrites".into(), over.into());
+        }
+    }
+    Ok(Value::Object(body))
 }
 
 #[cfg(test)]
@@ -80,6 +178,33 @@ mod tests {
         assert_eq!(voice_body(VoiceChange::Deafen(false)), json!({ "deaf": false }));
         assert_eq!(voice_body(VoiceChange::Move(Some(Id(5)))), json!({ "channel_id": "5" }));
         assert_eq!(voice_body(VoiceChange::Move(None)), json!({ "channel_id": null }), "disconnect");
+    }
+
+    #[test]
+    fn a_clone_keeps_settings_and_overwrites() {
+        let source = json!({
+            "id": "9", "type": 2, "name": "lounge", "guild_id": "1", "position": 3, "parent_id": "4",
+            "bitrate": 64000, "user_limit": 5, "rtc_region": null, "topic": null, "nsfw": false,
+            "permission_overwrites": [{ "id": "1", "type": 0, "allow": "0", "deny": "1024" }],
+            "last_message_id": "55",
+        });
+        let b = clone_body(&source, "lounge 2").unwrap();
+        assert_eq!(b["name"], "lounge 2");
+        assert_eq!((b["type"].clone(), b["bitrate"].clone(), b["user_limit"].clone(), b["parent_id"].clone()), (json!(2), json!(64000), json!(5), json!("4")));
+        assert_eq!(b["permission_overwrites"][0]["deny"], "1024");
+        assert!(b.get("rtc_region").is_none() && b.get("topic").is_none() && b.get("last_message_id").is_none() && b.get("id").is_none());
+        assert!(clone_body(&json!({ "type": 11 }), "t").is_err(), "a thread is not cloned");
+    }
+
+    #[test]
+    fn forum_tags_lose_their_ids() {
+        let source = json!({
+            "type": 15, "flags": 16 | 2,
+            "available_tags": [{ "id": "70", "name": "bug", "moderated": true, "emoji_id": null, "emoji_name": "x" }],
+        });
+        let b = clone_body(&source, "help").unwrap();
+        assert_eq!(b["flags"], 16, "only Require tag survives");
+        assert_eq!(b["available_tags"], json!([{ "name": "bug", "moderated": true, "emoji_name": "x" }]));
     }
 
 }
