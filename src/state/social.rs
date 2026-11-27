@@ -585,6 +585,9 @@ impl AppState {
                 if r.since.is_some() {
                     old.since = r.since;
                 }
+                if r.note.is_some() {
+                    old.note = r.note;
+                }
             } else {
                 *old = r;
             }

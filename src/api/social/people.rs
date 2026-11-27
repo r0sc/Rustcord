@@ -17,6 +17,8 @@ const CONFIRM_STRANGER: u64 = 80013;
 /// Group DMs hold 10 people including me.
 const MAX_GROUP_OTHERS: usize = 9;
 const MAX_NOTE_CHARS: usize = 256;
+/// The short note that goes with a friend request.
+const MAX_REQUEST_NOTE: usize = 120;
 /// `POST /read-states/ack-bulk` chunk size (cap UNCONFIRMED; 100 is what the notes use).
 const ACK_CHUNK: usize = 100;
 /// `consent_status` ACCEPTED; the other statuses are employee-only.
@@ -28,8 +30,8 @@ impl ApiClient {
     /// `POST /users/@me/relationships {"username":"name","discriminator":null}` (a typed
     /// `name#1234` sends `"discriminator":"1234"`) with `X-Context-Properties` `{"location":"Add Friend"}`
     /// -> 204. Codes 80000-80008, 30002 -> readable text (FEATURES_NOTES §0.4).
-    pub async fn send_friend_request(&self, username: &str) -> Result<FriendReply, ApiError> {
-        let body = friend_request_body(username).ok_or_else(|| local("Enter a username."))?;
+    pub async fn send_friend_request(&self, username: &str, note: Option<&str>) -> Result<FriendReply, ApiError> {
+        let body = friend_request_body(username, note)?;
         let url = Self::url(&["users", "@me", "relationships"]);
         self.send_coded(Method::POST, url, Some(body), &context(Some("Add Friend"))).await.map_err(readable)?;
         Ok(FriendReply::Done)
@@ -259,14 +261,26 @@ fn readable((err, code): (ApiError, Option<u64>)) -> ApiError {
     local(text)
 }
 
-/// Add Friend input -> request body; `name#1234` (4 digits) is a legacy tag. None when empty.
-fn friend_request_body(input: &str) -> Option<Value> {
+/// Add Friend input -> request body; `name#1234` (4 digits) is a legacy tag. The `note` is
+/// trimmed and left out when empty, refused over 120 characters.
+fn friend_request_body(input: &str, note: Option<&str>) -> Result<Value, ApiError> {
+    let note = note.map(str::trim).filter(|n| !n.is_empty());
+    if note.is_some_and(|n| n.chars().count() > MAX_REQUEST_NOTE) {
+        return Err(local("A friend request note can be at most 120 characters long."));
+    }
     let input = input.trim();
     let (name, discriminator) = match input.rsplit_once('#') {
         Some((n, d)) if d.len() == 4 && d.bytes().all(|b| b.is_ascii_digit()) => (n.trim(), Some(d)),
         _ => (input, None),
     };
-    (!name.is_empty()).then(|| json!({ "username": name, "discriminator": discriminator }))
+    if name.is_empty() {
+        return Err(local("Enter a username."));
+    }
+    let mut body = json!({ "username": name, "discriminator": discriminator });
+    if let (Some(note), Some(map)) = (note, body.as_object_mut()) {
+        map.insert("note".into(), json!(note));
+    }
+    Ok(body)
 }
 
 fn relationship_url(user_id: Id) -> Url {
@@ -375,11 +389,17 @@ mod tests {
 
     #[test]
     fn friend_request_bodies() {
-        assert_eq!(friend_request_body("  zed "), Some(json!({"username":"zed","discriminator":null})));
-        assert_eq!(friend_request_body("Old#0420"), Some(json!({"username":"Old","discriminator":"0420"})));
-        assert_eq!(friend_request_body("odd#12"), Some(json!({"username":"odd#12","discriminator":null})), "not a tag");
-        assert_eq!(friend_request_body("   "), None);
-        assert_eq!(friend_request_body("#1234"), None);
+        let body = |input, note| friend_request_body(input, note).ok();
+        assert_eq!(body("  zed ", None), Some(json!({"username":"zed","discriminator":null})));
+        assert_eq!(body("Old#0420", None), Some(json!({"username":"Old","discriminator":"0420"})));
+        assert_eq!(body("odd#12", None), Some(json!({"username":"odd#12","discriminator":null})), "not a tag");
+        assert_eq!(body("   ", None), None);
+        assert_eq!(body("#1234", None), None);
+        // The note: trimmed, absent when empty, at most 120 characters.
+        assert_eq!(body("zed", Some("  hi from the meetup ")), Some(json!({"username":"zed","discriminator":null,"note":"hi from the meetup"})));
+        assert_eq!(body("zed", Some("   ")), body("zed", None));
+        let (n120, n121) = ("x".repeat(120), "x".repeat(121));
+        assert!(body("zed", Some(&n120)).is_some() && body("zed", Some(&n121)).is_none());
     }
 
     #[test]

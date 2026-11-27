@@ -217,6 +217,9 @@ pub struct Relationship {
     pub nickname: Option<String>,
     /// ISO-8601 start of the relationship.
     pub since: Option<String>,
+    /// The short note that came with a friend request (at most 120 characters). The wire field
+    /// is UNCONFIRMED (FEATURES_NOTES §2.3 names `note`); without it no note shows.
+    pub note: Option<String>,
     /// Incoming request filed as spam (Pending tab: separate Spam section).
     #[serde(deserialize_with = "null_default")]
     pub is_spam_request: bool,

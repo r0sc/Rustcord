@@ -40,8 +40,9 @@ pub enum SocialCommand {
     CreateForumPost { channel_id: Id, post: ForumPost },
     // ----- relationships (§2.3). Only on an explicit click; never in bulk.
     /// Add Friend tab: `POST /users/@me/relationships {"username","discriminator":null}`
-    /// (`name#1234` sends the legacy discriminator) -> `FriendResult { Username }`.
-    SendFriendRequest { username: String },
+    /// (`name#1234` sends the legacy discriminator; a `note` of up to 120 characters rides along)
+    /// -> `FriendResult { Username }`.
+    SendFriendRequest { username: String, note: Option<String> },
     /// Accept an incoming request or add by id (profile / menu): `PUT
     /// /users/@me/relationships/{id} {}`; `confirm_stranger` re-sends after the user confirmed
     /// a stranger request (80013) -> `FriendResult { User }`.
@@ -298,9 +299,9 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
             move |api| async move { crate::api::threads::create_forum_post(&api, channel_id, post).await },
             opened("Could not create the post"),
         ),
-        C::SendFriendRequest { username } => {
+        C::SendFriendRequest { username, note } => {
             let u = username.clone();
-            rest(session, sink, move |api| async move { api.send_friend_request(&u).await }, move |result| {
+            rest(session, sink, move |api| async move { api.send_friend_request(&u, note.as_deref()).await }, move |result| {
                 Some(ev(SocialEvent::FriendResult { target: FriendTarget::Username(username), result }))
             });
         }

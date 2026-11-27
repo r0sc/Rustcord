@@ -41,8 +41,11 @@ pub struct FriendsUi {
     pub tab: Tab,
     /// Search field of the list tabs.
     pub query: String,
-    /// Add Friend tab: the username typed.
+    /// Add Friend tab: the username typed, and the note that goes with the request.
     pub add_name: String,
+    pub add_note: String,
+    /// A request with a note is on its way: clear the note once, when the answer is Ok.
+    pub note_sent: bool,
     /// Group DM picker: friends ticked, and its filter text.
     pub picked: Vec<Id>,
     pub pick_query: String,
@@ -68,6 +71,8 @@ pub enum Ask {
 /// Group DMs hold 10 people, me included (§2.4).
 const GROUP_MAX: usize = 10;
 const ROW_H: f32 = 62.0;
+/// The note of a friend request (the API refuses more).
+const NOTE_MAX: usize = 120;
 /// Active Now column width and the narrowest window that shows it.
 const ACTIVE_NOW_W: f32 = 360.0;
 const ACTIVE_NOW_MIN_WINDOW_W: f32 = 1100.0;
@@ -319,7 +324,7 @@ fn friend_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, id: Id, tab: Frie
     let name_w = name_g.size().x;
     let status = match kind {
         FRIEND => user_status_text(cx.state, id).or_else(|| Some((None, sidebar::presence_label(sidebar::user_presence(cx.state, id)).to_owned()))),
-        INCOMING => Some((None, "Incoming friend request".to_owned())),
+        INCOMING => Some((None, incoming_text(cx.state, id))),
         OUTGOING => Some((None, "Outgoing friend request".to_owned())),
         BLOCKED => Some((None, "Blocked".to_owned())),
         IGNORED => Some((None, "Ignored".to_owned())),
@@ -345,6 +350,16 @@ fn friend_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, id: Id, tab: Frie
         } else {
             cx.view.open_profile_at(id, None, at);
         }
+    }
+}
+
+/// "Incoming friend request", with their note after it unless I hide notes (a synced setting).
+fn incoming_text(state: &AppState, id: Id) -> String {
+    let hide_notes = state.account.settings.proto_varint(8, &[33], true) == Some(1);
+    let note = state.social.relationships.get(&id).and_then(|r| r.note.as_deref()).map(str::trim).filter(|n| !n.is_empty() && !hide_notes);
+    match note {
+        Some(n) => format!("Incoming friend request · {n}"),
+        None => "Incoming friend request".to_owned(),
     }
 }
 
@@ -493,6 +508,7 @@ fn add_friend_page(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
             _ => pal.tk.edge,
         };
         let mut send = false;
+        let ready = !name.is_empty() && !sending;
         let field = Frame::new().fill(pal.surface).stroke(Stroke::new(1.0, border)).corner_radius(pal.card_radius()).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
             // Fixed row height: `with_layout` would centre in (and take) all the height left.
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -506,7 +522,6 @@ fn add_friend_page(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
                     .desired_width(ui.available_width() - button_w - 8.0);
                 let resp = ui.add(edit);
                 let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                let ready = !name.is_empty() && !sending;
                 send = (super::messages::button(ui, pal, super::messages::Btn::Primary, "Send friend request", ready).clicked() || enter) && ready;
             });
         });
@@ -514,8 +529,24 @@ fn add_friend_page(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
             // The 2 px focus ring replaces the border (§9), as on egui-framed fields.
             ui.painter().rect_stroke(field.response.rect, pal.card_radius(), Stroke::new(2.0, pal.tk.focus), egui::StrokeKind::Inside);
         }
+        // A short note travels with the request; the other side may hide notes (their setting).
+        let note_edit = egui::TextEdit::singleline(&mut cx.view.friends_ui.add_note)
+            .hint_text("Add a note (optional)")
+            .char_limit(NOTE_MAX)
+            .font(FontId::proportional(pal.size))
+            .margin(Margin::symmetric(12, 8))
+            .desired_width(f32::INFINITY);
+        let note = ui.add(note_edit);
+        send |= note.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && ready;
+        let left = NOTE_MAX.saturating_sub(cx.view.friends_ui.add_note.chars().count());
+        if left <= 20 {
+            ui.label(RichText::new(format!("{left} characters left")).size(pal.meta()).color(pal.muted));
+        }
         match answer {
             Some(Some(Ok(()))) => {
+                if std::mem::take(&mut cx.view.friends_ui.note_sent) {
+                    cx.view.friends_ui.add_note.clear();
+                }
                 ui.label(RichText::new(format!("Success! Your friend request to {name} was sent.")).color(green));
             }
             Some(Some(Err(e))) => {
@@ -528,7 +559,9 @@ fn add_friend_page(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
         }
         if send {
             cx.state.social.add_friend = Some(AddFriendView { username: name.clone(), result: None });
-            cx.cmd.send(Command::Social(SocialCommand::SendFriendRequest { username: name }));
+            let note = Some(cx.view.friends_ui.add_note.trim().to_owned()).filter(|n| !n.is_empty());
+            cx.view.friends_ui.note_sent = note.is_some();
+            cx.cmd.send(Command::Social(SocialCommand::SendFriendRequest { username: name, note }));
         }
     });
 }
@@ -1074,7 +1107,8 @@ pub fn demo(state: &mut AppState) {
         if kind == FRIEND {
             friends.push(id);
         }
-        state.social.relationships.insert(id, Relationship { id, kind, is_spam_request, ..Default::default() });
+        let note = (kind == INCOMING && !is_spam_request).then(|| "Hi, we met at the Rust meetup!".to_owned());
+        state.social.relationships.insert(id, Relationship { id, kind, is_spam_request, note, ..Default::default() });
     }
     // A blocked person, a friend I ignore and a stranger I ignore (the Blocked tab's two sections).
     for (n, (name, kind, user_ignored)) in [("Dana", BLOCKED, false), ("Eli", FRIEND, true), ("Fay", 0, true)].into_iter().enumerate() {
@@ -1135,6 +1169,16 @@ mod tests {
             s.social.relationships.insert(r.id, r);
         }
         s
+    }
+
+    #[test]
+    fn an_incoming_request_shows_its_note() {
+        let wire = |json: &str| serde_json::from_str::<Relationship>(json).unwrap();
+        let s = state_with(vec![wire(r#"{"id":"1","type":3,"note":"  we met at the meetup "}"#), wire(r#"{"id":"2","type":3,"note":null}"#), wire(r#"{"id":"3","type":3,"note":"   "}"#)]);
+        assert_eq!(incoming_text(&s, Id(1)), "Incoming friend request · we met at the meetup");
+        assert_eq!(incoming_text(&s, Id(2)), "Incoming friend request");
+        assert_eq!(incoming_text(&s, Id(3)), "Incoming friend request");
+        assert_eq!(incoming_text(&s, Id(9)), "Incoming friend request");
     }
 
     #[test]
