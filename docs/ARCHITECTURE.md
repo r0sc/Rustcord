@@ -137,7 +137,7 @@ cargo check
 | theme+notify | `src/theme/*`, `src/notify.rs` |
 | ui-shell | `src/ui/mod.rs`, `login.rs`, `members.rs`, `chrome.rs` (frameless window: title bar buttons, drag, edge resize), `motion.rs` (DESIGN §7 tokens and helpers) |
 | cosmetics | `src/ui/cosmetics.rs` (shared renderers), `src/api/{cosmetics,collectibles}.rs`, `src/ui/user_settings/{cosmetics,connections}.rs`, `src/theme/gradient.rs`: see `docs/COSMETICS_NOTES.md` |
-| ui-messages | `src/ui/messages.rs` (+ `messages/{header,media,menu}.rs`), `composer.rs`, `polls.rs`, `forward.rs` |
+| ui-messages | `src/ui/messages.rs` (+ `messages/{header,keys,media,media/{mosaic,spoiler},menu,rows}.rs`: keyboard mode, row kinds, grids, spoilers), `composer.rs` (+ `composer/{handoff,keys,text_menu,tools,typing}.rs`), `polls.rs`, `forward.rs` |
 | sounds | `src/sounds.rs` (gates, cues, player threads), `src/sounds/synth.rs` (recipes), `src/ui/user_settings/sounds.rs`; hooks in `ui/mod.rs` (`sound_cues`, the ping in `drain_events`) |
 | navigation | `src/ui/switcher.rs` (quick switcher, navigation keys; called from `user_settings/app.rs` `global_keys`), helpers in `sidebar.rs` / `server_menu.rs` |
 | alerts | `src/alerts.rs`, `src/ui/user_settings/alerts.rs`, the Keywords tab in `ui/inbox.rs`; hooks: `ui/mod.rs` `drain_events`, `messages.rs` `for_me`, tray items in `notify.rs` |
@@ -288,7 +288,11 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   target flashed), `forward` (ui/forward.rs: a forward of the message in the middle of the loaded
   history, with its origin link), `poll` (ui/polls.rs: three polls at the end of the open channel,
   a vote view, a multiple choice I voted in, a closed one, and the type 46 result message of that one), `poll-voters` (with `poll`: the voters popover
-  open on "Polls" of the second poll, filled from the cached users). Composer (ui/composer.rs): `attach` (tray with sample files and an error),
+  open on "Polls" of the second poll, filled from the cached users). Message rows (ui/messages/rows.rs, appended after the cached history): `command` (app replies with the
+  command line, a context command, a forwarded one), `call` (kind 3 messages: ended, missed, ongoing), `thread` (a thread starter and its card), `blocked` (a blocked author's
+  messages folded into one row with Show), `webhook` (webhook posts that keep their own name and never merge), `crosspost` (a followed announcement, one whose source is gone), `mosaic` (2 to 5
+  pictures, a picture with a video, one post of three embeds), `spoilerlink` (a link inside a spoiler keeps its preview covered), `kbd` (keyboard mode on the second newest
+  message; with `RUSTCORD_NAV_DEMO=press:<key>`). Composer (ui/composer.rs): `attach` (tray with sample files and an error),
   `upload` (an upload in flight), `typing` (two people typing), `gif` (GIF tab with placeholder
   category tiles; its Trending tile lists placeholder results), `ac` / `ac-channel` / `ac-emoji` (`@` / `#` / `:` autocomplete open), `cooldown`
   (send cooldown), `drop` (drag-and-drop overlay). Media (ui/viewer.rs `demo`, files seeded into
