@@ -109,6 +109,47 @@ impl Agc {
     }
 }
 
+/// Noise suppression (RNNoise through `nnnoiseless`, standing in for the official client's Krisp):
+/// takes non-voice sound out of the microphone. It works on 10 ms blocks of 48 kHz mono, so a
+/// 20 ms frame is two blocks. Its first block is fade-in garbage by design and is silenced.
+pub struct Denoiser {
+    state: Box<nnnoiseless::DenoiseState<'static>>,
+    first: bool,
+}
+
+impl Default for Denoiser {
+    fn default() -> Self {
+        Denoiser { state: nnnoiseless::DenoiseState::new(), first: true }
+    }
+}
+
+impl Denoiser {
+    /// RNNoise reads samples on the 16-bit scale.
+    const SCALE: f32 = 32768.0;
+
+    /// Switched off: the next time it runs it starts fresh (and silent for its first block), not from stale state.
+    pub fn idle(&mut self) {
+        if !self.first {
+            *self = Self::default();
+        }
+    }
+
+    pub fn process(&mut self, frame: &mut [f32; FRAME_SAMPLES]) {
+        const BLOCK: usize = nnnoiseless::DenoiseState::FRAME_SIZE;
+        let (mut input, mut output) = ([0.0; BLOCK], [0.0; BLOCK]);
+        for block in frame.as_chunks_mut::<BLOCK>().0 {
+            for (i, s) in input.iter_mut().zip(block.iter()) {
+                *i = s * Self::SCALE;
+            }
+            self.state.process_frame(&mut output, &input);
+            for (s, o) in block.iter_mut().zip(output) {
+                *s = if self.first { 0.0 } else { (o / Self::SCALE).clamp(-1.0, 1.0) };
+            }
+            self.first = false;
+        }
+    }
+}
+
 /// dBFS of a block of samples, floored at -100.
 pub fn db(samples: &[f32]) -> f32 {
     let mean_sq = samples.iter().map(|s| s * s).sum::<f32>() / samples.len().max(1) as f32;
@@ -460,6 +501,47 @@ pub fn encode(enc: &mut OpusEncoder, mono: &[f32; FRAME_SAMPLES]) -> Option<Vec<
 mod tests {
     use super::*;
     use opus_rs::OpusDecoder;
+
+    /// Fan-like rumble: xorshift white noise through a one-pole low-pass, about `db` dBFS RMS before it.
+    fn rumble(seed: &mut u32, lp: &mut f32, db: f32) -> [f32; FRAME_SAMPLES] {
+        let amp = 10f32.powf(db / 20.0) * 3f32.sqrt();
+        std::array::from_fn(|_| {
+            *seed ^= *seed << 13;
+            *seed ^= *seed >> 17;
+            *seed ^= *seed << 5;
+            *lp += 0.05 * ((*seed as f32 / u32::MAX as f32 * 2.0 - 1.0) * amp - *lp);
+            *lp * 4.0
+        })
+    }
+
+    #[test]
+    fn noise_suppression_takes_rumble_down_and_stays_in_range() {
+        let (mut d, mut seed, mut lp) = (Denoiser::default(), 0x1234_5678, 0.0);
+        let mut first = rumble(&mut seed, &mut lp, -30.0);
+        d.process(&mut first);
+        assert!(first[..480].iter().all(|s| *s == 0.0), "the first block is silenced");
+        let mut last = (0.0, 0.0);
+        for _ in 0..100 {
+            let mut f = rumble(&mut seed, &mut lp, -30.0);
+            last.0 = db(&f);
+            d.process(&mut f);
+            assert!(f.iter().all(|s| s.abs() <= 1.0));
+            last.1 = db(&f);
+        }
+        assert!(last.1 < last.0 - 30.0, "rumble at {:.1} dB came out at {:.1} dB", last.0, last.1);
+    }
+
+    #[test]
+    fn noise_suppression_starts_fresh_after_being_off() {
+        let (mut d, mut seed, mut lp) = (Denoiser::default(), 0x9e37_79b9, 0.0);
+        let mut f = rumble(&mut seed, &mut lp, -30.0);
+        d.process(&mut f);
+        d.process(&mut f);
+        d.idle();
+        let mut g = rumble(&mut seed, &mut lp, -30.0);
+        d.process(&mut g);
+        assert!(g[..480].iter().all(|s| *s == 0.0), "the block after switching on again is silenced, no click");
+    }
 
     #[test]
     fn input_volume_gain() {

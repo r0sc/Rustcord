@@ -251,7 +251,8 @@ fn voice_panel(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
         None => cx.state.channel_name(ch),
     };
     let button = Rect::from_min_size(pos2(row.right() - 32.0, row.center().y - 16.0), Vec2::splat(32.0));
-    let max_w = button.left() - 8.0 - row.left();
+    let noise = button.translate(vec2(-36.0, 0.0));
+    let max_w = noise.left() - 8.0 - row.left();
     let link_rect = Rect::from_min_max(pos2(row.left(), row.center().y), pos2(row.left() + max_w, row.bottom()));
     let link = ui.interact(link_rect, ui.make_persistent_id("voice_place"), Sense::click());
     let link_color = if link.hovered() { c.text } else { c.text_muted }.to_color32();
@@ -271,6 +272,8 @@ fn voice_panel(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
         cx.state.select_channel(ch);
         cx.view.settings_open = false;
     }
+
+    noise_button(ui, cx, noise);
 
     let resp = ui.interact(button, ui.make_persistent_id("voice_disconnect"), Sense::click());
     let hot = resp.hovered() || resp.has_focus();
@@ -302,6 +305,47 @@ fn voice_panel(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
     }
     if screen.show(ui, Rect::from_min_size(pos2(row.right() - w, row.bottom() + 8.0), vec2(w, 32.0)), radius, "voice_screen", colors).clicked() {
         super::super::call::toggle_share(cx);
+    }
+}
+
+/// The voice panel's noise suppression button: a sound wave, crossed out in red while it is off.
+/// A click switches it for the running call and saves the choice (the same switch as Voice & video).
+fn noise_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
+    let c = &cx.theme.colors;
+    let on = cx.settings.noise_suppression;
+    let tip = if on { "Turn off noise suppression" } else { "Turn on noise suppression" };
+    let resp = ui.interact(rect, ui.make_persistent_id("voice_noise"), Sense::click());
+    let motion = super::super::motion::FAST;
+    let slash = super::super::motion::anim(ui.ctx(), ui.make_persistent_id("rc_noise_slash"), !on, motion, motion * super::super::motion::OUT);
+    let rect = super::super::motion::pressed(&resp, rect);
+    let hot = resp.hovered() || resp.has_focus();
+    let r = CornerRadius::from(cx.theme.layout.corner_radius.clamp(0.0, 16.0));
+    // Like the mute button: the pill while hovered or off, the red tint over it while off.
+    let pill = if hot { 1.0 } else { slash };
+    if pill > 0.0 {
+        ui.painter().rect_filled(rect, r, pill_fill(c).gamma_multiply(pill));
+    }
+    if slash > 0.0 {
+        ui.painter().rect_filled(rect, r, c.danger.to_color32().gamma_multiply(0.12 * slash));
+    }
+    let color = if hot { c.text.to_color32() } else { panel_icon_rest(c) }.lerp_to_gamma(c.danger.to_color32(), slash);
+    // Five bars of a sound wave, 2 px wide; the slash draws from its top end.
+    let (mid, p) = (rect.center(), ui.painter());
+    for (i, h) in [4.0, 9.0, 14.0, 9.0, 4.0].into_iter().enumerate() {
+        let x = mid.x + (i as f32 - 2.0) * 4.0;
+        p.line_segment([pos2(x, mid.y - h / 2.0), pos2(x, mid.y + h / 2.0)], egui::Stroke::new(2.0, color));
+    }
+    if slash > 0.0 {
+        let (top, bottom) = (rect.right_top() + vec2(-8.0, 8.0), rect.left_bottom() + vec2(8.0, -8.0));
+        p.line_segment([top, top.lerp(bottom, slash)], egui::Stroke::new(2.0, color));
+    }
+    resp.widget_info(|| WidgetInfo::selected(Role::Button, true, on, "Noise suppression"));
+    if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        cx.settings.noise_suppression = !on;
+        crate::voice::audio::set_noise_suppression(!on);
+        if let Err(e) = cx.settings.save() {
+            cx.view.toast(format!("Could not save settings: {e}"), true);
+        }
     }
 }
 

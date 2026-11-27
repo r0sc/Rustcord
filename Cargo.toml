@@ -31,6 +31,8 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 keyring = "4.2"
 # H.264 encode/decode for camera / screen share (approved; builds C++ with MSVC). docs/VIDEO_DESIGN.md
 openh264 = "=0.9.10"
+# RNNoise noise suppression for the microphone (pure Rust, 307 KB of source with its 85 KB model; approved in docs/VOICE_NOTES.md phase B).
+nnnoiseless = { version = "0.5.2", default-features = false }
 opus-rs = "=0.1.42"
 percent-encoding = "2.3.2"
 qrcodegen = "1.8.0"

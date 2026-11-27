@@ -198,6 +198,14 @@ pub fn set_agc(on: bool) {
     AGC_ON.store(on, Relaxed);
 }
 
+/// Noise suppression on/off (Settings > Voice & Video, the voice panel's button), read for every frame.
+/// On until the saved choice says otherwise.
+static NOISE_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn set_noise_suppression(on: bool) {
+    NOISE_ON.store(on, Relaxed);
+}
+
 /// Automatic input sensitivity on/off (voice activity only), read for every frame.
 static AUTO_SENS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -318,6 +326,7 @@ struct Engine {
     encoder: Option<OpusEncoder>,
     vad: Vad,
     agc: Agc,
+    denoise: dsp::Denoiser,
     duck: duck::Ducker,
     trailer: Trailer,
     ptt: PttGate,
@@ -347,6 +356,7 @@ impl Engine {
             encoder,
             vad: Vad::default(),
             agc: Agc::default(),
+            denoise: dsp::Denoiser::default(),
             duck: duck::Ducker::new(),
             trailer: Trailer::default(),
             ptt: PttGate::default(),
@@ -439,6 +449,12 @@ impl Engine {
         while self.pending.len() - used >= FRAME_SAMPLES {
             frame.copy_from_slice(&self.pending[used..used + FRAME_SAMPLES]);
             used += FRAME_SAMPLES;
+            // Before the gain: RNNoise expects the level the microphone gave. The gate and the meter see the cleaned voice.
+            if NOISE_ON.load(Relaxed) {
+                self.denoise.process(&mut frame);
+            } else {
+                self.denoise.idle();
+            }
             dsp::apply_volume(&mut frame, gain);
             self.on_frame(&frame, now);
         }

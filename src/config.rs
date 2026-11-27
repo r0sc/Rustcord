@@ -123,6 +123,8 @@ pub struct Settings {
     pub push_to_talk_key: u16,
     /// Push-to-talk keeps the mic open this long (ms, 0-2000) after the key is released.
     pub push_to_talk_release_ms: u16,
+    /// Voice & Video > Noise suppression: RNNoise takes non-voice sound out of the microphone (on unless switched off, like Discord's Krisp).
+    pub noise_suppression: bool,
     /// Voice & Video > Advanced: automatic gain control levels the mic (off unless switched on).
     pub voice_agc: bool,
     /// Voice & Video > Advanced: the voice packets are marked high priority (QoS), off unless switched on.
@@ -379,6 +381,7 @@ impl Default for Settings {
             push_to_talk: false,
             push_to_talk_key: 0,
             push_to_talk_release_ms: 20,
+            noise_suppression: true,
             voice_agc: false,
             voice_qos: false,
             voice_attenuation: 0,
@@ -442,6 +445,7 @@ impl Settings {
         self.push_to_talk = d.push_to_talk;
         self.push_to_talk_key = d.push_to_talk_key;
         self.push_to_talk_release_ms = d.push_to_talk_release_ms;
+        self.noise_suppression = d.noise_suppression;
         self.voice_agc = d.voice_agc;
         self.voice_qos = d.voice_qos;
         self.voice_attenuation = d.voice_attenuation;
@@ -545,6 +549,7 @@ mod tests {
             push_to_talk: true,
             push_to_talk_key: 0x56,
             push_to_talk_release_ms: 900,
+            noise_suppression: false,
             voice_agc: true,
             voice_qos: true,
             voice_attenuation: 70,
@@ -583,6 +588,7 @@ mod tests {
         let old: Settings = toml::from_str("theme = \"Ember Dark\"\n[streamer]\nenabled = true\n").unwrap();
         assert_eq!((old.zoom, old.flash_taskbar, old.streamer.enabled, old.streamer.hide_personal_info), (1.0, true, true, true));
         assert_eq!((old.voice_input_volume, old.voice_output_volume), (100, 100));
+        assert!(old.noise_suppression, "noise suppression: on for old files");
         assert!(old.status_presets.is_empty() && old.music_controls, "music controls: on for old files");
         assert_eq!(crate::theme::Theme::find(&old.theme).name, "Nightshade");
         assert!(old.streamer.hides_invites() && !old.streamer.hide_from_capture && !old.autostart_default_done);

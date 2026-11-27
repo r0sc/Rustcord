@@ -54,6 +54,7 @@ pub(in crate::ui) fn restore(s: &Settings, cmd: &CommandSender) {
     crate::voice::audio::set_input_volume(s.voice_input_volume);
     crate::voice::audio::set_output_volume(s.voice_output_volume);
     crate::voice::audio::recover_ducking();
+    crate::voice::audio::set_noise_suppression(s.noise_suppression);
     crate::voice::audio::set_agc(s.voice_agc);
     crate::voice::transport::qos::set_high_priority(s.voice_qos);
     crate::voice::audio::set_attenuation(s.voice_attenuation, s.attenuate_when_i_speak, s.attenuate_when_others_speak);
@@ -72,6 +73,7 @@ fn reset(s: &mut Settings, cmd: &CommandSender) {
     s.reset_voice();
     crate::voice::audio::set_input_volume(s.voice_input_volume);
     crate::voice::audio::set_output_volume(s.voice_output_volume);
+    crate::voice::audio::set_noise_suppression(s.noise_suppression);
     crate::voice::audio::set_agc(s.voice_agc);
     crate::voice::transport::qos::set_high_priority(s.voice_qos);
     crate::voice::audio::set_attenuation(s.voice_attenuation, s.attenuate_when_i_speak, s.attenuate_when_others_speak);
@@ -286,6 +288,13 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
         if mute != old_mute {
             cx.cmd.send(Command::SetSelfMute(mute));
         }
+    }
+
+    section(ui, cx.theme, "Noise suppression");
+    // Live, also in a call: the audio thread reads the flag for every frame.
+    if switch_row(ui, cx.theme, "Noise suppression", Some("Takes keyboard clicks, fans and other background sound out of your voice before it is sent. Also a button in the voice panel."), &mut s.noise_suppression) {
+        crate::voice::audio::set_noise_suppression(s.noise_suppression);
+        cx.view.user_settings_ui.voice.dirty = true;
     }
 
     section(ui, cx.theme, "Advanced");
