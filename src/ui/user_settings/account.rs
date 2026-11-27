@@ -103,7 +103,11 @@ impl ProfileForm {
 // ---------------------------------------------------------------------------
 
 pub(super) fn my_account(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
-    let Some(me) = cx.state.me.clone() else { return };
+    let Some(mut me) = cx.state.me.clone() else { return };
+    // Test hook `RUSTCORD_NAV_DEMO=age:<adult|teen|unconfirmed>`: my age group, which the wire may not carry yet.
+    if let Some(group) = crate::ui::sidebar::nav_demo_value("age") {
+        me.age_group = Some(group.to_owned());
+    }
     let pal = Pal::new(cx.theme);
     // Esc closes an open editor first, not the whole layer (a dialog or popup above goes first).
     if cx.view.user_settings_ui.account.editor.edit.is_some()
@@ -160,9 +164,34 @@ pub(super) fn my_account(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
             rule(ui, &pal);
             let phone = me.phone.as_deref().map(String::as_str);
             secret_row(ui, &pal, "Phone number", phone.filter(|_| !hide), mask_phone, &mut reveal.1, none("You haven't added a phone number yet."), button(phone));
+            // Only when Discord names it (the wire field is unconfirmed): Adult, Teen or Unconfirmed.
+            if let Some(group) = me.age_group_label() {
+                rule(ui, &pal);
+                age_row(ui, &pal, group);
+            }
         });
     });
     security::show(ui, cx, &pal, &me);
+}
+
+/// Age group: the state, and for Teen and Unconfirmed a link to how Discord lets you confirm an
+/// adult age (nothing is done in the app; it opens Discord's page).
+fn age_row(ui: &mut egui::Ui, pal: &Pal, group: &str) {
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            field_label(ui, pal, "Age group");
+            ui.label(RichText::new(group).color(pal.text));
+        });
+        if group == "Adult" {
+            return;
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let how = crate::ui::messages::button(ui, pal, Btn::Secondary, "How to confirm", true);
+            if how.on_hover_text("Opens Discord's page about confirming your age").clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab("https://discord.com/blog/safer-for-teens-same-discord-for-adults"));
+            }
+        });
+    });
 }
 
 /// The hairline between two rows of one group (`rule`), 12 px of air on each side.

@@ -29,6 +29,10 @@ pub struct User {
     #[serde(skip_serializing)]
     #[allow(clippy::box_collection, reason = "8 bytes per cached user, not 24")]
     pub phone: Option<Box<String>>,
+    /// Age group of my account ("adult", "teen", "unconfirmed"). UNCONFIRMED wire field: until
+    /// Discord sends it under this name nothing shows (My Account > Age group).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub age_group: Option<String>,
     /// Private flags (only sent for me): 1 << 4 = SMS 2FA on (My Account > SMS Backup).
     #[serde(deserialize_with = "null_default", skip_serializing_if = "is_zero")]
     pub flags: u64,
@@ -119,6 +123,16 @@ pub fn expiry<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> 
 }
 
 impl User {
+    /// "Adult", "Teen" or "Unconfirmed" from `age_group`; None when it is absent or unknown to us.
+    pub fn age_group_label(&self) -> Option<&'static str> {
+        match self.age_group.as_deref()?.trim().to_ascii_lowercase().as_str() {
+            "adult" => Some("Adult"),
+            "teen" => Some("Teen"),
+            "unconfirmed" | "unknown" => Some("Unconfirmed"),
+            _ => None,
+        }
+    }
+
     /// Name shown in the UI when no guild nickname applies.
     pub fn display_name(&self) -> &str {
         match &self.global_name {
@@ -851,6 +865,16 @@ pub struct Consent {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_age_group_reads_from_the_wire_and_names_itself() {
+        let user = |json: &str| serde_json::from_str::<super::User>(json).unwrap();
+        assert_eq!(user(r#"{"id":"1","age_group":"teen"}"#).age_group_label(), Some("Teen"));
+        assert_eq!(user(r#"{"id":"1","age_group":" Adult "}"#).age_group_label(), Some("Adult"));
+        assert_eq!(user(r#"{"id":"1","age_group":"unknown"}"#).age_group_label(), Some("Unconfirmed"));
+        assert_eq!(user(r#"{"id":"1","age_group":"x"}"#).age_group_label(), None);
+        assert_eq!(user(r#"{"id":"1"}"#).age_group_label(), None, "no field, no row");
+    }
+
     use super::*;
 
     #[test]
