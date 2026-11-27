@@ -12,6 +12,7 @@
 pub(super) mod security;
 
 use super::{Page, field_label, finish_op, my_op, op_line, op_state, primary_button};
+use crate::api::account::BIO_MAX;
 use crate::api::cdn;
 use crate::auth::Secret;
 use crate::backend::{AccountCommand, Command, OpKind};
@@ -27,7 +28,6 @@ use zeroize::Zeroizing;
 const NAME_MAX: usize = 32;
 const PASSWORD_MAX: usize = 128;
 const PRONOUNS_MAX: usize = 40;
-const BIO_MAX: usize = 190;
 const IMAGE_TYPES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 const CARD_W: f32 = 300.0;
 

@@ -24,6 +24,8 @@ use zeroize::Zeroizing;
 pub const MAX_IMAGE_FILE: u64 = 10 * 1024 * 1024;
 /// Discord's guild emoji limit (§3.7).
 const MAX_EMOJI_BYTES: usize = 256 * 1024;
+/// About me: Discord raised the limit from 190 to 300 characters (2026).
+pub const BIO_MAX: usize = 300;
 /// `PATCH /users/@me` / `/users/@me/profile` image error codes: file too large, invalid file.
 const FILE_TOO_LARGE: u64 = 50045;
 const INVALID_FILE: u64 = 50046;
@@ -290,9 +292,9 @@ impl ApiClient {
         self.patch_me(true, json!({ "banner": banner })).await.map_err(image_error)
     }
 
-    /// `PATCH /users/@me/profile {"bio"}` (≤ 190 chars, checked before sending).
+    /// `PATCH /users/@me/profile {"bio"}` (≤ `BIO_MAX` chars, checked before sending).
     pub async fn set_bio(&self, bio: &str) -> Result<(), ApiError> {
-        let bio = checked(bio, 190, "About Me")?.unwrap_or_default();
+        let bio = checked(bio, BIO_MAX, "About Me")?.unwrap_or_default();
         self.patch_me(true, json!({ "bio": bio })).await.map_err(|(e, _)| e)
     }
 
@@ -626,6 +628,13 @@ mod tests {
     fn dims(png: &[u8]) -> (u32, u32) {
         let img = image::load_from_memory(png).unwrap();
         (img.width(), img.height())
+    }
+
+    #[test]
+    fn about_me_takes_300_characters() {
+        assert!(checked(&"a".repeat(300), BIO_MAX, "About Me").is_ok());
+        assert!(checked(&"a".repeat(301), BIO_MAX, "About Me").is_err());
+        assert_eq!(checked("  ", BIO_MAX, "About Me").unwrap(), None);
     }
 
     #[test]

@@ -449,7 +449,7 @@ fn frame_enum<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct ProfileFields {
-    /// ≤ 190 chars, markdown.
+    /// ≤ 300 chars, markdown.
     pub bio: Option<String>,
     /// ≤ 40 chars.
     pub pronouns: Option<String>,
