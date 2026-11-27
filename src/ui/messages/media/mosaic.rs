@@ -16,6 +16,8 @@ pub(in crate::ui::messages) struct Tile<'a> {
     pub gif: bool,
     pub spoiler: bool,
     pub alt: Option<&'a str>,
+    /// Whether the ALT chip shows ("With image descriptions").
+    pub chip: bool,
     /// `revealed_spoilers` key of its cover (message id, number).
     pub key: (Id, usize),
 }
@@ -109,7 +111,7 @@ pub(in crate::ui::messages) fn draw(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &L
             }
         }
         if let Some(alt) = tile.alt {
-            alt_badge(ui, &pal, &resp, alt, (tile.key.0, tile.key.1 + i));
+            alt_badge(ui, &pal, &resp, alt, tile.chip, (tile.key.0, tile.key.1 + i));
         }
         if resp.clicked() {
             clicked = Some(i);

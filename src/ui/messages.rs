@@ -3953,6 +3953,26 @@ mod tests {
     }
 
     #[test]
+    fn the_alt_chip_follows_with_image_descriptions() {
+        let mut h = Harness::new();
+        let ch = h.state.selected_channel.unwrap();
+        let last = h.state.messages[&ch].msgs.last().unwrap().id;
+        let pic = |n: u64, alt: Option<&str>| crate::model::Attachment { id: Id(n), filename: format!("p{n}.png"), content_type: Some("image/png".into()), width: Some(400), height: Some(300), description: alt.map(Into::into), ..Default::default() };
+        let m = Message { id: Id(last.0 + (1 << 22)), channel_id: ch, author: h.state.me.clone().unwrap(), content: "two".into(), attachments: vec![pic(1, Some("hills")), pic(2, None)], ..Default::default() };
+        h.state.messages.get_mut(&ch).unwrap().msgs.push(m);
+        for _ in 0..3 {
+            h.frame();
+        }
+        assert!(!h.texts().iter().any(|t| t == "ALT"), "the setting is off by default");
+        // Chat > "With image descriptions" is 6.7.
+        h.state.account.settings.proto.insert(6, vec![0x38, 1]);
+        for _ in 0..3 {
+            h.frame();
+        }
+        assert!(h.texts().iter().any(|t| t == "ALT"));
+    }
+
+    #[test]
     fn blocked_messages_fold_and_show() {
         let mut h = Harness::new();
         let ch = h.state.selected_channel.unwrap();

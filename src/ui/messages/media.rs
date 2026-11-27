@@ -52,12 +52,14 @@ fn mosaic_indices(msg: &Message, uploads_shown: bool) -> Vec<usize> {
 fn attachments(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
     let pal = lc.pal;
     let grid = mosaic_indices(msg, cx.state.account.settings.chat_shows(9));
+    // Settings > Chat > "With image descriptions" (6.7, off by default): the ALT chip; the name stays.
+    let chip = cx.state.account.settings.proto_varint(6, &[7], false).is_some_and(|v| v != 0);
     if !grid.is_empty() {
         let tiles: Vec<mosaic::Tile> = grid
             .iter()
             .map(|&i| {
                 let a = &msg.attachments[i];
-                mosaic::Tile { url: Box::new(move |w, h| Some(cdn::attachment_preview_url(a, w, h))), natural: natural_size(a.width, a.height), gif: is_gif(a), spoiler: a.is_spoiler(), alt: a.alt(), key: (msg.id, 1000 + i) }
+                mosaic::Tile { url: Box::new(move |w, h| Some(cdn::attachment_preview_url(a, w, h))), natural: natural_size(a.width, a.height), gif: is_gif(a), spoiler: a.is_spoiler(), alt: a.alt(), chip, key: (msg.id, 1000 + i) }
             })
             .collect();
         let width = ui.available_width().min(MOSAIC_WIDTH);
@@ -111,15 +113,18 @@ fn attachments(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
             open_viewer(ui.ctx(), cx, lc, msg, &super::super::viewer::attachment_item(a));
         }
         if let Some(alt) = a.alt() {
-            alt_badge(ui, &pal, &r, alt, (msg.id, i));
+            alt_badge(ui, &pal, &r, alt, chip, (msg.id, i));
         }
     }
 }
 
 /// The ALT chip at an image's bottom-left corner; a click opens the author's description in a
 /// popup. The image's accessible name becomes the description too.
-fn alt_badge(ui: &mut egui::Ui, pal: &Pal, image: &egui::Response, alt: &str, salt: (Id, usize)) {
+fn alt_badge(ui: &mut egui::Ui, pal: &Pal, image: &egui::Response, alt: &str, badge: bool, salt: (Id, usize)) {
     image.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, alt));
+    if !badge {
+        return;
+    }
     let g = ui.painter().layout_no_wrap("ALT".into(), FontId::new(pal.badge(), bold_family()), pal.tk.on_media);
     let chip = Rect::from_min_size(image.rect.left_bottom() + vec2(8.0, -8.0 - g.size().y - 6.0), g.size() + vec2(10.0, 6.0));
     let resp = ui.interact(chip, ui.make_persistent_id(("rc_alt_badge", salt)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
@@ -367,7 +372,7 @@ fn embed_mosaic(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e
     let tiles: Vec<mosaic::Tile> = all
         .iter()
         .enumerate()
-        .map(|(k, m)| mosaic::Tile { url: Box::new(move |w, h| cdn::embed_media_url(m, w, h)), natural: natural_size(m.width, m.height), gif: false, spoiler: false, alt: None, key: (msg.id, 2000 + k) })
+        .map(|(k, m)| mosaic::Tile { url: Box::new(move |w, h| cdn::embed_media_url(m, w, h)), natural: natural_size(m.width, m.height), gif: false, spoiler: false, alt: None, chip: false, key: (msg.id, 2000 + k) })
         .collect();
     if let Some(k) = mosaic::draw(ui, cx, lc, msg, &tiles, width.min(MOSAIC_WIDTH))
         && let Some(item) = super::super::viewer::embed_image_item(e, all[k])
