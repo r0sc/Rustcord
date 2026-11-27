@@ -1196,16 +1196,19 @@ fn demo_tab(cx: &mut UiCx<'_>) {
 /// group's owner and ask about its first other member, `crown` only makes me the owner.
 pub(super) fn demo_ask(cx: &mut UiCx<'_>) {
     static ONCE: std::sync::Once = std::sync::Once::new();
+    let Some(which) = sidebar::nav_demo_value("ask") else { return };
     ONCE.call_once(|| {
         let first_friend = cx.state.friends_tab(FriendsTab::All).first().copied();
         let group = cx.state.dm_order.iter().copied().find(|c| cx.state.channels.get(c).is_some_and(|c| c.kind == channel_type::GROUP_DM));
         let owned = group.and_then(|c| {
             let me = cx.state.me.as_ref()?.id;
             let ch = cx.state.channels.get_mut(&c)?;
-            ch.owner_id = Some(me);
+            if matches!(which, "remove" | "owner" | "crown") {
+                ch.owner_id = Some(me);
+            }
             Some((c, ch.recipient_ids.iter().copied().find(|&u| u != me)?))
         });
-        match (sidebar::nav_demo_value("ask"), first_friend, group) {
+        match (Some(which), first_friend, group) {
             (Some("remove"), ..) => open_ask(cx, Ask::RemoveMember { channel: owned.unwrap().0, user: owned.unwrap().1 }),
             (Some("owner"), ..) => open_ask(cx, Ask::MakeOwner { channel: owned.unwrap().0, user: owned.unwrap().1 }),
             (Some("block"), Some(user), _) => open_ask(cx, Ask::Block { user, location: ContextLocation::Friends }),
