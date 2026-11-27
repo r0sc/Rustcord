@@ -73,7 +73,35 @@ fn put<T>(slot: &Mutex<T>, f: impl FnOnce(&mut T)) {
     f(&mut slot.lock().unwrap_or_else(PoisonError::into_inner));
 }
 
-pub(super) fn handle_community(cmd: CommunityCommand, session: &mut Option<Session>, sink: &EventSink) {
+impl CommunityCommand {
+    /// A copy kept for the 2FA retry of the ones a 2FA-required server answers with 60003.
+    fn mfa_retry(&self) -> Option<CommunityCommand> {
+        use CommunityCommand as C;
+        match self {
+            C::Timeout { guild_id, user_id, secs, reason } => Some(C::Timeout { guild_id: *guild_id, user_id: *user_id, secs: *secs, reason: reason.clone() }),
+            C::CloneChannel { guild_id, channel_id, name } => Some(C::CloneChannel { guild_id: *guild_id, channel_id: *channel_id, name: name.clone() }),
+            C::CreateChannel { guild_id, name, kind, parent_id, private } => {
+                Some(C::CreateChannel { guild_id: *guild_id, name: name.clone(), kind: *kind, parent_id: *parent_id, private: *private })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// `finish`: this command is the retry of a gated one, after that re-check.
+pub(super) fn handle_community(cmd: CommunityCommand, session: &mut Option<Session>, sink: &EventSink, finish: Option<MfaFinish>) {
+    if let Some(s) = session.as_mut() {
+        // The prompt only needs an op to cancel; these have no progress entry.
+        let op = AccountOp { kind: OpKind::FinishMfa, target: None };
+        s.gate = cmd.mfa_retry().map(|retry| Gate { op, retry: Retry::Community(retry), finish });
+    }
+    handle_community_cmd(cmd, session, sink);
+    if let Some(s) = session.as_mut() {
+        s.gate = None;
+    }
+}
+
+fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, sink: &EventSink) {
     use CommunityCommand as C;
     match cmd {
         C::Timeout { guild_id, user_id, secs, reason } => {
@@ -164,6 +192,11 @@ fn has_admin(s: &AppState, guild_id: Id, roles: &[Id]) -> bool {
     s.guild(guild_id).is_some_and(|g| g.roles.iter().any(|r| (r.id == guild_id || roles.contains(&r.id)) && r.permissions.0 & perm::ADMINISTRATOR != 0))
 }
 
+/// May I time this member out, given their roles? Admins and anyone not below me can't be.
+pub fn timeout_gate(s: &AppState, guild_id: Id, user_id: Id, roles: &[Id]) -> Result<(), &'static str> {
+    if s.guild_permissions(guild_id) & perm::MODERATE_MEMBERS != 0 && s.outranks(guild_id, user_id, roles) && !has_admin(s, guild_id, roles) { Ok(()) } else { Err(TIMEOUT) }
+}
+
 /// May I open the Mod View for members of this server?
 pub fn can_mod_view(s: &AppState, guild_id: Id) -> Result<(), &'static str> {
     if s.guild_permissions(guild_id) & MOD_BITS != 0 { Ok(()) } else { Err(MOD_VIEW) }
@@ -178,7 +211,7 @@ impl CommunityCommand {
         match self {
             C::Timeout { guild_id, user_id, .. } => {
                 let Some(m) = cached_member(s, *guild_id, *user_id) else { return Err(TIMEOUT) };
-                ok(s.guild_permissions(*guild_id) & perm::MODERATE_MEMBERS != 0 && s.outranks(*guild_id, *user_id, &m.roles) && !has_admin(s, *guild_id, &m.roles), TIMEOUT)
+                timeout_gate(s, *guild_id, *user_id, &m.roles)
             }
             C::VoiceMember { guild_id, user_id, change } => {
                 let Some(from) = voice_channel_of(s, *guild_id, *user_id) else { return Err(NOT_IN_VOICE) };
@@ -315,6 +348,27 @@ mod tests {
             assert_eq!(can_mod_view(&state(bit), G), Ok(()));
         }
         assert_eq!(can_mod_view(&state(perm::MANAGE_MESSAGES), G), Err(MOD_VIEW));
+    }
+
+    #[test]
+    fn a_member_found_by_search_can_be_timed_out() {
+        let mut s = state(perm::MODERATE_MEMBERS);
+        let found = Member { user: Some(User { id: Id(55), ..Default::default() }), roles: vec![LOW], ..Default::default() };
+        assert!(timeout(55).check(&s).is_err(), "unknown until searched");
+        s.chat.member_search.push_back(crate::state::chat::MemberSearch { guild_id: G, query: "x".into(), members: vec![found] });
+        assert_eq!(timeout(55).check(&s), Ok(()));
+        assert!(cached_member(&s, Id(11), Id(55)).is_none(), "other guild");
+        assert_eq!(timeout_gate(&s, G, Id(56), &[LOW]), Ok(()), "roles given by the caller, e.g. a fetched profile");
+        assert!(timeout_gate(&s, G, Id(56), &[ADMIN]).is_err());
+    }
+
+    #[test]
+    fn only_the_three_2fa_gated_requests_keep_a_retry() {
+        let clone = CommunityCommand::CloneChannel { guild_id: G, channel_id: VC1, name: "x".into() };
+        let create = CommunityCommand::CreateChannel { guild_id: G, name: "x".into(), kind: 16, parent_id: None, private: true };
+        assert!(timeout(7).mfa_retry().is_some() && clone.mfa_retry().is_some() && create.mfa_retry().is_some());
+        let mute = CommunityCommand::VoiceMember { guild_id: G, user_id: Id(7), change: VoiceChange::Mute(true) };
+        assert!(mute.mfa_retry().is_none());
     }
 
     #[test]

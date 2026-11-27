@@ -330,16 +330,22 @@ struct PendingMfa {
     ticket: Secret,
     methods: Vec<crate::api::account::MfaKind>,
     op: AccountOp,
-    cmd: AccountCommand,
+    cmd: Retry,
     /// Tells this entry apart from a later one (the expiry only drops its own).
     at: Instant,
+}
+
+/// A gated command kept for its retry.
+enum Retry {
+    Account(AccountCommand),
+    Community(CommunityCommand),
 }
 
 /// The command a `spawn` runs may be gated: its op, a copy to keep for the retry, and (when it
 /// is that retry) the re-check to pass first.
 struct Gate {
     op: AccountOp,
-    retry: AccountCommand,
+    retry: Retry,
     finish: Option<MfaFinish>,
 }
 
@@ -1098,7 +1104,7 @@ async fn run(
             Command::Chat(c) => handle_chat(c, &mut session, &sink, &props, &mut chat),
             Command::Social(c) => handle_social(c, &mut session, &sink),
             Command::Account(c) => handle_account(c, &mut session, &sink, None),
-            Command::Community(c) => handle_community(c, &mut session, &sink),
+            Command::Community(c) => handle_community(c, &mut session, &sink, None),
             Command::Activity(c) => handle_activity(c, &mut session, &sink, &activity),
             Command::Rpc(c) => rpc.send(c),
             Command::RpcRequest(r) => handle_rpc(r, &mut session, &sink, &rpc),

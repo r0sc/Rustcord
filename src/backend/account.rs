@@ -88,7 +88,7 @@ pub enum AccountCommand {
     /// Step 2: the emailed key and step 1's nonce (`regenerate_nonce` for new codes) ->
     /// `BackupCodes`.
     ViewBackupCodes { key: Secret, nonce: Secret, regenerate: bool },
-    /// Pass the open 2FA prompt with this code (or password), then retry its action once.
+    /// Pass the open 2FA prompt with this code (or password), then .map(|retry| Gate { op, retry: Retry::Account(retry), finish }) its action once.
     FinishMfa { kind: crate::api::account::MfaKind, code: Secret },
     /// Text the prompt's SMS code -> `Mfa(Some)` with `sms_phone`.
     MfaSms,
@@ -603,7 +603,7 @@ fn rotate<T: Send + 'static, F>(
 pub(super) fn handle_account(cmd: AccountCommand, session: &mut Option<Session>, sink: &EventSink, finish: Option<MfaFinish>) {
     let op = cmd.op();
     if let Some(s) = session.as_mut() {
-        s.gate = cmd.mfa_retry().or_else(|| cmd.moderation_retry()).map(|retry| Gate { op, retry, finish });
+        s.gate = cmd.mfa_retry().or_else(|| cmd.moderation_retry()).map(|retry| Gate { op, retry: Retry::Account(retry), finish });
     }
     handle_account_cmd(cmd, op, session, sink);
     // Every arm spawns at most once; nothing may inherit this command's gate.
@@ -770,7 +770,13 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
         C::FinishMfa { kind, code } => {
             let pending = session.as_ref().and_then(|s| mfa_slot(&s.mfa).take());
             match pending {
-                Some(p) => handle_account(p.cmd, session, sink, Some((p.ticket, p.methods, kind, code, p.at))),
+                Some(p) => {
+                    let finish = Some((p.ticket, p.methods, kind, code, p.at));
+                    match p.cmd {
+                        Retry::Account(c) => handle_account(c, session, sink, finish),
+                        Retry::Community(c) => handle_community(c, session, sink, finish),
+                    }
+                }
                 None => {
                     sink.send(mfa_prompt(None));
                     sink.send(BackendEvent::ActionFailed("That two-factor check expired. Try the action again.".into()));
