@@ -45,7 +45,9 @@ fn input_mode(s: &Settings) -> InputMode {
 pub(in crate::ui) fn restore(s: &Settings, cmd: &CommandSender) {
     crate::voice::audio::set_input_volume(s.voice_input_volume);
     crate::voice::audio::set_output_volume(s.voice_output_volume);
+    crate::voice::audio::recover_ducking();
     crate::voice::audio::set_agc(s.voice_agc);
+    crate::voice::audio::set_attenuation(s.voice_attenuation, s.attenuate_when_i_speak, s.attenuate_when_others_speak);
     crate::voice::audio::set_ptt_release(s.push_to_talk_release_ms);
     crate::voice::audio::set_auto_sensitivity(s.voice_auto_sensitivity);
     if s.voice_input.is_some() || s.voice_output.is_some() {
@@ -241,6 +243,23 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
     if switch_row(ui, cx.theme, "Automatic gain control", Some("Levels your voice so quiet and loud speech reach others at a similar volume."), &mut s.voice_agc) {
         crate::voice::audio::set_agc(s.voice_agc);
         cx.view.user_settings_ui.voice.dirty = true;
+    }
+
+    if cfg!(windows) {
+        section(ui, cx.theme, "Attenuation");
+        hint(ui, cx.theme, "Lowers the volume of other apps while people talk, and puts it back right after. 0 % is off.");
+        ui.add_space(8.0);
+        let s = &mut *cx.settings;
+        let mut changed = false;
+        field_label(ui, &pal, "Attenuation strength");
+        ui.spacing_mut().slider_width = slider_w;
+        changed |= ui.add(egui::Slider::new(&mut s.voice_attenuation, 0..=100).suffix(" %")).changed();
+        changed |= switch_row(ui, cx.theme, "When I speak", None, &mut s.attenuate_when_i_speak);
+        changed |= switch_row(ui, cx.theme, "When others speak", None, &mut s.attenuate_when_others_speak);
+        if changed {
+            crate::voice::audio::set_attenuation(s.voice_attenuation, s.attenuate_when_i_speak, s.attenuate_when_others_speak);
+            cx.view.user_settings_ui.voice.dirty = true;
+        }
     }
 
     section(ui, cx.theme, "Video");

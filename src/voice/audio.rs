@@ -20,6 +20,7 @@
 
 mod device;
 mod dsp;
+mod duck;
 
 use super::{InputMode, VoiceEvent, VoiceEvents};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -204,6 +205,19 @@ pub fn set_auto_sensitivity(on: bool) {
     AUTO_SENS.store(on, Relaxed);
 }
 
+/// Attenuation settings, packed by `duck::pack` (0 = off), read for every tick.
+static ATTENUATION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Lowers other applications (Windows) by `percent` while I speak and/or others speak.
+pub fn set_attenuation(percent: u8, when_i_speak: bool, when_others_speak: bool) {
+    ATTENUATION.store(duck::pack(percent, when_i_speak, when_others_speak), Relaxed);
+}
+
+/// At startup: puts back the volumes a crashed run left lowered (Windows).
+pub fn recover_ducking() {
+    duck::recover();
+}
+
 /// Push-to-talk release delay slider maximum (ms; Settings > Voice & Video).
 pub const MAX_PTT_RELEASE_MS: u16 = 2000;
 
@@ -304,6 +318,7 @@ struct Engine {
     encoder: Option<OpusEncoder>,
     vad: Vad,
     agc: Agc,
+    duck: duck::Ducker,
     trailer: Trailer,
     ptt: PttGate,
     /// 48 kHz mono not yet cut into frames.
@@ -332,6 +347,7 @@ impl Engine {
             encoder,
             vad: Vad::default(),
             agc: Agc::default(),
+            duck: duck::Ducker::new(),
             trailer: Trailer::default(),
             ptt: PttGate::default(),
             pending: Vec::new(),
@@ -361,6 +377,7 @@ impl Engine {
             self.capture(now);
             self.play();
             self.expire(now);
+            self.attenuate(now);
         }
     }
 
@@ -398,6 +415,12 @@ impl Engine {
 
     fn speaking(&self, user_id: Id, speaking: bool) {
         self.events.send(VoiceEvent::Speaking { user_id, speaking });
+    }
+
+    /// Other apps get quieter while I or somebody else speaks (the settings pick which).
+    fn attenuate(&mut self, now: Instant) {
+        let others = !self.cfg.deafened && self.streams.values().any(|r| r.speaking.is_on());
+        self.duck.update(now, duck::wanted(ATTENUATION.load(Relaxed), self.trailer.talking(), others));
     }
 
     // ---- send path ----

@@ -125,6 +125,11 @@ pub struct Settings {
     pub push_to_talk_release_ms: u16,
     /// Voice & Video > Advanced: automatic gain control levels the mic (off unless switched on).
     pub voice_agc: bool,
+    /// Voice & Video > Advanced > Attenuation (Windows): percent other apps are lowered (0 = off),
+    /// when I speak, when others speak.
+    pub voice_attenuation: u8,
+    pub attenuate_when_i_speak: bool,
+    pub attenuate_when_others_speak: bool,
     /// Voice activity picks its own threshold from the noise floor (the slider is then inactive).
     pub voice_auto_sensitivity: bool,
     pub camera: Option<String>,
@@ -373,6 +378,9 @@ impl Default for Settings {
             push_to_talk_key: 0,
             push_to_talk_release_ms: 20,
             voice_agc: false,
+            voice_attenuation: 0,
+            attenuate_when_i_speak: false,
+            attenuate_when_others_speak: true,
             voice_auto_sensitivity: false,
             camera: None,
             frequent_emoji: Vec::new(),
