@@ -7,6 +7,7 @@ use super::messages::{icon_button, jump_to, message_card, small_button, Pal, PIN
 use super::UiCx;
 use crate::backend::{ChatCommand, Command};
 use crate::model::{Id, Message, PinnedMessage};
+use super::Confirm;
 use crate::state::chat::PinsView;
 use egui::{vec2, Align, Frame, Label, Layout, Margin, Rect, RichText, ScrollArea, Sense, Stroke, UiBuilder};
 
@@ -104,8 +105,8 @@ fn list(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, guild_id: Optio
             let bar = Rect::from_min_max(card.rect.left_top() + vec2(0.0, 8.0), card.rect.right_top() + vec2(-8.0, 32.0));
             let mut bar = ui.new_child(UiBuilder::new().max_rect(bar).layout(Layout::right_to_left(Align::Min)));
             bar.spacing_mut().item_spacing.x = 4.0;
-            if can_unpin && icon_button(&mut bar, pal, "×", "Unpin", 24.0, false, pal.danger).clicked() {
-                cx.cmd.send(Command::Chat(ChatCommand::UnpinMessage { channel_id: ch, message_id: msg.id }));
+            if can_unpin && icon_button(&mut bar, pal, "×", "Unpin (Shift skips the question)", 24.0, false, pal.danger).clicked() {
+                toggle_pin(cx, ch, msg.id, true, bar.input(|i| i.modifiers.shift));
                 // CHANNEL_PINS_UPDATE refetches; drop it from the list right away.
                 if let Some(v) = cx.state.chat.pins.as_mut() {
                     v.items.retain(|p| p.message.id != msg.id);
@@ -141,6 +142,25 @@ fn list(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, guild_id: Optio
     }
 }
 
+/// Pin or unpin: Discord asks first, Shift skips the question.
+pub(super) fn toggle_pin(cx: &mut UiCx<'_>, ch: Id, mid: Id, pinned: bool, quick: bool) {
+    let confirm = pin_confirm(ch, mid, pinned);
+    if quick {
+        cx.cmd.send(confirm.then);
+    } else {
+        cx.view.confirm = Some(confirm);
+    }
+}
+
+fn pin_confirm(channel_id: Id, message_id: Id, pinned: bool) -> Confirm {
+    let (title, body, button, then) = if pinned {
+        ("Unpin message", "The message stays in the channel, only its pin goes.", "Unpin", ChatCommand::UnpinMessage { channel_id, message_id })
+    } else {
+        ("Pin message", "It shows in this channel's pinned messages for everyone who can read it.", "Pin", ChatCommand::PinMessage { channel_id, message_id })
+    };
+    Confirm { title: title.into(), body: body.into(), button: button.into(), danger: pinned, then: Command::Chat(then) }
+}
+
 fn fetch(cx: &mut UiCx<'_>, ch: Id, before: Option<String>) {
     if let Some(v) = cx.state.chat.pins.as_mut() {
         v.loading = true;
@@ -155,4 +175,18 @@ pub(super) fn demo(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id) {
     let items = cx.state.messages.get(&ch).map(|c| c.msgs.iter().rev().step_by(5).take(4).map(pin).collect()).unwrap_or_default();
     cx.state.chat.pins = Some(PinsView { channel_id: ch, items, ..Default::default() });
     egui::Popup::open_id(ctx, popup_id());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pin_asks_with_the_accent_and_unpin_with_danger() {
+        let pin = pin_confirm(Id(1), Id(2), false);
+        assert!(!pin.danger && pin.button == "Pin");
+        assert!(matches!(pin.then, Command::Chat(ChatCommand::PinMessage { .. })));
+        let unpin = pin_confirm(Id(1), Id(2), true);
+        assert!(unpin.danger && matches!(unpin.then, Command::Chat(ChatCommand::UnpinMessage { .. })));
+    }
 }

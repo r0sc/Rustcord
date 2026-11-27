@@ -45,6 +45,11 @@ pub(super) fn hover_toolbar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo
                 memo.menu = (!open).then_some(MsgMenu { id: h.id, anchor: more.rect, from_button: true, new: true });
                 ui.ctx().request_repaint();
             }
+            // Shift held: a Delete that skips the question.
+            if ui.input(|i| i.modifiers.shift) && !h.system && (h.own || is_moderator(cx.state, lc)) && icon_button(ui, &pal, "🗑", "Delete", SIDE, false, pal.danger).clicked() {
+                cx.cmd.send(Command::DeleteMessage { channel_id: lc.ch, message_id: h.id });
+                ui.ctx().request_repaint();
+            }
             if h.forwardable && vector_button(ui, &pal, Icon::Forward, "Forward", SIDE, false, pal.text).clicked() {
                 super::super::forward::open(cx, lc.ch, h.id);
                 ui.ctx().request_repaint();
@@ -54,7 +59,7 @@ pub(super) fn hover_toolbar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo
                 ui.ctx().request_repaint();
             }
             if lc.can_send && !h.system && icon_button(ui, &pal, "↩", "Reply", SIDE, false, pal.text).clicked() {
-                cx.view.reply_to = Some((lc.ch, h.id, crate::plugins::chat::reply_ping(cx.state, lc.ch, h.id)));
+                cx.view.reply_to = Some((lc.ch, h.id, reply_ping(ui.ctx(), cx.state, lc.ch, h.id)));
                 ui.ctx().request_repaint();
             }
             // QuickMention: @name into the composer; never sends.
@@ -127,6 +132,11 @@ fn quick_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, e: &Emoji, side
         }
     }
     resp.on_hover_text(tip).on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// A reply's ping: the account's default, off while Shift is held (Discord's Shift+Reply).
+fn reply_ping(ctx: &egui::Context, state: &AppState, ch: Id, mid: Id) -> bool {
+    crate::plugins::chat::reply_ping(state, ch, mid) && !ctx.input(|i| i.modifiers.shift)
 }
 
 fn start_edit(cx: &mut UiCx<'_>, ch: Id, mid: Id, content: &str) {
@@ -217,7 +227,7 @@ pub(super) fn message_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mu
                 start_edit(cx, lc.ch, mid, &content);
             }
             if lc.can_send && !system && menu_item(ui, "Reply", MenuIcon::Glyph("↩"), pal.text) {
-                cx.view.reply_to = Some((lc.ch, mid, crate::plugins::chat::reply_ping(cx.state, lc.ch, mid)));
+                cx.view.reply_to = Some((lc.ch, mid, reply_ping(&ctx, cx.state, lc.ch, mid)));
             }
             if !system && forwardable && menu_item(ui, "Forward", MenuIcon::Icon(Icon::Forward), pal.text) {
                 super::super::forward::open(cx, lc.ch, mid);
@@ -234,9 +244,7 @@ pub(super) fn message_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mu
             }
             ui.separator();
             if lc.can_pin && !system && menu_item(ui, if pinned { "Unpin message" } else { "Pin message" }, MenuIcon::Glyph("📌"), pal.text) {
-                let (channel_id, message_id) = (lc.ch, mid);
-                let cmd = if pinned { ChatCommand::UnpinMessage { channel_id, message_id } } else { ChatCommand::PinMessage { channel_id, message_id } };
-                cx.cmd.send(Command::Chat(cmd));
+                super::super::pins::toggle_pin(cx, lc.ch, mid, pinned, ctx.input(|i| i.modifiers.shift));
             }
             if menu_item(ui, "Mark unread", MenuIcon::Glyph("✉"), pal.text) {
                 mark_unread(cx, lc.ch, mid);
@@ -267,7 +275,11 @@ pub(super) fn message_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mu
             if can_delete(own, moderator, kind) {
                 ui.separator();
                 if menu_item(ui, "Delete message", MenuIcon::Glyph("🗑"), pal.danger) {
-                    cx.view.confirm_delete = Some((lc.ch, mid));
+                    if ctx.input(|i| i.modifiers.shift) {
+                        cx.cmd.send(Command::DeleteMessage { channel_id: lc.ch, message_id: mid });
+                    } else {
+                        cx.view.confirm_delete = Some((lc.ch, mid));
+                    }
                 }
             }
             // No developer-mode setting here yet: the ID stays, last like Discord's.
