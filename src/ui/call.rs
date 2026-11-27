@@ -14,6 +14,8 @@
 //! Test hook `RUSTCORD_CALL_DEMO` (`demo`).
 //! OWNERSHIP: video-ui engineer.
 
+pub(in crate::ui) mod menus;
+
 use super::dm_call::PULSE_S;
 use super::screen_share::{self, ShareForm};
 use super::icons::{self, Icon};
@@ -37,6 +39,9 @@ const HEADER_H: f32 = 49.0;
 /// and 12 px in a short stage).
 const BAR_H: f32 = 80.0;
 const GAP: f32 = 8.0;
+/// The arrow beside the camera, microphone and headphones buttons, and the bar width it needs.
+const ARROW_W: f32 = 22.0;
+const ARROWS_MIN_W: f32 = 480.0;
 /// Narrower tiles would be unreadable: the grid scrolls instead.
 const MIN_TILE_W: f32 = 176.0;
 /// The text chat beside the stage.
@@ -771,11 +776,15 @@ fn controls(ui: &mut egui::Ui, cx: &mut UiCx<'_>, bar: Rect) {
     ];
     let outline = crate::theme::is_high_contrast(&cx.theme.colors);
     // 48 px circles, 12 px apart, 24 px between the groups; Disconnect a 64 px pill. All scaled
-    // down to 40 px buttons in a short stage's 64 px bar.
+    // down to 40 px buttons in a short stage's 64 px bar. Camera, microphone and headphones have an
+    // arrow (22 px, 4 px off the button) for their menu, left out when the stage is too narrow for them.
     let s = ((bar.height() - 24.0) / 48.0).min(1.0);
+    let arrow = |w: f32| if bar.width() >= ARROWS_MIN_W { w } else { 0.0 };
+    let (aw, ag) = (arrow(ARROW_W * s), arrow(4.0 * s));
+    // The button's index, its arrow's width, the gap after the group.
+    let layout = [(0, aw, 12.0), (1, 0.0, 24.0), (2, aw, 12.0), (3, aw, 24.0), (4, 0.0, 0.0)];
     let widths = [48.0, 48.0, 48.0, 48.0, 64.0].map(|w| w * s);
-    let gaps = [12.0, 24.0, 12.0, 24.0].map(|g| g * s);
-    let total: f32 = widths.iter().sum::<f32>() + gaps.iter().sum::<f32>();
+    let total: f32 = layout.iter().map(|&(i, a, g)| widths[i] + if a > 0.0 { ag + a } else { 0.0 } + g * s).sum();
     let mut x = bar.center().x - total / 2.0;
     let tk = cx.theme.tokens();
     let colors = (BUTTON, FG, cx.theme.colors.danger.to_color32(), (tk.danger_fill, tk.danger_label));
@@ -788,7 +797,8 @@ fn controls(ui: &mut egui::Ui, cx: &mut UiCx<'_>, bar: Rect) {
     p.rect_stroke(dock, round, Stroke::new(1.0, Color32::from_white_alpha(20)), StrokeKind::Inside);
     p.hline(dock.left() + round..=dock.right() - round, dock.top() + 1.5, Stroke::new(1.0, Color32::from_white_alpha(15)));
     let mut clicked = None;
-    for (i, b) in buttons.iter().enumerate() {
+    for &(i, a, gap) in &layout {
+        let b = &buttons[i];
         let rect = Rect::from_min_size(pos2(x, bar.center().y - 24.0 * s), vec2(widths[i], 48.0 * s));
         if b.show(ui, rect, 24.0 * s, &format!("call_control_{i}"), colors).clicked() {
             clicked = Some(i);
@@ -796,7 +806,23 @@ fn controls(ui: &mut egui::Ui, cx: &mut UiCx<'_>, bar: Rect) {
         if outline {
             ui.painter().rect_stroke(rect, 24.0 * s, Stroke::new(1.0, FG_MUTED), StrokeKind::Inside);
         }
-        x += widths[i] + gaps.get(i).copied().unwrap_or(0.0);
+        x += widths[i];
+        if a > 0.0 {
+            let tip = ["Camera options", "", "Input options", "Output options"][i];
+            let rect = Rect::from_min_size(pos2(x + ag, bar.center().y - 14.0 * s), vec2(a, 28.0 * s));
+            let enabled = i != 0 || capture::SUPPORTED;
+            let more = arrow_button(ui, rect, &format!("call_arrow_{i}"), tip, enabled, outline);
+            // Opening lists what the pick needs (local, no request).
+            if more.clicked() && !egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more)) {
+                cx.cmd.send(if i == 0 { video(VideoCommand::ListCameras) } else { Command::ListVoiceDevices });
+            }
+            match i {
+                0 => menus::camera_menu(cx, &more),
+                _ => menus::device_menu(cx, &more, i == 3, egui::RectAlign::TOP_START),
+            }
+            x += ag + a;
+        }
+        x += gap * s;
     }
     match clicked {
         Some(0) => toggle_camera(cx),
@@ -805,6 +831,25 @@ fn controls(ui: &mut egui::Ui, cx: &mut UiCx<'_>, bar: Rect) {
         Some(4) => cx.cmd.send(Command::LeaveVoice),
         _ => {}
     }
+}
+
+/// The arrow beside a control: a small pill with a ∧, brighter while hovered or its menu is open.
+fn arrow_button(ui: &mut egui::Ui, rect: Rect, salt: &str, tip: &str, enabled: bool, outline: bool) -> egui::Response {
+    let resp = ui.interact(rect, ui.make_persistent_id(salt), if enabled { Sense::click() } else { Sense::hover() });
+    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    let rect = super::motion::pressed(&resp, rect);
+    let hot = enabled && (resp.hovered() || resp.has_focus() || open);
+    let alpha = if enabled { 1.0 } else { 0.4 };
+    let p = ui.painter();
+    p.rect_filled(rect, rect.height() / 2.0, if hot { BUTTON.lerp_to_gamma(FG, 0.12) } else { BUTTON }.gamma_multiply(alpha));
+    if outline {
+        p.rect_stroke(rect, rect.height() / 2.0, Stroke::new(1.0, FG_MUTED), StrokeKind::Inside);
+    }
+    let (k, color) = (rect.center(), if hot { FG } else { FG_MUTED }.gamma_multiply(alpha));
+    p.add(Shape::line(vec![k + vec2(-3.5, 1.75), k + vec2(0.0, -1.75), k + vec2(3.5, 1.75)], Stroke::new(1.5, color)));
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, tip));
+    let resp = if open { resp } else { resp.on_hover_text(tip) };
+    if enabled { resp.on_hover_cursor(CursorIcon::PointingHand) } else { resp }
 }
 
 /// Test hook `RUSTCORD_CALL_DEMO=<comma list>`, with `RUSTCORD_OPEN=voice:<id>,channel:<id>`

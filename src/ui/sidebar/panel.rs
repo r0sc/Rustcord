@@ -643,80 +643,9 @@ fn voice_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, group: Rect, output: bool,
         cx.cmd.send(Command::ListVoiceDevices);
     }
     let more = if open { more } else { more.on_hover_text(label) };
-    device_menu(cx, &more.on_hover_cursor(egui::CursorIcon::PointingHand), output);
+    crate::ui::call::menus::device_menu(cx, &more.on_hover_cursor(egui::CursorIcon::PointingHand), output, egui::RectAlign::TOP_START);
     resp.widget_info(|| WidgetInfo::selected(Role::Button, true, slashed, tip));
     resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-}
-
-/// The ∨ menu of the microphone / headphones (`output`): the devices of the last
-/// `ListVoiceDevices`, Default first and the pick ticked (a pick goes to the voice task and is
-/// saved, like on the Voice & Video page), then a link to that page.
-fn device_menu(cx: &mut UiCx<'_>, chevron: &egui::Response, output: bool) {
-    let (text, muted) = (cx.theme.colors.text.to_color32(), cx.theme.colors.text_muted.to_color32());
-    let (list, current) = if output { (&cx.state.voice.outputs, &cx.settings.voice_output) } else { (&cx.state.voice.inputs, &cx.settings.voice_input) };
-    let (mut pick, mut page, mut volume) = (None, false, false);
-    // Close on a click outside only: a click on the slider must not close the menu, a row closes it by hand.
-    egui::Popup::menu(chevron).align(egui::RectAlign::TOP_START).gap(8.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-        menu_setup(ui);
-        ui.set_max_width(280.0);
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-        ui.label(egui::RichText::new(if output { "Output device" } else { "Input device" }).size(12.0).color(muted));
-        for name in std::iter::once(None).chain(list.iter().map(Some)) {
-            let glyph = if current.as_ref() == name { "✔" } else { "" };
-            if menu_item(ui, name.map_or("Default", String::as_str), MenuIcon::Glyph(glyph), text) {
-                pick = Some(name.cloned());
-                ui.close();
-            }
-        }
-        ui.separator();
-        ui.label(egui::RichText::new(if output { "Output volume" } else { "Input volume" }).size(12.0).color(muted));
-        let (value, max) = if output {
-            (&mut cx.settings.voice_output_volume, crate::voice::audio::MAX_OUTPUT_VOLUME)
-        } else {
-            (&mut cx.settings.voice_input_volume, crate::voice::audio::MAX_INPUT_VOLUME)
-        };
-        // Indented like the row text, the value box ending on the icon column.
-        // A fixed value box, so the menu keeps its width from 0 to 200 %.
-        let pad = ui.spacing().button_padding.x;
-        ui.spacing_mut().interact_size.x = 52.0;
-        let sp = ui.spacing();
-        let width = ui.available_width() - 2.0 * pad - sp.item_spacing.x - sp.interact_size.x;
-        let r = ui
-            .horizontal(|ui| {
-                ui.add_space(pad);
-                ui.spacing_mut().slider_width = width.max(60.0);
-                ui.add(egui::Slider::new(value, 0..=max).suffix(" %"))
-            })
-            .inner;
-        if r.changed() {
-            if output {
-                crate::voice::audio::set_output_volume(*value);
-            } else {
-                crate::voice::audio::set_input_volume(*value);
-            }
-        }
-        // shortcut: saved when a drag ends or a click/typed value lands (a small toml write), not per drag frame.
-        volume = r.drag_stopped() || (r.changed() && !r.dragged());
-        ui.separator();
-        page = menu_item(ui, "Voice settings", MenuIcon::Glyph("⚙"), text);
-        if page {
-            ui.close();
-        }
-    });
-    if volume && let Err(e) = cx.settings.save() {
-        cx.view.toast(format!("Could not save settings: {e}"), true);
-    }
-    if let Some(name) = pick {
-        *(if output { &mut cx.settings.voice_output } else { &mut cx.settings.voice_input }) = name;
-        cx.cmd.send(Command::SetVoiceDevices { input: cx.settings.voice_input.clone(), output: cx.settings.voice_output.clone() });
-        if let Err(e) = cx.settings.save() {
-            cx.view.toast(format!("Could not save settings: {e}"), true);
-        }
-    }
-    if page {
-        cx.view.settings_page = super::super::user_settings::Page::VoiceVideo;
-        cx.view.settings_open = true;
-    }
 }
 
 /// Test hook `RUSTCORD_OPEN=status:<online|idle|dnd|invisible>`: my status as the gateway would

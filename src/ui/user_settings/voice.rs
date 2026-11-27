@@ -49,6 +49,23 @@ fn input_mode(s: &Settings) -> InputMode {
     }
 }
 
+/// The quick Voice activity / Push to talk switch (voice panel, call bar): the mode to send, or None
+/// when nothing changes or push to talk has no key yet (the caller opens the page to record one).
+pub(in crate::ui) fn quick_mode(s: &Settings, push_to_talk: bool) -> Option<InputMode> {
+    if s.push_to_talk == push_to_talk || (push_to_talk && s.push_to_talk_key == 0) {
+        return None;
+    }
+    Some(if push_to_talk { InputMode::PushToTalk { vk: s.push_to_talk_key } } else { InputMode::VoiceActivity { threshold_db: s.voice_threshold_db } })
+}
+
+/// Applies `quick_mode`: saved settings and the voice task. True when it changed.
+pub(in crate::ui) fn set_quick_mode(s: &mut Settings, push_to_talk: bool, cmd: &CommandSender) -> bool {
+    let Some(mode) = quick_mode(s, push_to_talk) else { return false };
+    s.push_to_talk = push_to_talk;
+    cmd.send(Command::SetVoiceInputMode(mode));
+    true
+}
+
 /// At startup: hands the saved devices and input mode to the voice task (local, no request).
 pub(in crate::ui) fn restore(s: &Settings, cmd: &CommandSender) {
     crate::voice::audio::set_input_volume(s.voice_input_volume);
@@ -520,6 +537,17 @@ mod tests {
         assert_eq!(key_name(0), "Record keybind");
     }
 
+    #[test]
+    fn quick_mode_switches_and_push_to_talk_needs_a_key() {
+        let mut s = Settings { voice_threshold_db: -42.0, ..Settings::default() };
+        assert_eq!(quick_mode(&s, false), None, "already voice activity");
+        assert_eq!(quick_mode(&s, true), None, "no key recorded yet");
+        s.push_to_talk_key = 0x56;
+        assert_eq!(quick_mode(&s, true), Some(InputMode::PushToTalk { vk: 0x56 }));
+        s.push_to_talk = true;
+        assert_eq!(quick_mode(&s, true), None);
+        assert_eq!(quick_mode(&s, false), Some(InputMode::VoiceActivity { threshold_db: -42.0 }));
+    }
     #[test]
     fn push_to_talk_key_from_window_input() {
         let ctx = egui::Context::default();

@@ -47,7 +47,7 @@ pub(super) use alerts::time_combo;
 pub(super) use keybinds::{Bind, parse, shortcut};
 pub(super) use status::account_popout;
 pub use status::custom_status_modal;
-pub(super) use voice::restore as restore_voice;
+pub(super) use voice::{restore as restore_voice, set_quick_mode};
 
 use super::icons::{self, Icon};
 use super::messages::Pal;
