@@ -11,7 +11,7 @@ use super::*;
 /// (`ApiError::MfaRequired`) an error without logout. Images are files the user picked,
 /// size-checked and sent as data URIs (`api::account::image_data_uri`). Routes and bodies are
 /// in the `api/account.rs` / `api/guild_admin.rs` doc comments.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 #[allow(dead_code, reason = "sent by the account/server UI, which is not built yet")]
 pub enum AccountCommand {
     // ----- settings proto (§3.1, §3.9). GET settings-proto/1, edit one top-level field
@@ -447,6 +447,32 @@ impl AccountCommand {
             _ => return None,
         })
     }
+
+    /// Server management Discord also answers with 60003 in a server that requires 2FA for
+    /// moderation: kicks, bans, and role, channel and server edits. Kept apart from `mfa_retry`
+    /// (account security) because these are cheap to copy whole.
+    pub(super) fn moderation_retry(&self) -> Option<AccountCommand> {
+        use AccountCommand as C;
+        matches!(
+            self,
+            C::KickMember { .. }
+                | C::BanMember { .. }
+                | C::Unban { .. }
+                | C::CreateRole { .. }
+                | C::UpdateRole { .. }
+                | C::DeleteRole { .. }
+                | C::ReorderRoles { .. }
+                | C::AddMemberRole { .. }
+                | C::RemoveMemberRole { .. }
+                | C::CreateChannel { .. }
+                | C::UpdateChannel { .. }
+                | C::DeleteChannel { .. }
+                | C::SetPermissionOverwrite { .. }
+                | C::DeletePermissionOverwrite { .. }
+                | C::UpdateGuild { .. }
+        )
+        .then(|| self.clone())
+    }
 }
 
 /// The 2FA re-check a gated action waits for (`AccountEvent::Mfa`).
@@ -552,7 +578,7 @@ fn rotate<T: Send + 'static, F>(
 pub(super) fn handle_account(cmd: AccountCommand, session: &mut Option<Session>, sink: &EventSink, finish: Option<MfaFinish>) {
     let op = cmd.op();
     if let Some(s) = session.as_mut() {
-        s.gate = cmd.mfa_retry().map(|retry| Gate { op, retry, finish });
+        s.gate = cmd.mfa_retry().or_else(|| cmd.moderation_retry()).map(|retry| Gate { op, retry, finish });
     }
     handle_account_cmd(cmd, op, session, sink);
     // Every arm spawns at most once; nothing may inherit this command's gate.
@@ -917,5 +943,29 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
                 Some(ev(AccountEvent::Done { op, result }))
             },
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moderation_and_server_edits_keep_a_retry_copy_and_reads_do_not() {
+        let (g, u) = (Id(1), Id(2));
+        for c in [
+            AccountCommand::KickMember { guild_id: g, user_id: u, reason: None },
+            AccountCommand::BanMember { guild_id: g, user_id: u, reason: None, delete_message_seconds: 0 },
+            AccountCommand::Unban { guild_id: g, user_id: u },
+            AccountCommand::UpdateRole { guild_id: g, role_id: u, patch: RolePatch::default() },
+            AccountCommand::DeleteRole { guild_id: g, role_id: u },
+            AccountCommand::UpdateChannel { channel_id: u, patch: ChannelPatch::default() },
+            AccountCommand::DeleteChannel { channel_id: u },
+            AccountCommand::UpdateGuild { guild_id: g, patch: GuildPatch::default() },
+        ] {
+            assert_eq!(c.moderation_retry().expect("gated").op(), c.op());
+        }
+        assert!(AccountCommand::FetchBans { guild_id: g, after: None }.moderation_retry().is_none());
+        assert!(AccountCommand::DisableTotp.moderation_retry().is_none());
     }
 }
