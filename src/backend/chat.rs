@@ -56,6 +56,9 @@ pub enum ChatCommand {
     /// Who reacted (§1.9): `GET …/reactions/{emoji}?type=0|1&limit=100&after=` -> `ReactionUsers`.
     #[allow(dead_code, reason = "sent by the who-reacted popout, which is not built yet")]
     FetchReactionUsers { channel_id: Id, message_id: Id, emoji: Emoji, burst: bool, after: Option<Id> },
+    /// Publish a post of an announcement channel: `POST …/messages/{m}/crosspost`. The
+    /// MESSAGE_UPDATE sets the CROSSPOSTED flag. Failures: `ActionFailed`.
+    Publish { channel_id: Id, message_id: Id },
     /// Manage Messages: remove one person's reaction (`burst` = a Super Reaction):
     /// `DELETE …/reactions/{emoji}/{type}/{user}`. Failures: `ActionFailed`.
     RemoveUserReaction { channel_id: Id, message_id: Id, emoji: Emoji, burst: bool, user_id: Id },
@@ -337,6 +340,12 @@ pub(super) fn handle_chat(cmd: ChatCommand, session: &mut Option<Session>, sink:
                 move |result| Some(chat_ev(ChatEvent::ReactionUsers { channel_id, message_id, emoji, after, result })),
             );
         }
+        C::Publish { channel_id, message_id } => rest(
+            session,
+            sink,
+            move |api| async move { api.crosspost(channel_id, message_id).await },
+            failed("Could not publish the message"),
+        ),
         C::RemoveUserReaction { channel_id, message_id, emoji, burst, user_id } => rest(
             session,
             sink,

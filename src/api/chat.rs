@@ -114,6 +114,13 @@ impl ApiClient {
         self.send_json(Method::GET, url, None).await
     }
 
+    /// Announcement channels: `POST /channels/{c}/messages/{m}/crosspost` sends the post to every
+    /// following server (10 per hour per channel; a 429 comes back as the error, never later).
+    pub async fn crosspost(&self, channel_id: Id, message_id: Id) -> Result<(), ApiError> {
+        let url = Self::url(&["channels", &channel_id.to_string(), "messages", &message_id.to_string(), "crosspost"]);
+        self.send(Method::POST, url, None).await.map(drop)
+    }
+
     /// Manage Messages: `DELETE /channels/{c}/messages/{m}/reactions/{emoji}/{type}/{user}`
     /// removes one person's reaction (type 1 = Super Reaction). The gateway's REACTION_REMOVE
     /// carries the change.

@@ -269,6 +269,14 @@ pub(super) fn message_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mu
             if menu_item(ui, "Copy message link", MenuIcon::Icon(Icon::Link), pal.text) {
                 ctx.copy_text(message_link(lc.guild_id, lc.ch, mid));
             }
+            if can_publish(lc.kind, kind, flags, own && lc.can_send, moderator) && menu_item(ui, "Publish", MenuIcon::Glyph("📢"), pal.text) {
+                cx.view.confirm(
+                    "Publish message",
+                    "This sends the post to every server that follows this channel. It can't be taken back.",
+                    "Publish",
+                    Command::Chat(ChatCommand::Publish { channel_id: lc.ch, message_id: mid }),
+                );
+            }
             if (own || moderator) && embeds && menu_item(ui, "Remove embeds", MenuIcon::Glyph("🚫"), pal.text) {
                 let then = Command::Chat(ChatCommand::SuppressEmbeds { channel_id: lc.ch, message_id: mid, flags });
                 if own {
@@ -332,6 +340,18 @@ fn mark_unread(cx: &mut UiCx<'_>, ch: Id, mid: Id) {
     if cx.settings.send_read_acks {
         cx.cmd.send(Command::Chat(ChatCommand::MarkUnread { channel_id: ch, message_id: target, mention_count }));
     }
+}
+
+/// Announcement channel type.
+const ANNOUNCEMENT: u8 = 5;
+/// Message flags: CROSSPOSTED (already published) and IS_CROSSPOST (a copy from a followed channel).
+const CROSSPOSTED: u64 = 1;
+const IS_CROSSPOST: u64 = 1 << 1;
+
+/// "Publish": a normal post in an announcement channel that went out to no one yet. Your own
+/// need Send Messages (`own_sendable`), other people's Manage Messages (`moderator`).
+fn can_publish(channel_kind: u8, msg_kind: u8, flags: u64, own_sendable: bool, moderator: bool) -> bool {
+    channel_kind == ANNOUNCEMENT && matches!(msg_kind, 0 | 19) && flags & (CROSSPOSTED | IS_CROSSPOST) == 0 && (own_sendable || moderator)
 }
 
 /// The "View reactions" dialog is open (Esc closes it and nothing else).
@@ -498,7 +518,7 @@ pub(super) fn delete_modal(ctx: &egui::Context, cx: &mut UiCx<'_>, lc: &Lcx) {
 
 #[cfg(test)]
 mod tests {
-    use super::{can_delete, manages_messages};
+    use super::{can_delete, can_publish, manages_messages};
     use crate::model::perm;
 
     #[test]
@@ -514,6 +534,17 @@ mod tests {
         assert!(!can_delete(false, false, 0));
         assert!(can_delete(false, true, 0));
         assert!(can_delete(false, true, 7));
+    }
+
+    #[test]
+    fn publish_shows_once_in_announcement_channels_with_the_right_permission() {
+        assert!(can_publish(5, 0, 0, true, false));
+        assert!(can_publish(5, 19, 0, false, true), "a reply, by a moderator");
+        assert!(!can_publish(0, 0, 0, true, true), "a text channel");
+        assert!(!can_publish(5, 0, 1, true, true), "already published");
+        assert!(!can_publish(5, 0, 2, true, true), "a copy of a followed channel");
+        assert!(!can_publish(5, 7, 0, true, true), "a system message");
+        assert!(!can_publish(5, 0, 0, false, false), "someone else's, no Manage Messages");
     }
 
     #[test]
