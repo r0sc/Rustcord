@@ -37,6 +37,8 @@ use egui::containers::menu::{MenuConfig, SubMenuButton};
 use egui::{Align2, Button, Color32, PopupCloseBehavior, Rect, RichText, Role, Sense, Shape, Stroke, TextEdit, UiBuilder, Vec2, WidgetInfo, pos2, vec2};
 use std::path::PathBuf;
 
+mod moderation;
+
 /// Mute presets (FEATURES_NOTES §4.11); None = until I unmute.
 const MUTE_FOR: [(&str, Option<u32>); 6] = [
     ("For 15 minutes", Some(900)),
@@ -97,6 +99,8 @@ pub struct ServerMenuUi {
     nick: Option<(Id, String)>,
     /// Apply to join: one answer per form field (`filled`).
     apply: Vec<Answer>,
+    /// Timeout ▸ in a member menu: the reason typed (the audit log's).
+    reason: String,
 }
 
 impl Default for ServerMenuUi {
@@ -116,6 +120,7 @@ impl Default for ServerMenuUi {
             op: None,
             nick: None,
             apply: Vec::new(),
+            reason: String::new(),
         }
     }
 }
@@ -574,7 +579,9 @@ pub fn category_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, categor
 }
 
 /// A member's admin items (member list, voice users, server settings > Members): Roles ▸,
-/// Change Nickname ▸, Kick, Ban. Each only with the permission and a higher top role.
+/// Change Nickname ▸, Mod view, the voice moderation of someone in voice (Server mute, Server
+/// deafen, Move to ▸, Disconnect), Timeout ▸, Kick, Ban. Each only with the permission (and a
+/// higher top role where Discord asks for one).
 pub fn member_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, user_id: Id) {
     let me = cx.state.me.as_ref().is_some_and(|u| u.id == user_id);
     let danger = cx.theme.colors.danger.to_color32();
@@ -584,7 +591,9 @@ pub fn member_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, use
     let kick = AccountCommand::KickMember { guild_id, user_id, reason: None };
     let ban = AccountCommand::BanMember { guild_id, user_id, reason: None, delete_message_seconds: 0 };
     let (can_kick, can_ban) = (cx.state.account_check(&kick).is_ok(), cx.state.account_check(&ban).is_ok());
-    if roles.is_empty() && !can_nick && !can_kick && !can_ban {
+    let can_timeout = moderation::can_timeout(cx.state, guild_id, user_id);
+    if roles.is_empty() && !can_nick && !can_kick && !can_ban && !can_timeout
+    {
         return;
     }
     ui.separator();
@@ -595,6 +604,9 @@ pub fn member_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, use
         nick_submenu(ui, cx, guild_id, user_id, me);
     }
     let name = user_name(cx.state, guild_id, user_id);
+    if can_timeout {
+        moderation::timeout_menu(ui, cx, guild_id, user_id);
+    }
     if can_kick && menu_item(ui, &format!("Kick {name}"), MenuIcon::Icon(Icon::PersonRemove), danger) {
         open(cx, Modal::Moderate { guild_id, user_id, ban: false });
     }

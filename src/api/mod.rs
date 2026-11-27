@@ -10,6 +10,7 @@ pub mod calls;
 pub mod cdn;
 pub mod chat;
 pub mod collectibles;
+pub mod community;
 pub mod cosmetics;
 pub mod guild_admin;
 pub mod props;

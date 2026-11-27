@@ -93,6 +93,10 @@ pub enum Command {
     /// Settings proto, own profile, server administration, invites, notification settings;
     /// answered with `BackendEvent::Account`. docs/ACCOUNT_SERVER_DESIGN.md.
     Account(AccountCommand),
+    /// Moderation and server features (timeouts, voice moderation, clone channel, Mod View,
+    /// friend invites): failures arrive as `ActionFailed`, what the UI waits on in a slot it
+    /// holds (`backend/community.rs`).
+    Community(CommunityCommand),
     /// Game detection and activity icons (`crate::activity`); answered with
     /// `BackendEvent::Activity`.
     Activity(crate::activity::ActivityCommand),
@@ -108,13 +112,16 @@ pub enum Command {
 
 mod account;
 mod chat;
+mod community;
 mod social;
 
 pub use account::*;
 pub use chat::*;
+pub use community::*;
 pub use social::*;
 use account::handle_account;
 use chat::{ChatBackend, handle_chat};
+use community::handle_community;
 use social::handle_social;
 
 
@@ -1086,6 +1093,7 @@ async fn run(
             Command::Chat(c) => handle_chat(c, &mut session, &sink, &props, &mut chat),
             Command::Social(c) => handle_social(c, &mut session, &sink),
             Command::Account(c) => handle_account(c, &mut session, &sink, None),
+            Command::Community(c) => handle_community(c, &mut session, &sink),
             Command::Activity(c) => handle_activity(c, &mut session, &sink, &activity),
             Command::Rpc(c) => rpc.send(c),
             Command::RpcRequest(r) => handle_rpc(r, &mut session, &sink, &rpc),
