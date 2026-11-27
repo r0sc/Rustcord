@@ -174,12 +174,12 @@ impl ApiClient {
     /// `colors.primary_color`) -> the new role's id. 30005 -> readable text.
     pub async fn create_role(&self, guild_id: Id, role: &RolePatch) -> Result<Id, ApiError> {
         let url = Self::url(&["guilds", &guild_id.to_string(), "roles"]);
-        id_of(self.send_admin(Method::POST, url, Some(role_body(role).into()), &[]).await?).await
+        id_of(self.send_admin(Method::POST, url, Some(role_body_with_icon(role).await?.into()), &[]).await?).await
     }
 
     /// `PATCH /guilds/{g}/roles/{r}` with the set fields. Nothing set -> no request.
     pub async fn update_role(&self, guild_id: Id, role_id: Id, patch: &RolePatch) -> Result<(), ApiError> {
-        let body = role_body(patch);
+        let body = role_body_with_icon(patch).await?;
         if body.is_empty() {
             return Ok(());
         }
@@ -648,7 +648,23 @@ fn role_body(r: &RolePatch) -> Map<String, Value> {
     if let Some(mentionable) = r.mentionable {
         m.insert("mentionable".into(), mentionable.into());
     }
+    if let Some(e) = &r.unicode_emoji {
+        m.insert("unicode_emoji".into(), json!(e));
+    }
     m
+}
+
+/// `role_body` plus the icon: a picked file becomes a 128x128 data URI, `Some(None)` -> null.
+async fn role_body_with_icon(r: &RolePatch) -> Result<Map<String, Value>, ApiError> {
+    let mut m = role_body(r);
+    if let Some(icon) = &r.icon {
+        let uri = match icon {
+            Some(path) => Some(image_data_uri(path.clone(), ImageKind::Emoji).await?),
+            None => None,
+        };
+        m.insert("icon".into(), json!(uri));
+    }
+    Ok(m)
 }
 
 /// Notification-settings PATCH body (None = nothing to change). A timed mute ends `now` +
@@ -831,6 +847,11 @@ mod tests {
         assert_eq!(Value::Object(role_body(&extra))["colors"], json!({"primary_color":16711680,"secondary_color":1,"tertiary_color":2}));
         let rename = RolePatch { name: Some("x".into()), ..Default::default() }.keep_saved_colors(&saved);
         assert!(!role_body(&rename).contains_key("colors"));
+        // An emoji icon and its removal; the image icon (a file) is added by `role_body_with_icon`.
+        let emoji = RolePatch { unicode_emoji: Some(Some("🦀".into())), ..Default::default() };
+        assert_eq!(Value::Object(role_body(&emoji)), json!({"unicode_emoji":"🦀"}));
+        let clear = RolePatch { unicode_emoji: Some(None), ..Default::default() };
+        assert_eq!(Value::Object(role_body(&clear)), json!({"unicode_emoji":null}));
 
         let moves = [
             ChannelPosition { id: Id(1), position: 0, parent_id: None, lock_permissions: false },

@@ -360,6 +360,7 @@ pub(super) fn role_editor(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, ro
             paint_dot(ui.painter(), dot.center(), 6.0, &preview);
             ui.add(egui::Label::new(gradient_job(name, FontId::new(pal.body(), crate::theme::medium_family()), &label)).selectable(false));
         });
+        icon_row(ui, &mut *cx.images, theme, &pal, state, guild_id, role, &mut s.role, can);
         ui.add_space(12.0);
         hairline(ui, &pal);
         let hoist = s.role.hoist.unwrap_or(role.hoist);
@@ -380,13 +381,112 @@ pub(super) fn role_editor(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, ro
     let dirty = s.role != RolePatch::default();
     let name_ok = s.role.name.as_ref().is_none_or(|n| !n.trim().is_empty());
     let patch = s.role.clone().keep_saved_colors(role);
-    let why_not = if name_ok { state.account_check(&AccountCommand::UpdateRole { guild_id, role_id, patch: patch.clone() }).err() } else { Some("A role needs a name.") };
+    let emoji_ok = s.role.unicode_emoji.as_ref().and_then(Option::as_deref).is_none_or(valid_role_emoji);
+    let why_not = if !emoji_ok { Some("Use a single emoji for the role icon.") } else if name_ok { state.account_check(&AccountCommand::UpdateRole { guild_id, role_id, patch: patch.clone() }).err() } else { Some("A role needs a name.") };
     match save_bar(ui, cx, dirty, why_not) {
         Some(true) => acts.push(Act::Save(AccountCommand::UpdateRole { guild_id, role_id, patch })),
         Some(false) => reset(cx),
         None => {}
     }
     apply(cx, guild_id, acts);
+}
+
+/// Whether a server may give roles icons (Discord's `ROLE_ICONS` perk, Boost level 2).
+fn role_icons_ok(state: &AppState, guild_id: Id) -> bool {
+    state.guild(guild_id).is_some_and(|g| g.features.iter().any(|f| f == "ROLE_ICONS"))
+}
+
+/// A role's icon as a unicode emoji: one short symbol, no letters, digits or spaces.
+pub(super) fn valid_role_emoji(text: &str) -> bool {
+    let t = text.trim();
+    !t.is_empty() && t.chars().count() <= 8 && t.chars().all(|c| !c.is_alphanumeric() && !c.is_whitespace() && !c.is_ascii())
+}
+
+/// The picked image replaces a saved emoji (Discord keeps one of the two).
+pub(super) fn pick_icon_image(draft: &mut RolePatch, saved: &crate::model::Role, path: PathBuf) {
+    draft.icon = Some(Some(path));
+    draft.unicode_emoji = saved.unicode_emoji.as_ref().filter(|e| !e.is_empty()).map(|_| None);
+}
+
+/// Typed emoji: it replaces a saved or picked image; text equal to the saved one is no change.
+pub(super) fn pick_icon_emoji(draft: &mut RolePatch, saved: &crate::model::Role, text: &str) {
+    let text = text.trim();
+    let had_emoji = saved.unicode_emoji.as_ref().is_some_and(|e| !e.is_empty());
+    draft.unicode_emoji = if text.is_empty() {
+        had_emoji.then_some(None)
+    } else {
+        (saved.unicode_emoji.as_deref() != Some(text)).then(|| Some(text.to_owned()))
+    };
+    draft.icon = (!text.is_empty() && saved.icon.as_ref().is_some_and(|i| !i.is_empty())).then_some(None);
+}
+
+/// Remove: whichever icon the role would have.
+pub(super) fn clear_icon(draft: &mut RolePatch, saved: &crate::model::Role) {
+    draft.icon = saved.icon.as_ref().filter(|i| !i.is_empty()).map(|_| None);
+    draft.unicode_emoji = saved.unicode_emoji.as_ref().filter(|e| !e.is_empty()).map(|_| None);
+}
+
+/// What the role would show after saving: an image (picked file or saved hash) or an emoji.
+fn icon_now<'a>(draft: &'a RolePatch, saved: &'a crate::model::Role) -> (Option<&'a PathBuf>, bool, Option<&'a str>) {
+    let picked = draft.icon.as_ref().and_then(Option::as_ref);
+    let saved_image = match &draft.icon {
+        None => saved.icon.as_deref().is_some_and(|i| !i.is_empty()),
+        Some(_) => false,
+    };
+    let emoji = match &draft.unicode_emoji {
+        None => saved.unicode_emoji.as_deref(),
+        Some(e) => e.as_deref(),
+    };
+    (picked, saved_image, emoji.filter(|e| !e.is_empty()))
+}
+
+/// The Display tab's "Role icon": an image or an emoji, shown while the server has the perk.
+#[allow(clippy::too_many_arguments)]
+fn icon_row(ui: &mut egui::Ui, images: &mut crate::ui::images::ImageCache, theme: &crate::theme::Theme, pal: &Pal, state: &AppState, guild_id: Id, saved: &crate::model::Role, draft: &mut RolePatch, can: bool) {
+    let (picked, saved_image, emoji) = icon_now(draft, saved);
+    let has = picked.is_some() || saved_image || emoji.is_some();
+    let ok = role_icons_ok(state, guild_id);
+    field_label(ui, theme, "Role icon");
+    if !ok && !has {
+        hint(ui, theme, "Role icons are a Server Boost perk.");
+        return;
+    }
+    let has_pick = picked.is_some();
+    let (picked_name, emoji_text) = (picked.and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()), emoji.map(str::to_owned));
+    let url = (picked.is_none() && saved_image).then(|| saved.icon.as_deref().and_then(|h| cdn::role_icon_url(saved.id, h, 64))).flatten();
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
+        ui.painter().circle_filled(rect.center(), 16.0, pal.surface);
+        if let Some(e) = &emoji_text {
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, e, FontId::proportional(18.0), pal.text);
+        } else if has_pick {
+            icons::paint(ui.painter(), Icon::Check, Rect::from_center_size(rect.center(), Vec2::splat(16.0)), pal.text, Color32::TRANSPARENT);
+        } else if let Some(t) = url.and_then(|u| images.get(ui.ctx(), &u, 64, false)) {
+            egui::Image::from_texture(t).corner_radius(16).paint_at(ui, rect);
+        }
+        let enabled = can && ok;
+        if button(ui, pal, Btn::Secondary, "Upload image", enabled).clicked()
+            && let Some(path) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"]).pick_file()
+        {
+            pick_icon_image(draft, saved, path);
+        }
+        if has && button(ui, pal, Btn::Ghost, "Remove", can).clicked() {
+            clear_icon(draft, saved);
+        }
+    });
+    if let Some(n) = picked_name {
+        hint(ui, theme, &n);
+    }
+    let mut text = emoji_text.unwrap_or_default();
+    let before = text.clone();
+    ui.add_enabled(can && ok, TextEdit::singleline(&mut text).char_limit(8).hint_text("Or paste an emoji").desired_width(180.0));
+    if text != before {
+        pick_icon_emoji(draft, saved, &text);
+    }
+    if !text.trim().is_empty() && !valid_role_emoji(&text) {
+        error_text(ui, theme, "Use a single emoji.");
+    }
+    hint(ui, theme, "Shown beside the role's members' names. Images are resized to 128×128.");
 }
 
 /// How a role is coloured (the Display tab's "Role style").
@@ -535,6 +635,32 @@ mod tests {
         assert_eq!(name(32), Some("Request to Speak"));
         assert_eq!(name(41), Some("View Creator Monetization Analytics"));
         assert_eq!(name(48), Some("Set Voice Channel Status"));
+    }
+
+    #[test]
+    fn role_icons_follow_the_perk_and_keep_one_of_image_and_emoji() {
+        let mut state = AppState::default();
+        state.guilds.push(crate::model::Guild { id: Id(1), ..Default::default() });
+        assert!(!role_icons_ok(&state, Id(1)), "needs ROLE_ICONS");
+        state.guilds[0].features.push("ROLE_ICONS".into());
+        assert!(role_icons_ok(&state, Id(1)));
+
+        assert!(valid_role_emoji("🦀") && valid_role_emoji(" 🏳️‍🌈 "));
+        assert!(!valid_role_emoji("") && !valid_role_emoji("ab") && !valid_role_emoji("1") && !valid_role_emoji("two words"));
+
+        let with_image = crate::model::Role { id: Id(5), icon: Some("h".into()), ..Default::default() };
+        let with_emoji = crate::model::Role { id: Id(5), unicode_emoji: Some("🦀".into()), ..Default::default() };
+        let mut d = RolePatch::default();
+        pick_icon_emoji(&mut d, &with_image, "🔥");
+        assert_eq!((d.unicode_emoji.clone(), d.icon.clone()), (Some(Some("🔥".into())), Some(None)), "an emoji drops the saved image");
+        pick_icon_emoji(&mut d, &with_emoji, "🦀");
+        assert_eq!(d, RolePatch::default(), "the saved emoji again is no change");
+        pick_icon_image(&mut d, &with_emoji, PathBuf::from("a.png"));
+        assert_eq!((d.icon.clone(), d.unicode_emoji.clone()), (Some(Some(PathBuf::from("a.png"))), Some(None)), "an image drops the saved emoji");
+        clear_icon(&mut d, &with_image);
+        assert_eq!((d.icon.clone(), d.unicode_emoji.clone()), (Some(None), None));
+        clear_icon(&mut d, &crate::model::Role::default());
+        assert_eq!(d, RolePatch::default(), "nothing saved, nothing to remove");
     }
 
     #[test]

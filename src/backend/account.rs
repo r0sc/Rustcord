@@ -250,6 +250,11 @@ pub struct RolePatch {
     pub extra_colors: Option<[Option<u32>; 2]>,
     pub hoist: Option<bool>,
     pub mentionable: Option<bool>,
+    /// Role icon image file (`Some(None)` removes it; needs the `ROLE_ICONS` feature).
+    pub icon: Option<Option<PathBuf>>,
+    /// Role icon as a unicode emoji (`Some(None)` removes it). Discord keeps one of icon and
+    /// emoji, so the UI sets the other to `Some(None)`.
+    pub unicode_emoji: Option<Option<String>>,
 }
 
 impl RolePatch {
