@@ -180,16 +180,14 @@ pub struct GoLiveCaps {
 }
 
 /// Discord's tiers: everybody streams 720p30; the server's boost level 1 adds 60 fps, level 2
-/// 1080p60; Nitro (type 1 Classic, 2 Nitro; Basic, 3, gets nothing) streams source resolution
-/// at 60 fps anywhere. The best of the account's and the server's.
+/// 1080p60; Nitro Classic (type 1) streams 1080p60 anywhere, Nitro (type 2) source resolution at
+/// 60 fps (Basic, 3, gets nothing). The best of the account's and the server's.
 pub fn go_live_caps(premium_type: u8, boost_tier: u8) -> GoLiveCaps {
-    if matches!(premium_type, 1 | 2) {
-        return GoLiveCaps { max_height: SOURCE_HEIGHT, fps: 60 };
-    }
-    match boost_tier {
-        0 => GoLiveCaps { max_height: 720, fps: 30 },
-        1 => GoLiveCaps { max_height: 720, fps: 60 },
-        _ => GoLiveCaps { max_height: 1080, fps: 60 },
+    match (premium_type, boost_tier) {
+        (2, _) => GoLiveCaps { max_height: SOURCE_HEIGHT, fps: 60 },
+        (1, _) | (_, 2..) => GoLiveCaps { max_height: 1080, fps: 60 },
+        (_, 1) => GoLiveCaps { max_height: 720, fps: 60 },
+        _ => GoLiveCaps { max_height: 720, fps: 30 },
     }
 }
 
@@ -531,7 +529,8 @@ mod tests {
         assert_eq!(go_live_caps(0, 2), caps(1080, 60));
         assert_eq!(go_live_caps(0, 3), caps(1080, 60));
         assert_eq!(go_live_caps(2, 0), caps(SOURCE_HEIGHT, 60));
-        assert_eq!(go_live_caps(1, 3), caps(SOURCE_HEIGHT, 60));
+        assert_eq!(go_live_caps(1, 0), caps(1080, 60), "Nitro Classic: 1080p60, not source");
+        assert_eq!(go_live_caps(1, 3), caps(1080, 60));
         assert_eq!(go_live_caps(3, 2), caps(1080, 60), "the server's level still counts");
     }
 
