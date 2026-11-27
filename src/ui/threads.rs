@@ -671,6 +671,86 @@ pub(super) fn track(cx: &mut UiCx<'_>, ppp: f32) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Thread card under a starter message
+// ---------------------------------------------------------------------------
+
+// shortcut: a deleted thread keeps its card while only the message's own copy is left, until the message is refetched.
+/// The thread a message started: the live channel (same id as the message, in its parent's
+/// channel) or else the copy the message carries. Never the thread's own first message.
+fn started_by<'a>(state: &'a AppState, msg: &'a crate::model::Message) -> Option<&'a Channel> {
+    let live = state.channels.get(&msg.id).or_else(|| state.social.threads.as_ref()?.threads.iter().find(|t| t.id == msg.id));
+    live.or(msg.thread.as_deref()).filter(|t| t.is_thread() && t.parent_id.is_none_or(|p| p == msg.channel_id) && msg.channel_id != t.id)
+}
+
+/// The newest cached message of a thread as "Ann: text" (first line, cut); none when the
+/// thread's messages were never loaded.
+fn last_preview(state: &AppState, thread: &Channel) -> Option<String> {
+    let m = state.messages.get(&thread.id)?.msgs.last()?;
+    let line = m.content.lines().find(|l| !l.trim().is_empty()).unwrap_or(if m.attachments.is_empty() { "" } else { "Attachment" });
+    (!line.is_empty()).then(|| format!("{}: {}", state.member_display_name(thread.guild_id, &m.author, m.member.as_ref()), line))
+}
+
+/// How many lines `starter_card` draws (0 = no card); the row's height depends on it.
+pub(super) fn card_lines(state: &AppState, msg: &crate::model::Message) -> u8 {
+    started_by(state, msg).map_or(0, |t| 2 + last_preview(state, t).is_some() as u8)
+}
+
+/// "No messages yet", "1 message", "12 messages", with the newest one's age when known.
+pub(super) fn card_summary(count: Option<u32>, last: Option<Id>, now_ms: u64) -> String {
+    let n = match count {
+        Some(0) | None if last.is_none() => return "No messages yet".into(),
+        Some(1) => "1 message".to_owned(),
+        Some(n) => format!("{n} messages"),
+        None => "See the thread".to_owned(),
+    };
+    let ago = last.map(|l| l.timestamp_ms()).filter(|t| *t > 0 && *t <= now_ms).map(|t| {
+        let s = (now_ms - t) / 1000;
+        match s {
+            0..60 => "just now".to_owned(),
+            60..3_600 => format!("{}m ago", s / 60),
+            3_600..86_400 => format!("{}h ago", s / 3_600),
+            _ => format!("{}d ago", s / 86_400),
+        }
+    });
+    ago.map_or(n.clone(), |a| format!("{n} · {a}"))
+}
+
+/// The card of a thread started from `msg`: its name, how many messages it has and when the
+/// last one came; a click opens it in the panel (unjoined threads too, like a Threads popout row).
+pub(super) fn starter_card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, msg: &crate::model::Message) {
+    let Some(t) = started_by(cx.state, msg) else { return };
+    let (id, name, summary, preview) = (t.id, t.name.clone().unwrap_or_else(|| "Thread".into()), card_summary(t.message_count, t.last_message_id, unix_ms()), last_preview(cx.state, t));
+    let copy = (!cx.state.channels.contains_key(&id)).then(|| Channel { guild_id: msg.guild_id, ..t.clone() });
+    let r = Frame::new().fill(pal.surface).stroke(Stroke::new(1.0, pal.tk.rule)).corner_radius(pal.card_radius()).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+        ui.set_width(ui.available_width().min(420.0));
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+            super::icons::paint(ui.painter(), Icon::Thread, r, pal.muted, pal.surface);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.add(Label::new(RichText::new(&name).family(bold_family()).color(pal.text)).truncate().selectable(false));
+                ui.add(Label::new(RichText::new(&summary).size(pal.meta()).color(pal.muted)).selectable(false));
+                if let Some(p) = &preview {
+                    ui.add(Label::new(RichText::new(p).size(pal.meta()).color(pal.text.gamma_multiply(0.8))).truncate().selectable(false));
+                }
+            });
+        });
+    });
+    let resp = ui.interact(r.response.rect, ui.make_persistent_id(("rc_thread_card", msg.id.0)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+    if resp.hovered() {
+        ui.painter().rect_filled(r.response.rect, pal.card_radius(), pal.tk.hover.gamma_multiply(0.5));
+    }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Open thread {name}")));
+    if resp.on_hover_text("Open thread").clicked() {
+        if let Some(c) = copy {
+            cx.state.channels.insert(id, c);
+        }
+        open_in_panel(cx, id);
+    }
+}
+
 pub(super) fn unix_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
@@ -699,6 +779,47 @@ mod tests {
         assert_eq!(ago(now - 3 * 3_600_000), "3h ago");
         assert_eq!(ago(now - 2 * 86_400_000), "2d ago");
         assert!(ago(now - 400 * 86_400_000).chars().last().is_some_and(|c| c.is_ascii_digit()), "a date");
+    }
+
+    #[test]
+    fn card_summaries() {
+        let at = |ms: u64| Id((ms - 1_420_070_400_000) << 22);
+        let now = 1_900_000_000_000;
+        assert_eq!(card_summary(Some(0), None, now), "No messages yet");
+        assert_eq!(card_summary(None, None, now), "No messages yet");
+        assert_eq!(card_summary(Some(1), Some(at(now - 30_000)), now), "1 message · just now");
+        assert_eq!(card_summary(Some(12), Some(at(now - 3 * 3_600_000)), now), "12 messages · 3h ago");
+        assert_eq!(card_summary(None, Some(at(now - 5 * 60_000)), now), "See the thread · 5m ago");
+        assert_eq!(card_summary(Some(4), None, now), "4 messages");
+    }
+
+    #[test]
+    fn the_card_previews_the_newest_cached_message() {
+        use crate::model::{Message, User};
+        let t = Channel { id: Id(5), guild_id: None, kind: channel_type::PUBLIC_THREAD, ..Default::default() };
+        let mut s = AppState::default();
+        assert_eq!(last_preview(&s, &t), None, "never loaded");
+        let msg = |content: &str| Message { id: Id(9), author: User { id: Id(2), username: "ann".into(), ..Default::default() }, content: content.into(), ..Default::default() };
+        s.messages.entry(Id(5)).or_default().msgs.push(msg("
+first line
+second"));
+        assert_eq!(last_preview(&s, &t).as_deref(), Some("ann: first line"));
+        s.messages.entry(Id(5)).or_default().msgs.push(msg(""));
+        assert_eq!(last_preview(&s, &t), None, "an empty message says nothing");
+    }
+
+    #[test]
+    fn only_the_parents_starter_shows_a_card() {
+        use crate::model::Message;
+        let thread = |id: u64, parent: u64| Channel { id: Id(id), kind: channel_type::PUBLIC_THREAD, parent_id: Some(Id(parent)), ..Default::default() };
+        let msg = |id: u64, ch: u64, t: Option<Channel>| Message { id: Id(id), channel_id: Id(ch), thread: t.map(Box::new), ..Default::default() };
+        let mut s = AppState::default();
+        assert!(started_by(&s, &msg(5, 2, Some(thread(5, 2)))).is_some(), "from the message's own field");
+        assert!(started_by(&s, &msg(5, 2, None)).is_none());
+        s.channels.insert(Id(5), thread(5, 2));
+        assert!(started_by(&s, &msg(5, 2, None)).is_some(), "from the live channel");
+        assert!(started_by(&s, &msg(5, 5, None)).is_none(), "the thread's own first message");
+        assert!(started_by(&s, &msg(5, 3, None)).is_none(), "another channel");
     }
 
     #[test]

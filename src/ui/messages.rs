@@ -1562,7 +1562,7 @@ fn list_contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo
             // First unread message; at the list top only if nothing older can be paged in.
             let new_sep = lc.unread_after.is_some_and(|b| m.id > b && prev.map_or(!more_before, |p| p.id <= b));
             let revealed = cx.view.revealed_spoilers.iter().filter(|(mid, _)| *mid == m.id).count();
-            let layout = (lc.compact, lc.pal.size.to_bits(), group_start, date_sep, new_sep, revealed, editing == Some(m.id), collapsed);
+            let layout = (lc.compact, lc.pal.size.to_bits(), group_start, date_sep, new_sep, revealed, editing == Some(m.id), collapsed, super::threads::card_lines(cx.state, m));
             last_author = Some(m.author.id);
             (m.id, group_start, (date_sep, new_sep, collapsed), fingerprint(m, layout))
         };
@@ -2396,6 +2396,8 @@ fn body(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg: &M
     if reacts {
         reactions(ui, cx, lc, memo, msg, hovered);
     }
+    // A thread started from this message (the live channel shares its id).
+    super::threads::starter_card(ui, cx, &pal, msg);
 }
 
 /// The line under a translated message (Translate plugin): waiting, where it came from with

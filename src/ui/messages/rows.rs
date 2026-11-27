@@ -89,6 +89,14 @@ pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
         rows.push(serde_json::json!({"type": 3, "content": "", "call": {"participants": ["1565443437363200002"], "ended_timestamp": after(1)}}));
         rows.push(serde_json::json!({"type": 3, "content": "", "call": {"participants": ["1565443437363200002"], "ended_timestamp": null}}));
     }
+    if demo("thread") {
+        // Two starters: one thread with traffic (the card carries it), one still empty.
+        let ch_id = ch.0;
+        let base = cx.state.messages.get(&ch).and_then(|c| c.msgs.last()).map_or(0, |m| m.id.0);
+        let (a, b) = (base + (1 << 22), base + (2 << 22));
+        rows.push(serde_json::json!({"content": "Who wants to plan the next meetup?", "thread": {"id": a.to_string(), "type": 11, "name": "Meetup plans", "parent_id": ch_id.to_string(), "message_count": 12, "last_message_id": (base + (1 << 22)).to_string()}}));
+        rows.push(serde_json::json!({"content": "Release checklist, add what is missing", "thread": {"id": b.to_string(), "type": 11, "name": "Checklist", "parent_id": ch_id.to_string(), "message_count": 0}}));
+    }
     push_demo(cx, ch, rows);
 }
 

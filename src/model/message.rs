@@ -222,6 +222,9 @@ pub struct Message {
     /// A call message (kind 3): who took part and when it ended.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub call: Option<MessageCall>,
+    /// The thread started from this message (same id as the message). Boxed: rare.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub thread: Option<Box<Channel>>,
 }
 
 /// `call` of a kind 3 message; `ended_timestamp` is null while the call goes on.
@@ -607,5 +610,14 @@ mod tests {
         assert_eq!((c.participants.len(), c.ended_timestamp.is_some()), (2, true));
         let m: Message = serde_json::from_str(r#"{"id":"5","type":3,"call":{"participants":["1"],"ended_timestamp":null}}"#).unwrap();
         assert!(m.call.unwrap().ended_timestamp.is_none());
+    }
+
+    #[test]
+    fn a_starter_message_carries_its_thread() {
+        let m: Message = serde_json::from_str(r#"{"id":"5","thread":{"id":"5","type":11,"name":"plans","parent_id":"2","message_count":7,"last_message_id":"90"}}"#).unwrap();
+        let t = m.thread.unwrap();
+        assert_eq!((t.name.as_deref(), t.message_count, t.last_message_id), (Some("plans"), Some(7), Some(Id(90))));
+        let m: Message = serde_json::from_str(r#"{"id":"5","thread":7}"#).unwrap();
+        assert!(m.thread.is_none(), "a wrong shape is no thread, not a lost message");
     }
 }
