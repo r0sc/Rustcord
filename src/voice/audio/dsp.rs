@@ -540,7 +540,7 @@ mod tests {
     }
 
     #[test]
-fn auto_sensitivity_follows_a_noisier_room_but_not_speech_with_pauses() {
+    fn auto_sensitivity_follows_a_noisier_room_but_not_speech_with_pauses() {
         let mut vad = Vad::default();
         auto(&mut vad, -62.0, 100);
         // Ten seconds of speech at -25 dB with a 100 ms pause every second: the floor stays put.
