@@ -7,7 +7,7 @@
 //! call rings once, nothing accepts, declines or rings again on its own. The desktop
 //! notification comes from `AppState::apply_gateway` (CALL_* starting to ring me), so Do Not
 //! Disturb silences it like a message; the popup shows anyway.
-//! Test hook `RUSTCORD_OPEN=call:<dm id>` / `ring:<dm id>` / `outgoing:<dm id>` (`demo`).
+//! Test hook `RUSTCORD_OPEN=call:<dm id>` / `ring:<dm id>` / `outgoing:<dm id>` / `partial:<dm id>` (`demo`).
 //! OWNERSHIP: dm-calls engineer.
 
 use super::messages::Pal;
@@ -333,14 +333,27 @@ fn round_button(ui: &mut egui::Ui, rect: Rect, fill: Color32, tip: &str, icon: I
 /// Test hook `RUSTCORD_OPEN=call:<dm id>`: a call going on in that DM / group DM with its other
 /// members in it (the second muted, the third deafened); `ring:<dm id>`: only its first member
 /// is in it and it rings me; `outgoing:<dm id>`: the call I just started there (I'm connected,
-/// the DM is open), ringing all its other members. True when `flag` was one of them. No request.
+/// the DM is open), ringing all its other members; `partial:<dm id>`: I'm in with the first member, the
+/// second is rung, the rest are not in it. True when `flag` was one of them. No request.
 pub fn demo(state: &mut AppState, flag: &str) -> bool {
     let (kind, id) = match flag.split_once(':') {
-        Some((kind @ ("call" | "ring" | "outgoing"), id)) => (kind, id),
+        Some((kind @ ("call" | "ring" | "outgoing" | "partial"), id)) => (kind, id),
         _ => return false,
     };
     let Some(ch) = id.parse().ok().map(Id) else { return true };
     let Some(mut members) = state.channels.get(&ch).map(|c| c.recipient_ids.clone()) else { return true };
+    if kind == "partial" {
+        // I'm in, the first member too, the second is being rung, the others are not in it (Ring buttons).
+        let me = state.me.as_ref().map(|u| u.id);
+        (state.voice.channel_id, state.voice.connected) = (Some(ch), true);
+        for user_id in me.into_iter().chain(members.iter().take(1).copied()) {
+            let vs = VoiceState { channel_id: Some(ch), user_id, ..Default::default() };
+            state.voice_states.entry(ch).or_default().insert(user_id, vs);
+        }
+        state.calls.ringing.insert(ch, members.iter().skip(1).take(1).copied().collect());
+        state.select_channel(ch);
+        return true;
+    }
     if kind == "outgoing" {
         let me = state.me.as_ref().map(|u| u.id);
         (state.voice.channel_id, state.voice.connected) = (Some(ch), true);

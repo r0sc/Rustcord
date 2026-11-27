@@ -263,12 +263,19 @@ struct Tile {
     tint: Color32,
     /// Rung for a call I started, not in it yet.
     ringing: bool,
+    /// A group DM member who is neither in the call nor being rung: dimmed, with a Ring button.
+    absent: bool,
 }
 
 /// Which tiles show: with `hide` only those with video (a camera or a stream), unless nobody has any (an empty stage helps no one).
 fn shown(hide: bool, has_media: &[bool]) -> Vec<bool> {
     let any = has_media.iter().any(|m| *m);
     has_media.iter().map(|m| !hide || !any || *m).collect()
+}
+
+/// The recipients of a group DM that are not in its call (`here`), not being rung and not me.
+fn not_in_call(recipients: &[Id], here: &[Id], ringing: &[Id], me: Option<Id>) -> Vec<Id> {
+    recipients.iter().copied().filter(|u| Some(*u) != me && !here.contains(u) && !ringing.contains(u)).collect()
 }
 
 /// Stream tiles first, then everyone in the call by name; me even before my voice state echoes.
@@ -300,12 +307,12 @@ fn tiles(cx: &UiCx<'_>, ch: Id) -> Vec<Tile> {
             let key = VideoKey::Stream(k.clone());
             let video = (mine || v.remote.contains_key(&key)).then_some(key);
             let (name, avatar, stream) = (name.clone(), avatar.clone(), stream.clone());
-            streams.push(Tile { key: TileKey::Stream(id), user: id, name, avatar, muted: false, deaf: false, by_server: false, live: true, speaking: false, video, stream, mine, tint: TILE, ringing: false });
+            streams.push(Tile { key: TileKey::Stream(id), user: id, name, avatar, muted: false, deaf: false, by_server: false, live: true, speaking: false, video, stream, mine, tint: TILE, ringing: false, absent: false });
         }
         let speaking = s.voice.speaking.contains(&id);
         let by_server = flag(|v| v.mute || v.deaf);
         let tint = user.and_then(|u| u.accent_color).map_or(TILE, |a| TILE.lerp_to_gamma(Color32::from_rgb((a >> 16) as u8, (a >> 8) as u8, a as u8), 0.3));
-        users.push(Tile { key: TileKey::User(id), user: id, name, avatar, muted: muted || deaf, deaf, by_server, live: stream.is_some(), speaking, video: camera.then_some(cam), stream: None, mine, tint, ringing: false });
+        users.push(Tile { key: TileKey::User(id), user: id, name, avatar, muted: muted || deaf, deaf, by_server, live: stream.is_some(), speaking, video: camera.then_some(cam), stream: None, mine, tint, ringing: false, absent: false });
     }
     // A DM call rings people who aren't in yet (a call I started): after the others, dimmed.
     let rung = s.calls.ringing.get(&ch).into_iter().flatten().filter(|u| Some(**u) != me && !states.is_some_and(|m| m.contains_key(*u)));
@@ -313,11 +320,21 @@ fn tiles(cx: &UiCx<'_>, ch: Id) -> Vec<Tile> {
         let user = s.users.get(&id);
         let name = user.map_or_else(|| "Unknown user".into(), |u| u.display_name().to_owned());
         let avatar = user.map(|u| super::images::user_avatar_url(None, u, None, 128, false));
-        let t = Tile { key: TileKey::User(id), user: id, name, avatar, muted: false, deaf: false, by_server: false, live: false, speaking: false, video: None, stream: None, mine: false, tint: TILE, ringing: true };
+        let t = Tile { key: TileKey::User(id), user: id, name, avatar, muted: false, deaf: false, by_server: false, live: false, speaking: false, video: None, stream: None, mine: false, tint: TILE, ringing: true, absent: false };
         users.push(t);
     }
+    // A group DM call: the members who are not in it, with a Ring button each.
+    let recipients = s.channels.get(&ch).filter(|c| c.kind == crate::model::channel_type::GROUP_DM).map_or(&[][..], |c| &c.recipient_ids);
+    let here: Vec<Id> = states.map(|m| m.keys().copied().collect()).unwrap_or_default();
+    let rung: Vec<Id> = s.calls.ringing.get(&ch).cloned().unwrap_or_default();
+    for id in not_in_call(recipients, &here, &rung, me) {
+        let user = s.users.get(&id);
+        let name = user.map_or_else(|| "Unknown user".into(), |u| u.display_name().to_owned());
+        let avatar = user.map(|u| super::images::user_avatar_url(None, u, None, 128, false));
+        users.push(Tile { key: TileKey::User(id), user: id, name, avatar, muted: false, deaf: false, by_server: false, live: false, speaking: false, video: None, stream: None, mine: false, tint: TILE, ringing: false, absent: true });
+    }
     for list in [&mut streams, &mut users] {
-        list.sort_by_cached_key(|t| (t.ringing, t.name.to_lowercase(), t.user));
+        list.sort_by_cached_key(|t| (t.absent, t.ringing, t.name.to_lowercase(), t.user));
     }
     streams.extend(users);
     streams
@@ -584,7 +601,7 @@ fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: &Tile, rect: Rect, (glow, arriv
             c.y = c.y.min(rect.bottom() - 40.0 - side / 2.0);
         }
         let a = Rect::from_center_size(c, Vec2::splat(side));
-        let opacity = if t.stream.is_some() { 0.5 } else if t.ringing { 0.4 } else { 1.0 };
+        let opacity = if t.stream.is_some() { 0.5 } else if t.ringing || t.absent { 0.4 } else { 1.0 };
         match &t.avatar {
             Some(url) => user_avatar_at(ui, cx.images, url, a, false, opacity, (t.user, &t.name)),
             None => super::images::paint_initial(&p, a, side / 2.0, t.user.0, &t.name, true),
@@ -637,6 +654,8 @@ fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: &Tile, rect: Rect, (glow, arriv
         format!("{}'s stream", t.name)
     } else if t.ringing {
         format!("{}, ringing", t.name)
+    } else if t.absent {
+        format!("{}, not in the call", t.name)
     } else {
         t.name.clone()
     };
@@ -663,6 +682,20 @@ fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: &Tile, rect: Rect, (glow, arriv
         if ui.new_child(UiBuilder::new().max_rect(b).layout(layout)).add_enabled(enabled, button).clicked() {
             cx.view.call_ui.watching.entry(key.clone()).or_insert(Some(Instant::now()));
             cx.cmd.send(video(VideoCommand::WatchStream { stream_key: key.clone() }));
+        }
+    }
+    if t.absent && let Some(ch) = cx.state.voice.channel_id {
+        let b = Rect::from_min_size(rect.right_bottom() - vec2(8.0 + 60.0, 8.0 + 24.0), vec2(60.0, 24.0));
+        if pill_room || ui.rect_contains_pointer(rect) {
+            let label = egui::RichText::new("Ring").color(c.accent_text.to_color32());
+            let button = egui::Button::new(label).fill(c.accent.to_color32()).corner_radius(8).min_size(b.size());
+            let layout = egui::Layout::centered_and_justified(egui::Direction::LeftToRight);
+            let tip = format!("Ring {}", t.name);
+            let resp = ui.new_child(UiBuilder::new().max_rect(b).layout(layout)).add_enabled(cx.state.voice.connected, button).on_hover_text(tip);
+            // One click, one ring: the gateway's CALL_UPDATE then shows them as ringing.
+            if resp.clicked() {
+                cx.cmd.send(Command::RingCall { channel_id: ch, recipients: Some(vec![t.user]), check_ringable: false });
+            }
         }
     }
     // Also while joining or before the first frame (a watch that never decodes must be stoppable).
@@ -695,7 +728,8 @@ fn name_pill(ui: &egui::Ui, p: &egui::Painter, t: &Tile, rect: Rect, red: Color3
     let want = p.layout_no_wrap(t.name.clone(), font.clone(), FG).size().x.min(40.0);
     let ringing = t.ringing.then(|| p.layout_no_wrap("Ringing…".into(), font.clone(), FG_MUTED));
     let ring_w = ringing.as_ref().map_or(0.0, |g| g.size().x + 6.0);
-    let room = |marks: usize, live: bool| rect.width() - 32.0 - marks as f32 * 20.0 - if live { 44.0 } else { 0.0 };
+    // The Ring button of an absent member takes the right corner (68 px).
+    let room = |marks: usize, live: bool| rect.width() - 32.0 - marks as f32 * 20.0 - if live { 44.0 } else { 0.0 } - if t.absent { 68.0 } else { 0.0 };
     let ringing = ringing.filter(|_| room(0, false) - ring_w >= want);
     let ring_w = if ringing.is_some() { ring_w } else { 0.0 };
     live &= room(marks.len(), live) >= want;
@@ -1055,6 +1089,13 @@ mod tests {
         assert_eq!(shown(true, &[true, false, false, true]), [true, false, false, true]);
         assert_eq!(shown(true, &[false, false]), [true, true], "nobody has video: everyone stays");
         assert!(shown(true, &[]).is_empty());
+    }
+
+    #[test]
+    fn ring_buttons_for_members_who_are_not_in_the_call() {
+        let (a, b, c, d) = (Id(1), Id(2), Id(3), Id(4));
+        assert_eq!(not_in_call(&[a, b, c, d], &[b], &[c], Some(a)), [d], "not me, not in the call, not being rung");
+        assert!(not_in_call(&[], &[], &[], None).is_empty());
     }
 
     #[test]
