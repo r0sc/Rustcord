@@ -148,9 +148,10 @@ pub(super) fn message_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mu
     let plugin_msg = msg.clone();
     let system = !normal_kind(msg.kind);
     let own = lc.me == Some(msg.author.id);
+    let moderator = is_moderator(cx.state, lc);
     let (can_edit, forwardable) = (msg.can_edit(), msg.forwardable());
     let content = msg.content.clone();
-    let (mid, pinned, flags) = (msg.id, msg.pinned, msg.flags);
+    let (mid, pinned, flags, kind) = (msg.id, msg.pinned, msg.flags, msg.kind);
     let embeds = !msg.embeds.is_empty() && flags & SUPPRESS_EMBEDS == 0;
     let ctx = ui.ctx().clone();
     let popup_id = egui::Id::unique(("rc_message_menu", mid.0));
@@ -254,11 +255,16 @@ pub(super) fn message_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mu
             if menu_item(ui, "Copy message link", MenuIcon::Icon(Icon::Link), pal.text) {
                 ctx.copy_text(message_link(lc.guild_id, lc.ch, mid));
             }
-            if own && embeds && menu_item(ui, "Remove embeds", MenuIcon::Glyph("🚫"), pal.text) {
-                cx.cmd.send(Command::Chat(ChatCommand::SuppressEmbeds { channel_id: lc.ch, message_id: mid, flags }));
+            if (own || moderator) && embeds && menu_item(ui, "Remove embeds", MenuIcon::Glyph("🚫"), pal.text) {
+                let then = Command::Chat(ChatCommand::SuppressEmbeds { channel_id: lc.ch, message_id: mid, flags });
+                if own {
+                    cx.cmd.send(then);
+                } else {
+                    cx.view.confirm("Remove embeds", "The links in this message stop showing previews for everyone. This can't be undone.", "Remove embeds", then);
+                }
             }
             crate::plugins::menus::message_items(ui, cx, &plugin_msg, &mut |ui, text, glyph| menu_item(ui, text, MenuIcon::Glyph(glyph), pal.text));
-            if own {
+            if can_delete(own, moderator, kind) {
                 ui.separator();
                 if menu_item(ui, "Delete message", MenuIcon::Glyph("🗑"), pal.danger) {
                     cx.view.confirm_delete = Some((lc.ch, mid));
@@ -300,6 +306,21 @@ fn mark_unread(cx: &mut UiCx<'_>, ch: Id, mid: Id) {
     if cx.settings.send_read_acks {
         cx.cmd.send(Command::Chat(ChatCommand::MarkUnread { channel_id: ch, message_id: target, mention_count }));
     }
+}
+
+/// Manage Messages in a server channel (never in DMs, where the permission set is a stand-in for "all").
+pub(super) fn is_moderator(state: &AppState, lc: &Lcx) -> bool {
+    manages_messages(lc.guild_id.is_some(), state.channel_permissions(lc.ch))
+}
+
+fn manages_messages(in_guild: bool, perms: u64) -> bool {
+    in_guild && perms & perm::MANAGE_MESSAGES != 0
+}
+
+/// Whether "Delete message" shows: my own, or anyone's with Manage Messages. Discord keeps
+/// recipient changes, calls, channel renames and the thread starter undeletable.
+pub(super) fn can_delete(own: bool, moderator: bool, kind: u8) -> bool {
+    (own || moderator) && !matches!(kind, 1..=5 | 21)
 }
 
 pub(super) fn message_link(guild_id: Option<Id>, ch: Id, mid: Id) -> String {
@@ -440,5 +461,33 @@ pub(super) fn delete_modal(ctx: &egui::Context, cx: &mut UiCx<'_>, lc: &Lcx) {
     };
     if close {
         cx.view.confirm_delete = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{can_delete, manages_messages};
+    use crate::model::perm;
+
+    #[test]
+    fn a_dm_has_no_moderator_even_though_its_permissions_are_everything() {
+        assert!(!manages_messages(false, perm::ALL));
+        assert!(!manages_messages(true, 0));
+        assert!(manages_messages(true, perm::MANAGE_MESSAGES));
+    }
+
+    #[test]
+    fn moderators_delete_other_peoples_messages() {
+        assert!(can_delete(true, false, 0));
+        assert!(!can_delete(false, false, 0));
+        assert!(can_delete(false, true, 0));
+        assert!(can_delete(false, true, 7));
+    }
+
+    #[test]
+    fn calls_renames_and_the_thread_starter_stay() {
+        for kind in [1, 2, 3, 4, 5, 21] {
+            assert!(!can_delete(true, true, kind), "type {kind}");
+        }
     }
 }
