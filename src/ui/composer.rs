@@ -5,12 +5,16 @@
 //! the slowmode countdown on its right). Uploads in flight show in the message list
 //! (`messages::pending_rows`). Enter sends (with files: `SendWithFiles`), Shift+Enter newline,
 //! Esc cancels the reply, Up on empty input edits my last message. Chips: offline, length.
-//! Disabled without SEND_MESSAGES.
+//! Disabled without SEND_MESSAGES. Keys (`composer/keys.rs`): Ctrl+B / I / U wrap the selection, Ctrl+E / Ctrl+G
+//! the pickers, Ctrl+Shift+U the file dialog. On Enter (`composer/tools.rs`): `@silent ` first sends
+//! without notifications, `+:emoji:` reacts to the last message, `s/old/new` edits mine, emoticons become
+//! emoji (synced setting), over-long text goes out as `message.txt`. Right-click: Cut, Copy, Paste,
+//! Select all (`composer/text_menu.rs`).
 //! Test hooks (`RUSTCORD_MSG_DEMO`, see `messages::demo`): `attach` (tray with sample files and
 //! an error), `upload` (an upload in flight), `typing` (two people typing), `gif` (GIF tab with
 //! placeholder categories and results), `ac` / `ac-channel` / `ac-emoji` (`@` / `#` / `:`
 //! autocomplete open), `cooldown` (send cooldown), `drop` (the drag-and-drop overlay), `online` (no
-//! "Offline" chip, for README screenshots).
+//! "Offline" chip, for README screenshots), `select` (a draft with "brave" selected, for the keys).
 //! OWNERSHIP: composer engineer.
 
 use super::autocomplete::{self, Row};
@@ -35,6 +39,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod keys;
+mod text_menu;
+mod tools;
+pub(in crate::ui) use text_menu::text_menu;
+
 /// The input grows up to this many rows, then scrolls.
 const MAX_ROWS: f32 = 8.0;
 /// Tray card; its preview is the card minus 56 px (name and size). Short windows get `SMALL_CARD_H`.
@@ -49,6 +58,8 @@ const AC_HEADER_H: f32 = 28.0;
 const THUMB_PX: u32 = 272;
 /// Thumbnails are skipped for images whose decode would allocate more (transient RAM).
 const THUMB_MAX_ALLOC: u64 = 48 << 20;
+/// Longest file name the tray accepts (Discord cuts longer ones).
+const MAX_NAME: usize = 100;
 /// Inline errors hide after this many seconds.
 const ERROR_S: f64 = 6.0;
 /// Height of the typing line under the box (+ the panel's 8 px margin = Discord's 24).
@@ -71,6 +82,8 @@ struct Tray {
     loading: usize,
     /// Short inline error and the ctx time it hides at.
     error: Option<(String, f64)>,
+    /// The error is "over the length limit": it offers to send the text as `message.txt`.
+    over: bool,
 }
 
 /// Files prepared off the UI thread: (channel, file or error text).
@@ -235,7 +248,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
     collect_files(&ctx, cx, &mut trays, ch, takes_files.then_some(edit_id), can_attach, &pal);
     let mut tray = trays.remove(&ch).unwrap_or_default();
     if tray.error.as_ref().is_some_and(|(_, until)| *until <= now) {
-        tray.error = None;
+        (tray.error, tray.over) = (None, false);
     }
     if let Some((_, until)) = &tray.error {
         ctx.request_repaint_after(Duration::from_secs_f64(until - now));
@@ -251,7 +264,26 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
         _ => len_before,
     };
     let picker_tab = pickers::open_tab(&ctx);
-    let (mut toggle, mut pick_files, mut new_thread, mut new_poll) = (None, false, false, false);
+    // Keys and long pastes, taken before the input sees them.
+    let picker_mine = pickers::is_open(&ctx) && {
+        let owns = ctx.data(|d| d.get_temp::<bool>(picker_owner_id())).unwrap_or(false);
+        if panel { owns } else { !owns || panel_box.is_none() }
+    };
+    keys::note_selection(&ctx, edit_id);
+    keys::demo_select(&ctx, edit_id, cx.view.drafts.entry(ch).or_default());
+    let key_action = keys::take(&ctx, edit_id, cx.view.drafts.entry(ch).or_default(), focused == Some(edit_id), picker_mine, can_attach);
+    if can_attach && focused == Some(edit_id) && let Some(text) = tools::long_paste(&ctx, len_before, max_len, &tray, cx.state.upload_limit(ch)) {
+        match tools::attach_text(&mut tray, &text, cx.state.upload_limit(ch)) {
+            Ok(()) => cx.view.toast(format!("That text is over {max_len} characters: added as message.txt"), false),
+            Err(e) => tray.error = Some((e, now + ERROR_S)),
+        }
+    }
+    let (mut toggle, mut pick_files, mut new_thread, mut new_poll, mut to_file) = (None, false, false, false, false);
+    match key_action {
+        Some(keys::Action::Picker(tab)) => toggle = Some(tab),
+        Some(keys::Action::Upload) => pick_files = true,
+        None => {}
+    }
     let thread_ok = super::threads::has_threads(kind) && cx.state.can_create_thread(ch, false);
     let mut member_query = None;
     let ac_id = edit_id.with("ac");
@@ -276,7 +308,16 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
         // Outside any scrolling: the only feedback on a refused file.
         if let Some((err, _)) = &tray.error {
             Frame::new().inner_margin(Margin { left: 16, right: 16, top: 8, bottom: 0 }).show(ui, |ui| {
-                ui.add(Label::new(RichText::new(err).size(pal.meta()).color(pal.danger)).truncate());
+                let text = RichText::new(err).size(pal.meta()).color(pal.danger);
+                if tray.over {
+                    // Discord offers the text as a file instead of cutting it.
+                    ui.horizontal(|ui| {
+                        ui.add(Label::new(text).selectable(false));
+                        to_file = small_button(ui, &pal, "Upload as file", pal.text).on_hover_text("Send the text as message.txt").clicked();
+                    });
+                } else {
+                    ui.add(Label::new(text).truncate());
+                }
             });
         }
         Frame::new()
@@ -342,6 +383,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
                                 let out = edit.show(ui);
                                 ctx.options_mut(|o| o.input_options.surrender_focus_on = surrender);
                                 let resp = out.response.response;
+                                text_menu::text_menu(ui, &resp, draft);
                                 let cursor = out.cursor_range.map_or_else(|| draft.chars().count(), |r| r.primary.index.0);
                                 let start = draft.chars().take(cursor).enumerate().filter(|(_, c)| c.is_whitespace()).last().map_or(0, |(i, _)| i + 1);
                                 let word: String = draft.chars().skip(start).take(cursor - start).collect();
@@ -417,21 +459,36 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
         let text = autocomplete::expand(cx.view.drafts.get(&ch).map_or("", |d| d), &mentions(&ctx, ch));
         // Plugins (TextReplace): the user's rules, once, on this send.
         let text = crate::plugins::compose::text_replace(text);
+        // "@silent " first: no notifications for this message.
+        let (text, silent) = tools::strip_silent(&text).map_or_else(|| (text.clone(), false), |t| (t.to_owned(), true));
+        let quick = if tray.files.is_empty() { tools::parse_quick(&text) } else { None };
+        let text = if quick.is_none() && tools::convert_emoticons(cx) { tools::emoticons(&text) } else { text };
         let content = prepare_send(&text, !tray.files.is_empty(), max_len);
         // Files still being prepared belong to this message: wait for them (the draft stays).
         let refused = if tray.loading > 0 {
             Some("Still preparing files…".to_owned())
         } else if content.is_none() && !text.trim().is_empty() {
+            tray.over = can_attach;
             Some(format!("Message is over {max_len} characters"))
         } else {
             None
         };
-        if let Some(e) = refused {
-            tray.error = Some((e, now + ERROR_S));
+        if let Some(q) = quick {
+            // `+:emoji:` and `s/old/new` are not messages: one reaction or one edit.
+            match tools::run_quick(cx, ch, q) {
+                Ok(()) => {
+                    cx.view.drafts.entry(ch).or_default().clear();
+                    forget_mentions(&ctx, ch);
+                    tray.error = None;
+                }
+                Err(e) => tray.error = Some((e, now + ERROR_S)),
+            }
+        } else if let Some(e) = refused {
+            tray.error = Some((e, now + if tray.over { 3.0 * ERROR_S } else { ERROR_S }));
             ctx.request_repaint();
         } else if let (0, Some(content)) = (wait_ms, content) {
             let files = tray.files.drain(..).map(|f| f.file).collect();
-            send(cx, ch, guild_id, content, files);
+            send(cx, ch, guild_id, content, files, silent);
             tray.error = None;
             if let Some(d) = cx.view.drafts.get_mut(&ch) {
                 d.clear();
@@ -453,6 +510,18 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
         resp.request_focus();
     }
 
+    if to_file {
+        let text = autocomplete::expand(cx.view.drafts.get(&ch).map_or("", |d| d), &mentions(&ctx, ch));
+        match tools::attach_text(&mut tray, &crate::plugins::compose::text_replace(text), cx.state.upload_limit(ch)) {
+            Ok(()) => {
+                (tray.error, tray.over) = (None, false);
+                cx.view.drafts.entry(ch).or_default().clear();
+                forget_mentions(&ctx, ch);
+            }
+            Err(e) => tray.error = Some((e, now + ERROR_S)),
+        }
+        resp.request_focus();
+    }
     typing_line(ui, cx, &pal, ch, wait_ms);
     // One picker for both boxes: drawn by the box that opened it (the channel's when the panel's
     // is gone).
@@ -473,7 +542,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
             let draft = cx.view.drafts.entry(ch).or_default();
             insert_at_cursor(&ctx, edit_id, draft, readable.as_deref().unwrap_or(&text));
         }
-        Some(Pick::SendGif(url)) if wait_ms == 0 => send(cx, ch, guild_id, url, Vec::new()),
+        Some(Pick::SendGif(url)) if wait_ms == 0 => send(cx, ch, guild_id, url, Vec::new(), false),
         Some(Pick::SendGif(_)) => cx.view.toast("Slowmode is on: try again in a moment", true),
         None => {}
     }
@@ -943,7 +1012,7 @@ fn drop_overlay(ctx: &egui::Context, pal: &Pal, title: &str) {
     });
 }
 
-/// The tray: one card per file (preview or file glyph, name, size; spoiler, alt text and
+/// The tray: one card per file (preview or file glyph, name, size; spoiler, name and alt text and
 /// remove on its corner), placeholders for files still being prepared. `card_h`: `CARD.y`, or
 /// `SMALL_CARD_H` in short windows.
 fn tray_row(ui: &mut egui::Ui, pal: &Pal, tray: &mut Tray, ch: Id, card_h: f32) {
@@ -1024,15 +1093,30 @@ fn file_card(ui: &mut egui::Ui, pal: &Pal, f: &mut PendingFile, i: usize, size: 
     if icon_button(&mut child, pal, "👁", "Mark as spoiler", 24.0, f.file.spoiler, pal.text).clicked() {
         f.file.spoiler = !f.file.spoiler;
     }
-    let alt = icon_button(&mut child, pal, "✏", "Alt text", 24.0, f.file.description.is_some(), pal.text);
+    let alt = icon_button(&mut child, pal, "✏", "Edit name and alt text", 24.0, f.file.description.is_some(), pal.text);
     egui::Popup::from_toggle_button_response(&alt).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_width(260.0);
+        // The name as typed lives here while the popup is open: an empty field keeps the last good name.
+        let name_buf = alt.id.with("name");
+        if alt.clicked() {
+            ui.data_mut(|d| d.remove::<String>(name_buf));
+        }
+        let mut name = ui.data(|d| d.get_temp::<String>(name_buf)).unwrap_or_else(|| f.file.filename.clone());
+        ui.label(RichText::new("File name").size(pal.meta()).family(bold_family()).color(pal.muted));
+        let name_edit = ui.add(TextEdit::singleline(&mut name).char_limit(MAX_NAME).desired_width(f32::INFINITY).hint_text("File name"));
+        text_menu::text_menu(ui, &name_edit, &mut name);
+        if alt.clicked() {
+            name_edit.request_focus();
+        }
+        if let Some(n) = tools::clean_name(&name) {
+            f.file.filename = n;
+        }
+        ui.data_mut(|d| d.insert_temp(name_buf, name));
+        ui.add_space(8.0);
         ui.label(RichText::new("Alt text").size(pal.meta()).family(bold_family()).color(pal.muted));
         let mut text = f.file.description.take().unwrap_or_default();
         let edit = ui.add(TextEdit::multiline(&mut text).char_limit(1024).desired_rows(2).desired_width(f32::INFINITY).hint_text("Describe this file"));
-        if alt.clicked() {
-            edit.request_focus();
-        }
+        text_menu::text_menu(ui, &edit, &mut text);
         f.file.description = (!text.trim().is_empty()).then_some(text);
     });
     // Remove is the danger action: red, not only on hover.
@@ -1175,12 +1259,16 @@ fn reply_bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, guild_id: 
     ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, egui::Stroke::new(1.0, pal.tk.rule));
 }
 
-/// Sends `content` (and `files` through the upload pipeline) as a reply if one is set.
-fn send(cx: &mut UiCx<'_>, ch: Id, guild_id: Option<Id>, content: String, files: Vec<UploadFile>) {
+/// Sends `content` (and `files` through the upload pipeline) as a reply if one is set. `silent`:
+/// without notifications (the `@silent ` prefix).
+fn send(cx: &mut UiCx<'_>, ch: Id, guild_id: Option<Id>, content: String, files: Vec<UploadFile>, silent: bool) {
     let nonce = next_nonce(unix_ms()).to_string();
     // Plugins: ClearURLs, SilentMessageToggle.
     let content = crate::plugins::chat::outgoing(content);
     crate::plugins::chat::on_send(&nonce);
+    if silent {
+        crate::plugins::chat::mark_silent(&nonce);
+    }
     let reply = cx
         .view
         .reply_to
@@ -1264,8 +1352,11 @@ fn demo_setup(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id) {
                 PendingFile { file: file("plot-twist.png", true, None), size: 92_000, thumb: Some(gradient(90)) },
             ];
             let error = Some((format!("trailer.mp4 is over the {} limit", human_size(cx.state.upload_limit(ch))), now + 600.0));
-            let tray = Tray { files, loading: 0, error };
+            let tray = Tray { files, loading: 0, error, ..Default::default() };
             ctx.data_mut(|d| d.get_temp_mut_or_default::<HashMap<Id, Tray>>(trays_id()).insert(ch, tray));
+        }
+        if demo("select") {
+            cx.view.drafts.insert(ch, "hello brave new world".into());
         }
         if demo("upload") {
             let nonce = "demo-upload".to_owned();

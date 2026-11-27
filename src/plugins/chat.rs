@@ -1,4 +1,4 @@
-//! Composer and message-list plugins: ClearURLs on send, SilentMessageToggle, SilentTyping,
+//! Composer and message-list plugins: ClearURLs on send, SilentMessageToggle (and the `@silent` prefix's flag), SilentTyping,
 //! NoReplyMention, ReplyTimestamp, NoBlockedMessages, WhoReacted, FavoriteEmojiFirst and
 //! TypingTweaks.
 
@@ -64,13 +64,18 @@ pub fn on_send(nonce: &str) {
     if !enabled(Plugin::SilentMessageToggle) || !SILENT.load(Ordering::Relaxed) {
         return;
     }
+    mark_silent(nonce);
+    if opt_bool(Plugin::SilentMessageToggle, "autoDisable") {
+        SILENT.store(false, Ordering::Relaxed);
+    }
+}
+
+/// The message with `nonce` goes out without notifications (the `@silent ` prefix, or the switch).
+pub fn mark_silent(nonce: &str) {
     let mut list = SILENT_NONCES.lock().unwrap_or_else(|e| e.into_inner());
     list.push_back(nonce.to_owned());
     while list.len() > 32 {
         list.pop_front();
-    }
-    if opt_bool(Plugin::SilentMessageToggle, "autoDisable") {
-        SILENT.store(false, Ordering::Relaxed);
     }
 }
 

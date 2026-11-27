@@ -5,12 +5,12 @@
 //! greyed. Shift-click keeps it open. GIFs: category tiles in two columns (Favorites, Trending,
 //! then trending's categories, a click searches the word), debounced search, two columns of
 //! still previews that animate on hover with a ☆ to keep a local favourite; a click sends the
-//! GIF's page URL. GIF textures (and hover animations) are freed when the picker closes.
+//! GIF's page URL, Shift+click puts it in the box, right-click offers Copy link and Insert link. GIF textures (and hover animations) are freed when the picker closes.
 //! Reactions use the Emoji tab alone (`reaction_contents`, shown by messages.rs).
 //! OWNERSHIP: composer engineer.
 
 use super::icons::{self, Icon as Vector};
-use super::messages::Pal;
+use super::messages::{menu_item, menu_setup, MenuIcon, Pal};
 use super::{images, UiCx};
 use crate::api::cdn;
 use crate::backend::{ChatCommand, Command};
@@ -359,6 +359,7 @@ fn search_field(ui: &mut egui::Ui, pal: &Pal, text: &mut String, salt: &str, hin
     if focus {
         resp.request_focus();
     }
+    super::composer::text_menu(ui, &resp, text);
     resp
 }
 
@@ -452,7 +453,7 @@ fn bump(list: &mut Vec<(String, u32)>, key: String) {
     list.sort_by_key(|x| std::cmp::Reverse(x.1));
 }
 
-fn parse_emoji(text: &str) -> Option<Emoji> {
+pub(super) fn parse_emoji(text: &str) -> Option<Emoji> {
     if let Some(inner) = text.strip_prefix('<').and_then(|t| t.strip_suffix('>')) {
         let mut parts = inner.split(':');
         let animated = parts.next()? == "a";
@@ -909,7 +910,7 @@ fn tiles(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut Mem, items: 
 }
 
 /// Two masonry columns of still previews; the hovered one animates and shows a star that adds it
-/// to (or removes it from) the local favourites. A click elsewhere on a GIF sends it.
+/// to (or removes it from) the local favourites. A click elsewhere on a GIF sends it, Shift+click inserts its link, right-click offers Copy link.
 fn gif_grid(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut Mem, items: &[GifItem]) -> Option<Pick> {
     let mut pick = None;
     let mut toggle = None;
@@ -953,10 +954,23 @@ fn gif_grid(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut Mem, item
                 ui.painter().circle_filled(star.center(), 14.0, Color32::from_black_alpha(if on_star { 200 } else { 150 }));
                 icons::paint(ui.painter(), Vector::Star, Rect::from_center_size(star.center(), Vec2::splat(18.0)), if fav { TONES[0] } else { Color32::WHITE }, Color32::TRANSPARENT);
                 let resp = if on_star { resp.on_hover_text(if fav { "Remove from favorites" } else { "Add to favorites" }) } else { resp };
+                // Shift+click puts the link in the box instead of sending it.
                 if resp.clicked() && on_star {
                     toggle = Some(g.clone());
                 } else if resp.clicked() && !g.url.is_empty() {
-                    pick = Some(Pick::SendGif(g.url.clone()));
+                    pick = Some(if ui.input(|i| i.modifiers.shift) { Pick::Insert(format!("{} ", g.url)) } else { Pick::SendGif(g.url.clone()) });
+                }
+                if !g.url.is_empty() {
+                    resp.context_menu(|ui| {
+                        menu_setup(ui);
+                        let color = ui.visuals().text_color();
+                        if menu_item(ui, "Copy link", MenuIcon::Icon(Vector::Link), color) {
+                            ui.ctx().copy_text(g.url.clone());
+                        }
+                        if menu_item(ui, "Insert link", MenuIcon::Glyph(""), color) {
+                            pick = Some(Pick::Insert(format!("{} ", g.url)));
+                        }
+                    });
                 }
             }
         });

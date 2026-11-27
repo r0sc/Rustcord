@@ -1,0 +1,324 @@
+//! Small things the box does with what was typed (extra-004, extra-006, extra-035, chat-004), all
+//! on the user's own Enter: `@silent ` at the start, `+:emoji:` (react to the last message),
+//! `s/old/new` (edit my last message), emoticons to emoji, and over-long text as `message.txt`.
+
+use super::super::{pickers, UiCx};
+use super::{check_size, PendingFile, Tray};
+use crate::api::upload::MAX_FILES;
+use crate::backend::{Command, UploadFile, UploadSource};
+use crate::model::{perm, Emoji, Id};
+use std::sync::Arc;
+
+/// What a message that is only a command asks for.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Quick {
+    /// `+:name:`, `+😀` or `+<:name:id>`: react to the last message in the channel.
+    React(String),
+    /// `s/old/new` (a trailing `/` is fine, `\/` is a slash): my last message with the first `old` replaced.
+    Substitute { old: String, new: String },
+}
+
+/// `text` without a leading `@silent ` (the message goes out without notifications).
+pub(super) fn strip_silent(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix("@silent")?;
+    rest.starts_with(char::is_whitespace).then(|| rest.trim_start()).filter(|r| !r.is_empty())
+}
+
+pub(super) fn parse_quick(text: &str) -> Option<Quick> {
+    let t = text.trim();
+    if let Some(token) = t.strip_prefix('+') {
+        let token = token.trim();
+        let shortcode = token.len() > 2 && token.starts_with(':') && token.ends_with(':') && !token[1..token.len() - 1].contains([':', ' ']);
+        let wire = token.starts_with('<') && token.ends_with('>') && !token.contains(' ');
+        return (shortcode || wire || emojis::get(token).is_some()).then(|| Quick::React(token.to_owned()));
+    }
+    let rest = t.strip_prefix("s/").filter(|r| !r.contains('\n'))?;
+    let mut parts = Vec::new();
+    let (mut cur, mut chars) = (String::new(), rest.chars());
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                Some('/') => cur.push('/'),
+                Some(o) => cur.extend(['\\', o]),
+                None => cur.push('\\'),
+            },
+            '/' => parts.push(std::mem::take(&mut cur)),
+            _ => cur.push(c),
+        }
+    }
+    parts.push(cur);
+    // s/old/new, or with the closing slash.
+    let [old, new] = match <[String; 3]>::try_from(parts) {
+        Ok([a, b, c]) if c.is_empty() => [a, b],
+        Ok(_) => return None,
+        Err(two) => <[String; 2]>::try_from(two).ok()?,
+    };
+    (!old.is_empty()).then_some(Quick::Substitute { old, new })
+}
+
+/// `content` with the first `old` replaced, None when it is not in there or nothing would change.
+pub(super) fn substitute(content: &str, old: &str, new: &str) -> Option<String> {
+    let out = content.replacen(old, new, 1);
+    (out != content).then_some(out)
+}
+
+/// The reaction for `token` of `+token`: a unicode emoji, a `:shortcode:` (unicode first, then
+/// `custom(name)`: the wire text of a custom emoji I can use here) or a custom emoji's wire text.
+pub(super) fn react_emoji(token: &str, custom: impl Fn(&str) -> Option<String>) -> Option<Emoji> {
+    let wire = match token.strip_prefix(':').and_then(|t| t.strip_suffix(':')) {
+        Some(name) => emojis::get_by_shortcode(name).map(|e| e.as_str().to_owned()).or_else(|| custom(name))?,
+        None => token.to_owned(),
+    };
+    super::super::pickers::parse_emoji(&wire)
+}
+
+/// Emoticons Discord turns into emoji (typed as their own word).
+const EMOTICONS: &[(&str, &str)] = &[
+    (":)", "🙂"),
+    (":-)", "🙂"),
+    (":(", "🙁"),
+    (":-(", "🙁"),
+    (":D", "😃"),
+    (":-D", "😃"),
+    (";)", "😉"),
+    (";-)", "😉"),
+    (":P", "😛"),
+    (":p", "😛"),
+    (":-P", "😛"),
+    (":O", "😮"),
+    (":o", "😮"),
+    (":-O", "😮"),
+    (":/", "😕"),
+    (":-/", "😕"),
+    (":|", "😐"),
+    (":-|", "😐"),
+    (":*", "😘"),
+    (":-*", "😘"),
+    (":'(", "😢"),
+    (">:(", "😠"),
+    ("8)", "😎"),
+    ("B)", "😎"),
+    ("<3", "❤️"),
+];
+
+/// `text` with every emoticon that stands alone between spaces turned into its emoji; inline
+/// code and code blocks stay as typed.
+pub(super) fn emoticons(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let (mut in_code, mut word) = (false, String::new());
+    let mut flush = |word: &mut String, out: &mut String| {
+        if word.is_empty() {
+            return;
+        }
+        match EMOTICONS.iter().find(|(k, _)| *k == word.as_str()).filter(|_| !in_code) {
+            Some((_, e)) => out.push_str(e),
+            None => out.push_str(word),
+        }
+        in_code ^= word.matches('`').count() % 2 == 1;
+        word.clear();
+    };
+    for c in text.chars() {
+        if c.is_whitespace() {
+            flush(&mut word, &mut out);
+            out.push(c);
+        } else {
+            word.push(c);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
+}
+
+/// `text` as the tray's `message.txt`.
+fn text_file(text: &str) -> PendingFile {
+    let bytes: Arc<[u8]> = text.as_bytes().into();
+    let size = bytes.len() as u64;
+    PendingFile { file: UploadFile { source: UploadSource::Bytes(bytes), filename: "message.txt".into(), spoiler: false, description: None }, size, thumb: None }
+}
+
+/// Puts `text` in the tray as `message.txt` (`limit`: the channel's upload limit in bytes).
+pub(super) fn attach_text(tray: &mut Tray, text: &str, limit: u64) -> Result<(), String> {
+    if tray.files.len() + tray.loading >= MAX_FILES {
+        return Err(format!("Up to {MAX_FILES} files per message"));
+    }
+    let file = text_file(text.trim());
+    check_size("message.txt", file.size, limit)?;
+    tray.files.push(file);
+    Ok(())
+}
+
+/// The first paste of this pass that would take a box holding `len` chars over `max`, taken
+/// from the input so the box never sees it. None when the text would not fit the tray anyway
+/// (then it is pasted as text and the send explains).
+pub(super) fn long_paste(ctx: &egui::Context, len: usize, max: usize, tray: &Tray, limit: u64) -> Option<String> {
+    if tray.files.len() + tray.loading >= MAX_FILES {
+        return None;
+    }
+    ctx.input_mut(|i| {
+        let mut taken = None;
+        i.events.retain(|e| match e {
+            egui::Event::Paste(s) if taken.is_none() && len + s.chars().count() > max && s.len() as u64 <= limit => {
+                taken = Some(s.clone());
+                false
+            }
+            _ => true,
+        });
+        taken
+    })
+}
+
+/// A file name the user typed in the tray: no path parts or control chars, None when nothing is left.
+pub(super) fn clean_name(name: &str) -> Option<String> {
+    let n: String = name.chars().filter(|c| !c.is_control() && !matches!(c, '/' | '\\')).collect();
+    let n = n.trim();
+    (!n.is_empty()).then(|| n.to_owned())
+}
+
+/// Whether "Convert emoticons to emoji" is on (Settings > Chat, default on).
+pub(super) fn convert_emoticons(cx: &UiCx<'_>) -> bool {
+    cx.state.account.settings.proto_varint(6, &[21], true).is_none_or(|v| v != 0)
+}
+
+/// Runs a `Quick` message with the user's Enter: one reaction or one edit, nothing else.
+pub(super) fn run_quick(cx: &mut UiCx<'_>, ch: Id, quick: Quick) -> Result<(), String> {
+    match quick {
+        Quick::React(token) => {
+            let dm = cx.state.channels.get(&ch).is_some_and(|c| c.guild_id.is_none());
+            if !dm && cx.state.channel_permissions(ch) & perm::ADD_REACTIONS == 0 {
+                return Err("You can't add reactions here".into());
+            }
+            let last = cx.state.messages.get(&ch).and_then(|c| c.msgs.last()).map(|m| m.id).ok_or_else(|| "There is no message to react to".to_owned())?;
+            let state = &*cx.state;
+            let custom = |name: &str| {
+                pickers::custom_emoji(state, ch).into_iter().flat_map(|(_, _, list)| list).find(|(e, usable)| *usable && e.name == name).map(|(e, _)| pickers::custom_text(e))
+            };
+            let emoji = react_emoji(&token, custom).ok_or_else(|| format!("{token} is not an emoji you can use here"))?;
+            cx.cmd.send(Command::AddReaction { channel_id: ch, message_id: last, emoji });
+        }
+        Quick::Substitute { old, new } => {
+            let me = cx.state.me.as_ref().map(|u| u.id);
+            let last = cx.state.messages.get(&ch).and_then(|c| c.msgs.iter().rev().find(|m| Some(m.author.id) == me && m.can_edit())).ok_or_else(|| "You have no message here to edit".to_owned())?;
+            let content = substitute(&last.content, &old, &new).ok_or_else(|| format!("\"{old}\" is not in your last message"))?;
+            if content.trim().is_empty() && last.attachments.is_empty() {
+                return Err("That would leave your message empty".into());
+            }
+            let message_id = last.id;
+            cx.cmd.send(Command::EditMessage { channel_id: ch, message_id, content: crate::plugins::chat::outgoing(content) });
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One pass; the texture changes nobody uploads are dropped.
+    fn run(ctx: &egui::Context, raw: egui::RawInput, f: impl FnMut(&mut egui::Ui)) {
+        ctx.run_ui(raw, f).textures_delta.clear();
+    }
+
+    #[test]
+    fn silent_prefix_is_cut_with_its_space() {
+        assert_eq!(strip_silent("@silent hello"), Some("hello"));
+        assert_eq!(strip_silent("@silent   two\nlines"), Some("two\nlines"));
+        assert_eq!(strip_silent("@silent"), None);
+        assert_eq!(strip_silent("@silent  "), None);
+        assert_eq!(strip_silent("@silentfoo bar"), None);
+        assert_eq!(strip_silent("hi @silent there"), None);
+        assert_eq!(strip_silent("@everyone"), None);
+    }
+
+    #[test]
+    fn silent_messages_carry_flag_4096() {
+        let nonce = "tools-silent-nonce";
+        assert_eq!(crate::plugins::chat::send_flags(nonce), 0);
+        crate::plugins::chat::mark_silent(nonce);
+        assert_eq!(crate::plugins::chat::send_flags(nonce), 4096);
+    }
+
+    #[test]
+    fn quick_commands_parse_only_when_they_are_the_whole_message() {
+        assert_eq!(parse_quick("+:smile:"), Some(Quick::React(":smile:".into())));
+        assert_eq!(parse_quick(" +👍 "), Some(Quick::React("👍".into())));
+        assert_eq!(parse_quick("+<:pog:123>"), Some(Quick::React("<:pog:123>".into())));
+        assert_eq!(parse_quick("+1"), None);
+        assert_eq!(parse_quick("+ one more"), None);
+        assert_eq!(parse_quick("+::"), None);
+        assert_eq!(parse_quick("+:a b:"), None);
+        assert_eq!(parse_quick("s/teh/the"), Some(Quick::Substitute { old: "teh".into(), new: "the".into() }));
+        assert_eq!(parse_quick("s/a b/c d/"), Some(Quick::Substitute { old: "a b".into(), new: "c d".into() }));
+        assert_eq!(parse_quick(r"s/a\/b/c"), Some(Quick::Substitute { old: "a/b".into(), new: "c".into() }));
+        assert_eq!(parse_quick("s/gone/"), Some(Quick::Substitute { old: "gone".into(), new: String::new() }));
+        assert_eq!(parse_quick("s//x"), None);
+        assert_eq!(parse_quick("s/a/b/c"), None);
+        assert_eq!(parse_quick("s/only"), None);
+        assert_eq!(parse_quick("s/a/b\nmore"), None);
+        assert_eq!(parse_quick("sorry/a/b"), None);
+    }
+
+    #[test]
+    fn substitution_replaces_the_first_hit_and_refuses_no_ops() {
+        assert_eq!(substitute("teh cat and teh dog", "teh", "the").as_deref(), Some("the cat and teh dog"));
+        assert_eq!(substitute("hi", "x", "y"), None);
+        assert_eq!(substitute("hi", "hi", "hi"), None);
+    }
+
+    #[test]
+    fn reactions_resolve_unicode_shortcodes_and_custom_emoji() {
+        let custom = |n: &str| (n == "pog").then(|| "<:pog:42>".to_owned());
+        assert_eq!(react_emoji("👍", custom).and_then(|e| e.name).as_deref(), Some("👍"));
+        assert_eq!(react_emoji(":+1:", custom).and_then(|e| e.name).as_deref(), Some("👍"));
+        let pog = react_emoji(":pog:", custom).unwrap();
+        assert_eq!((pog.id.map(|i| i.0), pog.name.as_deref()), (Some(42), Some("pog")));
+        assert!(react_emoji(":nope:", custom).is_none());
+        assert!(react_emoji("<a:wave:7>", custom).is_some_and(|e| e.animated));
+    }
+
+    #[test]
+    fn emoticons_become_emoji_only_as_words_and_never_in_code() {
+        assert_eq!(emoticons("hi :) bye"), "hi 🙂 bye");
+        assert_eq!(emoticons(":)\n<3 :D"), "🙂\n❤️ 😃");
+        assert_eq!(emoticons("https://x.org :/"), "https://x.org 😕");
+        assert_eq!(emoticons("a:)b :)) 8)x"), "a:)b :)) 8)x");
+        assert_eq!(emoticons("`:)` :)"), "`:)` 🙂");
+        assert_eq!(emoticons("``` :) ``` :)"), "``` :) ``` 🙂");
+        assert_eq!(emoticons("  two  spaces :( "), "  two  spaces 🙁 ");
+    }
+
+    #[test]
+    fn long_text_becomes_a_txt_file_within_the_tray_limits() {
+        let mut tray = Tray::default();
+        attach_text(&mut tray, "  héllo 
+", 100).unwrap();
+        let f = &tray.files[0];
+        assert_eq!((f.file.filename.as_str(), f.size), ("message.txt", 6));
+        assert!(matches!(&f.file.source, UploadSource::Bytes(b) if b[..] == *"héllo".as_bytes()));
+        assert_eq!(attach_text(&mut tray, "0123456789", 5), Err("message.txt is over the 5 B limit".into()));
+        tray.loading = MAX_FILES;
+        assert!(attach_text(&mut tray, "x", 100).is_err(), "no free slot");
+    }
+
+    #[test]
+    fn a_paste_over_the_limit_is_taken_once() {
+        let ctx = egui::Context::default();
+        let tray = Tray::default();
+        let raw = || egui::RawInput { events: vec![egui::Event::Paste("a".repeat(30)), egui::Event::Paste("b".into())], ..Default::default() };
+        run(&ctx, raw(), |ui| {
+            assert_eq!(long_paste(ui.ctx(), 0, 100, &tray, 1 << 20), None, "fits");
+        });
+        run(&ctx, raw(), |ui| {
+            assert_eq!(long_paste(ui.ctx(), 80, 100, &tray, 1 << 20), Some("a".repeat(30)), "box 80 + 30 > 100");
+            assert_eq!(long_paste(ui.ctx(), 80, 100, &tray, 1 << 20), None, "taken: the second paste fits");
+            assert!(ui.input(|i| i.events.iter().filter(|e| matches!(e, egui::Event::Paste(_))).count()) == 1);
+        });
+        run(&ctx, raw(), |ui| assert_eq!(long_paste(ui.ctx(), 80, 100, &tray, 10), None, "over the upload limit: stays text"));
+    }
+
+    #[test]
+    fn typed_file_names_lose_paths_and_control_chars() {
+        assert_eq!(clean_name("  report.pdf "), Some("report.pdf".into()));
+        assert_eq!(clean_name("../etc/pa\\ss\twd"), Some("..etcpasswd".into()));
+        assert_eq!(clean_name(" / \n"), None);
+    }
+}

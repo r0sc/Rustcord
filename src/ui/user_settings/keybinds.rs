@@ -2,7 +2,8 @@
 //! shortcuts with Discord's defaults, each re-recordable (click, press the new combination;
 //! Esc cancels, Backspace clears; Shift+Esc can be recorded). `shortcut` is what the call sites read (inbox, search, pins,
 //! accept call, the quick switcher's keys in `ui/switcher.rs`); mute / deafen / Streamer Mode are handled in `app::frame`. Push to talk stays
-//! on Voice & Video (it needs a key-up, outside egui).
+//! on Voice & Video (it needs a key-up, outside egui). The message box's own keys (Ctrl+B / I / U, Ctrl+E, Ctrl+G,
+//! Ctrl+Shift+U, `ui/composer/keys.rs`) are fixed, as in Discord, and listed under Built in.
 //! OWNERSHIP: user-settings engineer.
 
 use super::super::messages::Pal;
@@ -223,7 +224,17 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         });
     });
     section(ui, cx.theme, "Built in");
-    for (what, keys) in [("Close settings, popups and dialogs", "Esc"), ("Mark channel as read", "Esc"), ("Zoom in / out / reset", "Ctrl + / Ctrl − / Ctrl 0"), ("New line in a message", "Shift+Enter")] {
+    let built_in = [
+        ("Close settings, popups and dialogs", "Esc"),
+        ("Mark channel as read", "Esc"),
+        ("Zoom in / out / reset", "Ctrl + / Ctrl − / Ctrl 0"),
+        ("New line in a message", "Shift+Enter"),
+        ("Bold / italic / underline the selected text", "Ctrl+B / Ctrl+I / Ctrl+U"),
+        ("Emoji picker / GIF picker", "Ctrl+E / Ctrl+G"),
+        ("Upload a file", "Ctrl+Shift+U"),
+        ("Insert a GIF's link instead of sending it", "Shift+click"),
+    ];
+    for (what, keys) in built_in {
         ui.horizontal(|ui| {
             ui.label(RichText::new(what).color(pal.muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(keys).monospace().color(pal.muted)));
