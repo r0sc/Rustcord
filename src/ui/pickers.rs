@@ -463,6 +463,17 @@ fn usable(e: &CustomEmoji, own_guild: bool, nitro: bool, external: bool) -> bool
     e.available && (!e.animated || nitro) && (own_guild || (nitro && external))
 }
 
+/// A custom status may hold a server emoji with Nitro only. Every available emoji of my servers
+/// then (server name, emoji), servers without any left out; without Nitro nothing.
+pub(super) fn status_emoji(state: &AppState) -> Vec<(&str, Vec<&CustomEmoji>)> {
+    let nitro = state.me.as_ref().is_some_and(|u| u.premium_type != 0);
+    if !nitro {
+        return Vec::new();
+    }
+    let usable = |e: &&CustomEmoji| usable(e, false, nitro, true);
+    state.guilds.iter().map(|g| (g.name.as_str(), g.emojis.iter().filter(usable).collect::<Vec<_>>())).filter(|(_, l)| !l.is_empty()).collect()
+}
+
 /// Wire syntax of a custom emoji.
 pub(super) fn custom_text(e: &CustomEmoji) -> String {
     format!("<{}:{}:{}>", if e.animated { "a" } else { "" }, e.name, e.id.0)
@@ -1058,6 +1069,22 @@ fn masonry(sizes: impl Iterator<Item = (u32, u32)>, col_w: f32, gap: f32) -> Vec
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn server_emoji_in_a_status_need_nitro() {
+        let mut s = AppState::default();
+        s.me = Some(crate::model::User { id: Id(1), premium_type: 0, ..Default::default() });
+        let emoji = |id, available| CustomEmoji { id: Id(id), name: format!("e{id}"), animated: id == 3, available };
+        s.guilds = vec![
+            crate::model::Guild { id: Id(10), name: "A".into(), emojis: vec![emoji(2, true), emoji(3, true), emoji(4, false)], ..Default::default() },
+            crate::model::Guild { id: Id(11), name: "B".into(), ..Default::default() },
+        ];
+        assert!(status_emoji(&s).is_empty(), "free accounts get none");
+        s.me.as_mut().unwrap().premium_type = 2;
+        let list = status_emoji(&s);
+        let names: Vec<_> = list.iter().map(|(g, l)| (*g, l.iter().map(|e| e.id.0).collect::<Vec<_>>())).collect();
+        assert_eq!(names, [("A", vec![2, 3])], "unavailable emoji and empty servers are left out");
+    }
+
     use super::*;
 
     /// Opens the picker on `tab` over a 900×600 screen for a few passes; its area rect.

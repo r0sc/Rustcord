@@ -8,7 +8,7 @@ use crate::api::cdn;
 use crate::api::settings_proto::SettingValue;
 use crate::backend::{AccountCommand, ChatCommand, Command, CommandSender, OpKind};
 use crate::config::{MAX_STATUS_PRESETS, StatusPreset};
-use crate::model::{CustomStatus, Emoji, UserStatus};
+use crate::model::{CustomEmoji, CustomStatus, Emoji, UserStatus};
 use crate::state::AppState;
 use crate::state::account::OpState;
 use crate::ui::icons::{self, Icon};
@@ -282,6 +282,9 @@ pub fn custom_status_modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let pal = Pal::new(theme);
     let (f, frequent) = (&mut cx.view.user_settings_ui.status, &cx.settings.frequent_emoji);
     let images = &mut *cx.images;
+    let server = pickers::status_emoji(cx.state);
+    // Server emoji exist but this account may not use them in a status: say so in the picker.
+    let needs_nitro = server.is_empty() && cx.state.guilds.iter().any(|g| !g.emojis.is_empty());
     let preset = draft_preset(f);
     let problem = preset_check(&cx.settings.status_presets, &preset).err();
     let mut save_preset = false;
@@ -298,8 +301,8 @@ pub fn custom_status_modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
                     let button = icon_button(ui, &pal, "", "Choose an emoji", 28.0, f.emoji.is_some(), pal.text);
                     paint_emoji(ui, images, f.emoji.as_ref(), button.rect.center(), if button.hovered() { pal.text } else { pal.muted });
                     egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                        if let Some(e) = emoji_grid(ui, &pal, &mut f.query, frequent) {
-                            f.emoji = Some(Emoji { id: None, name: Some(e), animated: false });
+                        if let Some(e) = emoji_grid(ui, images, &pal, &mut f.query, frequent, &server, needs_nitro) {
+                            f.emoji = Some(e);
                             ui.close();
                         }
                     });
@@ -373,9 +376,10 @@ fn close(cx: &mut UiCx<'_>) {
     finish_op(cx, OpKind::SetCustomStatus);
 }
 
-/// A small emoji chooser: search, else my frequently used plus the first smileys. Returns the
-/// clicked emoji.
-fn emoji_grid(ui: &mut egui::Ui, pal: &Pal, query: &mut String, frequent: &[(String, u32)]) -> Option<String> {
+/// A small emoji chooser: search, else my frequently used plus the first smileys; with Nitro my
+/// servers' emoji below (`server`, filtered by the search); `needs_nitro` adds the hint instead.
+/// Returns the clicked emoji.
+fn emoji_grid(ui: &mut egui::Ui, images: &mut crate::ui::images::ImageCache, pal: &Pal, query: &mut String, frequent: &[(String, u32)], server: &[(&str, Vec<&CustomEmoji>)], needs_nitro: bool) -> Option<Emoji> {
     const MAX: usize = 48;
     ui.set_width(8.0 * 36.0);
     ui.add(TextEdit::singleline(query).hint_text("Find an emoji").desired_width(f32::INFINITY)).request_focus();
@@ -402,12 +406,38 @@ fn emoji_grid(ui: &mut egui::Ui, pal: &Pal, query: &mut String, frequent: &[(Str
         }
     }
     let mut picked = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-        for s in list {
-            if icon_button(ui, pal, s, s, 32.0, true, pal.text).clicked() {
-                picked = Some(s.to_owned());
+    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+            for s in list {
+                if icon_button(ui, pal, s, s, 32.0, true, pal.text).clicked() {
+                    picked = Some(Emoji { id: None, name: Some(s.to_owned()), animated: false });
+                }
             }
+        });
+        let q = query.trim().to_lowercase();
+        for (guild, emoji) in server {
+            let shown: Vec<_> = emoji.iter().filter(|e| q.is_empty() || e.name.to_lowercase().contains(&q)).collect();
+            if shown.is_empty() {
+                continue;
+            }
+            ui.add_space(6.0);
+            ui.add(egui::Label::new(egui::RichText::new(*guild).size(pal.meta()).color(pal.muted)).truncate());
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                for e in shown {
+                    let this = Emoji { id: Some(e.id), name: Some(e.name.clone()), animated: e.animated };
+                    let b = icon_button(ui, pal, "", &format!(":{}:", e.name), 32.0, true, pal.text);
+                    paint_emoji(ui, images, Some(&this), b.rect.center(), pal.text);
+                    if b.clicked() {
+                        picked = Some(this);
+                    }
+                }
+            });
+        }
+        if needs_nitro {
+            ui.add_space(6.0);
+            ui.add(egui::Label::new(egui::RichText::new("Server emoji in a status need Nitro.").size(pal.meta()).color(pal.muted)).wrap());
         }
     });
     picked
