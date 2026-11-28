@@ -181,16 +181,18 @@ impl Page {
     fn local_labels(self) -> &'static [&'static str] {
         match self {
             Page::Appearance => &["Theme", "Gradients", "Dark sidebar", "People's colours", "Message display", "Cozy", "Compact", "Use Discord font (gg sans)", "Show member list", "Show music controls"],
-            Page::Accessibility if cfg!(windows) => &["Use High Contrast when Windows does", "Saturation", "Show role colours in names", "Chat font scaling", "Zoom level", "Space between message groups", "Reduced motion", "Play animated avatars, emoji and GIFs"],
+            Page::Accessibility if cfg!(windows) => &["Use High Contrast when Windows does", "Saturation", "Show role colours in names", "Chat font scaling", "Zoom level", "Space between message groups", "Show a Send button", "Reduced motion", "Play animated avatars, emoji and GIFs"],
             Page::Accessibility => &[
                 "Saturation",
                 "Show role colours in names",
                 "Chat font scaling",
                 "Zoom level",
                 "Space between message groups",
+                "Show a Send button",
                 "Reduced motion",
                 "Play animated avatars, emoji and GIFs",
             ],
+            Page::Chat => &["Show suggestions for user mentions", "Trusted domains"],
             Page::ContentSocial => &["Hidden words", "Whole word"],
             Page::Windows => &app::DESKTOP_LABELS,
             Page::StreamerMode => &["Streamer mode", "Hide personal information", "Hide invite links", "Disable notifications", "Disable sounds", "Hide window from screen capture"],
