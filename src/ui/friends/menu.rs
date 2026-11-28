@@ -13,6 +13,7 @@ pub fn user_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id) {
         message_user(cx, user);
     }
     call_items(ui, cx, user);
+    invite_submenu(ui, cx, user);
     name_submenu(ui, cx, user);
     relationship_items(ui, cx, user, ContextLocation::ContextMenu);
     group_owner_items(ui, cx, user);
@@ -126,5 +127,91 @@ pub fn dm_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, channel_id: Id) {
     }
     if menu_item(ui, "Leave group", MenuIcon::Glyph("🚪"), danger) {
         open_ask(cx, Ask::Leave { channel: channel_id, quiet: false });
+    }
+}
+
+/// The servers I may invite to, each with the channel the invite points to (the open channel of
+/// that server, else its first listed one), in the server bar's order.
+fn invite_targets(state: &AppState) -> Vec<(Id, Id)> {
+    use crate::backend::AccountCommand;
+    use crate::state::SidebarItem;
+    use crate::state::account::ServerBarItem;
+    let ids = state.server_bar().into_iter().flat_map(|i| match i {
+        ServerBarItem::Guild(g) => vec![g],
+        ServerBarItem::Folder(f) => f.guild_ids,
+    });
+    ids.filter_map(|g| {
+        let open = state.selected_channel.filter(|c| state.channels.get(c).is_some_and(|c| c.guild_id == Some(g) && !c.is_thread()));
+        let first = || state.sidebar_channels(g).into_iter().find_map(|i| if let SidebarItem::Channel { id } = i { Some(id) } else { None });
+        let channel_id = open.or_else(first)?;
+        let allowed = state.account_check(&AccountCommand::CreateInvite { channel_id, max_age: 0, max_uses: 0, temporary: false });
+        (state.guild(g).is_some_and(|g| !g.unavailable) && allowed.is_ok()).then_some((g, channel_id))
+    })
+    .collect()
+}
+
+/// Invite to server ▸: my servers I may invite to; one click sends one invite message to that
+/// person's DM. Not for bots (they have no DM). With no such server the row is off and says why.
+fn invite_submenu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id) {
+    if cx.state.users.get(&user).is_some_and(|u| u.bot) {
+        return;
+    }
+    let (text, muted) = (cx.theme.colors.text.to_color32(), cx.theme.colors.text_muted.to_color32());
+    let targets = invite_targets(cx.state);
+    if targets.is_empty() {
+        let row = ui.add_enabled_ui(false, |ui| menu_item(ui, "Invite to server", MenuIcon::Icon(Icon::PersonAdd), muted));
+        row.response.on_disabled_hover_text("You can't create invites in any of your servers.");
+        return;
+    }
+    let name = cx.state.friend_name(user);
+    let dm = cx.state.dm_with(user);
+    let mut send = None;
+    egui::containers::menu::SubMenuButton::new(RichText::new("Invite to server").color(text)).ui(ui, |ui| {
+        menu_setup(ui);
+        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+            for &(guild, channel_id) in &targets {
+                let label = cx.state.guild(guild).map_or_else(String::new, |g| g.name.clone());
+                if menu_item(ui, &label, MenuIcon::Icon(Icon::PersonAdd), text) {
+                    send = Some((guild, channel_id));
+                }
+            }
+        });
+    });
+    if let Some((_, channel_id)) = send {
+        cx.cmd.send(Command::Social(SocialCommand::InviteUser { user_id: user, channel_id, dm }));
+        cx.view.toast(format!("Sending the invite to {name}"), false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Channel, Guild, User};
+
+    fn state() -> AppState {
+        let mut s = AppState::default();
+        s.me = Some(User { id: Id(1), ..Default::default() });
+        // Server 10 is mine (the owner may invite), server 20 is someone else's and gives me nothing.
+        for (g, owner, ch) in [(10, 1, 11), (20, 2, 21)] {
+            s.guilds.push(Guild { id: Id(g), owner_id: Id(owner), ..Default::default() });
+            s.channels.insert(Id(ch), Channel { id: Id(ch), guild_id: Some(Id(g)), kind: channel_type::GUILD_TEXT, ..Default::default() });
+        }
+        s
+    }
+
+    #[test]
+    fn invites_go_only_to_servers_where_i_may_invite() {
+        let mut s = state();
+        assert_eq!(invite_targets(&s), vec![(Id(10), Id(11))]);
+        s.guilds[0].unavailable = true;
+        assert_eq!(invite_targets(&s), vec![], "an unavailable server");
+    }
+
+    #[test]
+    fn the_open_channel_of_a_server_is_the_invite_channel() {
+        let mut s = state();
+        s.channels.insert(Id(12), Channel { id: Id(12), guild_id: Some(Id(10)), kind: channel_type::GUILD_TEXT, ..Default::default() });
+        s.selected_channel = Some(Id(12));
+        assert_eq!(invite_targets(&s), vec![(Id(10), Id(12))]);
     }
 }

@@ -230,6 +230,21 @@ impl ApiClient {
         self.send(Method::POST, url, Some(wave_body(unix_ms()))).await.map(drop)
     }
 
+    /// Invite to server, one click: `POST /channels/{c}/invites` (seven days, any number of
+    /// uses), the DM with `user_id` (`dm`, else `POST /users/@me/channels`), then one
+    /// `POST /channels/{dm}/messages` holding the invite link. Three requests, one message.
+    pub async fn invite_user(&self, user_id: Id, channel_id: Id, dm: Option<Id>) -> Result<(), ApiError> {
+        let Some(invite) = self.create_invite(channel_id, INVITE_SECS, 0, false).await? else {
+            return Err(local("Invites are paused in this server."));
+        };
+        let dm = match dm {
+            Some(dm) => dm,
+            None => self.open_dm(user_id).await?.id,
+        };
+        let url = Self::url(&["channels", &dm.to_string(), "messages"]);
+        self.send(Method::POST, url, Some(invite_body(&invite.code, unix_ms()))).await.map(drop)
+    }
+
     /// `PUT /users/@me/notes/{u} {"note"}` (≤ 256 chars, `""` clears) -> 204.
     pub async fn set_note(&self, user_id: Id, note: &str) -> Result<(), ApiError> {
         if note.chars().count() > MAX_NOTE_CHARS {
@@ -312,10 +327,22 @@ fn friend_request_body(input: &str, note: Option<&str>) -> Result<Value, ApiErro
 /// The Wave sticker of the Wumpus pack.
 pub const WAVE_STICKER: u64 = 749_054_660_769_218_631;
 
+/// How long an invite sent from a user's menu lasts (Discord's default for a friend invite).
+const INVITE_SECS: u32 = 7 * 24 * 3600;
+
+/// Body of the invite message: only the link, a snowflake-shaped nonce from `now_ms`.
+fn invite_body(code: &str, now_ms: u64) -> Value {
+    json!({ "mobile_network_type": "unknown", "content": format!("https://discord.gg/{code}"), "nonce": nonce(now_ms), "tts": false, "flags": 0 })
+}
+
+fn nonce(now_ms: u64) -> String {
+    const DISCORD_EPOCH_MS: u64 = 1_420_070_400_000;
+    (now_ms.saturating_sub(DISCORD_EPOCH_MS) << 22).to_string()
+}
+
 /// Body of one wave: only the sticker, a snowflake-shaped nonce from `now_ms`.
 fn wave_body(now_ms: u64) -> Value {
-    const DISCORD_EPOCH_MS: u64 = 1_420_070_400_000;
-    let nonce = (now_ms.saturating_sub(DISCORD_EPOCH_MS) << 22).to_string();
+    let nonce = nonce(now_ms);
     json!({ "mobile_network_type": "unknown", "content": "", "nonce": nonce, "tts": false, "flags": 0, "sticker_ids": [WAVE_STICKER.to_string()] })
 }
 
@@ -488,6 +515,14 @@ mod tests {
         let b = wave_body(1_420_070_400_000 + 1000);
         assert_eq!(b["sticker_ids"], json!(["749054660769218631"]));
         assert_eq!((b["content"].as_str(), b["nonce"].as_str()), (Some(""), Some((1000u64 << 22).to_string().as_str())));
+    }
+
+    #[test]
+    fn an_invite_message_is_the_link_alone() {
+        let b = invite_body("abc-DEF9", 1_420_070_400_000 + 1000);
+        assert_eq!(b["content"], "https://discord.gg/abc-DEF9");
+        assert_eq!(b["nonce"].as_str(), Some((1000u64 << 22).to_string().as_str()));
+        assert!(b.get("sticker_ids").is_none());
     }
 
     #[test]

@@ -4,6 +4,7 @@
 //! The clicked button stays dimmed for Discord's three seconds. Nothing here moves at rest.
 
 use super::*;
+mod v2;
 use crate::backend::{ChatCommand, Command, ComponentClick};
 use crate::model::{component_type as ct, Component};
 use crate::state::chat::Click;
@@ -18,17 +19,23 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message
         cx.view.toast("This interaction failed", true);
     }
     for row in msg.component_rows() {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(GAP, GAP);
-            for c in row.components.iter().take(5) {
-                match c.kind {
-                    ct::BUTTON => button_of(ui, cx, lc, msg, c),
-                    ct::STRING_SELECT | ct::USER_SELECT | ct::ROLE_SELECT | ct::MENTIONABLE_SELECT | ct::CHANNEL_SELECT => select_of(ui, cx, lc, msg, c),
-                    _ => {}
-                }
-            }
-        });
+        row_of(ui, cx, lc, msg, row);
     }
+    v2::show(ui, cx, lc, msg);
+}
+
+/// One action row: up to five buttons, or a select menu.
+fn row_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, row: &Component) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+        for c in row.components.iter().take(5) {
+            match c.kind {
+                ct::BUTTON => button_of(ui, cx, lc, msg, c),
+                ct::STRING_SELECT | ct::USER_SELECT | ct::ROLE_SELECT | ct::MENTIONABLE_SELECT | ct::CHANNEL_SELECT => select_of(ui, cx, lc, msg, c),
+                _ => {}
+            }
+        }
+    });
 }
 
 /// Hash of what sets the height of the rows (the row cache).
@@ -36,7 +43,7 @@ pub(super) fn height_key(m: &Message) -> impl Hash + use<> {
     let rows = m.component_rows().count();
     let children: usize = m.component_rows().map(|r| r.components.len()).sum();
     let text: usize = m.component_rows().flat_map(|r| &r.components).map(|c| c.label.as_ref().map_or(0, String::len)).sum();
-    (rows, children, text)
+    (rows, children, text, v2::key(m))
 }
 
 /// Whether the browser may be sent to this address: web pages only.
@@ -447,6 +454,7 @@ fn select_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
 
 /// `RUSTCORD_MSG_DEMO=components` (offline only): app messages with buttons in every style.
 pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
+    v2::demo(cx, ch, &demo);
     if !demo("components") || !crate::config::offline_mode() {
         return;
     }

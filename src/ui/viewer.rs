@@ -206,6 +206,16 @@ pub fn embed_image_item(e: &Embed, m: &EmbedMedia) -> Option<MediaItem> {
     Some(MediaItem { kind: Kind::Image { gif }, src: Some(Src::Embed(m.clone())), play_url: None, filename: net::file_name(&m.url), alt: None, open_url, file_url: file, natural: natural(m.width, m.height), unsupported: false, hide_save: false })
 }
 
+/// A picture of a Components V2 thumbnail or media gallery (`m`) as a lightbox item; None when it
+/// isn't on Discord's media proxy.
+pub fn component_image_item(m: &EmbedMedia, alt: Option<&str>) -> Option<MediaItem> {
+    let file = m.proxy_url.clone().filter(|p| cdn::is_discord_media_host(p))?;
+    let gif = file.split('?').next().unwrap_or_default().to_ascii_lowercase().ends_with(".gif");
+    let open_url = Some(m.url.clone()).filter(|u| markdown::is_web_scheme(u)).unwrap_or_else(|| file.clone());
+    let alt = alt.filter(|a| !a.is_empty()).map(str::to_owned);
+    Some(MediaItem { kind: Kind::Image { gif }, src: Some(Src::Embed(m.clone())), play_url: None, filename: net::file_name(&m.url), alt, open_url, file_url: file, natural: natural(m.width, m.height), unsupported: false, hide_save: false })
+}
+
 /// A message's media in lightbox order: uploads (images and videos, uncovered spoilers only)
 /// when Settings > Chat shows uploads, then media embeds when it shows media posted as links.
 pub fn media_items(msg: &Message, uploads: bool, links: bool, revealed: impl Fn(usize) -> bool) -> Vec<MediaItem> {

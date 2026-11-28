@@ -3,7 +3,7 @@ use super::*;
 mod audio;
 mod gif_star;
 pub(in crate::ui) mod filter;
-mod mosaic;
+pub(super) mod mosaic;
 mod spoiler;
 pub(super) mod super_react;
 mod textfile;
@@ -200,7 +200,7 @@ fn demo_code(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
 }
 
 /// The lightbox (viewer.rs) on `msg`'s media at `item`, with the author as the header shows them.
-fn open_viewer(ctx: &egui::Context, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, item: &super::super::viewer::MediaItem) {
+pub(super) fn open_viewer(ctx: &egui::Context, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, item: &super::super::viewer::MediaItem) {
     let member = message_member(cx.state, lc.guild_id, msg);
     let author = super::super::viewer::Author {
         id: msg.author.id,
@@ -319,7 +319,7 @@ fn alt_badge(ui: &mut egui::Ui, pal: &Pal, image: &egui::Response, alt: &str, ba
     });
 }
 
-fn file_chip(ui: &mut egui::Ui, pal: &Pal, a: &Attachment) {
+pub(super) fn file_chip(ui: &mut egui::Ui, pal: &Pal, a: &Attachment) {
     Frame::new()
         .fill(pal.surface)
         .stroke(Stroke::new(1.0, pal.tk.rule))
@@ -361,7 +361,7 @@ fn stickers(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
 }
 
 /// Widest a mosaic grows (an image alone stays at `MAX_MEDIA`).
-const MOSAIC_WIDTH: f32 = 520.0;
+pub(super) const MOSAIC_WIDTH: f32 = 520.0;
 
 /// A post that came as several embeds (X, Bluesky, Mastodon: one `url`, the first with the text
 /// and its first picture, the others only another picture) is drawn as one card with a mosaic.
@@ -607,7 +607,7 @@ fn link_or_label(ui: &mut egui::Ui, text: RichText, url: Option<&str>) {
 }
 
 /// Distinct markdown id salt for embed parts of a message.
-fn sub_salt(id: Id, n: usize) -> Id {
+pub(super) fn sub_salt(id: Id, n: usize) -> Id {
     Id(id.0 ^ ((n as u64 + 1) << 52))
 }
 
@@ -619,7 +619,7 @@ pub(super) fn natural_size(w: Option<u32>, h: Option<u32>) -> Option<Vec2> {
 }
 
 /// `max` narrowed to the space left in the row, so media never overflows a narrow window.
-fn media_box(ui: &egui::Ui, max: Vec2) -> Vec2 {
+pub(super) fn media_box(ui: &egui::Ui, max: Vec2) -> Vec2 {
     vec2(max.x.min(ui.available_width()).max(1.0), max.y)
 }
 

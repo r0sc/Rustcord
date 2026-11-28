@@ -3212,8 +3212,8 @@ fn placeholder(m: &Message) -> Option<&'static str> {
     }
     if m.message_reference.as_ref().is_some_and(|r| r.kind == 1) {
         Some("This forwarded message can't be shown.")
-    } else if m.flags & IS_COMPONENTS_V2 != 0 {
-        Some("This message uses components this client can't show.")
+    } else if m.flags & IS_COMPONENTS_V2 != 0 && m.components.is_empty() {
+        Some("This message has nothing to show.")
     } else {
         None
     }

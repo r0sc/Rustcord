@@ -91,6 +91,10 @@ pub enum SocialCommand {
     /// The Wave button of a new friend's DM: one `POST /channels/{c}/messages` with the Wave
     /// sticker. MESSAGE_CREATE carries it back; only a failure is reported.
     SendWave { channel_id: Id },
+    /// User menu > Invite to server, one click: a seven-day invite to `channel_id`, then one
+    /// message with its link in the DM with `user_id` (`dm` when it is cached, else it is opened
+    /// first). The message comes back through MESSAGE_CREATE; only a failure is reported.
+    InviteUser { user_id: Id, channel_id: Id, dm: Option<Id> },
     /// `DELETE /channels/{c}/recipients/{u}` (group owner).
     RemoveRecipient { channel_id: Id, user_id: Id },
     /// `PATCH /channels/{c} {"icon"}`: the picked image (None removes the icon).
@@ -436,6 +440,12 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
             });
         }
         C::SendWave { channel_id } => rest(session, sink, move |api| async move { api.send_wave(channel_id).await }, failed("Could not send the wave")),
+        C::InviteUser { user_id, channel_id, dm } => rest(
+            session,
+            sink,
+            move |api| async move { api.invite_user(user_id, channel_id, dm).await },
+            failed("Could not send the invite"),
+        ),
         C::RemoveRecipient { channel_id, user_id } => rest(
             session,
             sink,

@@ -61,7 +61,7 @@ impl Attachment {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EmbedMedia {
     #[serde(deserialize_with = "null_default")]
@@ -453,9 +453,47 @@ pub struct Component {
     /// User, role, mentionable and channel selects: what is chosen from the start.
     #[serde(deserialize_with = "null_default")]
     pub default_values: Vec<DefaultValue>,
-    /// An action row's children.
+    /// An action row's, section's or container's children.
     #[serde(deserialize_with = "null_default")]
     pub components: Vec<Component>,
+    /// Layout types (9 and up): a text display's markdown.
+    pub content: Option<String>,
+    /// A section's thumbnail or button.
+    #[serde(deserialize_with = "lenient")]
+    pub accessory: Option<Box<Component>>,
+    /// A thumbnail's picture and a file's file (the proxied copy is shown).
+    #[serde(deserialize_with = "lenient")]
+    pub media: Option<EmbedMedia>,
+    #[serde(deserialize_with = "lenient")]
+    pub file: Option<EmbedMedia>,
+    /// A thumbnail's alt text.
+    pub description: Option<String>,
+    /// A media gallery's pictures.
+    #[serde(deserialize_with = "null_default")]
+    pub items: Vec<GalleryItem>,
+    /// A file's name and size, as Discord resolved them.
+    pub name: Option<String>,
+    pub size: Option<u64>,
+    /// Thumbnails, files and containers: behind a cover until clicked.
+    #[serde(deserialize_with = "null_default")]
+    pub spoiler: bool,
+    /// A separator draws a line unless this is false.
+    pub divider: Option<bool>,
+    /// A separator's padding: 1 small, 2 large.
+    pub spacing: Option<u8>,
+    /// A container's bar colour (0xRRGGBB).
+    pub accent_color: Option<u32>,
+}
+
+/// One picture of a media gallery.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GalleryItem {
+    #[serde(deserialize_with = "lenient")]
+    pub media: Option<EmbedMedia>,
+    pub description: Option<String>,
+    #[serde(deserialize_with = "null_default")]
+    pub spoiler: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -491,6 +529,14 @@ pub mod component_type {
     pub const ROLE_SELECT: u8 = 6;
     pub const MENTIONABLE_SELECT: u8 = 7;
     pub const CHANNEL_SELECT: u8 = 8;
+    /// The layout types of Components V2.
+    pub const SECTION: u8 = 9;
+    pub const TEXT_DISPLAY: u8 = 10;
+    pub const THUMBNAIL: u8 = 11;
+    pub const MEDIA_GALLERY: u8 = 12;
+    pub const FILE: u8 = 13;
+    pub const SEPARATOR: u8 = 14;
+    pub const CONTAINER: u8 = 17;
 }
 
 /// The message flags that matter to app replies.
@@ -518,8 +564,14 @@ impl Message {
         self.flags & message_flag::EPHEMERAL != 0
     }
 
-    /// The rows of buttons and selects under the text: classic action rows only (the newer
-    /// layout messages are not drawn), each with something to show.
+    /// The top-level pieces of a Components V2 message (`ui/messages/components/v2.rs`); none
+    /// for a classic one.
+    pub fn layout(&self) -> &[Component] {
+        if self.flags & message_flag::IS_COMPONENTS_V2 != 0 { &self.components } else { &[] }
+    }
+
+    /// The rows of buttons and selects under the text: classic action rows only (a V2 message
+    /// is drawn by `layout`), each with something to show.
     pub fn component_rows(&self) -> impl Iterator<Item = &Component> {
         let drawn = self.flags & message_flag::IS_COMPONENTS_V2 == 0;
         self.components.iter().filter(move |c| drawn && c.kind == component_type::ACTION_ROW && !c.components.is_empty())
