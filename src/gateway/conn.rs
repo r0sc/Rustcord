@@ -3,7 +3,7 @@
 
 use super::inflate::ZlibStream;
 use super::normalize::{self, Head, StatusPatch};
-use super::presence::{presence_payload, spotify_due};
+use super::presence::{presence_payload, ready_connections, spotify_due};
 use super::GatewayCommand;
 use crate::api::props::ClientProps;
 use crate::auth::Token;
@@ -729,6 +729,8 @@ impl Gateway {
                     self.identifies_without_ready = 0;
                     let url = r.resume_url.unwrap_or_else(|| GATEWAY_URL.to_owned());
                     self.on_new_session(r.data.user.id);
+                    // My id and my connections for the Spotify manager: it asks Discord for neither.
+                    crate::now_playing::spotify::note_ready(r.data.user.id.0, ready_connections(bytes));
                     self.voice.session(self.my_id, r.session_id.clone());
                     self.session = Some((r.session_id, url));
                     self.server_sub = None; // new session: nothing subscribed yet

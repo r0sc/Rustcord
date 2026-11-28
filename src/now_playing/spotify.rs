@@ -5,7 +5,8 @@
 //! error text. Spotify is spoken to with its own HTTP client, never the Discord one, so no
 //! Discord header or token goes there.
 //!
-//! - My activity: the manager (`backend/spotify.rs`) reads the Spotify connection; while it has
+//! - My activity: the manager (`backend/spotify.rs`) goes by READY's connections (read again only after a
+//!   change); while the Spotify one has
 //!   "Display Spotify as your status" on (`show_activity`, the Connections page's switch), it asks
 //!   Spotify what plays every `POLL`, and `own_activity()` holds the matching type 2 activity.
 //!   The gateway (`gateway/conn.rs`) puts it into op 3 and sends at most one such update per
@@ -19,6 +20,7 @@
 //!
 //! OWNERSHIP: social engineer (docs/SOCIAL_DESIGN.md).
 
+use crate::model::ConnectedAccount;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -169,7 +171,56 @@ pub async fn own_changed() {
     CHANGED.notified().await;
 }
 
+/// What the session told about me: my user id and my connections (READY's `connected_accounts`).
+/// A USER_CONNECTIONS_UPDATE or a Connections change marks the list stale; the manager then reads
+/// it once (`GET /users/@me/connections`) and stores the answer here. Nothing else reads it.
+#[derive(Debug)]
+struct Known {
+    me: u64,
+    accounts: Vec<ConnectedAccount>,
+    stale: bool,
+}
+
+static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+
+fn mark_stale(k: &mut Option<Known>) {
+    if let Some(k) = k {
+        k.stale = true;
+    }
+}
+
+/// My id and my connections, the latter None while they are stale (to be read again).
+fn view(k: Option<&Known>) -> Option<(u64, Option<Vec<ConnectedAccount>>)> {
+    k.map(|k| (k.me, (!k.stale).then(|| k.accounts.clone())))
+}
+
+/// A new session (READY) brought my id and my connections.
+pub fn note_ready(me: u64, accounts: Vec<ConnectedAccount>) {
+    if let Ok(mut k) = KNOWN.lock() {
+        *k = Some(Known { me, accounts, stale: false });
+    }
+    RECHECK.notify_one();
+}
+
+/// My id, and my connections unless they must be read again; None before the first READY.
+pub fn known() -> Option<(u64, Option<Vec<ConnectedAccount>>)> {
+    view(KNOWN.lock().ok()?.as_ref())
+}
+
+/// The list the manager just read.
+pub fn note_list(accounts: Vec<ConnectedAccount>) {
+    if let Ok(mut k) = KNOWN.lock()
+        && let Some(k) = k.as_mut()
+    {
+        (k.accounts, k.stale) = (accounts, false);
+    }
+}
+
+/// My connections changed (USER_CONNECTIONS_UPDATE, a Connections toggle): read them again.
 pub fn recheck() {
+    if let Ok(mut k) = KNOWN.lock() {
+        mark_stale(&mut k);
+    }
     RECHECK.notify_one();
 }
 
@@ -397,6 +448,20 @@ mod tests {
         assert_eq!(along(7_001, TRACK), Some(Along::Started));
         assert_eq!(along(7_001, "otherotherotherother22"), None, "the friend moved on to another song");
         assert_eq!(along(7_002, TRACK), None);
+    }
+
+    #[test]
+    fn my_connections_are_read_only_after_a_change() {
+        let c = |kind: &str| ConnectedAccount { kind: kind.into(), ..Default::default() };
+        let mut k = None;
+        assert!(view(k.as_ref()).is_none(), "before READY nothing is known");
+        mark_stale(&mut k);
+        assert!(k.is_none());
+        k = Some(Known { me: 7, accounts: vec![c("spotify")], stale: false });
+        let (me, list) = view(k.as_ref()).unwrap();
+        assert_eq!((me, list.map(|l| l.len())), (7, Some(1)), "READY's list is used as it is");
+        mark_stale(&mut k);
+        assert_eq!(view(k.as_ref()).map(|(me, list)| (me, list.is_none())), Some((7, true)), "stale: read again");
     }
 
     #[test]

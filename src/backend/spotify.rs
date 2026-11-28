@@ -18,11 +18,6 @@ pub enum SpotifyCommand {
 
 /// A Discord-issued Spotify token lives an hour; use it for less.
 const TOKEN_TTL: Duration = Duration::from_secs(50 * 60);
-/// A failed read of the connections is tried again after this.
-const RECHECK: Duration = Duration::from_secs(300);
-/// The first read waits for the session to settle.
-const FIRST_READ: Duration = Duration::from_secs(20);
-
 fn unix_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
@@ -88,37 +83,47 @@ impl Drop for ClearOnDrop {
     }
 }
 
-/// Keeps `spotify::own_activity` current: reads the connection once, and while it shows Spotify
-/// as my status (and I share activity) asks Spotify what plays every `POLL`. It reads the
-/// connections again only after a USER_CONNECTIONS_UPDATE, a Connections toggle or a switch of
-/// "Share detected activity" (`spotify::recheck`); a failed read is the one retry on a timer.
+/// Keeps `spotify::own_activity` current: takes my id and my connections from the session (READY),
+/// and while the Spotify connection shows it as my status (and I share activity) asks Spotify what
+/// plays every `POLL`. It reads the connections itself only after a USER_CONNECTIONS_UPDATE or a
+/// Connections toggle (`spotify::recheck`), once each; a failed read waits for the next change, there
+/// is no timer. Nothing is requested from Discord before then, and the Spotify token is fetched only
+/// while the connection shows activity.
 pub(super) async fn manager(api: Arc<ApiClient>) {
     let _clear = ClearOnDrop;
-    tokio::time::sleep(FIRST_READ).await;
-    let (mut me, mut kept) = (None, None);
+    let mut kept = None;
     loop {
         if !sp::allowed() {
             sp::set_own(None);
             sp::rechecked().await;
             continue;
         }
-        let list = match api.connections().await {
-            Ok(list) => list,
-            Err(_) => {
-                tokio::select! { () = tokio::time::sleep(RECHECK) => {}, () = sp::rechecked() => {} }
-                continue;
-            }
+        // Before the first READY there is nothing to go by.
+        let Some((me, list)) = sp::known() else {
+            sp::rechecked().await;
+            continue;
+        };
+        let list = match list {
+            Some(list) => list,
+            None => match api.connections().await {
+                Ok(list) => {
+                    sp::note_list(list.clone());
+                    list
+                }
+                Err(_) => {
+                    sp::set_own(None);
+                    sp::rechecked().await;
+                    continue;
+                }
+            },
         };
         let Some(conn) = spotify_of(list).filter(|c| c.show_activity == Some(true)) else {
             sp::set_own(None);
             sp::rechecked().await;
             continue;
         };
-        if me.is_none() {
-            me = api.me().await.ok().map(|u| u.id.0);
-        }
         // A refused token waits for the next change of the connections: asking again changes nothing.
-        if !follow(&api, &conn.id, me.unwrap_or_default(), &mut kept).await {
+        if !follow(&api, &conn.id, me, &mut kept).await {
             sp::set_own(None);
             sp::rechecked().await;
         }
