@@ -264,6 +264,10 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
     // Plugins (CharacterCounter): a counter on every non-empty draft. Nitro's limit is 4000.
     let counting = crate::plugins::compose::counting();
     let max_len = crate::plugins::compose::max_len(cx.state.me.as_ref().map_or(0, |u| u.premium_type));
+    // "Upload as file" goes as soon as the text fits again, not when its error runs out.
+    if tray.over && !over_limit(&autocomplete::expand(cx.view.drafts.get(&ch).map_or("", |d| d), &mentions(&ctx, ch)), max_len) {
+        (tray.error, tray.over) = (None, false);
+    }
     // The chip counts what the send checks: mentions and custom emoji expanded.
     let shown_len = match cx.view.drafts.get(&ch) {
         Some(d) if len_before > COUNTER_FROM || counting => autocomplete::expand(d, &mentions(&ctx, ch)).chars().count(),
@@ -1261,6 +1265,11 @@ fn edit_last(cx: &mut UiCx<'_>, ch: Id) {
     }
 }
 
+/// Whether the trimmed `text` is longer than `max` characters.
+fn over_limit(text: &str, max: usize) -> bool {
+    text.trim().chars().count() > max
+}
+
 /// Trimmed content, or None if over the length limit `max` or empty without files.
 fn prepare_send(draft: &str, with_files: bool, max: usize) -> Option<String> {
     let t = draft.trim();
@@ -1390,6 +1399,13 @@ mod tests {
         assert_eq!(prepare_send(&"a".repeat(MAX_LEN + 1), true, MAX_LEN), None);
         // Nitro: 4000.
         assert!(prepare_send(&"a".repeat(MAX_LEN + 1), true, 4000).is_some());
+    }
+
+    #[test]
+    fn the_file_offer_ends_when_the_text_fits() {
+        assert!(over_limit(&"a".repeat(2001), 2000));
+        assert!(!over_limit(&format!("  {} ", "a".repeat(2000)), 2000), "trimmed, exactly at the limit");
+        assert!(!over_limit("", 2000));
     }
 
     #[test]
