@@ -104,6 +104,11 @@ pub(super) fn entry(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     }
 }
 
+/// Create event from the server header's menu: the empty form, for the open server.
+pub(in crate::ui) fn create(ctx: &egui::Context, guild_id: Id) {
+    editor::open(ctx, guild_id, None);
+}
+
 /// Opens the dialog and asks for the server's events (one request).
 pub(super) fn open(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
     let slot = EventsSlot::default();

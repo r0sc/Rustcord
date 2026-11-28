@@ -1370,6 +1370,7 @@ pub fn user_panel(ctx: &egui::Context, cx: &mut UiCx<'_>, width: f32, shift: f32
     verify::show(ctx, cx);
 }
 pub(crate) use panel::pill_fill;
+pub(super) use channels::events::create as create_event;
 pub(super) use channels::{folding, listed_channels, open_channel, reveal, row_fills};
 pub(super) use dms::{dm_avatar_at, listed_dms, name_and_status};
 pub(super) use dark::menu as dark_menu;

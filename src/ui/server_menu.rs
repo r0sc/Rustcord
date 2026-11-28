@@ -278,7 +278,7 @@ pub(super) fn more_button(ui: &mut egui::Ui, pal: &Pal) -> egui::Response {
     vector_button(ui, pal, Icon::More, "More", 28.0, false, pal.text)
 }
 
-/// The header dropdown (§4.2 order): Invite People, Server Settings, Create Channel / Category |
+/// The header dropdown (§4.2 order): Invite People, Server Settings, Create Channel / Category, Create Event |
 /// Notification Settings ▸ (with Mute Server ▸), Privacy Settings | Edit Per-server Profile,
 /// Hide Muted Channels | Leave Server | Copy Server ID. Mark As Read is the server icon's.
 fn header_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
@@ -288,6 +288,10 @@ fn header_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     invite_item(ui, cx, guild_id, text);
     settings_item(ui, cx, guild_id, text);
     create_items(ui, cx, guild_id, text);
+    // The header's server is the open one, where the event form shows.
+    if crate::backend::can_create_events(cx.state, guild_id).is_ok() && menu_item(ui, "Create event", MenuIcon::Icon(Icon::Plus), text) {
+        super::sidebar::create_event(ui.ctx(), guild_id);
+    }
     ui.separator();
     notification_menu(ui, cx, guild_id, None, true);
     sounds_item(ui, cx, guild_id);
