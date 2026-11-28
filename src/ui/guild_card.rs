@@ -7,6 +7,8 @@
 //! sent only on their click; a captcha answer says to join in the official app, never solved.
 //! OWNERSHIP: profile engineer.
 
+pub mod invite;
+
 use super::icons;
 use super::messages::{Btn, Pal, button};
 use super::{Modal, UiCx, cosmetics, semibold};

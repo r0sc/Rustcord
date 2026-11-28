@@ -8,6 +8,11 @@ pub(super) fn media_parts(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &
     let view = &cx.state.account.settings;
     let (links, embeds) = (view.chat_shows(10), view.chat_shows(12));
     attachments(ui, cx, lc, msg);
+    demo_invites(ui, cx, lc, msg);
+    for code in crate::ui::guild_card::invite::codes(&msg.content) {
+        crate::ui::guild_card::invite::card(ui, cx, &lc.pal, &code, lc.me == Some(msg.author.id));
+        ui.add_space(4.0);
+    }
     stickers(ui, cx, lc, msg);
     if msg.flags & SUPPRESS_EMBEDS == 0 {
         let media = |e: &Embed| matches!(e.kind.as_deref(), Some("image" | "gifv")) || super::super::viewer::plays_inline(e);
@@ -28,6 +33,31 @@ pub(super) fn media_parts(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &
             }
             embed(ui, cx, lc, msg, e, i, &merged_images(&msg.embeds, i));
         }
+    }
+}
+
+/// `RUSTCORD_MSG_DEMO=invite` (offline only): under the newest message, cards for four invites
+/// with canned answers: an open server, one I am in, a dead one and a failed lookup.
+fn demo_invites(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
+    if !crate::config::offline_mode() || !super::demo("invite") || cx.state.messages.get(&lc.ch).and_then(|c| c.msgs.last()).is_none_or(|m| m.id != msg.id) {
+        return;
+    }
+    let mine = cx.state.guilds.first().map(|g| g.id.0).unwrap_or(1);
+    let answer = |guild: u64, name: &str, features: &[&str]| {
+        serde_json::from_value::<crate::model::Invite>(serde_json::json!({"code": "x", "type": 0, "guild": {"id": guild.to_string(), "name": name, "features": features}, "channel": {"id": "5", "name": "welcome", "type": 0}, "approximate_member_count": 12345, "approximate_presence_count": 1204}))
+            .map_err(|e| e.to_string())
+    };
+    let list = [
+        ("demo-open", answer(990, "Rust Gamers", &["VERIFIED"])),
+        ("demo-joined", answer(mine, "Server I am in", &[])),
+        ("demo-dead", Err("This invite is invalid or has expired.".to_owned())),
+        ("demo-offline", Err("Couldn't reach Discord. Check your connection.".to_owned())),
+    ];
+    for (code, result) in list {
+        if cx.state.invite_preview(code).is_none() {
+            cx.state.account.invite_previews.push_back(crate::state::account::InvitePreview { code: code.into(), fetched: std::time::Instant::now(), loading: false, result: Some(result) });
+        }
+        crate::ui::guild_card::invite::card(ui, cx, &lc.pal, code, false);
     }
 }
 

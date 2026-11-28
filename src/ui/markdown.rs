@@ -461,8 +461,11 @@ fn flush(ui: &mut Ui, cx: &mut UiCx<'_>, job: &mut LayoutJob, look: Look<'_>) {
             } else {
                 url.to_owned()
             };
-            let r = r.on_hover_text(tip);
-            if web && r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            let invite = crate::api::guild_admin::invite_code(url).filter(|_| web);
+            let r = r.on_hover_text(if invite.is_some() { "Show invite" } else { &tip });
+            if let Some(code) = invite {
+                super::guild_card::invite::link_popup(&r.on_hover_cursor(CursorIcon::PointingHand), cx, code);
+            } else if web && r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                 match inside {
                     Some((ch, Some(mid))) => super::messages::jump_to(ui.ctx(), cx, ch, mid),
                     Some((ch, None)) => {
