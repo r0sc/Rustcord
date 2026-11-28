@@ -427,11 +427,22 @@ pub(in crate::ui) fn logic(ctx: &egui::Context, view: &mut ViewState, cmd: &Comm
     // Keys that work while another app is in front (Windows, switched on by the user): registered
     // while the app is unlocked and no shortcut is being recorded; a press runs like its window key.
     keybinds::global::sync(ctx, settings, crate::lock::locked() || keybinds::recording(ctx));
+    let mut changed = false;
     for bind in keybinds::global::take() {
-        if view.screen == super::super::Screen::Main && matches!(bind, Bind::ToggleMute | Bind::ToggleDeafen) {
-            toggle_voice(view, cmd, bind == Bind::ToggleMute);
+        if view.screen == super::super::Screen::Main {
+            changed |= run_call_bind(bind, view, cmd, settings);
         }
     }
+    if changed && let Err(e) = settings.save() {
+        view.toast(format!("Could not save settings: {e}"), true);
+    }
+    // Push to mute holds a chord: the audio thread reads the key state itself (Windows, no hook, the
+    // keys still reach other apps); Linux and macOS take the window's keys.
+    let mute = keybinds::shortcut(settings, Bind::PushToMute);
+    let (vk, mods) = mute.as_ref().and_then(keybinds::global::chord).unwrap_or((0, 0));
+    crate::voice::audio::set_mute_chord(vk, mods);
+    #[cfg(not(windows))]
+    crate::voice::audio::set_mute_held(view.window_focused && mute.is_some_and(|k| ctx.input(|i| i.key_down(k.logical_key) && i.modifiers.contains(k.modifiers))));
     // The tray went away while the window waited there (Linux: no tray host after all).
     if in_tray(ctx) && !crate::notify::has_tray() {
         show_window(ctx);
@@ -549,8 +560,14 @@ fn sync_zoom(ctx: &egui::Context, cx: &mut UiCx<'_>) -> bool {
 fn global_keys(ctx: &egui::Context, cx: &mut UiCx<'_>) -> bool {
     let pressed = |b| keybinds::shortcut(cx.settings, b).is_some_and(|k| ctx.input_mut(|i| i.consume_shortcut(&k)));
     let (mic, phones, streamer) = (pressed(Bind::ToggleMute), pressed(Bind::ToggleDeafen), pressed(Bind::ToggleStreamerMode));
+    let calls: Vec<Bind> = [Bind::ToggleVad, Bind::Disconnect, Bind::JoinVoice].into_iter().filter(|&b| pressed(b)).collect();
     if mic || phones {
         toggle_voice(cx.view, cx.cmd, mic);
+    }
+    // The other call keys: toggle voice activity, disconnect, switch to a voice channel.
+    let mut call_keys = false;
+    for b in calls {
+        call_keys |= run_call_bind(b, cx.view, cx.cmd, cx.settings);
     }
     if streamer {
         let s = &mut cx.settings.streamer;
@@ -560,7 +577,31 @@ fn global_keys(ctx: &egui::Context, cx: &mut UiCx<'_>) -> bool {
     // The quick switcher's keys (ui/switcher.rs); before the chat, so a focused field never sees them.
     super::super::switcher::keys(ctx, cx);
     super::super::composer::chat_keys(ctx, cx);
-    streamer
+    streamer || call_keys
+}
+
+/// A call key (a window key or a global press): Disconnect leaves the call, Switch to voice channel
+/// joins the picked channel, Toggle voice activity flips the input mode (push to talk needs its key
+/// from Voice & video first). Mute and deafen are `toggle_voice`. True when a setting changed (save).
+fn run_call_bind(bind: Bind, view: &mut ViewState, cmd: &CommandSender, settings: &mut Settings) -> bool {
+    match bind {
+        Bind::ToggleMute | Bind::ToggleDeafen => toggle_voice(view, cmd, bind == Bind::ToggleMute),
+        Bind::Disconnect => cmd.send(Command::LeaveVoice),
+        Bind::JoinVoice => match keybinds::voice_target(settings) {
+            Some((guild, channel_id)) => cmd.send(Command::JoinVoice { guild_id: Some(guild), channel_id }),
+            None => view.toast("Pick a voice channel for this key on the Keybinds page.", true),
+        },
+        Bind::ToggleVad => {
+            let push = !settings.push_to_talk;
+            if super::voice::set_quick_mode(settings, push, cmd) {
+                view.toast(if push { "Push to talk is on" } else { "Voice activity is on" }.to_owned(), false);
+                return true;
+            }
+            view.toast("Record a push to talk key on Voice & video first.", true);
+        }
+        _ => {}
+    }
+    false
 }
 
 /// Mute (`mic`) or Deafen toggled like the user panel's buttons (keybind, tray menu).
@@ -578,6 +619,31 @@ fn toggle_voice(view: &mut ViewState, cmd: &CommandSender, mic: bool) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::model::Id;
+
+    #[test]
+    fn call_keys_send_their_commands() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (cmd, mut view, mut s) = (CommandSender(tx), ViewState::default(), Settings::default());
+        assert!(!run_call_bind(Bind::Disconnect, &mut view, &cmd, &mut s));
+        assert!(matches!(rx.try_recv(), Ok(Command::LeaveVoice)));
+
+        // Switch to voice channel: nothing without a picked channel, else that channel's join.
+        assert!(!run_call_bind(Bind::JoinVoice, &mut view, &cmd, &mut s) && rx.try_recv().is_err(), "tells the user to pick one");
+        s.keybinds.insert("join_voice.channel".into(), "10:20".into());
+        run_call_bind(Bind::JoinVoice, &mut view, &cmd, &mut s);
+        assert!(matches!(rx.try_recv(), Ok(Command::JoinVoice { guild_id: Some(Id(10)), channel_id: Id(20) })));
+
+        // Toggle voice activity: needs a push to talk key, then flips there and back (settings changed each time).
+        assert!(!run_call_bind(Bind::ToggleVad, &mut view, &cmd, &mut s) && rx.try_recv().is_err() && !s.push_to_talk);
+        s.push_to_talk_key = 0x56;
+        assert!(run_call_bind(Bind::ToggleVad, &mut view, &cmd, &mut s) && s.push_to_talk);
+        assert!(matches!(rx.try_recv(), Ok(Command::SetVoiceInputMode(crate::voice::InputMode::PushToTalk { vk: 0x56 }))));
+        assert!(run_call_bind(Bind::ToggleVad, &mut view, &cmd, &mut s) && !s.push_to_talk);
+        assert!(matches!(rx.try_recv(), Ok(Command::SetVoiceInputMode(crate::voice::InputMode::VoiceActivity { .. }))));
+    }
+
     #[test]
     fn caret_stops_blinking_5_s_after_input() {
         let ctx = egui::Context::default();

@@ -2,7 +2,7 @@
 //! the header's Start Voice Call / Start Video Call buttons (`header_buttons`), the call area
 //! above the messages (`banner`: who is in the call with Join buttons while I'm not, the call
 //! stage of call.rs while I am), the DM list's in-call mark (`row_mark`), the incoming-call
-//! popup (`incoming`; Ctrl+Enter accepts) and `logic`, which sends the ring and the camera a
+//! popup (`incoming`; Ctrl+Enter accepts, Esc declines) and `logic`, which sends the ring and the camera a
 //! call I started is due for (`AppState::call_steps`). Every command comes from a click: a new
 //! call rings once, nothing accepts, declines or rings again on its own. The desktop
 //! notification comes from `AppState::apply_gateway` (CALL_* starting to ring me), so Do Not
@@ -308,6 +308,11 @@ pub(super) fn incoming(ctx: &egui::Context, cx: &mut UiCx<'_>, accept: bool) {
     if !still {
         ctx.request_repaint_after(Duration::from_millis(33));
     }
+    // Esc declines, as in Discord, but only when it closes nothing else: no dialog, settings page, menu
+    // or focused field is up, and every page that wanted the key has had it by now.
+    if action.is_none() && esc_declines(ctx, cx.view) {
+        action = Some(None);
+    }
     match action {
         Some(Some(video)) => open_and_join(cx, ch, video),
         Some(None) => {
@@ -316,6 +321,12 @@ pub(super) fn incoming(ctx: &egui::Context, cx: &mut UiCx<'_>, accept: bool) {
         }
         None => {}
     }
+}
+
+/// Esc is pressed with nothing else open that would use it.
+fn esc_declines(ctx: &egui::Context, view: &super::ViewState) -> bool {
+    let free = !view.dialog_open() && !view.chat_hidden() && view.profile_card.is_none() && !egui::Popup::is_any_open(ctx) && ctx.memory(|m| m.focused().is_none());
+    free && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
 }
 
 /// A round button filled with `fill`, the icon in white; the tooltip is the accessible name.
@@ -378,6 +389,7 @@ pub fn demo(state: &mut AppState, flag: &str) -> bool {
 mod tests {
     use super::*;
     use crate::model::{GatewayEvent, User, channel_type};
+    use crate::ui::ViewState;
 
     #[test]
     fn demo_hook_rings_me_from_the_first_member() {
@@ -398,5 +410,36 @@ mod tests {
         assert_eq!((s.voice.channel_id, s.selected_channel, s.incoming_call()), (Some(Id(10)), Some(Id(10)), None));
         assert_eq!(s.voice_states[&Id(10)].keys().collect::<Vec<_>>(), [&Id(1)]);
         assert_eq!(s.calls.ringing[&Id(10)], [Id(2), Id(3)]);
+    }
+
+    /// One pass of `esc_declines` with Esc pressed (or not), with a text field on the page that holds the focus when `field`.
+    fn declines(ctx: &egui::Context, view: &ViewState, esc: bool, field: bool) -> bool {
+        let events = if esc { vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }] } else { vec![] };
+        let mut out = false;
+        let mut pass = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+            if field {
+                let mut text = String::new();
+                ui.add(egui::TextEdit::singleline(&mut text).id_salt("rc_test_field")).request_focus();
+            }
+            out = esc_declines(ui.ctx(), view);
+        });
+        pass.textures_delta.clear();
+        out
+    }
+
+    #[test]
+    fn esc_declines_only_when_nothing_else_would_use_it() {
+        let ctx = egui::Context::default();
+        let mut view = ViewState::default();
+        assert!(!declines(&ctx, &view, false, false), "no key");
+        assert!(declines(&ctx, &view, true, false), "nothing open: Esc declines");
+        view.modal = Some(super::super::Modal::ScreenShare);
+        assert!(!declines(&ctx, &view, true, false), "a dialog owns Esc");
+        view.modal = None;
+        view.settings_open = true;
+        assert!(!declines(&ctx, &view, true, false), "a settings page owns Esc");
+        view.settings_open = false;
+        declines(&ctx, &view, false, true);
+        assert!(!declines(&ctx, &view, true, true), "a focused field owns Esc");
     }
 }

@@ -11,6 +11,7 @@ pub(super) mod global;
 use super::super::messages::Pal;
 use super::super::{UiCx, hint, section};
 use crate::config::Settings;
+use crate::model::Id;
 use egui::{Key, KeyboardShortcut, ModifierNames, Modifiers, RichText, vec2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +24,10 @@ pub enum Bind {
     Pins,
     AcceptCall,
     Soundboard,
+    PushToMute,
+    ToggleVad,
+    Disconnect,
+    JoinVoice,
     QuickSwitcher,
     Shortcuts,
     OpenSettings,
@@ -38,7 +43,7 @@ pub enum Bind {
 }
 
 impl Bind {
-    pub(super) const ALL: [Bind; 20] = [
+    pub(super) const ALL: [Bind; 24] = [
         Bind::ToggleMute,
         Bind::ToggleDeafen,
         Bind::ToggleStreamerMode,
@@ -47,6 +52,10 @@ impl Bind {
         Bind::Pins,
         Bind::AcceptCall,
         Bind::Soundboard,
+        Bind::PushToMute,
+        Bind::ToggleVad,
+        Bind::Disconnect,
+        Bind::JoinVoice,
         Bind::QuickSwitcher,
         Bind::Shortcuts,
         Bind::OpenSettings,
@@ -72,6 +81,10 @@ impl Bind {
             Bind::Pins => "pins",
             Bind::AcceptCall => "accept_call",
             Bind::Soundboard => "soundboard",
+            Bind::PushToMute => "push_to_mute",
+            Bind::ToggleVad => "toggle_vad",
+            Bind::Disconnect => "disconnect",
+            Bind::JoinVoice => "join_voice",
             Bind::QuickSwitcher => "quick_switcher",
             Bind::Shortcuts => "shortcuts",
             Bind::OpenSettings => "open_settings",
@@ -97,6 +110,10 @@ impl Bind {
             Bind::Pins => "Pinned messages",
             Bind::AcceptCall => "Answer incoming call",
             Bind::Soundboard => "Open soundboard",
+            Bind::PushToMute => "Push to mute",
+            Bind::ToggleVad => "Toggle voice activity",
+            Bind::Disconnect => "Disconnect from voice",
+            Bind::JoinVoice => "Switch to voice channel",
             Bind::QuickSwitcher => "Open quick switcher",
             Bind::Shortcuts => "Show keyboard shortcuts",
             Bind::OpenSettings => "Open settings",
@@ -122,6 +139,7 @@ impl Bind {
             Bind::Pins => "Ctrl+P",
             Bind::AcceptCall => "Ctrl+Enter",
             Bind::Soundboard => "Ctrl+Shift+B",
+            Bind::PushToMute | Bind::ToggleVad | Bind::Disconnect | Bind::JoinVoice => "",
             Bind::QuickSwitcher => "Ctrl+K",
             Bind::Shortcuts => "Ctrl+Slash",
             Bind::OpenSettings => "Ctrl+Comma",
@@ -141,6 +159,51 @@ impl Bind {
 /// The shortcut bound to `b` (the user's, else the default); None = unbound.
 pub fn shortcut(s: &Settings, b: Bind) -> Option<KeyboardShortcut> {
     parse(s.keybinds.get(b.name()).map_or(b.default_text(), String::as_str))
+}
+
+/// `Settings::keybinds` entry of Switch to voice channel's target: "<server id>:<channel id>".
+const TARGET_NAME: &str = "join_voice.channel";
+
+/// The voice channel the Switch to voice channel key joins, if one was picked.
+pub(in crate::ui) fn voice_target(s: &Settings) -> Option<(Id, Id)> {
+    let (guild, channel) = s.keybinds.get(TARGET_NAME)?.split_once(':')?;
+    Some((Id(guild.parse().ok()?), Id(channel.parse().ok()?)))
+}
+
+/// The voice and stage channels of my servers as (server, channel, "Server / channel"), in the
+/// order of the server list and the channel list.
+fn voice_channels(state: &crate::state::AppState) -> Vec<(Id, Id, String)> {
+    use crate::model::channel_type::{GUILD_STAGE_VOICE, GUILD_VOICE};
+    let mut out = Vec::new();
+    for g in &state.guilds {
+        let mut channels: Vec<_> = state.channels.values().filter(|c| c.guild_id == Some(g.id) && matches!(c.kind, GUILD_VOICE | GUILD_STAGE_VOICE)).collect();
+        channels.sort_by(|a, b| (a.position, &a.name, a.id).cmp(&(b.position, &b.name, b.id)));
+        out.extend(channels.into_iter().map(|c| (g.id, c.id, format!("{} / {}", g.name, c.name.as_deref().unwrap_or("voice channel")))));
+    }
+    out
+}
+
+/// Switch to voice channel's row below the key: the channel the key joins.
+fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) -> bool {
+    let list = voice_channels(cx.state);
+    let current = voice_target(cx.settings);
+    let shown = current.and_then(|(_, c)| list.iter().find(|e| e.1 == c)).map_or("Pick a channel", |e| e.2.as_str()).to_owned();
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Channel").color(pal.muted));
+        egui::ComboBox::from_id_salt("rc_join_voice_channel").selected_text(shown).width(280.0).show_ui(ui, |ui| {
+            if list.is_empty() {
+                ui.label(RichText::new("No voice channels in your servers").color(pal.muted));
+            }
+            for (guild, channel, label) in &list {
+                if ui.selectable_label(current.is_some_and(|t| t.1 == *channel), label).clicked() {
+                    cx.settings.keybinds.insert(TARGET_NAME.into(), format!("{}:{}", guild.0, channel.0));
+                    changed = true;
+                }
+            }
+        });
+    });
+    changed
 }
 
 /// "Ctrl+Shift+M" (egui key names; "Ctrl" is the platform command key).
@@ -207,7 +270,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     hint(
         ui,
         cx.theme,
-        if cfg!(windows) { "Switch on Background to use mute and deafen while another app is in front." } else { "Keybinds work while Rustcord is in front on this system." },
+        if cfg!(windows) { "Switch on Background to use the call keys while another app is in front." } else { "Keybinds work while Rustcord is in front on this system." },
     );
     for (i, b) in Bind::ALL.into_iter().enumerate() {
         if b == Bind::QuickSwitcher {
@@ -246,6 +309,16 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         });
         if global::is_global(cx.settings, b) && global::failed(b) {
             hint(ui, cx.theme, "Another app already holds this key, so it works only while Rustcord is in front. Record another one.");
+        }
+        match b {
+            Bind::PushToMute => hint(
+                ui,
+                cx.theme,
+                if cfg!(windows) { "Hold it to stop sending your voice. It works in any app, and the key still reaches that app." } else { "Hold it to stop sending your voice, while Rustcord is in front." },
+            ),
+            Bind::ToggleVad => hint(ui, cx.theme, "Switches between voice activity and push to talk. Push to talk needs a key on Voice & video."),
+            Bind::JoinVoice => changed |= channel_row(ui, cx, &pal),
+            _ => {}
         }
     }
     section(ui, cx.theme, "Voice");
@@ -306,6 +379,41 @@ pub(super) fn stop_recording(ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_voice_channel_target_parses_and_the_picker_lists_voice_and_stage_channels_by_server() {
+        use crate::model::{Channel, Guild, channel_type};
+        let mut s = Settings::default();
+        assert_eq!(voice_target(&s), None);
+        s.keybinds.insert(TARGET_NAME.into(), "10:20".into());
+        assert_eq!(voice_target(&s), Some((Id(10), Id(20))));
+        s.keybinds.insert(TARGET_NAME.into(), "garbage".into());
+        assert_eq!(voice_target(&s), None);
+
+        let mut state = crate::state::AppState::default();
+        state.guilds = vec![Guild { id: Id(1), name: "Rust".into(), ..Default::default() }, Guild { id: Id(2), name: "Games".into(), ..Default::default() }];
+        let ch = |id, guild, kind, name: &str, position| Channel { id: Id(id), guild_id: Some(Id(guild)), kind, name: Some(name.into()), position, ..Default::default() };
+        for c in [
+            ch(11, 1, channel_type::GUILD_VOICE, "Lounge", 2),
+            ch(12, 1, channel_type::GUILD_TEXT, "general", 0),
+            ch(13, 1, channel_type::GUILD_STAGE_VOICE, "Stage", 1),
+            ch(21, 2, channel_type::GUILD_VOICE, "Match", 0),
+        ] {
+            state.channels.insert(c.id, c);
+        }
+        let labels: Vec<_> = voice_channels(&state).into_iter().map(|e| e.2).collect();
+        assert_eq!(labels, ["Rust / Stage", "Rust / Lounge", "Games / Match"]);
+    }
+
+    #[test]
+    fn the_new_voice_keys_start_unbound_and_only_call_keys_can_work_in_the_background() {
+        for b in [Bind::PushToMute, Bind::ToggleVad, Bind::Disconnect, Bind::JoinVoice] {
+            assert_eq!(shortcut(&Settings::default(), b), None, "{b:?} has no default key");
+        }
+        assert!(!global::can_be_global(Bind::PushToMute), "it reads the key state, nothing to register");
+        assert!(!global::can_be_global(Bind::Inbox));
+        assert_eq!(global::can_be_global(Bind::Disconnect), cfg!(windows));
+    }
 
     #[test]
     fn shortcuts_parse_format_and_override() {

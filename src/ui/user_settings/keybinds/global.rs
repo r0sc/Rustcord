@@ -14,7 +14,7 @@ use std::sync::{Mutex, PoisonError};
 
 /// The binds that may work in the background: the ones that act on the call.
 pub(in crate::ui) fn can_be_global(b: Bind) -> bool {
-    cfg!(windows) && matches!(b, Bind::ToggleMute | Bind::ToggleDeafen)
+    cfg!(windows) && matches!(b, Bind::ToggleMute | Bind::ToggleDeafen | Bind::ToggleVad | Bind::Disconnect | Bind::JoinVoice)
 }
 
 /// `Settings::keybinds` entry of a bind's Background switch ("1" = on).
@@ -86,6 +86,13 @@ fn combo(_: Bind, _: &egui::KeyboardShortcut) -> Option<Combo> {
     None
 }
 
+/// Push to mute: the key and modifiers `voice::audio::set_mute_chord` watches. Linux, macOS: only the
+/// modifiers matter (the window reports the key, `set_mute_held`), so any key code will do.
+#[cfg(not(windows))]
+pub(in crate::ui) fn chord(k: &egui::KeyboardShortcut) -> Option<(u16, u8)> {
+    Some((0xFF, chord_mods(k)))
+}
+
 #[cfg(not(windows))]
 fn apply(_: &egui::Context, wanted: Vec<Combo>) {
     shared().wanted = wanted;
@@ -93,6 +100,15 @@ fn apply(_: &egui::Context, wanted: Vec<Combo>) {
 
 #[cfg(windows)]
 use win::{apply, combo};
+#[cfg(windows)]
+pub(in crate::ui) use win::chord;
+
+/// The `voice::audio::CHORD_*` bits of a shortcut's modifiers.
+fn chord_mods(k: &egui::KeyboardShortcut) -> u8 {
+    use crate::voice::audio::{CHORD_ALT, CHORD_CTRL, CHORD_SHIFT};
+    let m = k.modifiers;
+    [(m.ctrl || m.command, CHORD_CTRL), (m.shift, CHORD_SHIFT), (m.alt, CHORD_ALT)].into_iter().filter(|c| c.0).fold(0, |a, c| a | c.1)
+}
 
 #[cfg(windows)]
 mod win {
@@ -141,6 +157,11 @@ mod win {
             Slash => 0xBF,
             _ => return None,
         })
+    }
+
+    /// Push to mute: the virtual-key code of the shortcut's key and its modifier bits.
+    pub(in crate::ui) fn chord(k: &KeyboardShortcut) -> Option<(u16, u8)> {
+        Some((vk(k.logical_key)? as u16, super::chord_mods(k)))
     }
 
     /// A global hotkey needs a modifier: a bare letter would swallow typing everywhere.

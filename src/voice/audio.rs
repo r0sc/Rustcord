@@ -319,6 +319,53 @@ pub fn set_priority_held(held: bool) {
     PRIORITY_HELD.store(held, Relaxed);
 }
 
+/// Push to mute: a key (virtual-key code, 0 = none) and the modifiers held with it, packed as
+/// `mods << 16 | vk`. While the chord is held nothing is sent, in any input mode (Settings >
+/// Keybinds). Like push to talk it reads the key state, so the keys still reach other apps.
+static MUTE_CHORD: AtomicU32 = AtomicU32::new(0);
+
+/// Modifier bits of `set_mute_chord`.
+pub const CHORD_CTRL: u8 = 1;
+pub const CHORD_SHIFT: u8 = 2;
+pub const CHORD_ALT: u8 = 4;
+
+pub fn set_mute_chord(vk: u16, mods: u8) {
+    MUTE_CHORD.store(u32::from(mods) << 16 | u32::from(vk), Relaxed);
+}
+
+/// The chord, when one is set.
+fn mute_chord() -> Option<(u16, u8)> {
+    let v = MUTE_CHORD.load(Relaxed);
+    Some((v as u16, (v >> 16) as u8)).filter(|c| c.0 != 0)
+}
+
+/// The key and every modifier of the chord are down, per `down`.
+fn chord_down(vk: u16, mods: u8, down: impl Fn(u16) -> bool) -> bool {
+    [(CHORD_CTRL, 0x11), (CHORD_SHIFT, 0x10), (CHORD_ALT, 0x12)].into_iter().all(|(bit, key)| mods & bit == 0 || down(key)) && down(vk)
+}
+
+/// Whether the push to mute chord is held (global key state on Windows).
+#[cfg(windows)]
+fn mute_down(vk: u16, mods: u8) -> bool {
+    chord_down(vk, mods, key_down)
+}
+
+/// Linux, macOS: the chord as the focused window last saw it (`set_mute_held`).
+#[cfg(not(windows))]
+fn mute_down(_vk: u16, _mods: u8) -> bool {
+    MUTE_HELD.load(Relaxed)
+}
+
+#[cfg(not(windows))]
+static MUTE_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Linux, macOS: the push to mute chord is held in the focused Rustcord window (set each pass by
+/// `user_settings::app`; false while the window is in the background).
+#[cfg(not(windows))]
+pub fn set_mute_held(held: bool) {
+    MUTE_HELD.store(held, Relaxed);
+}
+
 /// Everyone else's volume while a priority speaker talks (-6 dB).
 const PRIORITY_DUCK: f32 = 0.5;
 
@@ -462,6 +509,8 @@ struct Engine {
     /// The priority key's gate, and what the transport was last told.
     priority: PttGate,
     priority_sent: bool,
+    /// The push to mute chord is held: nothing is sent.
+    push_muted: bool,
     /// SSRCs whose op 5 says priority.
     priority_ssrcs: HashSet<u32>,
     /// 48 kHz mono not yet cut into frames.
@@ -496,6 +545,7 @@ impl Engine {
             ptt: PttGate::default(),
             priority: PttGate::default(),
             priority_sent: false,
+            push_muted: false,
             priority_ssrcs: HashSet::new(),
             pending: Vec::new(),
             meter: Meter::default(),
@@ -580,6 +630,7 @@ impl Engine {
         {
             self.ptt.held(now, Duration::from_millis(u64::from(PTT_RELEASE_MS.load(Relaxed))));
         }
+        self.push_muted = mute_chord().is_some_and(|(vk, mods)| mute_down(vk, mods));
         if let Some(vk) = priority_vk()
             && priority_down(vk)
         {
@@ -614,8 +665,9 @@ impl Engine {
         };
         let gate = gate_allowed(self.cfg.mode, VAD_ALLOWED.load(Relaxed), gate);
         // The priority key is a push-to-talk key of its own: it opens the mic and marks the voice as priority.
-        let priority = !self.cfg.muted && SPEAK_ALLOWED.load(Relaxed) && priority_vk().is_some() && self.priority.open(now);
-        let open = !self.cfg.muted && SPEAK_ALLOWED.load(Relaxed) && (gate || priority);
+        let can_send = !self.cfg.muted && !self.push_muted && SPEAK_ALLOWED.load(Relaxed);
+        let priority = can_send && priority_vk().is_some() && self.priority.open(now);
+        let open = can_send && (gate || priority);
         if priority != self.priority_sent {
             self.priority_sent = priority;
             self.send(Captured::Priority(priority));
@@ -903,6 +955,42 @@ mod tests {
         set_ptt_release(5000);
         assert_eq!(PTT_RELEASE_MS.load(Relaxed), u32::from(MAX_PTT_RELEASE_MS));
         set_ptt_release(20);
+    }
+
+    #[test]
+    fn push_to_mute_needs_the_key_and_every_modifier_of_its_chord() {
+        let held = |keys: &'static [u16]| move |k: u16| keys.contains(&k);
+        assert!(chord_down(0x4D, 0, held(&[0x4D])), "a bare key");
+        assert!(!chord_down(0x4D, 0, held(&[])));
+        assert!(chord_down(0x4D, CHORD_CTRL | CHORD_SHIFT, held(&[0x11, 0x10, 0x4D])));
+        assert!(!chord_down(0x4D, CHORD_CTRL | CHORD_SHIFT, held(&[0x11, 0x4D])), "Shift missing");
+        assert!(!chord_down(0x4D, CHORD_ALT, held(&[0x12])), "only the modifier");
+        set_mute_chord(0, CHORD_CTRL);
+        assert_eq!(mute_chord(), None, "no key, no chord");
+        set_mute_chord(0x4D, CHORD_ALT);
+        assert_eq!(mute_chord(), Some((0x4D, CHORD_ALT)));
+        set_mute_chord(0, 0);
+    }
+
+    #[test]
+    fn a_held_push_to_mute_closes_the_mic_whatever_the_mode() {
+        let (ev_tx, _ev_rx) = std_mpsc::channel();
+        let (tx, mut rx) = mpsc::channel(8);
+        let mut e = Engine::new(AudioConfig::default(), Id(1), Events(ev_tx), tx);
+        SPEAK_ALLOWED.store(true, Relaxed);
+        let loud = [0.5f32; FRAME_SAMPLES];
+        let mut sent = |e: &mut Engine| {
+            let now = Instant::now();
+            for _ in 0..30 {
+                e.on_frame(&loud, now);
+            }
+            std::iter::from_fn(|| rx.try_recv().ok()).filter(|c| matches!(c, Captured::Frame(_))).count()
+        };
+        assert!(sent(&mut e) > 0, "voice activity sends a loud frame");
+        e.push_muted = true;
+        e.trailer = Trailer::default();
+        let after = sent(&mut e);
+        assert_eq!(after, 0, "held: nothing is sent");
     }
 
     #[test]
