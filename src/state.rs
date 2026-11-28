@@ -173,6 +173,8 @@ pub struct VoiceStatus {
     pub channel_id: Option<Id>,
     /// Media is flowing (false while joining).
     pub connected: bool,
+    /// The channel a moderator moved me to, until I leave or join elsewhere (the Moved sound).
+    pub moved_to: Option<Id>,
     /// Users whose speaking indicator is lit (me included).
     pub speaking: HashSet<Id>,
     /// My input level, 0.0..=1.0.
@@ -582,10 +584,14 @@ impl AppState {
         use crate::voice::VoiceEvent as V;
         let v = &mut self.voice;
         match ev {
-            V::Connecting { channel_id } => (v.channel_id, v.connected) = (Some(channel_id), false),
+            V::Moved { channel_id } => (v.channel_id, v.connected, v.moved_to) = (Some(channel_id), false, Some(channel_id)),
+            V::Connecting { channel_id } => {
+                (v.channel_id, v.connected) = (Some(channel_id), false);
+                v.moved_to = v.moved_to.filter(|m| *m == channel_id);
+            }
             V::Connected { channel_id } => (v.channel_id, v.connected) = (Some(channel_id), true),
             V::Disconnected { reason } => {
-                (v.channel_id, v.connected) = (None, false);
+                (v.channel_id, v.connected, v.moved_to) = (None, false, None);
                 v.speaking.clear();
                 v.video.end_call();
                 return reason;
@@ -2958,6 +2964,7 @@ mod tests {
 
     #[test]
     fn voice_events_update_status() {
+        const OTHER_CH: Id = Id(777);
         use crate::voice::VoiceEvent as V;
         let mut s = AppState::default();
         assert_eq!(s.apply_voice(V::Connecting { channel_id: TEXT }), None);
@@ -2971,6 +2978,15 @@ mod tests {
         assert_eq!(s.apply_voice(V::Disconnected { reason: Some("kicked".into()) }).as_deref(), Some("kicked"));
         assert!(s.voice.channel_id.is_none() && s.voice.speaking.is_empty());
         assert_eq!(s.apply_voice(V::Disconnected { reason: None }), None);
+        // A move is remembered while its reconnect runs, and forgotten by an own join elsewhere or leaving.
+        s.apply_voice(V::Moved { channel_id: OTHER_CH });
+        s.apply_voice(V::Connecting { channel_id: OTHER_CH });
+        assert_eq!(s.voice.moved_to, Some(OTHER_CH));
+        s.apply_voice(V::Connecting { channel_id: TEXT });
+        assert_eq!(s.voice.moved_to, None);
+        s.apply_voice(V::Moved { channel_id: OTHER_CH });
+        s.apply_voice(V::Disconnected { reason: None });
+        assert_eq!(s.voice.moved_to, None);
         s.apply_voice(V::Devices { inputs: vec!["Mic".into()], outputs: vec![] });
         assert_eq!(s.voice.inputs, ["Mic"]);
     }

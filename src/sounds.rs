@@ -339,6 +339,8 @@ pub struct Snap {
     /// Joining or connected.
     pub channel: Option<Id>,
     pub connected: bool,
+    /// A moderator moved me to `channel` (VoiceEvent::Moved).
+    pub moved: bool,
     /// Sorted: the others in my channel; empty unless connected.
     pub others: Vec<Id>,
     /// Sorted: who is live in my channel (me included); empty unless connected.
@@ -369,6 +371,7 @@ impl Snap {
         Snap {
             channel,
             connected,
+            moved: channel.is_some() && state.voice.moved_to == channel,
             others,
             streams,
             viewers: Vec::new(),
@@ -409,8 +412,8 @@ impl Cues {
         } else if mine.is_some() && mine != self.joined {
             self.joined = mine;
             self.settle = Some(t + SETTLE);
-            // From one connected channel straight to another, without my asking (a request shows as joining first): moved.
-            Some(if prev.connected && prev.channel.is_some() { Sound::Moved } else { Sound::Join })
+            // A moderator's move closes the voice socket, so it reconnects like a join: the voice task says it was a move.
+            Some(if now.moved { Sound::Moved } else { Sound::Join })
         } else {
             None
         };
@@ -574,7 +577,9 @@ mod tests {
         assert_eq!(c.step(Snap { camera: true, ..in_call(&[], &[]) }, t0), Some(Sound::CameraOn));
         assert_eq!(c.step(Snap { camera: true, ..in_call(&[], &[]) }, t0), None);
         assert_eq!(c.step(in_call(&[], &[]), t0), Some(Sound::CameraOff));
-        assert_eq!(c.step(Snap { channel: Some(C2), connected: true, ..snap() }, t0), Some(Sound::Moved));
+        // The real order: the move shows as joining C2 (moved), then connected.
+        assert_eq!(c.step(Snap { channel: Some(C2), moved: true, ..snap() }, t0), None);
+        assert_eq!(c.step(Snap { channel: Some(C2), connected: true, moved: true, ..snap() }, t0), Some(Sound::Moved));
         let mut c = Cues::default();
         c.step(in_call(&[], &[]), t0);
         assert_eq!(c.step(Snap { channel: Some(C2), ..snap() }, t0), None, "joining");
@@ -588,7 +593,7 @@ mod tests {
         // A join that never connected is silent; leaving plays Disconnect.
         let mut c = Cues::default();
         c.step(in_call(&[], &[]), t0);
-        assert_eq!(c.step(Snap { channel: Some(C2), connected: true, ..snap() }, t0), Some(Sound::Moved));
+        assert_eq!(c.step(Snap { channel: Some(C2), connected: true, ..snap() }, t0), Some(Sound::Join));
         assert_eq!(c.step(snap(), t0), Some(Sound::Disconnect));
         c.step(Snap { channel: Some(C1), ..snap() }, t0);
         assert_eq!(c.step(snap(), t0), None);

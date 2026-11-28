@@ -37,6 +37,9 @@ const MAX_REJOINS: u8 = 1;
 pub enum VoiceEvent {
     /// Op 4 sent (or the connection dropped and a new voice server is awaited).
     Connecting { channel_id: Id },
+    /// A moderator moved me to `channel_id` (my state named another channel while my join was
+    /// settled). The call reconnects there: `Connecting` and `Connected` follow.
+    Moved { channel_id: Id },
     /// Media connected (also after a move to another channel).
     Connected { channel_id: Id },
     /// Out of voice. `reason` None = the user left; Some = user-facing text for a toast.
@@ -403,6 +406,10 @@ impl Manager {
         let Some(t) = self.target.as_mut().filter(|t| t.guild_id == v.guild_id) else { return };
         match v.channel_id {
             Some(channel_id) => {
+                // My own join sets the target first, so another channel here is a moderator's move.
+                if t.session_id.is_some() && t.channel_id != channel_id {
+                    self.events.send(VoiceEvent::Moved { channel_id });
+                }
                 t.channel_id = channel_id; // follows a move by a moderator
                 t.session_id = Some(v.session_id);
                 (self.server_mute, self.server_deaf) = (v.mute || v.suppress, v.deaf);
@@ -676,6 +683,24 @@ mod tests {
         m.handle(Msg::Ended(old, transport::End::Failed("call ended".into())));
         assert!(voice_events(&ev_rx).is_empty());
         assert!(m.target.as_ref().is_some_and(|t| t.channel_id == Id(3) && t.deadline.is_some()), "the join deadline still runs");
+    }
+
+    #[test]
+    fn only_a_moderators_move_is_reported_as_moved() {
+        let (mut m, ev_rx, _gw) = manager();
+        m.session_id = Some("s".into());
+        m.handle(Msg::Join { guild_id: Some(Id(1)), channel_id: Id(2) });
+        let own = |m: &mut Manager, ch| match state_of("s", Some(ch)) {
+            GatewayEvent::VoiceStateUpdate(v) => m.on_my_state(*v),
+            _ => unreachable!(),
+        };
+        own(&mut m, Id(2)); // the echo of my own join
+        m.handle(Msg::Join { guild_id: Some(Id(1)), channel_id: Id(3) }); // my own switch
+        own(&mut m, Id(3));
+        assert!(!voice_events(&ev_rx).iter().any(|e| matches!(e, VoiceEvent::Moved { .. })));
+        own(&mut m, Id(4)); // nobody asked for 4
+        assert!(voice_events(&ev_rx).contains(&VoiceEvent::Moved { channel_id: Id(4) }));
+        assert_eq!(m.target.as_ref().map(|t| t.channel_id), Some(Id(4)));
     }
 
     #[test]
