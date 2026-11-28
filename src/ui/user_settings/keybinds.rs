@@ -216,17 +216,17 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     }
     section(ui, cx.theme, "Voice");
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Push to Talk").color(pal.text));
+        ui.label(RichText::new("Push to talk").color(pal.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.link("Set in Voice & Video").clicked() {
+            if ui.link("Set in Voice & video").clicked() {
                 cx.view.settings_page = super::Page::VoiceVideo;
             }
         });
     });
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Push to Talk (Priority)").color(pal.text));
+        ui.label(RichText::new("Push to talk (priority)").color(pal.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.link("Set in Voice & Video").clicked() {
+            if ui.link("Set in Voice & video").clicked() {
                 cx.view.settings_page = super::Page::VoiceVideo;
             }
         });

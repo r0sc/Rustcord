@@ -74,7 +74,7 @@ pub(in crate::ui::server_settings) fn safety(ui: &mut egui::Ui, cx: &mut UiCx<'_
     let mfa_on = AccountCommand::SetGuildMfa { guild_id, level: 1 };
     let mfa_check = state.account_check(&if mfa_now { AccountCommand::SetGuildMfa { guild_id, level: 0 } } else { mfa_on });
     let server = g.name.clone();
-    page_title(ui, theme, "Safety Setup");
+    page_title(ui, theme, "Safety setup");
     if let Err(why) = check {
         hint(ui, theme, why);
     }

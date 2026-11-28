@@ -66,7 +66,7 @@ impl Page {
             Page::Members => "Members",
             Page::Invites => "Invites",
             Page::Bans => "Bans",
-            Page::Safety => "Safety Setup",
+            Page::Safety => "Safety setup",
         }
     }
 
