@@ -20,8 +20,12 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     let pass = ui.ctx().cumulative_pass_nr();
     let last = ui.ctx().data(|d| d.get_temp::<u64>(seen));
     ui.ctx().data_mut(|d| d.insert_temp(seen, pass));
-    if last.is_none_or(|p| p + 1 < pass) && !super::super::sidebar::nav_demo("profile") {
-        cx.cmd.send(Command::Social(SocialCommand::FetchConnections));
+    if last.is_none_or(|p| p + 1 < pass) {
+        // An answer that came in while the page was closed must not open the browser now.
+        ui.ctx().data_mut(|d| d.remove_temp::<(String, LinkReply)>(asking()));
+        if !super::super::sidebar::nav_demo("profile") {
+            cx.cmd.send(Command::Social(SocialCommand::FetchConnections));
+        }
     }
     hint(ui, cx.theme, "Accounts linked to your profile. Adding one opens the service's page in your browser.");
     ui.add_space(8.0);
@@ -56,9 +60,9 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
 
 /// Services Add offers: those whose authorize page needs nothing typed first. Domain, Mastodon and
 /// Bluesky ask for a name before they can start, so they stay on discord.com.
-const SERVICES: [&str; 19] = [
+const SERVICES: [&str; 21] = [
     "amazon-music", "bungie", "crunchyroll", "ebay", "epicgames", "facebook", "github", "letterboxd", "paypal", "playstation", "reddit", "roblox", "spotify", "steam", "tiktok", "twitch",
-    "twitter", "xbox", "youtube",
+    "twitter", "xbox", "youtube", "battlenet", "riotgames",
 ];
 
 /// The request for one service's authorize page that is under way (service, answer slot).
