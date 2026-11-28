@@ -106,9 +106,10 @@ fn list(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, guild_id: Optio
             let mut bar = ui.new_child(UiBuilder::new().max_rect(bar).layout(Layout::right_to_left(Align::Min)));
             bar.spacing_mut().item_spacing.x = 4.0;
             if can_unpin && icon_button(&mut bar, pal, "×", "Unpin (Shift skips the question)", 24.0, false, pal.danger).clicked() {
-                toggle_pin(cx, ch, msg.id, true, bar.input(|i| i.modifiers.shift));
-                // CHANNEL_PINS_UPDATE refetches; drop it from the list right away.
-                if let Some(v) = cx.state.chat.pins.as_mut() {
+                let quick = bar.input(|i| i.modifiers.shift);
+                toggle_pin(cx, ch, msg.id, true, quick);
+                // Asked first: CHANNEL_PINS_UPDATE refetches after the answer. Quick: drop it now.
+                if let (true, Some(v)) = (quick, cx.state.chat.pins.as_mut()) {
                     v.items.retain(|p| p.message.id != msg.id);
                 }
             }
