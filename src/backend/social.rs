@@ -472,7 +472,10 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
                 api.update_connection(&kind, &id, &change).await?;
                 api.connections().await
             },
-            |result| Some(BackendEvent::Social(SocialEvent::ConnectionsLoaded(result.map_err(|e| format!("Could not change the connection: {e}"))))),
+            |result| Some(match result {
+                Ok(list) => BackendEvent::Social(SocialEvent::ConnectionsLoaded(Ok(list))),
+                Err(e) => BackendEvent::ActionFailed(format!("Could not change the connection: {e}")),
+            }),
         ),
         C::AuthorizeConnection { kind, reply } => {
             let wake = sink.clone();
@@ -489,7 +492,10 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
                 api.refresh_connection(&kind, &id).await?;
                 api.connections().await
             },
-            |result| Some(BackendEvent::Social(SocialEvent::ConnectionsLoaded(result.map_err(|e| format!("Could not refresh the connection: {e}"))))),
+            |result| Some(match result {
+                Ok(list) => BackendEvent::Social(SocialEvent::ConnectionsLoaded(Ok(list))),
+                Err(e) => BackendEvent::ActionFailed(format!("Could not refresh the connection: {e}")),
+            }),
         ),
         C::RemoveConnection { kind, id } => rest(
             session,
@@ -498,7 +504,10 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
                 api.remove_connection(&kind, &id).await?;
                 api.connections().await
             },
-            |result| Some(BackendEvent::Social(SocialEvent::ConnectionsLoaded(result.map_err(|e| format!("Could not remove the connection: {e}"))))),
+            |result| Some(match result {
+                Ok(list) => BackendEvent::Social(SocialEvent::ConnectionsLoaded(Ok(list))),
+                Err(e) => BackendEvent::ActionFailed(format!("Could not remove the connection: {e}")),
+            }),
         ),
     }
 }
