@@ -235,6 +235,9 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     let built_in = [
         ("Close settings, popups and dialogs", "Esc"),
         ("Mark channel as read", "Esc"),
+        ("Jump to the oldest unread message", "Shift+PageUp"),
+        ("Mark the top unread channel as read", "Ctrl+Shift+E"),
+        ("Move the focused server or channel", "Ctrl+D, arrows, Enter"),
         ("Zoom in / out / reset", "Ctrl + / Ctrl − / Ctrl 0"),
         ("New line in a message", "Shift+Enter"),
         ("Bold / italic / underline the selected text", "Ctrl+B / Ctrl+I / Ctrl+U"),
