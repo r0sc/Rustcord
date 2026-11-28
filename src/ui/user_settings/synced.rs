@@ -51,21 +51,28 @@ pub(super) struct Row {
     pub label: &'static str,
     hint: &'static str,
     ctl: Ctl,
+    /// Shown only once the account's proto carries the field (a field number that was not
+    /// checked against a live payload: never written to an account that does not have it).
+    seen: bool,
 }
 
 impl Row {
     const fn on(label: &'static str, hint: &'static str, at: &'static [At], def: bool) -> Row {
-        Row { label, hint, ctl: Ctl::Switch { at, def, inv: false } }
+        Row { label, hint, ctl: Ctl::Switch { at, def, inv: false }, seen: false }
     }
     /// A switch whose stored flag means "off" (opt-outs, restrictions).
     const fn inv(label: &'static str, hint: &'static str, at: &'static [At], def: bool) -> Row {
-        Row { label, hint, ctl: Ctl::Switch { at, def, inv: true } }
+        Row { label, hint, ctl: Ctl::Switch { at, def, inv: true }, seen: false }
     }
     const fn pick(label: &'static str, hint: &'static str, at: At, def: u64, opts: &'static [(u64, &'static str)]) -> Row {
-        Row { label, hint, ctl: Ctl::Pick { at, def, opts } }
+        Row { label, hint, ctl: Ctl::Pick { at, def, opts }, seen: false }
+    }
+    /// Only while the field is in the account's proto.
+    const fn seen(self) -> Row {
+        Row { seen: true, ..self }
     }
     const fn flag(label: &'static str, hint: &'static str, at: At, bit: u64, def: u64) -> Row {
-        Row { label, hint, ctl: Ctl::Flag { at, bit, def } }
+        Row { label, hint, ctl: Ctl::Flag { at, bit, def }, seen: false }
     }
 }
 
@@ -176,8 +183,16 @@ const PRIVACY: &[Group] = &[
         title: "Your data",
         rows: &[
             Row::on("Help improve safety systems", "Lets Discord use reports on your messages to train its spam filters.", &[w(8, &[19])], false),
-            Row::inv("Use third-party data for Quests", "", &[w(8, &[30])], true),
             Row::on("Allow screen reader detection", "", &[p(8, &[7])], false),
+        ],
+    },
+    Group {
+        title: "Sponsored content",
+        rows: &[
+            // 8.36 `personal_access_opted_out`: its meaning is UNCONFIRMED (SETTINGS_NOTES), so
+            // the row appears only on an account that has the field.
+            Row::inv("Use my Discord activity", "Lets sponsored content, including Quests, follow what you do in Discord.", &[w(8, &[36])], true).seen(),
+            Row::inv("Use third-party data for Quests", "", &[w(8, &[30])], true),
         ],
     },
     Group {
@@ -236,6 +251,7 @@ const CHAT: &[Group] = &[
             label: "Show spoiler content",
             hint: "",
             ctl: Ctl::Text { at: w(6, &[4]), def: "ON_CLICK", opts: &[("ON_CLICK", "On click"), ("IF_MODERATOR", "On servers I moderate"), ("ALWAYS", "Always")] },
+            seen: false,
         }],
     },
     Group {
@@ -323,6 +339,7 @@ const LANGUAGE: &[Group] = &[Group {
         label: "Language",
         hint: "Saved to your account (emails, server-side text). Rustcord's own text stays English.",
         ctl: Ctl::Text { at: w(12, &[1]), def: "en-US", opts: LOCALES },
+        seen: false,
     }],
 }];
 
@@ -551,6 +568,9 @@ fn display_card(ui: &mut egui::Ui, pal: &Pal, label: &str, dense: bool, on: bool
 type Write = (u32, Vec<(Vec<u32>, SettingValue)>);
 
 fn row_ui(ui: &mut egui::Ui, cx: &mut UiCx<'_>, row: &Row) -> Option<Write> {
+    if row.seen && !matches!(row.ctl, Ctl::Switch { at, .. } if read(cx, at[0]).is_some()) {
+        return None;
+    }
     let (label, hint_text) = (row.label, (!row.hint.is_empty()).then_some(row.hint));
     match row.ctl {
         Ctl::Switch { at, def, inv } => {
@@ -637,6 +657,17 @@ mod tests {
                 Ctl::Flag { bit, .. } => assert!(bit.is_power_of_two()),
             }
         }
+    }
+
+    #[test]
+    fn rows_behind_an_unchecked_field_are_switches() {
+        let seen: Vec<&Row> = ALL.iter().flat_map(|g| g.iter()).flat_map(|g| g.rows).filter(|r| r.seen).collect();
+        assert_eq!(seen.iter().map(|r| r.label).collect::<Vec<_>>(), ["Use my Discord activity"]);
+        assert!(seen.iter().all(|r| matches!(r.ctl, Ctl::Switch { .. })), "only switches are gated");
+        // The switch is the inverse of 8.36: on = not opted out; off writes a wrapped true.
+        let Ctl::Switch { at, inv, .. } = seen[0].ctl else { unreachable!() };
+        let off = with_values("", at[0].top, &[value(at[0], u64::from(inv))]).unwrap();
+        assert_eq!(read_varint(&decode(&off).unwrap().raw[&8], &[36], true), Some(1));
     }
 
     #[test]
