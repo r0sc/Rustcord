@@ -196,7 +196,10 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     let nitro = overrides::full_nitro(&me);
     let pal = Pal::new(cx.theme);
     let mine = mine(cx, me.id);
-    hint(ui, cx.theme, if nitro { "From Discord's shop: apply what you own to your account." } else { "From Discord's shop. Without Nitro your picks are only visible to you." });
+    // Game widgets are free and a real write, not a shop pick.
+    if f.tab != Tab::Games {
+        hint(ui, cx.theme, if nitro { "From Discord's shop: apply what you own to your account." } else { "From Discord's shop. Without Nitro your picks are only visible to you." });
+    }
     ui.add_space(8.0);
     ui.horizontal_wrapped(|ui| {
         for t in Tab::ALL {
