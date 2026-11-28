@@ -60,6 +60,12 @@ pub(in crate::ui::server_settings) fn demo_config(state: &AppState, guild_id: Id
     }
 }
 
+/// What stands where the settings would be while they are not in: loading, or, without Manage
+/// Server (the read is never made then), that they are not shown.
+pub(in crate::ui::server_settings) fn waiting_text(can: bool) -> &'static str {
+    if can { "Loading…" } else { "These settings are only shown to members who can manage the server." }
+}
+
 /// Draws the rows. True when "Try again" was clicked (the page re-fetches).
 pub(super) fn rows(ui: &mut egui::Ui, pal: &Pal, theme: &crate::theme::Theme, state: &AppState, guild_id: Id, s: &mut ServerSettingsUi, can: bool) -> bool {
     let cfg: &GuildConfig = match &state.account.guild_config {
@@ -71,7 +77,7 @@ pub(super) fn rows(ui: &mut egui::Ui, pal: &Pal, theme: &crate::theme::Theme, st
         }
         _ => {
             section(ui, theme, "Inactive channel and system messages");
-            hint(ui, theme, "Loading…");
+            hint(ui, theme, waiting_text(can));
             return false;
         }
     };
@@ -125,6 +131,12 @@ pub(super) fn rows(ui: &mut egui::Ui, pal: &Pal, theme: &crate::theme::Theme, st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_manage_server_the_rows_say_so_instead_of_loading() {
+        assert_eq!(waiting_text(true), "Loading…");
+        assert!(waiting_text(false).contains("manage the server") && !waiting_text(false).contains("Loading"));
+    }
 
     #[test]
     fn a_message_on_clears_its_bit() {

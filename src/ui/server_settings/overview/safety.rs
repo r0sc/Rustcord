@@ -93,7 +93,7 @@ pub(in crate::ui::server_settings) fn safety(ui: &mut egui::Ui, cx: &mut UiCx<'_
         }
         _ => {
             ui.add_space(8.0);
-            hint(ui, theme, "Loading…");
+            hint(ui, theme, waiting_text(can));
             None
         }
     };
