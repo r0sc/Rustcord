@@ -601,8 +601,12 @@ pub(super) fn stage(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
     }
     lights.set(slot, Shape::Vec(glow));
     let docked = controls(ui, cx, bar);
-    if silent(ui.ctx(), cx) {
-        silence_notice(ui, cx, bar);
+    // The notice rises 8 px out of the dock while it fades in (200 ms, ease-out) and sinks back faster
+    // when dismissed or when sound returns (120 ms); with reduced motion it just appears.
+    let on = silent(ui.ctx(), cx);
+    let shown = super::motion::anim(ui.ctx(), ui.make_persistent_id("rc_silence_notice"), on, 0.2, 0.12);
+    if shown > 0.0 {
+        super::motion::arriving(ui, (shown, (1.0 - shown) * 8.0), |ui| silence_notice(ui, cx, bar));
     }
     // The call area above a DM has no header, so the view options (Show non-video participants) get their own button at the bar's right end,
     // whenever the buttons leave its 48 px and a 4 px gap free.
