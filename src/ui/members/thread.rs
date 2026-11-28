@@ -1,6 +1,6 @@
 //! The member list of a thread: who is in it, one row per person (the guild list shows everyone
 //! on the server, which says nothing here). With Manage Threads a row has Remove from thread on
-//! hover. The people come from `GET /channels/{t}/thread-members` through a reply slot the
+//! hover. The people (once the gateway list exists) come from `GET /channels/{t}/thread-members` through a reply slot the
 //! backend fills and wakes the UI for; the list loads when the thread opens and again when its
 //! member count changes. `RUSTCORD_NAV_DEMO=thread-members` (offline only) lists the cached users
 //! instead of asking Discord.
@@ -32,12 +32,14 @@ pub(super) fn is_thread(state: &crate::state::AppState) -> bool {
     state.selected_channel.and_then(|c| state.channels.get(&c)).is_some_and(|c| c.is_thread())
 }
 
-/// Offline and not connected: nothing to ask, so the panel stays away (as the guild list does).
-pub(super) fn available(state: &crate::state::AppState) -> bool {
+/// Only the offline demo shows the panel for now; see below.
+pub(super) fn available(_state: &crate::state::AppState) -> bool {
     if crate::config::offline_mode() {
         return sidebar::nav_demo("thread-members");
     }
-    state.conn != crate::backend::ConnState::Offline
+    // The official client lists a thread's people over the gateway (op 37, THREAD_MEMBER_LIST_UPDATE);
+    // the REST list is refused for user accounts, so online the guild list stays until that is built.
+    false
 }
 
 pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, thread: Id) {
@@ -53,13 +55,13 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, thread: Id) {
     }
     // Asked again when the count changed (someone joined, left or was removed) and the last
     // answer is in.
-    let stale = view.as_ref().is_some_and(|v| v.count != count && v.people.is_some());
+    let stale = view.as_ref().is_some_and(|v| v.count != count && matches!(v.people, Some(Ok(_))));
     if view.is_none() || stale {
         view = Some(ask(cx, thread, count));
     }
     let Some(mut v) = view else { return };
     let (manage, me) = (cx.state.channels.get(&thread).is_some_and(|t| can_remove(cx.state, t)), cx.state.me.as_ref().map(|u| u.id));
-    let mut removed = None;
+    let (mut removed, mut retry) = (None, false);
     match &v.people {
         None => skeleton(ui, cx),
         Some(Err(e)) => {
@@ -72,9 +74,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, thread: Id) {
             ui.horizontal(|ui| {
                 ui.add_space(PAD);
                 if small_button(ui, &pal, "Retry", pal.text).clicked() {
-                    v.people = None;
-                    v.count = None;
-                    ui.ctx().data_mut(|d| d.remove::<View>(state_id()));
+                    retry = true;
                 }
             });
         }
@@ -103,6 +103,9 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, thread: Id) {
             });
             fade_edges(ui, cx, &out, flat);
         }
+    }
+    if retry {
+        v = ask(cx, thread, count);
     }
     if let (Some(user_id), Some(Ok(people))) = (removed, v.people.as_mut()) {
         // Gone at once; a failure comes back as a toast and the next count change reloads.
