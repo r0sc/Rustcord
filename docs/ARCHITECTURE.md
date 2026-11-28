@@ -135,7 +135,7 @@ cargo check
 | state | `src/state.rs` |
 | cache | `src/cache/*`, `src/ui/images.rs` |
 | theme+notify | `src/theme/*`, `src/notify.rs` |
-| ui-shell | `src/ui/mod.rs`, `login.rs`, `members.rs`, `chrome.rs` (frameless window: title bar buttons, drag, edge resize), `motion.rs` (DESIGN §7 tokens and helpers), `mfa_prompt.rs` (the 2FA re-check of a waiting server action outside User Settings) |
+| ui-shell | `src/ui/mod.rs`, `login.rs`, `members.rs`, `chrome.rs` (frameless window: title bar buttons, drag, edge resize), `motion.rs` (DESIGN §7 tokens and helpers) |
 | cosmetics | `src/ui/cosmetics.rs` (shared renderers), `src/api/{cosmetics,collectibles}.rs`, `src/ui/user_settings/{cosmetics,connections}.rs`, `src/theme/gradient.rs`: see `docs/COSMETICS_NOTES.md` |
 | ui-messages | `src/ui/messages.rs` (+ `messages/{header,keys,media,media/{mosaic,spoiler},menu,menu/reactions,rows}.rs`: keyboard mode, row kinds, grids, spoilers, the View reactions dialog), `composer.rs` (+ `composer/{handoff,keys,text_menu,tools,typing}.rs`), `polls.rs`, `forward.rs` |
 | sounds | `src/sounds.rs` (gates, cues, player threads), `src/sounds/synth.rs` (recipes), `src/ui/user_settings/sounds.rs`; hooks in `ui/mod.rs` (`sound_cues`, the ping in `drain_events`) |
@@ -265,7 +265,7 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   order, e.g. `channel:<group dm id>,toast`. Social / server / settings surfaces (no request is
   sent by the hook; an opened view sends its one fetch, answered "Not connected" offline):
   `settings:<page>`, `settings-search:<text>` (the settings sidebar search filled in), `server-settings[:<page>|role-<id>|channel-<id>]`, `server-menu`,
-  `friends`, `inbox`, `threads`, `thread:<id>`, `card:<user id>`, `modal:<name>` (`modal:forward` = Forward on the newest message of the open channel, `modal:create-poll`), `confirm`, `mfa` (a kick waiting for its 2FA code: the global "Confirm it's you" prompt, ui/mfa_prompt.rs), `partial:<group dm id>` (a group call I'm in with one member, one rung and the rest not in it: their Ring buttons); see
+  `friends`, `inbox`, `threads`, `thread:<id>`, `card:<user id>`, `modal:<name>` (`modal:forward` = Forward on the newest message of the open channel, `modal:create-poll`), `confirm`, `mfa` (a kick waiting for its 2FA code: the "Confirm it's you" prompt, `user_settings/account/security.rs` `mfa_dialog`, drawn over any screen), `partial:<group dm id>` (a group call I'm in with one member, one rung and the rest not in it: their Ring buttons); see
   `docs/SOCIAL_UI_DESIGN.md`. `modal:apply` / `modal:apply-rules`: the join form for the open
   server with sample questions / its rules only (no fetch).
 - `RUSTCORD_PLUGINS=all|<Name>,<Name>`: switches those plugins on for this run (`plugins::apply_env`),

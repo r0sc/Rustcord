@@ -689,9 +689,12 @@ fn method_label(k: MfaKind) -> &'static str {
 
 /// The prompt of an action waiting for its 2FA re-check (`AccountState::mfa`): a method per
 /// tab, the code (or password), Confirm -> `FinishMfa` (the backend then retries the action
-/// once), Cancel / Esc -> `CancelMfa`. Drawn on every settings page (`user_settings::show`).
-pub(in crate::ui::user_settings) fn mfa_dialog(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
-    demo(cx);
+/// once), Cancel / Esc -> `CancelMfa`. Drawn on every settings page (`user_settings::show`) and,
+/// while User Settings is closed, over every other screen (`ui::RustcordApp::ui`).
+pub(in crate::ui) fn mfa_dialog(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    if cx.view.settings_open {
+        demo(cx);
+    }
     let form = &mut cx.view.user_settings_ui.account.sec;
     let Some(prompt) = cx.state.account.mfa.clone().filter(|p| !p.methods.is_empty()) else {
         // Passed, expired or cancelled: drop what was typed.
@@ -785,6 +788,12 @@ fn cancel_mfa(cx: &mut UiCx<'_>, prompt: &MfaPrompt) {
     }
     let form = &mut cx.view.user_settings_ui.account.sec;
     (form.mfa_kind, form.mfa_code) = (None, Buf::default());
+}
+
+/// Test hook `RUSTCORD_OPEN=mfa`: a kick waiting for its code (nothing is sent offline).
+pub(in crate::ui) fn mfa_demo(state: &mut crate::state::AppState) {
+    let op = AccountCommand::KickMember { guild_id: Id(1), user_id: Id(2), reason: None }.op();
+    state.account.mfa = Some(MfaPrompt { op, methods: vec![MfaKind::Totp, MfaKind::Backup], sms_phone: None, error: None, busy: false });
 }
 
 /// `RUSTCORD_NAV_DEMO=account:<dialog>`: that dialog with sample data, sending nothing:

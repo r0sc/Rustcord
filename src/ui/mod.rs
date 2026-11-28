@@ -25,7 +25,6 @@ pub mod images;
 pub mod inbox;
 pub mod lock_screen;
 mod login;
-mod mfa_prompt;
 pub mod markdown;
 pub mod members;
 pub mod messages;
@@ -220,8 +219,6 @@ pub struct ViewState {
     pub profile_modal_ui: profile_modal::ProfileModalUi,
     pub server_menu_ui: server_menu::ServerMenuUi,
     pub server_settings_ui: server_settings::ServerSettingsUi,
-    /// The 2FA re-check prompt of a waiting server action (see `mfa_prompt`).
-    pub mfa_form: mfa_prompt::MfaForm,
     pub user_settings_ui: user_settings::UserSettingsUi,
     pub call_ui: call::CallUi,
     pub quests_ui: quests::QuestsUi,
@@ -347,7 +344,6 @@ impl Default for ViewState {
             profile_modal_ui: Default::default(),
             server_menu_ui: Default::default(),
             server_settings_ui: Default::default(),
-            mfa_form: Default::default(),
             user_settings_ui: Default::default(),
             call_ui: Default::default(),
             quests_ui: Default::default(),
@@ -874,7 +870,7 @@ impl RustcordApp {
                         self.view.server_settings = Some((g, page));
                     }
                     s if let Some(q) = s.strip_prefix("switcher").map(|q| q.trim_start_matches(':')) => switcher::open(&mut self.view, q),
-                    "mfa" => mfa_prompt::demo(&mut self.state),
+                    "mfa" => user_settings::mfa_demo(&mut self.state),
                     "friends" => friends::demo(&mut self.state),
                     s if let Some(id) = s.strip_prefix("tab:").and_then(|id| id.parse().ok()).map(Id) => tabs::demo_tab(&mut self.view, &self.state, id),
                     s if let Some(id) = s.strip_prefix("split:").and_then(|id| id.parse().ok()).map(Id) => {
@@ -1134,7 +1130,10 @@ impl eframe::App for RustcordApp {
                 let accept = cx.state.incoming_call().is_some()
                     && user_settings::shortcut(cx.settings, user_settings::Bind::AcceptCall).is_some_and(|k| ctx.input_mut(|i| i.consume_shortcut(&k)));
                 // Before the page: its Esc (close the layer) must not win over the prompt's.
-                mfa_prompt::show(&ctx, &mut cx);
+                // The 2FA re-check of a waiting server action; User Settings draws it itself.
+                if !cx.view.settings_open {
+                    user_settings::mfa_dialog(ui, &mut cx);
+                }
                 main_layout(ui, &mut cx, &up);
                 let _t = frame_stats::scope("popups");
                 profile::show_popup(&ctx, &mut cx);
