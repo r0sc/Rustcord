@@ -59,6 +59,8 @@ pub enum SettingValue {
     Plain(u64),
     /// `StringValue` wrapper.
     Str(String),
+    /// Plain `fixed64` (11.4 `status_expires_at_ms`): omitted when 0.
+    Fixed64(u64),
     /// `repeated fixed64` (guild ids, e.g. 8.3 `restricted_guilds`): the whole list, written
     /// packed; empty = omitted.
     Ids(Vec<u64>),
@@ -98,6 +100,16 @@ pub fn read_ids(msg: &[u8], path: &[u32]) -> Vec<u64> {
     fixed64s(&fields, num).unwrap_or_default()
 }
 
+/// The plain `fixed64` at `path` inside one top-level field's bytes (11.4 `status_expires_at_ms`).
+pub fn read_fixed64(msg: &[u8], path: &[u32]) -> Option<u64> {
+    let fields = parse(msg).ok()?;
+    let (&num, rest) = path.split_first()?;
+    if !rest.is_empty() {
+        return read_fixed64(&merged(&fields, num)?, rest);
+    }
+    fixed64(&fields, num)
+}
+
 /// The `StringValue` at `path` inside one top-level field's bytes.
 pub fn read_str(msg: &[u8], path: &[u32]) -> Option<String> {
     let fields = parse(msg).ok()?;
@@ -129,6 +141,8 @@ pub fn set_in(msg: &[u8], path: &[u32], value: &SettingValue) -> Result<Vec<u8>,
             put_varint(&mut out, *v);
         }
         SettingValue::Str(s) => put_wrapped_str(&mut out, num, s),
+        SettingValue::Fixed64(0) => {}
+        SettingValue::Fixed64(v) => put_fixed64(&mut out, num, *v),
         SettingValue::Ids(ids) if ids.is_empty() => {}
         SettingValue::Ids(ids) => put_bytes(&mut out, num, &ids.iter().flat_map(|id| id.to_le_bytes()).collect::<Vec<_>>()),
         SettingValue::Entry { key: k, path: inner, value: v } => {
@@ -569,6 +583,22 @@ mod tests {
         assert_eq!(one(13, &[2], SettingValue::Plain(0)), STANDARD.encode([0x6a, 0x00]));
         let d = decode("agIQAQ==").unwrap();
         assert_eq!((read_varint(&d.raw[&13], &[2], false), read_varint(&d.raw[&13], &[1], false)), (Some(1), None));
+    }
+
+    #[test]
+    fn a_timed_status_writes_the_status_and_its_end_together() {
+        // 11.1 "dnd" with 11.4 = 2^40 ms; 11.2 (custom status) and 11.3 stay; 11.4 = 0 removes the end.
+        let base = with_custom_status(&with_status("", UserStatus::Online).unwrap(), Some(&CustomStatus { text: Some("hi".into()), emoji: None }), None).unwrap();
+        let timed = with_values(&base, 11, &[(vec![1], SettingValue::Str("dnd".into())), (vec![4], SettingValue::Fixed64(1 << 40))]).unwrap();
+        let d = decode(&timed).unwrap();
+        let s = d.status.unwrap();
+        assert_eq!((s.status, s.custom_status.and_then(|c| c.text)), (Some(UserStatus::Dnd), Some("hi".into())));
+        assert_eq!(read_fixed64(&d.raw[&11], &[4]), Some(1 << 40));
+        let forever = with_values(&timed, 11, &[(vec![1], SettingValue::Str("idle".into())), (vec![4], SettingValue::Fixed64(0))]).unwrap();
+        let d = decode(&forever).unwrap();
+        assert_eq!((d.status.unwrap().status, read_fixed64(&d.raw[&11], &[4])), (Some(UserStatus::Idle), None));
+        // A plain status pick still drops the old end.
+        assert_eq!(read_fixed64(&decode(&with_status(&timed, UserStatus::Online).unwrap()).unwrap().raw[&11], &[4]), None);
     }
 
     #[test]

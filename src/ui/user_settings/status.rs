@@ -5,6 +5,7 @@
 
 use super::{Page, finish_op, op_line, op_state};
 use crate::api::cdn;
+use crate::api::settings_proto::SettingValue;
 use crate::backend::{AccountCommand, ChatCommand, Command, OpKind};
 use crate::config::{MAX_STATUS_PRESETS, StatusPreset};
 use crate::model::{CustomStatus, Emoji, UserStatus};
@@ -132,6 +133,33 @@ fn preset_command<Tz: TimeZone>(p: &StatusPreset, now: DateTime<Tz>) -> AccountC
     let set = p.text.is_some() || p.emoji.is_some();
     let expires_at_ms = if set { Expiry::from_key(&p.clear).ends(now) } else { None };
     AccountCommand::SetCustomStatus { text: p.text.clone(), emoji: p.emoji.clone(), expires_at_ms }
+}
+
+/// The statuses that can end by themselves (Online is the status they return to).
+const TIMED_STATUSES: [UserStatus; 3] = [UserStatus::Idle, UserStatus::Dnd, UserStatus::Invisible];
+
+/// "For …" lengths of a timed status in ms (Discord's list).
+const STATUS_FOR: [(&str, u64); 5] = [
+    ("For 15 minutes", 15 * 60_000),
+    ("For 1 hour", 3_600_000),
+    ("For 8 hours", 8 * 3_600_000),
+    ("For 24 hours", 24 * 3_600_000),
+    ("For 3 days", 72 * 3_600_000),
+];
+
+fn timed(s: UserStatus) -> bool {
+    TIMED_STATUSES.contains(&s)
+}
+
+/// The settings-proto write of a timed status: 11.1 and 11.4 (`ends` None = no end).
+fn timed_values(status: UserStatus, ends: Option<u64>) -> Vec<(Vec<u32>, SettingValue)> {
+    vec![(vec![1], SettingValue::Str(status.as_str().to_owned())), (vec![4], SettingValue::Fixed64(ends.unwrap_or(0)))]
+}
+
+/// When my timed status ends, if it hasn't yet.
+fn status_ends(state: &AppState, now_ms: u64) -> Option<DateTime<chrono::Local>> {
+    let at = state.account.settings.status_expires_at_ms().filter(|&t| t > now_ms)?;
+    chrono::Local.timestamp_millis_opt(i64::try_from(at).ok()?).single()
 }
 
 fn now_ms() -> u64 {
@@ -328,16 +356,31 @@ fn emoji_grid(ui: &mut egui::Ui, pal: &Pal, query: &mut String, frequent: &[(Str
 }
 
 /// A submenu flyout beside `row`: opens on hover or click, closes once the pointer leaves the
-/// row and the flyout (the account popout's status and pause rows).
-fn flyout(ctx: &egui::Context, id: egui::Id, row: Rect, resp: &egui::Response, layer: egui::LayerId, add: impl FnOnce(&mut egui::Ui)) {
-    let open = egui::Popup::is_id_open(ctx, id);
-    let near = ctx.memory(|m| m.area_rect(id)).map_or(row, |r| row.union(r)).expand(6.0);
+/// row and the flyout (the account popout's status and pause rows). `children`: flyouts opened
+/// from inside this one; the pointer over one of them keeps this open, and they close with it.
+/// `nested`: this one is itself opened from a flyout (egui keeps one popup open, so its state
+/// is kept here).
+#[allow(clippy::too_many_arguments)]
+fn flyout(ctx: &egui::Context, id: egui::Id, row: Rect, resp: &egui::Response, layer: egui::LayerId, children: &[egui::Id], nested: bool, add: impl FnOnce(&mut egui::Ui)) {
+    let open = if nested { ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) } else { egui::Popup::is_id_open(ctx, id) };
+    let near = children.iter().filter_map(|c| ctx.memory(|m| m.area_rect(*c))).fold(ctx.memory(|m| m.area_rect(id)).map_or(row, |r| row.union(r)), |a, r| a.union(r)).expand(6.0);
     let away = open && ctx.pointer_hover_pos().is_some_and(|p| !near.contains(p));
-    let cmd = if resp.hovered() || resp.clicked() { Some(egui::SetOpenCommand::Bool(true)) } else { away.then_some(egui::SetOpenCommand::Bool(false)) };
-    egui::Popup::new(id, ctx.clone(), row, layer)
-        .kind(egui::PopupKind::Menu)
-        .style(egui::containers::menu::menu_style)
-        .open_memory(cmd)
+    // The right arrow on a focused row opens it too (keyboard).
+    let want = resp.hovered() || resp.clicked() || (resp.has_focus() && ctx.input(|i| i.key_pressed(egui::Key::ArrowRight)));
+    if away {
+        for c in children {
+            ctx.data_mut(|d| d.insert_temp(*c, false));
+        }
+    }
+    let popup = egui::Popup::new(id, ctx.clone(), row, layer).kind(egui::PopupKind::Menu).style(egui::containers::menu::menu_style);
+    let popup = if nested {
+        let now = want || (open && !away);
+        ctx.data_mut(|d| d.insert_temp(id, now));
+        popup.open(now)
+    } else {
+        popup.open_memory(if want { Some(egui::SetOpenCommand::Bool(true)) } else { away.then_some(egui::SetOpenCommand::Bool(false)) })
+    };
+    popup
         // A click in the list (the × on a preset) keeps it open; picks close the whole popout.
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .align(egui::RectAlign::RIGHT_START)
@@ -363,13 +406,21 @@ pub(in crate::ui) fn account_popout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &
         Some(s) => (s.presence(), status_label(s)),
         None => (user_presence(cx.state, me), presence_label(user_presence(cx.state, me))),
     };
+    // A timed Idle, Do not disturb or Invisible says when it ends.
+    let label = match status_ends(cx.state, now_ms()) {
+        Some(t) if current_status.is_some_and(timed) => format!("{label} until {}", crate::alerts::time_label(t, chrono::Local::now())),
+        _ => label.to_owned(),
+    };
+    let label = label.as_str();
+    let child_ids = TIMED_STATUSES.map(|s| egui::Id::unique(("rc_status_for", s.as_str())));
     let (custom, custom_emoji) = match current(cx.state, now_ms()).0 {
         Some(s) => (Some(s.text.clone().unwrap_or_else(|| "Edit custom status".into())), s.emoji.clone()),
         None => (None, None),
     };
     let ctx = ui.ctx().clone();
     let flyout_id = egui::Id::unique("rc_status_flyout");
-    let mut picked = None;
+    // The status flyout's pick and, for a timed one, when it ends (unix ms).
+    let mut picked: Option<(UserStatus, Option<u64>)> = None;
     // The preset rows' results: set it / remove it (index).
     let (mut preset_pick, mut preset_remove): (Option<usize>, Option<usize>) = (None, None);
     let mine = current(cx.state, now_ms()).0.map(|s| (s.text.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned), s.emoji.clone()));
@@ -397,28 +448,54 @@ pub(in crate::ui) fn account_popout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &
             let arrow = Rect::from_center_size(pos2(row_rect.right() - 14.0, row_rect.center().y), Vec2::splat(14.0));
             ui.painter().add(egui::containers::menu::SubMenuButton::arrow_shape(arrow, pal.muted));
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Status: {label}")));
-            flyout(&ctx, flyout_id, row_rect, &resp, ui.layer_id(), |ui| {
+            flyout(&ctx, flyout_id, row_rect, &resp, ui.layer_id(), &child_ids, false, |ui| {
                 for s in [UserStatus::Online, UserStatus::Idle, UserStatus::Dnd, UserStatus::Invisible] {
                     let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
                     let bg = ui.visuals().window_fill;
-                    let fill = if resp.hovered() || resp.has_focus() { ui.visuals().widgets.hovered.weak_bg_fill } else { bg };
+                    let child = child_ids.iter().zip(TIMED_STATUSES).find(|(_, t)| *t == s).map(|(id, _)| *id);
+                    let open = child.is_some_and(|id| ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false));
+                    let fill = if open || resp.hovered() || resp.has_focus() { ui.visuals().widgets.hovered.weak_bg_fill } else { bg };
                     ui.painter().rect_filled(row, item_r, fill);
                     paint_status(ui.painter(), pos2(row.left() + 14.0, row.center().y), 5.0, s.presence(), &c, fill);
                     let label = status_label(s);
                     // The app's menu colours: `pal` may be a themed card's (cosmetics::theme_pal).
                     let text = ui.visuals().text_color();
                     ui.painter().text(pos2(row.left() + 30.0, row.center().y), Align2::LEFT_CENTER, label, FontId::new(pal.ui(), crate::theme::medium_family()), text);
+                    if child.is_some() {
+                        let arrow = Rect::from_center_size(pos2(row.right() - 14.0, row.center().y), Vec2::splat(14.0));
+                        ui.painter().add(egui::containers::menu::SubMenuButton::arrow_shape(arrow, pal.muted));
+                    }
                     if current_status == Some(s) {
-                        icons::paint(ui.painter(), Icon::Check, Rect::from_center_size(pos2(row.right() - 18.0, row.center().y), Vec2::splat(16.0)), text, fill);
+                        let x = row.right() - if child.is_some() { 36.0 } else { 18.0 };
+                        icons::paint(ui.painter(), Icon::Check, Rect::from_center_size(pos2(x, row.center().y), Vec2::splat(16.0)), text, fill);
                     }
                     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, current_status == Some(s), label));
-                    let resp = match s {
-                        UserStatus::Invisible => resp.on_hover_text("You will appear offline"),
-                        UserStatus::Dnd => resp.on_hover_text("You will not receive desktop notifications"),
-                        _ => resp,
-                    };
+                    // Idle, Do not disturb and Invisible: a second flyout asks for how long; a
+                    // click on the row itself keeps it until it is changed.
+                    if let Some(child) = child {
+                        flyout(&ctx, child, row, &resp, ui.layer_id(), &[], true, |ui| {
+                            let note = match s {
+                                UserStatus::Dnd => "You will not receive desktop notifications",
+                                UserStatus::Invisible => "You will appear offline",
+                                _ => "You will show as away",
+                            };
+                            Frame::new().inner_margin(Margin::symmetric(12, 2)).show(ui, |ui| ui.add(egui::Label::new(egui::RichText::new(note).size(pal.meta()).color(pal.muted)).wrap()));
+                            ui.add_space(4.0);
+                            let now = now_ms();
+                            for (label, ms) in STATUS_FOR.into_iter().map(|(l, ms)| (l, Some(ms))).chain([("Forever", None)]) {
+                                let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+                                let fill = if resp.hovered() || resp.has_focus() { ui.visuals().widgets.hovered.weak_bg_fill } else { ui.visuals().window_fill };
+                                ui.painter().rect_filled(row, item_r, fill);
+                                ui.painter().text(pos2(row.left() + 12.0, row.center().y), Align2::LEFT_CENTER, label, FontId::new(pal.ui(), crate::theme::medium_family()), ui.visuals().text_color());
+                                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, true, format!("{} {}", status_label(s), label.to_lowercase())));
+                                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                    picked = Some((s, ms.map(|ms| now + ms)));
+                                }
+                            }
+                        });
+                    }
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        picked = Some(s);
+                        picked = Some((s, None));
                     }
                 }
                 if !cx.settings.status_presets.is_empty() {
@@ -477,7 +554,7 @@ pub(in crate::ui) fn account_popout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &
             let arrow = Rect::from_center_size(pos2(r.right() - 14.0, r.center().y), Vec2::splat(14.0));
             ui.painter().add(egui::containers::menu::SubMenuButton::arrow_shape(arrow, pal.muted));
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, pause_label.clone()));
-            flyout(&ctx, pause_id, r, &resp, ui.layer_id(), |ui| {
+            flyout(&ctx, pause_id, r, &resp, ui.layer_id(), &[], false, |ui| {
                 let choices = [("For 1 hour", Some(now + chrono::TimeDelta::hours(1))), ("Until tomorrow", Some(crate::alerts::tomorrow_morning(now))), ("Resume notifications", None)];
                 for (label, until) in choices.into_iter().filter(|c| paused || c.1.is_some()) {
                     let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
@@ -528,12 +605,27 @@ pub(in crate::ui) fn account_popout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &
         ui.ctx().copy_text(me.0.to_string());
         cx.view.toast("Copied your user ID".to_owned(), false);
     }
-    if let Some(status) = picked {
+    if let Some((status, ends)) = picked {
         // Op 3 now, then the settings write (errors: toast); the proto codec is unit-tested
-        // against the FEATURES_NOTES §3.1 vectors (api/settings_proto.rs `vectors_*`).
-        cx.cmd.send(Command::Chat(ChatCommand::SetStatus { status, afk: false }));
-        cx.cmd.send(Command::Account(AccountCommand::SetPersistentStatus { status }));
-        cx.view.profile_card = None;
+        // against the FEATURES_NOTES §3.1 vectors (api/settings_proto.rs `vectors_*`). A timed
+        // one writes the status and its end (11.4) together, shown at once like a synced option.
+        let timed_write = ends.map(|_| AccountCommand::SetSetting { top: 11, values: timed_values(status, ends) });
+        match timed_write {
+            Some(cmd) if !cx.state.account.begin(cmd.op()) => cx.view.toast("Your last status change is still saving.", true),
+            write => {
+                cx.cmd.send(Command::Chat(ChatCommand::SetStatus { status, afk: false }));
+                match write {
+                    Some(cmd) => {
+                        if let AccountCommand::SetSetting { top, values } = &cmd {
+                            cx.state.account.settings.set_local(*top, values);
+                        }
+                        cx.cmd.send(Command::Account(cmd));
+                    }
+                    None => cx.cmd.send(Command::Account(AccountCommand::SetPersistentStatus { status })),
+                }
+                cx.view.profile_card = None;
+            }
+        }
     }
     if let Some(i) = preset_remove {
         cx.settings.status_presets.remove(i);
@@ -580,6 +672,23 @@ mod tests {
         assert_eq!(Expiry::Hour1.ends(now), Some(ms(now) + 3_600_000));
         assert_eq!(Expiry::Min30.ends(now), Some(ms(now) + 1_800_000));
         assert_eq!(Expiry::Never.ends(now), None);
+    }
+
+    #[test]
+    fn a_timed_status_writes_its_status_and_end() {
+        assert_eq!(timed_values(UserStatus::Dnd, Some(7)), [(vec![1], SettingValue::Str("dnd".into())), (vec![4], SettingValue::Fixed64(7))]);
+        assert_eq!(timed_values(UserStatus::Idle, None)[1].1, SettingValue::Fixed64(0), "no end clears 11.4");
+        assert!(timed(UserStatus::Invisible) && !timed(UserStatus::Online));
+        assert!(STATUS_FOR.windows(2).all(|w| w[0].1 < w[1].1), "short to long");
+    }
+
+    #[test]
+    fn a_timed_status_shows_until_it_ends() {
+        let mut s = AppState::default();
+        assert_eq!(status_ends(&s, 10), None);
+        s.account.settings.set_local(11, &timed_values(UserStatus::Dnd, Some(1_800_000_000_000)));
+        assert_eq!(status_ends(&s, 10).map(|t| t.timestamp_millis()), Some(1_800_000_000_000));
+        assert_eq!(status_ends(&s, 1_800_000_000_000), None, "over");
     }
 
     #[test]

@@ -166,6 +166,11 @@ impl SettingsView {
         self.proto.insert(top, field);
     }
 
+    /// When my timed Idle, Do not disturb or Invisible ends (11.4, unix ms); None = not timed.
+    pub fn status_expires_at_ms(&self) -> Option<u64> {
+        settings_proto::read_fixed64(self.proto.get(&11)?, &[4]).filter(|&t| t > 0)
+    }
+
     /// Settings > Advanced > Developer Mode (13.2, plain bool): "Copy … ID" menu items.
     pub fn developer_mode(&self) -> bool {
         self.proto_varint(13, &[2], false).is_some_and(|v| v != 0)

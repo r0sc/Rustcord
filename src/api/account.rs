@@ -264,8 +264,9 @@ impl ApiClient {
     /// (`settings_proto::with_values`). Only Settings pages' own fields, never 14 or 11.1/11.2 (their
     /// own calls above keep their rules).
     pub async fn save_settings(&self, top: u32, values: &[(Vec<u32>, settings_proto::SettingValue)]) -> Result<(), ApiError> {
-        // Of field 11 (status) only 11.3 "Share detected activity"; status has its own calls.
-        let status_field = top == 11 && !values.iter().all(|(path, _)| path.as_slice() == [3]);
+        // Of field 11 (status) only 11.3 "Share detected activity" and a timed status (11.1 with
+        // its end 11.4); the other status writes have their own calls.
+        let status_field = top == 11 && !values.iter().all(|(path, _)| matches!(path.as_slice(), [3] | [1] | [4]));
         if top == 14 || status_field || values.is_empty() {
             return Err(local("This setting cannot be saved here."));
         }
