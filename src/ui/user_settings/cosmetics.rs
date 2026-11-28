@@ -578,20 +578,23 @@ fn name_style(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, f: &mut Form, nit
     let mut changed = false;
     label(ui, pal, "Font");
     ui.horizontal_wrapped(|ui| {
-        // shortcut: Discord serves these fonts only as WOFF2 from discord.com/assets (hashed
-        // names; no WOFF2 decoder in the tree), so the ones Rustcord lacks are dimmed. Load them
-        // once a decoder (brotli) is approved.
+        // The fonts are fetched from discord.com once, cached, and never bundled (name_fonts.rs):
+        // until a face is there its button is dimmed.
         let button = egui::TextStyle::Button.resolve(ui.style());
         for (id, name) in FONTS {
             // Each in its own face where Rustcord has it; the others draw in the UI font.
-            let resp = match display::font_face(id) {
+            let resp = match display::font_face(ui.ctx(), id) {
                 Some(face) => {
                     let job = on_ui_baseline(ui, name, FontId::new(button.size, face), &button);
                     ui.selectable_value(&mut s.font_id, id, job)
                 }
                 None => {
                     let text = if s.font_id == id { RichText::new(name) } else { RichText::new(name).color(pal.muted.gamma_multiply(0.6)) };
-                    ui.selectable_value(&mut s.font_id, id, text).on_hover_text("Font not available in Rustcord")
+                    let tip = match display::name_fonts::availability(id) {
+                        display::name_fonts::Availability::Fetching => "Downloading this font from discord.com",
+                        _ => "This font is not on this computer yet: it downloads from discord.com when Rustcord is online",
+                    };
+                    ui.selectable_value(&mut s.font_id, id, text).on_hover_text(tip)
                 }
             };
             changed |= resp.changed();

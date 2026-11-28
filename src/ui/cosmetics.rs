@@ -12,6 +12,8 @@
 //! when a profile shows them (`AppState::request_product`, `request_games`).
 //! OWNERSHIP: cosmetics-display engineer.
 
+pub mod name_fonts;
+
 use super::images::ImageCache;
 use super::messages::Pal;
 use super::{UiCx, bold, one_line, rgb};
@@ -306,22 +308,25 @@ pub fn nameplate_cover(ui: &egui::Ui, images: &mut ImageCache, rect: Rect, np: &
 // Display-name styles (§7)
 // ---------------------------------------------------------------------------
 
-/// shortcut: no display-name fonts are bundled; the pixel / futuristic ones (8Bit, Mainframe)
-/// use the monospace face, the rest the given one. Bundle OFL fonts to show them properly.
-fn name_family(style: Option<&NameStyle>, default: FontFamily) -> FontFamily {
+/// The family a name draws in: the font's own face once it is ready (`name_fonts`, fetched from
+/// discord.com and cached), else the stand-in (`font_face`), else the given family.
+fn name_family(ctx: &egui::Context, style: Option<&NameStyle>, default: FontFamily) -> FontFamily {
     match style.and_then(|s| s.font_id) {
-        Some(8 | 14) => FontFamily::Monospace,
-        _ => default,
+        Some(id) => font_face(ctx, id).unwrap_or(default),
+        None => default,
     }
 }
 
-/// The family a display-name font draws in (the picker's labels), None = not bundled: it draws
-/// in the UI font, so picking it changes nothing here.
-pub fn font_face(font_id: u32) -> Option<FontFamily> {
+/// The family a display-name font draws in (the picker's labels and names): its own face once
+/// downloaded, until then the pixel / futuristic ones (8Bit, Mainframe) in the monospace face and
+/// the rest None, which draws in the UI font.
+pub fn font_face(ctx: &egui::Context, font_id: u32) -> Option<FontFamily> {
     match font_id {
         11 => Some(FontFamily::Proportional),
-        8 | 14 => Some(FontFamily::Monospace),
-        _ => None,
+        id => name_fonts::family(ctx, id).or(match id {
+            8 | 14 => Some(FontFamily::Monospace),
+            _ => None,
+        }),
     }
 }
 
@@ -375,7 +380,7 @@ fn style_colors(style: Option<&NameStyle>, dark: bool) -> Vec<Color32> {
 /// toon / pop), a gradient across the letters (gradient, glow, prism), or the colours cycling
 /// per letter (gummy). Without a style (or colours) the name is `fallback` (role colour).
 pub fn name_galley(ui: &egui::Ui, name: &str, font: FontId, style: Option<&NameStyle>, fallback: Color32, max_w: f32) -> Arc<Galley> {
-    let font = FontId::new(font.size, name_family(style, font.family));
+    let font = FontId::new(font.size, name_family(ui.ctx(), style, font.family));
     let dark = ui.visuals().dark_mode;
     let colors = style_colors(style, dark);
     let mut job = LayoutJob { wrap: TextWrapping::truncate_at_width(max_w.max(0.0)), break_on_newline: false, ..Default::default() };
@@ -1400,7 +1405,10 @@ mod tests {
         let stops = [Color32::BLACK, Color32::WHITE];
         assert_eq!((sample(&stops, 0.0), sample(&stops, 1.0)), (Color32::BLACK, Color32::WHITE));
         assert_eq!(sample(&[Color32::RED], 0.5), Color32::RED);
-        assert_eq!(name_family(Some(&NameStyle { font_id: Some(8), ..Default::default() }), FontFamily::Proportional), FontFamily::Monospace);
+        // Without the downloaded face the pixel font stands in as monospace, the others as the UI font.
+        let ctx = egui::Context::default();
+        let family = |id| name_family(&ctx, Some(&NameStyle { font_id: Some(id), ..Default::default() }), FontFamily::Proportional);
+        assert_eq!((family(8), family(14), family(3), family(11), family(999)), (FontFamily::Monospace, FontFamily::Monospace, FontFamily::Proportional, FontFamily::Proportional, FontFamily::Proportional));
         assert_eq!(palette("none", true), None);
         assert_eq!(palette("crimson", false), Some(rgb(0xE7040F)));
         assert_eq!(tag_label("open_to_teach"), "Open to teach");
