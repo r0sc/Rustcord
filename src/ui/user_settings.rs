@@ -180,6 +180,7 @@ impl Page {
     fn local_labels(self) -> &'static [&'static str] {
         match self {
             Page::Appearance => &["Theme", "Gradients", "Dark sidebar", "People's colours", "Message display", "Cozy", "Compact", "Use Discord font (gg sans)", "Show member list", "Show music controls"],
+            Page::Accessibility if cfg!(windows) => &["Use High Contrast when Windows does", "Saturation", "Show role colours in names", "Chat font scaling", "Zoom level", "Space between message groups", "Reduced motion", "Play animated avatars, emoji and GIFs"],
             Page::Accessibility => &[
                 "Saturation",
                 "Show role colours in names",

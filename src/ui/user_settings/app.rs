@@ -26,7 +26,8 @@ pub(super) fn accessibility(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
 
     if cfg!(windows) {
         section(ui, cx.theme, "Contrast");
-        hint(ui, cx.theme, "While Windows' High Contrast mode is on, Rustcord uses its High Contrast theme.");
+        let hint = Some("While Windows' High Contrast mode is on, Rustcord uses its High Contrast theme. Off: your theme stays.");
+        changed |= switch_row(ui, cx.theme, "Use High Contrast when Windows does", hint, &mut s.follow_os_contrast);
     }
 
     section(ui, cx.theme, "Saturation");
@@ -291,11 +292,11 @@ pub(in crate::ui) fn frame(ctx: &egui::Context, cx: &mut UiCx<'_>) {
 }
 
 /// While Windows' High Contrast mode is on Rustcord wears its High Contrast theme; when it goes off the
-/// picked theme (`Settings::theme`) comes back. A theme picked meanwhile stays. Read each frame (one
+/// picked theme (`Settings::theme`) comes back; Accessibility > Contrast can turn this off. A theme picked meanwhile stays. Read each frame (one
 /// cheap call); a change shows with the next frame, which any input or the window coming forward draws.
 fn follow_os_contrast(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let id = egui::Id::unique("rc_os_contrast");
-    let (was, now) = (ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false), crate::theme::os_high_contrast());
+    let (was, now) = (ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false), cx.settings.follow_os_contrast && crate::theme::os_high_contrast());
     if was == now {
         return;
     }

@@ -246,6 +246,8 @@ pub struct Settings {
     pub call_device_key: bool,
     /// Appearance > Dark sidebar: the built-in light theme keeps the server bar, channel list and user panel dark (a theme file has its own `[dark_sidebar]`).
     pub dark_sidebar: bool,
+    /// Accessibility > Contrast (Windows): wear the High Contrast theme while Windows' High Contrast mode is on.
+    pub follow_os_contrast: bool,
 }
 
 /// Notifications > Sounds (`src/sounds.rs`): Rustcord's own sounds.
@@ -476,6 +478,7 @@ impl Default for Settings {
             call_message_previews: true,
             call_device_key: false,
             dark_sidebar: false,
+            follow_os_contrast: true,
         }
     }
 }
@@ -715,10 +718,10 @@ mod tests {
         let kept: Settings = toml::from_str("voice_qos = false\n").unwrap();
         assert!(!kept.voice_qos, "a saved off stays off");
         assert!(old.status_presets.is_empty() && old.music_controls, "music controls: on for old files");
-        // Dark sidebar for the built-in light theme: off in old files.
-        assert!(!old.dark_sidebar);
-        let own: Settings = toml::from_str(&toml::to_string_pretty(&Settings { dark_sidebar: true, ..Default::default() }).unwrap()).unwrap();
-        assert!(own.dark_sidebar);
+        // Dark sidebar for the built-in light theme: off in old files; High Contrast follows Windows unless switched off.
+        assert!(!old.dark_sidebar && old.follow_os_contrast);
+        let own: Settings = toml::from_str(&toml::to_string_pretty(&Settings { dark_sidebar: true, follow_os_contrast: false, ..Default::default() }).unwrap()).unwrap();
+        assert!(own.dark_sidebar && !own.follow_os_contrast);
         assert_eq!(crate::theme::Theme::find(&old.theme).name, "Nightshade");
         assert!(old.streamer.hides_invites() && !old.streamer.hide_from_capture && !old.autostart_default_done);
         // Updates install automatically unless switched off; older files: on.
