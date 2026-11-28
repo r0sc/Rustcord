@@ -2,7 +2,7 @@
 //! kept current by GUILD_SCHEDULED_EVENT_* and by my own Interested clicks. Not cached.
 
 use super::AppState;
-use crate::model::{GatewayEvent, Id, ScheduledEvent, sort_events};
+use crate::model::{GatewayEvent, Id, ScheduledEvent, event_status, sort_events};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Default)]
@@ -119,9 +119,19 @@ impl AppState {
     }
 
     /// The scheduled-event gateway events.
-    pub(super) fn on_events_gateway(&mut self, ev: GatewayEvent) {
+    /// Returns a notice when an event I am interested in has just started.
+    pub(super) fn on_events_gateway(&mut self, ev: GatewayEvent) -> Option<super::Notification> {
         match ev {
-            GatewayEvent::ScheduledEventUpsert(e) => self.events.upsert(*e),
+            GatewayEvent::ScheduledEventUpsert(e) => {
+                let was_scheduled = self.events.list(e.guild_id).iter().any(|o| o.id == e.id && o.status == event_status::SCHEDULED);
+                let starts = was_scheduled && e.is_active() && self.events.interested(e.id);
+                let notice = starts.then(|| {
+                    let server = self.guild(e.guild_id).map_or_else(|| "Server".to_owned(), |g| g.name.clone());
+                    super::Notification { channel_id: Id(0), message_id: None, title: server, body: format!("{} is starting", e.name), author_id: None, mentioned: false }
+                });
+                self.events.upsert(*e);
+                return notice;
+            }
             GatewayEvent::ScheduledEventDelete { guild_id, id } => self.events.remove(guild_id, id),
             GatewayEvent::ScheduledEventRsvp { guild_id, event_id, user_id, add } => {
                 let me = self.is_me(user_id);
@@ -130,6 +140,7 @@ impl AppState {
             GatewayEvent::ScheduledEventsSeen { guild_id, events } => self.events.seen(guild_id, events),
             _ => {}
         }
+        None
     }
 }
 
@@ -172,6 +183,18 @@ mod tests {
         s.on_events_gateway(GatewayEvent::ScheduledEventUpsert(Box::new(ev(2, 1, "2026-12-09T10:00:00Z"))));
         s.on_events_gateway(GatewayEvent::ScheduledEventDelete { guild_id: G, id: Id(2) });
         assert!(s.events.list(G).is_empty());
+    }
+
+    #[test]
+    fn an_event_i_am_interested_in_that_starts_gives_a_notice() {
+        let mut s = state();
+        s.events.set_fetched(G, vec![ev(1, 1, "2026-12-09T10:00:00Z"), ev(2, 1, "2026-12-09T10:00:00Z")]);
+        s.events.rsvp(G, Id(1), true, true);
+        let up = |id, status| GatewayEvent::ScheduledEventUpsert(Box::new(ev(id, status, "2026-12-09T10:00:00Z")));
+        assert!(s.on_events_gateway(up(2, 2)).is_none(), "not interested");
+        let n = s.on_events_gateway(up(1, 2)).expect("started");
+        assert_eq!((n.body.as_str(), n.message_id, n.author_id), ("e1 is starting", None, None));
+        assert!(s.on_events_gateway(up(1, 2)).is_none(), "once");
     }
 
     #[test]

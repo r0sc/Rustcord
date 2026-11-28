@@ -584,8 +584,7 @@ impl AppState {
             | GatewayEvent::ScheduledEventDelete { .. }
             | GatewayEvent::ScheduledEventRsvp { .. }
             | GatewayEvent::ScheduledEventsSeen { .. }) => {
-                self.on_events_gateway(ev);
-                return None;
+                return self.on_events_gateway(ev);
             }
         }
         self.dirty = true;
