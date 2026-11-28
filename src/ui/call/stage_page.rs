@@ -71,8 +71,12 @@ pub(super) fn row(ui: &mut egui::Ui, cx: &UiCx<'_>, left: f32, cy: f32, btns: &[
         let resp = ui.interact(rect, ui.make_persistent_id(("stage_btn", b.label)), if b.enabled { Sense::click() } else { Sense::hover() });
         let shown = super::super::motion::pressed(&resp, rect);
         let (base, fg) = if b.primary { (accent, on_accent) } else { (BUTTON, FG) };
-        let fill = if resp.hovered() && b.enabled { base.lerp_to_gamma(Color32::WHITE, 0.1) } else { base };
-        let (fill, fg) = if b.enabled { (fill, fg) } else { (fill.gamma_multiply(0.5), fg.gamma_multiply(0.6)) };
+        // Disabled: the plain button fill with a muted label (DESIGN §9.1), primary or not.
+        let (fill, fg) = match (b.enabled, resp.hovered()) {
+            (false, _) => (BUTTON, FG_MUTED),
+            (true, true) => (base.lerp_to_gamma(Color32::WHITE, 0.06), fg),
+            (true, false) => (base, fg),
+        };
         ui.painter().rect_filled(shown, 8, fill);
         if resp.has_focus() {
             ui.painter().rect_stroke(shown.expand(2.0), 10, Stroke::new(2.0, FG), StrokeKind::Outside);
@@ -90,7 +94,7 @@ pub(super) fn row(ui: &mut egui::Ui, cx: &UiCx<'_>, left: f32, cy: f32, btns: &[
 
 /// The stage in `area` (above the control bar): `tiles` are everyone in the channel.
 pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, tiles: Vec<Tile>, area: Rect, glow: &mut Vec<Shape>) {
-    let (speakers, _) = cx.state.stage_people(ch);
+    let (speakers, order) = cx.state.stage_people(ch);
     let moderator = cx.state.can_moderate_stage(ch);
     let connected = cx.state.voice.connected;
     let live = cx.state.stages.get(ch).map(|s| s.topic.clone());
@@ -108,11 +112,12 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, tiles: Vec<Tile
     }
     header(ui, cx, ch, head, &topic, moderator, connected);
 
-    let (mut spk, mut aud): (Vec<Tile>, Vec<Tile>) = tiles.into_iter().filter(|t| matches!(t.key, TileKey::User(_))).partition(|t| speakers.contains(&t.user));
-    // The audience in the order `stage_people` gave (raised hands first).
-    let order = cx.state.stage_people(ch).1;
-    aud.sort_by_key(|t| order.iter().position(|u| *u == t.user).unwrap_or(usize::MAX));
-    spk.sort_by_cached_key(|t| (t.name.to_lowercase(), t.user));
+    // A speaker's screen share stays on the page (Discord allows one); the audience has only people.
+    let (mut spk, mut aud): (Vec<Tile>, Vec<Tile>) = tiles.into_iter().filter(|t| matches!(t.key, TileKey::User(_)) || speakers.contains(&t.user)).partition(|t| speakers.contains(&t.user));
+    // The audience in the order `stage_people` gave (raised hands first), ranked once.
+    let rank: HashMap<Id, usize> = order.iter().enumerate().map(|(i, u)| (*u, i)).collect();
+    aud.sort_by_cached_key(|t| rank.get(&t.user).copied().unwrap_or(usize::MAX));
+    spk.sort_by_cached_key(|t| (t.name.to_lowercase(), t.user, matches!(t.key, TileKey::Stream(_))));
 
     let per_row = (((body.width() + GAP) / (CHIP_W + GAP)) as usize).max(1);
     let rows = aud.len().div_ceil(per_row);
@@ -253,11 +258,11 @@ fn audience(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, aud: &[Tile], area: Re
             let tag_w = if hand && !invite { 64.0 } else if invite { 60.0 } else { 0.0 };
             let name_left = avatar.right() + 8.0;
             let g = one_line(ui, &t.name, FontId::proportional(14.0), FG, (at.right() - 8.0 - tag_w - name_left).max(24.0));
-            let sub = hand.then(|| ui.painter().layout_no_wrap("Hand raised".into(), FontId::proportional(11.0), accent));
+            let sub = hand.then(|| ui.painter().layout_no_wrap("Hand raised".into(), FontId::proportional(11.0), crate::theme::readable_on(accent, TILE)));
             let dy = sub.as_ref().map_or(0.0, |s| s.size().y / 2.0);
             ui.painter().galley(pos2(name_left, at.center().y - g.size().y / 2.0 - dy), g, FG);
             if let Some(s) = sub {
-                ui.painter().galley(pos2(name_left, at.center().y + 1.0), s, accent);
+                ui.painter().galley(pos2(name_left, at.center().y + 1.0), s, crate::theme::readable_on(accent, TILE));
             }
             resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{}{}", t.name, if hand { ", hand raised" } else { "" })));
             let at_menu = (pos2(at.center().x, at.top() + 8.0), egui::Align2::CENTER_TOP);
