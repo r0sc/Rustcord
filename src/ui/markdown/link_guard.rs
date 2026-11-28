@@ -72,7 +72,9 @@ fn set(ctx: &egui::Context, q: Option<(String, bool)>) {
 /// A masked link was clicked: ask about it.
 pub(super) fn ask(ctx: &egui::Context, url: &str) {
     set(ctx, Some((url.to_owned(), false)));
-    ctx.data_mut(|d| d.insert_temp(drawn_id(), ctx.cumulative_pass_nr()));
+    // Read outside `data_mut`: the context is locked inside it, so reading it there deadlocks.
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(drawn_id(), pass));
     ctx.request_repaint();
 }
 
