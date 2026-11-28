@@ -252,6 +252,7 @@ fn folder(ui: &mut egui::Ui, cx: &mut UiCx<'_>, f: &GuildFolder, index: usize, b
             ui.data_mut(|d| d.insert_temp(open_key, !open));
             crate::plugins::sidebar::folder_clicked(ui.ctx(), cx.state, fid, !open);
         }
+        resp.context_menu(|ui| server_menu::folder_menu(ui, cx, fid));
         if dragging {
             let into = GuildDrop::Folder { id: fid, index: if open { 0 } else { usize::MAX } };
             let t = zone(ui.ctx().pointer_latest_pos(), icon, Slot::Top(index), Some(into));
@@ -346,7 +347,7 @@ fn demo_boost(state: &mut AppState) {
 /// (every vector icon over the window, `icons::sheet`), `no-tray` (Linux: the settings page as
 /// without a tray host, `user_settings/app.rs`), `press:<shortcut>` (that key combination,
 /// e.g. `Alt+Down`, pressed once at frame 14 where the focus is; `user_settings::parse` names),
-/// `pills` (with `long-list`, `scroll:<px>`: a mention above and an unread below the list's view: the pills), `voice-busy` (every voice channel holds the cached users: the server tooltip lists them), `dm-unread` (the first three DMs unread, with 1, 3 and 120 mentions: their tiles under Home), /// `join:<voice channel id>[,leave]` (the call island and the user panel's voice section: join at 2 s, connected at 3 s, muted at 4 s, leave at 6 s), `unread` (3 s after start the open server's last text channel turns unread), `ping-again` (a second `ping` mention 1.5 s later), `long-list` (40 local channels in the open server's first category), `scroll:<px>` (the channel list opens
+/// `pills` (with `long-list`, `scroll:<px>`: a mention above and an unread below the list's view: the pills), `channel-drag` (the second text channel is held in a drag: marker line and name at the pointer under `RUSTCORD_POINTER`), `voice-busy` (every voice channel holds the cached users: the server tooltip lists them), `dm-unread` (the first three DMs unread, with 1, 3 and 120 mentions: their tiles under Home), /// `join:<voice channel id>[,leave]` (the call island and the user panel's voice section: join at 2 s, connected at 3 s, muted at 4 s, leave at 6 s), `unread` (3 s after start the open server's last text channel turns unread), `ping-again` (a second `ping` mention 1.5 s later), `long-list` (40 local channels in the open server's first category), `scroll:<px>` (the channel list opens
 /// scrolled by that much), `ping` (3 s after start one mention reaches a server that is not open), `collapsed` (the open server's first category folded at start; a click opens it), `music` / `music:paused` (the user panel's music row with a demo track; the real media session is
 /// not read; a click on Play / Pause flips it).
 pub(super) fn nav_demo(flag: &str) -> bool {

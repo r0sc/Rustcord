@@ -42,6 +42,9 @@ use std::path::PathBuf;
 mod invite_friends;
 mod mod_view;
 mod moderation;
+mod rail_menu;
+
+pub use rail_menu::folder_menu;
 
 pub(super) use moderation::{VoiceDrag, can_drag_voice, can_drop_voice, drop_voice, voice_drag_ghost};
 
@@ -315,6 +318,7 @@ pub fn guild_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     hide_muted_item(ui, cx, guild_id, text);
     privacy_item(ui, cx, guild_id, text);
     server_profile_item(ui, cx, guild_id, text);
+    rail_menu::guild_move_to(ui, cx, guild_id);
     ui.separator();
     settings_item(ui, cx, guild_id, text);
     create_items(ui, cx, guild_id, text);

@@ -1,6 +1,7 @@
 use super::*;
 
 mod pills;
+mod reorder;
 
 // Channel / DM list
 // ---------------------------------------------------------------------------
@@ -139,6 +140,7 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     demo_long_list(cx.state, guild_id);
     demo_unread(ui.ctx(), cx.state, guild_id);
     pills::demo(cx.state, guild_id);
+    reorder::demo(ui.ctx(), cx.state, guild_id);
     let mut items = cx.state.sidebar_channels_with(guild_id, crate::plugins::sidebar::show_hidden());
     if cx.view.hide_muted.contains(&guild_id) {
         drop_muted(cx.state, &mut items);
@@ -163,6 +165,8 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     let mut plate = Plate::new(ui, egui::Id::unique(("rc_plate", guild_id.0)), ROW_H, ui.max_rect().top());
     // Rows that may want a "New unreads" pill: (channel, top y, level).
     let mut seen: Vec<(Id, f32, pills::Level)> = Vec::new();
+    // Every drawn category header and channel row, for the drop spot of a dragged channel.
+    let (mut slots, can_drag) = (Vec::<reorder::Slot>::new(), reorder::can_reorder(cx.state, guild_id));
     for (i, item) in items.into_iter().enumerate() {
         match item {
             SidebarItem::Category { id, name } => {
@@ -170,7 +174,9 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                     ui.add_space(12.0); // + item spacing = 16 between sections
                 }
                 collapsed = cx.view.collapsed_categories.contains(&id);
+                let top = ui.cursor().top();
                 let resp = fold.row(ui, None, |ui| category_row(ui, cx, id, &name, collapsed));
+                slots.push(reorder::Slot { id, top, category: true });
                 resp.context_menu(|ui| server_menu::category_menu(ui, cx, guild_id, id));
                 if resp.clicked() {
                     collapsed = !collapsed;
@@ -193,7 +199,8 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                     let folds = (!stays).then(|| (egui::Id::unique(("rc_fold", id)), k));
                     fold.row(ui, folds, |ui| {
                         let top = ui.cursor().top();
-                        channel_row(ui, cx, id, &mut plate);
+                        channel_row(ui, cx, id, &mut plate, can_drag);
+                        slots.push(reorder::Slot { id, top, category: false });
                         seen.push((id, top, pills::level(cx.state, id)));
                         if occupied {
                             voice_users(ui, cx, guild_id, id, &plate);
@@ -215,6 +222,7 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     if !moving {
         pills::record(ui, guild_id, &seen, ui.clip_rect().y_range());
     }
+    reorder::drag_pass(ui, cx, guild_id, &slots, ui.clip_rect().y_range());
     plate.finish(ui, cx);
 }
 
@@ -447,7 +455,7 @@ pub(super) fn row_text_color(c: &ThemeColors, dim: bool, bright: bool) -> Color3
 
 /// One channel. A click on a voice/stage channel joins it (the hover chat button opens its
 /// text chat); the connected one has a green bar on its left.
-fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, plate: &mut Plate) {
+fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, plate: &mut Plate, can_drag: bool) {
     // ShowHiddenChannels: a locked, unselectable row.
     if crate::plugins::sidebar::hidden_row(ui, cx, id, ROW_H) {
         return;
@@ -472,7 +480,11 @@ fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, plate: &mut Plate) 
     }
     let shown = in_view(ui, row);
     let bg_slot = shown.then(|| ui.painter().add(Shape::Noop));
-    let resp = ui.interact(row, ui.make_persistent_id(("channel", id)), if supported { Sense::click() } else { Sense::hover() });
+    let sense = if supported && can_drag { Sense::click_and_drag() } else if supported { Sense::click() } else { Sense::hover() };
+    let resp = ui.interact(row, ui.make_persistent_id(("channel", id)), sense);
+    if can_drag && let Some(g) = guild_id {
+        resp.dnd_set_drag_payload(reorder::ChannelDrag { guild_id: g, id });
+    }
     // Also while the pointer is on the chat button (a widget on top of the row).
     let hovered = supported && ui.rect_contains_pointer(row);
     let mut open_chat = false;
@@ -512,6 +524,10 @@ fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, plate: &mut Plate) 
         ui.painter().galley(pos2(text_left, row.center().y - g.size().y / 2.0), g, color);
         if resp.has_focus() {
             row_focus(ui, cx, row);
+        }
+        // Its place while it is dragged: faded.
+        if resp.dragged() {
+            ui.painter().rect_filled(row.shrink2(vec2(ROW_INSET, 0.0)), 0, c.sidebar.to_color32().gamma_multiply(0.6));
         }
     }
 
@@ -568,6 +584,9 @@ fn channel_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, guild_id: Option<I
     }
     super::super::tabs::menu_items(ui, cx, id);
     server_menu::channel_menu_items(ui, cx, id);
+    if let Some(g) = guild_id {
+        reorder::move_menu(ui, cx, g, id);
+    }
     ui.separator();
     if menu_item(ui, "Copy link", MenuIcon::Icon(Icon::Link), text) {
         let place = guild_id.map_or_else(|| "@me".to_owned(), |g| g.0.to_string());
