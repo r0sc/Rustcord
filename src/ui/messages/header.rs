@@ -39,12 +39,35 @@ fn view_as_bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     }
 }
 
+/// What the 1:1 DM header says about the other person next to their status dot: their custom
+/// status or game (the DM list's line), else "In voice" while they sit in a voice channel.
+fn dm_status_line(state: &crate::state::AppState, user: Id) -> Option<super::super::sidebar::StatusText> {
+    super::super::sidebar::user_status_text(state, user).or_else(|| state.voice_states.values().any(|m| m.contains_key(&user)).then(|| (None, "In voice".to_owned())))
+}
+
+/// The DM header's status slot (the place a channel's topic takes): a rule, then the line,
+/// one row, cut with "...". Nothing while there is no line.
+fn dm_status(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user: Id, tools_w: f32) {
+    let Some(line) = dm_status_line(cx.state, user) else { return };
+    let (r, _) = ui.allocate_exact_size(vec2(1.0, 20.0), Sense::hover());
+    ui.painter().vline(r.center().x, r.y_range(), Stroke::new(1.0, pal.tk.rule));
+    let w = (ui.available_width() - tools_w).max(0.0);
+    let (slot, hover) = ui.allocate_exact_size(vec2(w, 20.0), Sense::hover());
+    let font = FontId::proportional(pal.ui());
+    let row_h = ui.fonts_mut(|f| f.row_height(&font));
+    let format = egui::TextFormat { font_id: font, color: pal.muted, ..Default::default() };
+    super::super::sidebar::paint_status_text(ui, cx.images, pos2(slot.left(), slot.center().y - row_h / 2.0), &line, format, 16.0, w, 1);
+    let tip = super::super::sidebar::status_tooltip(ui, &line).unwrap_or_else(|| line.1.clone());
+    hover.on_hover_text(tip);
+}
+
 pub fn chat_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     view_as_bar(ui, cx);
     let Some(ch) = cx.state.selected_channel.filter(|_| !cx.view.settings_open) else { return };
     super::super::friends::demo_wave(cx.state, ch);
     let Some(channel) = cx.state.channels.get(&ch) else { return };
     let (kind, topic) = (channel.kind, channel.topic.clone().unwrap_or_default());
+    let dm_user = channel.recipient_ids.first().copied().filter(|_| kind == channel_type::DM);
     // Threads and forum posts: "parent › thread" (threads.rs).
     let parent = channel.parent_id.filter(|_| channel.is_thread());
     let header_icon = parent.and_then(|p| cx.state.channels.get(&p)).map_or_else(|| icons::of(channel, cx.state), |p| icons::of(p, cx.state));
@@ -107,6 +130,9 @@ pub fn chat_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
                         ui.add(Label::new(text).selectable(false).truncate()).on_hover_text(topic);
                     });
                 }
+                if let Some(u) = dm_user.filter(|_| first.is_empty() && ui.available_width() > tools_w + 80.0) {
+                    dm_status(ui, cx, pal, u, tools_w);
+                }
                 // Right to left: the search box rightmost.
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     // A scope: the box's text field must not move the row's cursor, so the
@@ -135,4 +161,22 @@ pub fn chat_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         });
     let r = panel.response.rect;
     ui.painter().hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, pal.tk.rule));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Presence, UserPresence, VoiceState};
+
+    #[test]
+    fn the_dm_header_names_a_voice_channel_when_there_is_no_status() {
+        let mut s = crate::state::AppState::default();
+        assert_eq!(dm_status_line(&s, Id(2)), None);
+        s.voice_states.entry(Id(9)).or_default().insert(Id(2), VoiceState::default());
+        assert_eq!(dm_status_line(&s, Id(2)).map(|l| l.1), Some("In voice".to_owned()));
+        assert_eq!(dm_status_line(&s, Id(3)), None, "someone else is in there");
+        let custom = crate::model::CustomStatus { text: Some("Reviewing PRs".into()), emoji: None };
+        s.chat.presences.insert(Id(2), UserPresence { status: Presence::Online, custom_status: Some(custom), ..Default::default() });
+        assert_eq!(dm_status_line(&s, Id(2)).map(|l| l.1), Some("Reviewing PRs".to_owned()), "a status wins over voice");
+    }
 }
