@@ -75,6 +75,10 @@ pub(super) fn accessibility(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         }
     });
 
+    if cfg!(windows) {
+        hint(ui, cx.theme, "While Windows' High Contrast mode is on, Rustcord uses its High Contrast theme.");
+    }
+
     section(ui, cx.theme, "Motion");
     if switch_row(ui, cx.theme, "Reduced motion", Some(if cfg!(windows) { "No UI animations; animated avatars, emoji and effects only while hovered. Also on while Windows' Animation effects are off." } else { "No UI animations; animated avatars, emoji and effects only while hovered." }), &mut s.reduced_motion) {
         changed = true;
@@ -271,6 +275,7 @@ pub(in crate::ui) fn frame(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         });
     }
     caret_timeout(ctx);
+    follow_os_contrast(ctx, cx);
     // Signed in only; recording a shortcut on the Keybinds page takes every key.
     if cx.view.screen == super::super::Screen::Main && !keybinds::recording(ctx) && !crate::lock::locked() {
         save |= global_keys(ctx, cx);
@@ -280,6 +285,23 @@ pub(in crate::ui) fn frame(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         && let Err(e) = cx.settings.save()
     {
         cx.view.toast(format!("Could not save settings: {e}"), true);
+    }
+}
+
+/// While Windows' High Contrast mode is on Rustcord wears its High Contrast theme; when it goes off the
+/// picked theme (`Settings::theme`) comes back. A theme picked meanwhile stays. Read each frame (one
+/// cheap call); a change shows with the next frame, which any input or the window coming forward draws.
+fn follow_os_contrast(ctx: &egui::Context, cx: &mut UiCx<'_>) {
+    let id = egui::Id::unique("rc_os_contrast");
+    let (was, now) = (ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false), crate::theme::os_high_contrast());
+    if was == now {
+        return;
+    }
+    ctx.data_mut(|d| d.insert_temp(id, now));
+    let want = if now { crate::theme::Theme::find("High Contrast") } else { crate::theme::Theme::find(&cx.settings.theme) };
+    if *cx.theme != want {
+        *cx.theme = want;
+        cx.view.theme_dirty = true;
     }
 }
 

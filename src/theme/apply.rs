@@ -169,6 +169,25 @@ pub(crate) fn is_high_contrast(c: &ThemeColors) -> bool {
     contrast_ratio(c.text_muted, c.background) >= 9.0
 }
 
+/// Windows' High Contrast mode is on (Settings > Accessibility > Contrast themes; Alt+Left Shift+Print
+/// Screen). Always false elsewhere. Test hook `RUSTCORD_OS_HIGH_CONTRAST=1` (offline only).
+pub(crate) fn os_high_contrast() -> bool {
+    if crate::config::offline_mode() && std::env::var_os("RUSTCORD_OS_HIGH_CONTRAST").is_some_and(|v| v == "1") {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SystemParametersInfoW};
+        let mut hc = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, dwFlags: 0, lpszDefaultScheme: std::ptr::null_mut() };
+        // SAFETY: the call fills the struct it is given, which outlives it.
+        let ok = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, hc.cbSize, (&raw mut hc).cast(), 0) };
+        ok != 0 && hc.dwFlags & HCF_HIGHCONTRASTON != 0
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 pub(super) fn contrast_ratio(a: Rgba, b: Rgba) -> f32 {
     let (la, lb) = (luminance(a), luminance(b));
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
