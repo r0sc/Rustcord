@@ -52,9 +52,13 @@ pub(super) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
                 crate::ui::dialog_text(ui, &theme, &format!("Compare this code with {name} somewhere other than this call, such as a message in another app or in person. If they match, nobody sits between your two devices."));
                 code_grid(ui, &pal, c);
                 if marked {
-                    ui.add(egui::Label::new(RichText::new("Marked as verified on this device.").color(pal.tk.positive_text)).wrap());
+                    ui.add(egui::Label::new(RichText::new("Marked as verified on this device.").size(pal.meta()).color(pal.tk.positive_text)).wrap());
                 } else if was_marked {
-                    let text = format!("The code changed since you verified {name}: one of your devices has a new key. Compare again.");
+                    let text = if cx.settings.call_device_key {
+                        format!("The code changed since you verified {name}: one of your devices has a new key. Compare again.")
+                    } else {
+                        format!("The code changed since you verified {name}. Codes change with every call unless both of you keep a device key (My account > Call encryption). Compare again.")
+                    };
                     ui.add(egui::Label::new(RichText::new(text).size(pal.meta()).color(pal.tk.attention)).wrap());
                 }
             }
