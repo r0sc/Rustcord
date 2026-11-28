@@ -6,6 +6,7 @@
 //! OWNERSHIP: `Snapshot` fields + pub fn signatures are a shared contract; bodies belong to
 //! the cache implementer.
 
+pub mod drafts;
 pub mod images;
 
 use crate::model::*;
@@ -67,4 +68,5 @@ pub fn clear_all() {
     let _ = std::fs::remove_file(paths.snapshot_file());
     let _ = std::fs::remove_dir_all(paths.images_dir());
     let _ = std::fs::remove_file(paths.cache_dir.join(crate::quests::NOTIFIED_FILE));
+    drafts::delete();
 }

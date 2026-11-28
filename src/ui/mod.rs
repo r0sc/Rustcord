@@ -426,6 +426,8 @@ pub struct RustcordApp {
     captcha: crate::captcha::Inline,
     /// Voice, mute and stream sounds come from what changed between two passes.
     cues: crate::sounds::Cues,
+    /// Keeps `ViewState::drafts` in `cache/drafts.json`.
+    drafts_saver: crate::cache::drafts::Saver,
 }
 
 impl RustcordApp {
@@ -444,7 +446,9 @@ impl RustcordApp {
         theme_applier.apply(ctx, &theme);
 
         let state = snapshot.map(AppState::from_snapshot).unwrap_or_default();
-        let mut view = ViewState { crash: crate::crash::pending(), ..Default::default() };
+        let drafts = crate::cache::drafts::load();
+        let drafts_saver = crate::cache::drafts::Saver::new(&drafts);
+        let mut view = ViewState { crash: crate::crash::pending(), drafts, ..Default::default() };
         let offline = crate::config::offline_mode();
         user_settings::restore_voice(&settings, &backend.cmd);
         if let Some(token) = token {
@@ -479,6 +483,7 @@ impl RustcordApp {
             captcha: Default::default(),
             cues: Default::default(),
             last_cache_save: Instant::now(),
+            drafts_saver,
             event_pass: false,
             interacted: false,
         }
@@ -1072,6 +1077,9 @@ impl eframe::App for RustcordApp {
             }
         }
         self.maybe_save_cache(false);
+        if self.view.screen == Screen::Main {
+            self.drafts_saver.tick(&ctx, &self.view.drafts);
+        }
         // My id and Nitro (local cosmetics apply only without it).
         let me = self.state.me.as_ref().map(|u| (u.id, u.premium_type));
         if me != self.overrides_me {
@@ -1253,6 +1261,9 @@ impl eframe::App for RustcordApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.maybe_save_cache(true);
+        if self.view.screen == Screen::Main {
+            self.drafts_saver.flush(&self.view.drafts);
+        }
         crate::notify::shutdown();
         if let Some(rt) = self.rt.take() {
             rt.shutdown_background();
