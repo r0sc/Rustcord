@@ -13,7 +13,7 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 mod commands;
-pub use commands::CommandState;
+pub use commands::{ChosenCommand, CommandState};
 
 /// A typing indicator lasts this long after the last TYPING_START (UD).
 pub const TYPING_TIMEOUT: Duration = Duration::from_secs(10);
@@ -53,7 +53,7 @@ pub struct ChatState {
     /// Marked unread by the user: `mark_read` (automatic acks) skips this channel until the
     /// user opens another channel or sends a message here.
     pub ack_paused: Option<Id>,
-    /// Slash command indexes (`chat/commands.rs`).
+    /// Slash command indexes and picked commands (`chat/commands.rs`).
     pub commands: CommandState,
 }
 

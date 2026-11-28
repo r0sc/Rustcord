@@ -1,16 +1,19 @@
 //! Slash command indexes (`ChatCommand::FetchCommandIndex`): fetched when the user types `/`,
-//! kept for the session, one request per server, DM and my own apps.
+//! kept for the session, one request per server, DM and my own apps. Also the command a person
+//! picked in each channel's box, kept while they look at other channels.
 //!
 //! OWNERSHIP: apps engineer.
 
 use super::AppState;
-use crate::backend::{CommandIndex, IndexScope};
+use crate::backend::{CommandIndex, IndexApp, IndexScope, Slash};
 use crate::model::Id;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Indexes kept: a server's can hold thousands of commands.
 const MAX_INDEXES: usize = 24;
+/// Picked commands kept (one per channel with a half-filled command).
+const MAX_CHOSEN: usize = 32;
 
 #[derive(Debug, Clone)]
 pub enum IndexState {
@@ -20,9 +23,18 @@ pub enum IndexState {
     Failed(String),
 }
 
+/// The command picked in a channel's box (apps-006): its id tells two apps' `/help` apart, which
+/// the draft's text cannot.
+#[derive(Debug, Clone)]
+pub struct ChosenCommand {
+    pub slash: Slash,
+    pub app: Option<IndexApp>,
+}
+
 #[derive(Debug, Default)]
 pub struct CommandState {
     pub indexes: HashMap<IndexScope, IndexState>,
+    pub chosen: HashMap<Id, ChosenCommand>,
 }
 
 /// What the picker of one channel can use right now.
@@ -86,6 +98,21 @@ impl AppState {
         }
         map.insert(scope, result.map_or_else(IndexState::Failed, IndexState::Ready));
     }
+
+    pub fn choose_command(&mut self, ch: Id, chosen: ChosenCommand) {
+        let map = &mut self.chat.commands.chosen;
+        if map.len() >= MAX_CHOSEN && !map.contains_key(&ch) {
+            let old = map.keys().next().copied();
+            if let Some(k) = old {
+                map.remove(&k);
+            }
+        }
+        map.insert(ch, chosen);
+    }
+
+    pub fn clear_chosen_command(&mut self, ch: Id) {
+        self.chat.commands.chosen.remove(&ch);
+    }
 }
 
 #[cfg(test)]
@@ -125,7 +152,26 @@ mod tests {
         assert!(s.want_command_index(Id(9)).is_empty());
         for g in 0..60 {
             s.apply_command_index(IndexScope::Guild(Id(g)), Ok(Arc::new(CommandIndex::default())));
+            s.choose_command(Id(g), ChosenCommand { slash: Slash::default(), app: None });
         }
-        assert!(s.chat.commands.indexes.len() <= MAX_INDEXES);
+        assert!(s.chat.commands.indexes.len() <= MAX_INDEXES && s.chat.commands.chosen.len() <= MAX_CHOSEN);
+        s.clear_chosen_command(Id(59));
+        assert!(!s.chat.commands.chosen.contains_key(&Id(59)));
+    }
+}
+
+#[cfg(test)]
+mod chosen_tests {
+    use super::*;
+
+    #[test]
+    fn a_picked_command_stays_per_channel_with_its_own_id() {
+        let mut s = AppState::default();
+        let pick = |id, app| ChosenCommand { slash: Slash { id: Id(id), app: Id(app), path: vec!["help".into()], shown: vec!["help".into()], ..Default::default() }, app: None };
+        s.choose_command(Id(1), pick(10, 100));
+        s.choose_command(Id(2), pick(20, 200));
+        s.choose_command(Id(1), pick(11, 101));
+        let id = |ch| s.chat.commands.chosen.get(&Id(ch)).map(|c| (c.slash.id, c.slash.app));
+        assert_eq!((id(1), id(2), id(3)), (Some((Id(11), Id(101))), Some((Id(20), Id(200))), None), "two apps' /help stay apart, per channel");
     }
 }

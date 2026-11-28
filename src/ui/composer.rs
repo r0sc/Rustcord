@@ -16,7 +16,7 @@
 //! placeholder categories and results), `ac` / `ac-channel` / `ac-emoji` (`@` / `#` / `:`
 //! autocomplete open), `cooldown` (send cooldown), `drop` (the drag-and-drop overlay), `online` (no
 //! "Offline" chip, for README screenshots), `select` (a draft with "brave" selected, for the keys),
-//! `slash` / `slash-fuzzy` / `slash-none` / `slash-loading` / `slash-failed` (the slash picker with a fixture index, or none).
+//! `slash` / `slash-chosen` / `slash-fuzzy` / `slash-none` / `slash-loading` / `slash-failed` (the slash picker with a fixture index, or none).
 //! OWNERSHIP: composer engineer.
 
 use super::autocomplete::{self, Row};
@@ -275,6 +275,8 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
     }
     let thread_ok = super::threads::has_threads(kind) && cx.state.can_create_thread(ch, false);
     let mut member_query = None;
+    // A command picked earlier stays with this channel's draft, also after a look at other channels.
+    let chosen = commands::chosen_here(cx, ch);
     let ac_id = edit_id.with("ac");
     let ac_area = ac_id.with("popup");
     let mut ac: AcState = ctx.data(|d| d.get_temp(ac_id)).unwrap_or_default();
@@ -288,6 +290,11 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
         ui.spacing_mut().item_spacing.y = 0.0;
         if let Some((_, mid, ping)) = reply_here {
             reply_bar(ui, cx, &pal, ch, guild_id, mid, ping);
+        }
+        if let Some(c) = &chosen
+            && commands::chip(ui, cx, &pal, c)
+        {
+            commands::clear(&ctx, cx, ch, edit_id);
         }
         if !tray.files.is_empty() || tray.loading > 0 {
             // Short windows (720x420): smaller cards, so a whole card still fits and the history keeps ~120 px.
@@ -492,7 +499,11 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
 
     let (enter, esc, up) = ui.input(|i| (i.key_pressed(Key::Enter) && !i.modifiers.shift, i.key_pressed(Key::Escape), i.key_pressed(Key::ArrowUp)));
     let overlay = editing_here || overlay_open(&ctx, cx);
-    if resp.has_focus() && enter {
+    if resp.has_focus() && enter && chosen.is_some() && cx.state.chat.commands.chosen.contains_key(&ch) {
+        // Running app commands is not built yet: say so, never post `/name` as text by accident.
+        tray.error = Some(("Rustcord can't run app commands yet. Clear the command to send text.".into(), now + ERROR_S));
+        resp.request_focus();
+    } else if resp.has_focus() && enter {
         let text = autocomplete::expand(cx.view.drafts.get(&ch).map_or("", |d| d), &mentions(&ctx, ch));
         // Plugins (TextReplace): the user's rules, once, on this send.
         let text = crate::plugins::compose::text_replace(text);
@@ -1067,7 +1078,7 @@ fn demo_setup(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id) {
                 cx.view.drafts.insert(ch, draft.into());
             }
         }
-        for (flag, draft) in [("slash", "/"), ("slash-fuzzy", "/r a"), ("slash-none", "/zzz"), ("slash-loading", "/"), ("slash-failed", "/he")] {
+        for (flag, draft) in [("slash", "/"), ("slash-chosen", "/role add "), ("slash-fuzzy", "/r a"), ("slash-none", "/zzz"), ("slash-loading", "/"), ("slash-failed", "/he")] {
             if demo(flag) {
                 cx.view.drafts.insert(ch, draft.into());
                 commands::demo_index(cx.state, ch, flag);

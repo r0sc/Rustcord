@@ -10,6 +10,7 @@ use super::{AC_HEADER_H, AC_ROW_H};
 use crate::api::cdn;
 use crate::backend::{ChatCommand, Command, IndexApp, Slash};
 use crate::model::{perm, Id};
+use crate::state::chat::ChosenCommand;
 use crate::state::AppState;
 use crate::ui::messages::{small_button, Pal};
 use crate::ui::{avatar_at, one_line, UiCx};
@@ -182,11 +183,78 @@ pub(super) fn accept(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, edit_id: eg
     let text = format!("{} ", hit.slash.display());
     let at = text.chars().count();
     *cx.view.drafts.entry(ch).or_default() = text;
+    cx.state.choose_command(ch, ChosenCommand { slash: hit.slash.clone(), app: hit.app.clone() });
     let mut state = egui::text_edit::TextEditState::load(ctx, edit_id).unwrap_or_default();
     state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));
     state.store(ctx, edit_id);
     ctx.memory_mut(|m| m.request_focus(edit_id));
     ctx.data_mut(|d| d.insert_temp(filter_id(edit_id), None::<Id>));
+    ctx.request_repaint();
+}
+
+/// Whether `draft` still starts with the picked command `display` (`/role add`), as a word.
+fn applies(draft: &str, display: &str) -> bool {
+    draft.strip_prefix(display).is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+}
+
+/// The command picked in `ch`'s box while the draft still holds it; once the text no longer
+/// starts with it (edited, cleared, sent) the pick is forgotten.
+pub(super) fn chosen_here(cx: &mut UiCx<'_>, ch: Id) -> Option<ChosenCommand> {
+    let c = cx.state.chat.commands.chosen.get(&ch)?;
+    if cx.view.drafts.get(&ch).is_some_and(|d| applies(d, &c.slash.display())) {
+        return Some(c.clone());
+    }
+    cx.state.clear_chosen_command(ch);
+    None
+}
+
+/// The picked command above the input: its app, name and the options it asks for, with a ×
+/// that drops it (and its text). True when that was clicked.
+pub(super) fn chip(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, c: &ChosenCommand) -> bool {
+    let mut clear = false;
+    let rect = Frame::new()
+        .inner_margin(Margin { left: 16, right: 8, top: 4, bottom: 4 })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if let Some(app) = &c.app {
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+                    app_icon(ui, cx, pal, app, rect);
+                }
+                let name = c.slash.display();
+                let label = ui.label(egui::RichText::new(&name).size(pal.meta()).family(crate::theme::bold_family()).color(pal.text));
+                if !c.slash.required.is_empty() {
+                    let hint = c.slash.required.iter().map(|o| format!("<{o}>")).collect::<Vec<_>>().join(" ");
+                    ui.label(egui::RichText::new(hint).size(pal.meta()).color(pal.muted));
+                }
+                if let Some(app) = c.app.as_ref().filter(|a| !a.name.is_empty()) {
+                    ui.label(egui::RichText::new(format!("from {}", app.name)).size(pal.meta()).color(pal.muted));
+                }
+                if !c.slash.description.is_empty() {
+                    label.on_hover_text(&c.slash.description);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    clear = crate::ui::messages::icon_button(ui, pal, "×", "Clear the command", 24.0, false, pal.text).clicked();
+                });
+            });
+        })
+        .response
+        .rect;
+    ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, pal.tk.rule));
+    clear
+}
+
+/// Drops the picked command and its text from the box, keeping what was typed after it.
+pub(super) fn clear(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, edit_id: egui::Id) {
+    let Some(c) = cx.state.chat.commands.chosen.get(&ch) else { return };
+    let display = c.slash.display();
+    let draft = cx.view.drafts.entry(ch).or_default();
+    if let Some(rest) = draft.strip_prefix(&display) {
+        *draft = rest.trim_start().to_owned();
+    }
+    cx.state.clear_chosen_command(ch);
+    ctx.memory_mut(|m| m.request_focus(edit_id));
     ctx.request_repaint();
 }
 
@@ -396,6 +464,9 @@ pub(super) fn demo_index(state: &mut AppState, ch: Id, hook: &str) {
         ],
         apps: vec![app(10, "Guardian"), app(20, "Quickies"), app(30, "Helper")],
     };
+    if hook == "slash-chosen" {
+        state.choose_command(ch, ChosenCommand { slash: index.commands[0].clone(), app: Some(index.apps[0].clone()) });
+    }
     for scope in state.command_scopes(ch) {
         match hook {
             "slash-loading" => drop(state.want_command_index(ch)),
@@ -425,6 +496,14 @@ mod tests {
         assert_eq!(query("/role add "), Some("role add "));
         for no in ["", "hi /ro", "/ x", "//x", "/a\nb", " /x"] {
             assert_eq!(query(no), None, "{no:?}");
+        }
+    }
+
+    #[test]
+    fn a_picked_command_lasts_while_the_draft_starts_with_it() {
+        assert!(applies("/role add", "/role add") && applies("/role add ", "/role add") && applies("/role add @x", "/role add"));
+        for no in ["/role", "/role added", "role add", "", "x /role add"] {
+            assert!(!applies(no, "/role add"), "{no:?}");
         }
     }
 
