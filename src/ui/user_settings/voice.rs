@@ -221,6 +221,11 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
         f.dirty = true;
     }
 
+    section(ui, cx.theme, "Mic test");
+    hint(ui, cx.theme, "Say something and hear yourself through your output device, with noise suppression and your volumes applied. Headphones keep it from echoing.");
+    ui.add_space(8.0);
+    mic_test(ui, cx.cmd, &pal, cx.theme.colors.code_background.to_color32(), v.level, v.channel_id.is_some());
+
     section(ui, cx.theme, "Input mode");
     let old_mode = input_mode(s);
     let mut mode = old_mode;
@@ -252,7 +257,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
             ui.add_space(8.0);
             field_label(ui, &pal, "Input sensitivity");
             // Inactive while the automatic threshold is on; the meter still shows the level.
-            ui.add_enabled_ui(!s.voice_auto_sensitivity, |ui| sensitivity(ui, &pal, threshold_db, v.channel_id.is_some().then_some(v.level)));
+            ui.add_enabled_ui(!s.voice_auto_sensitivity, |ui| sensitivity(ui, &pal, threshold_db, (v.channel_id.is_some() || crate::voice::audio::mic_testing()).then_some(v.level)));
         }
         InputMode::PushToTalk { .. } => {}
     }
@@ -410,6 +415,34 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
     let save = f.dirty && !ui.input(|i| i.pointer.any_down());
     f.dirty &= !save;
     save
+}
+
+/// Let's check / Stop testing, and while it runs the level of what the microphone hears. The test
+/// ends with the page (`ui::call::sync`). In a call it mutes and deafens me, which the hint says.
+fn mic_test(ui: &mut egui::Ui, cmd: &CommandSender, pal: &Pal, track: egui::Color32, level: f32, in_call: bool) {
+    // `RUSTCORD_VOICE_DEMO=mictest` (offline): the running state with a fixed level, no device opened.
+    let shown_demo = demo("mictest");
+    let (testing, level) = (crate::voice::audio::mic_testing() || shown_demo, if shown_demo { 0.62 } else { level });
+    ui.horizontal(|ui| {
+        let kind = if testing { crate::ui::messages::Btn::Secondary } else { crate::ui::messages::Btn::Primary };
+        if crate::ui::messages::button(ui, pal, kind, if testing { "Stop testing" } else { "Let's check" }, true).clicked() {
+            if !shown_demo {
+                crate::voice::audio::set_mic_testing(!testing);
+                cmd.send(Command::MicTest(!testing));
+            }
+        }
+        if testing {
+            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width().min(240.0), 8.0), Sense::hover());
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, "Microphone level"));
+            ui.painter().rect_filled(rect, 4.0, track);
+            let fill = Rect::from_min_size(rect.min, vec2(rect.width() * level.clamp(0.0, 1.0), rect.height()));
+            ui.painter().rect_filled(fill, 4.0, pal.tk.positive);
+        }
+    });
+    if testing && in_call {
+        ui.add_space(4.0);
+        ui.label(RichText::new("You are muted and deafened in the call while this runs.").size(pal.meta()).color(pal.muted));
+    }
 }
 
 /// The last section, as in Discord: Reset voice settings, with its question.

@@ -112,6 +112,8 @@ enum Msg {
     Devices { input: Option<String>, output: Option<String> },
     Mode(InputMode),
     ListDevices,
+    /// Settings > Voice & Video > Let's check.
+    MicTest(bool),
     Video(video::VideoCommand),
     /// From tasks and threads of `video::stream::Video`.
     Stream(video::stream::StreamMsg),
@@ -172,6 +174,12 @@ impl VoiceManager {
     /// Answered with `VoiceEvent::Devices`.
     pub fn list_devices(&self) {
         self.post(Msg::ListDevices);
+    }
+
+    /// Starts or stops the mic test (the microphone played back, no call needed); its level
+    /// arrives as `VoiceEvent::LocalLevel`. In a call it mutes and deafens me while it runs.
+    pub fn mic_test(&self, on: bool) {
+        self.post(Msg::MicTest(on));
     }
 
     /// Camera, screen share, Go Live; answered with `VoiceEvent::Video`.
@@ -243,6 +251,8 @@ struct Manager {
     server_deaf: bool,
     /// Devices and input mode (`muted`/`deafened` are filled in by `audio_config`).
     prefs: audio::AudioConfig,
+    /// The running mic test; dropping it stops it.
+    mic_test: Option<audio::MicTest>,
     target: Option<Target>,
     call: Option<Call>,
     /// Connection counter: events of replaced connections are ignored.
@@ -266,6 +276,7 @@ impl Manager {
             server_mute: false,
             server_deaf: false,
             prefs: audio::AudioConfig::default(),
+            mic_test: None,
             target: None,
             call: None,
             conn_no: 0,
@@ -321,7 +332,11 @@ impl Manager {
             Msg::Devices { input, output } => {
                 (self.prefs.input, self.prefs.output) = (input, output);
                 self.apply_audio();
+                if self.mic_test.is_some() {
+                    self.set_mic_test(true); // the test follows the new devices
+                }
             }
+            Msg::MicTest(on) => self.set_mic_test(on),
             Msg::Mode(mode) => {
                 self.prefs.mode = mode;
                 self.apply_audio();
@@ -508,10 +523,23 @@ impl Manager {
         }
     }
 
+    /// Starts (or restarts on other devices) or stops the mic test. In a call the engine is
+    /// muted and deafened meanwhile, so nobody hears the test and it does not play the call over it.
+    fn set_mic_test(&mut self, on: bool) {
+        self.mic_test = None; // releases the devices first
+        if on {
+            self.mic_test = Some(audio::MicTest::start(self.prefs.input.clone(), self.prefs.output.clone(), self.events.clone()));
+        } else {
+            audio::mic_test_stopped();
+        }
+        self.apply_audio();
+    }
+
     fn audio_config(&self) -> audio::AudioConfig {
+        let testing = self.mic_test.is_some();
         audio::AudioConfig {
-            muted: self.self_mute || self.self_deaf || self.server_mute,
-            deafened: self.self_deaf || self.server_deaf,
+            muted: self.self_mute || self.self_deaf || self.server_mute || testing,
+            deafened: self.self_deaf || self.server_deaf || testing,
             ..self.prefs.clone()
         }
     }

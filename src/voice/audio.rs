@@ -21,6 +21,9 @@
 mod device;
 mod dsp;
 mod duck;
+mod mictest;
+
+pub use mictest::{MicTest, set_testing as set_mic_testing, stopped as mic_test_stopped, testing as mic_testing};
 
 use super::{InputMode, VoiceEvent, VoiceEvents};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -314,6 +317,36 @@ struct Remote {
     last_packet: Instant,
 }
 
+/// The input level the UI shows: the peak of 200 ms, reported only when it moved a step.
+struct Meter {
+    frames: u8,
+    peak: f32,
+    sent: f32,
+}
+
+impl Default for Meter {
+    fn default() -> Self {
+        Meter { frames: 0, peak: -100.0, sent: -1.0 }
+    }
+}
+
+impl Meter {
+    /// One 20 ms frame at `db`; the new level (0 while `muted`) when 200 ms passed and it moved by `LEVEL_STEP`.
+    fn add(&mut self, db: f32, muted: bool) -> Option<f32> {
+        self.peak = self.peak.max(db);
+        self.frames += 1;
+        if self.frames < LEVEL_FRAMES {
+            return None;
+        }
+        let level = if muted { 0.0 } else { dsp::level(self.peak) };
+        (self.frames, self.peak) = (0, -100.0);
+        ((level - self.sent).abs() >= LEVEL_STEP).then(|| {
+            self.sent = level;
+            level
+        })
+    }
+}
+
 /// Everything the audio thread owns.
 struct Engine {
     cfg: AudioConfig,
@@ -332,9 +365,7 @@ struct Engine {
     ptt: PttGate,
     /// 48 kHz mono not yet cut into frames.
     pending: Vec<f32>,
-    level_frames: u8,
-    level_peak: f32,
-    level_sent: f32,
+    meter: Meter,
     streams: HashMap<u32, Remote>,
     decoded: Vec<f32>,
     mix: Vec<f32>,
@@ -361,9 +392,7 @@ impl Engine {
             trailer: Trailer::default(),
             ptt: PttGate::default(),
             pending: Vec::new(),
-            level_frames: 0,
-            level_peak: -100.0,
-            level_sent: -1.0,
+            meter: Meter::default(),
             streams: HashMap::new(),
             decoded: vec![0.0; MAX_DECODE * CHANNELS],
             mix: vec![0.0; FRAME_SAMPLES * CHANNELS],
@@ -502,15 +531,7 @@ impl Engine {
 
     /// Peak level of the last 200 ms, only when it moved by `LEVEL_STEP`; 0 while muted.
     fn report_level(&mut self, db: f32) {
-        self.level_peak = self.level_peak.max(db);
-        self.level_frames += 1;
-        if self.level_frames < LEVEL_FRAMES {
-            return;
-        }
-        let level = if self.cfg.muted { 0.0 } else { dsp::level(self.level_peak) };
-        (self.level_frames, self.level_peak) = (0, -100.0);
-        if (level - self.level_sent).abs() >= LEVEL_STEP {
-            self.level_sent = level;
+        if let Some(level) = self.meter.add(db, self.cfg.muted) {
             self.events.send(VoiceEvent::LocalLevel(level));
         }
     }

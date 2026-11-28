@@ -105,6 +105,11 @@ fn video(cmd: VideoCommand) -> Command {
 /// dropped). Nothing is painted while minimized, so everything is hidden then. Watched streams
 /// end when I leave the call view; their list is forgotten with the call.
 pub fn sync(view: &mut ViewState, state: &mut AppState, cmd: &CommandSender, frames: &Arc<VideoFrames>) {
+    // The mic test plays the microphone out loud: it ends with the Voice & Video page it belongs to.
+    if crate::voice::audio::mic_testing() && !(view.settings_open && view.settings_page == super::user_settings::Page::VoiceVideo) {
+        crate::voice::audio::set_mic_testing(false);
+        cmd.send(Command::MicTest(false));
+    }
     let ui = &mut view.call_ui;
     ui.frames.get_or_insert_with(|| frames.clone());
     let mut want = std::mem::take(&mut ui.want);

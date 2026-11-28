@@ -81,6 +81,8 @@ pub enum Command {
     SetVoiceInputMode(crate::voice::InputMode),
     /// Answered with `VoiceEvent::Devices`.
     ListVoiceDevices,
+    /// Let's check in Settings > Voice & Video: plays the microphone back, no call (local, no request).
+    MicTest(bool),
     /// Camera, screen share, Go Live (docs/VIDEO_DESIGN.md); answered with
     /// `BackendEvent::Voice(VoiceEvent::Video(..))`. Frames: `BackendHandle::video`.
     Video(crate::voice::video::VideoCommand),
@@ -1100,6 +1102,7 @@ async fn run(
             Command::SetVoiceDevices { input, output } => voice.set_devices(input, output),
             Command::SetVoiceInputMode(mode) => voice.set_input_mode(mode),
             Command::ListVoiceDevices => voice.list_devices(),
+            Command::MicTest(on) => voice.mic_test(on),
             Command::Video(cmd) => voice.video(cmd),
             Command::Chat(c) => handle_chat(c, &mut session, &sink, &props, &mut chat),
             Command::Social(c) => handle_social(c, &mut session, &sink),
