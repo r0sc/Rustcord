@@ -105,6 +105,9 @@ pub struct Channel {
     /// Minutes the UI preselects for new threads/posts (60, 1440, 4320, 10080).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_auto_archive_duration: Option<u32>,
+    /// Slowmode seconds new threads under this channel start with (0 / None = off).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_thread_rate_limit_per_user: Option<u32>,
     /// Channel flags: forum REQUIRE_TAG 1<<4, post PINNED 1<<1.
     #[serde(deserialize_with = "null_default", skip_serializing_if = "is_zero")]
     pub flags: u64,

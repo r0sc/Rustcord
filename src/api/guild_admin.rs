@@ -30,6 +30,8 @@ const MAX_BAN_DELETE_SECS: u32 = 604_800;
 const MAX_INVITE_AGE: u32 = 5_184_000;
 const MAX_INVITE_USES: u32 = 100;
 const MAX_SLOWMODE: u32 = 21_600;
+/// `auto_archive_duration` values (minutes): 1 hour, 24 hours, 3 days, 1 week.
+const ARCHIVE_MINUTES: [u32; 4] = [60, 1440, 4320, 10_080];
 /// Channel types `POST /guilds/{g}/channels` takes: text, voice, category, announcement, stage, forum.
 const CHANNEL_KINDS: [u8; 6] = [0, 2, 4, 5, 13, 15];
 /// "Blank Server", the template the web client creates new servers from (DPS).
@@ -620,6 +622,21 @@ fn channel_patch_body(p: &ChannelPatch) -> Result<Map<String, Value>, ApiError> 
     if let Some(pos) = p.position {
         m.insert("position".into(), pos.into());
     }
+    if let Some(d) = p.default_auto_archive_duration {
+        if !ARCHIVE_MINUTES.contains(&d) {
+            return Err(local("Threads can hide after 1 hour, 24 hours, 3 days or 1 week."));
+        }
+        m.insert("default_auto_archive_duration".into(), d.into());
+    }
+    if let Some(s) = p.default_thread_slowmode {
+        m.insert("default_thread_rate_limit_per_user".into(), s.min(MAX_SLOWMODE).into());
+    }
+    if let Some(k) = p.kind {
+        if !matches!(k, 0 | 5) {
+            return Err(local("A channel can only switch between text and announcement."));
+        }
+        m.insert("type".into(), k.into());
+    }
     Ok(m)
 }
 
@@ -838,6 +855,14 @@ mod tests {
 
         let c = ChannelPatch { topic: Some(String::new()), slowmode: Some(99_999), parent_id: Some(None), ..Default::default() };
         assert_eq!(Value::Object(channel_patch_body(&c).unwrap()), json!({"topic":"","rate_limit_per_user":21600,"parent_id":null}));
+
+        let c = ChannelPatch { default_auto_archive_duration: Some(1440), default_thread_slowmode: Some(99_999), kind: Some(5), ..Default::default() };
+        assert_eq!(
+            Value::Object(channel_patch_body(&c).unwrap()),
+            json!({"default_auto_archive_duration":1440,"default_thread_rate_limit_per_user":21600,"type":5})
+        );
+        assert!(channel_patch_body(&ChannelPatch { default_auto_archive_duration: Some(61), ..Default::default() }).is_err());
+        assert!(channel_patch_body(&ChannelPatch { kind: Some(2), ..Default::default() }).is_err(), "only text and announcement switch");
 
         let r = RolePatch { name: Some("Mods".into()), permissions: Some(1 << 40), color: Some(0xFF0000), ..Default::default() };
         assert_eq!(

@@ -228,6 +228,12 @@ pub struct ChannelPatch {
     /// `Some(None)` = out of its category.
     pub parent_id: Option<Option<Id>>,
     pub position: Option<i32>,
+    /// Minutes new threads hide after (60, 1440, 4320, 10080); text, announcement, forum, media.
+    pub default_auto_archive_duration: Option<u32>,
+    /// Slowmode seconds new threads start with, 0..=21600.
+    pub default_thread_slowmode: Option<u32>,
+    /// 0 text / 5 announcement: the announcement switch (servers with the NEWS feature).
+    pub kind: Option<u8>,
 }
 
 /// One entry of `AccountCommand::ReorderChannels`.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::threads::ARCHIVE_AFTER;
 
 /// Slowmode presets (seconds).
 pub(super) const SLOWMODE: [(u32, &str); 14] = [
@@ -17,6 +18,15 @@ pub(super) const SLOWMODE: [(u32, &str); 14] = [
     (7200, "2h"),
     (21_600, "6h"),
 ];
+
+/// New threads hide after three days unless the channel says otherwise (Discord's default).
+const DEFAULT_ARCHIVE: u32 = 4320;
+
+/// Whether the announcement switch is shown: on an announcement channel (to go back), or on a
+/// text channel of a community server (the only ones with a rules channel).
+fn announcement_switch(kind: u8, community: bool) -> bool {
+    kind == ct::GUILD_ANNOUNCEMENT || (kind == ct::GUILD_TEXT && community)
+}
 
 /// Where a channel kind's permissions apply (`T` / `V` of `PERMS`); categories both.
 pub(super) fn scope(kind: u8) -> u8 {
@@ -62,12 +72,39 @@ pub(super) fn channel_overview(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: I
         }
         hint(ui, theme, "How long members wait between messages.");
     }
+    if text_like {
+        let forum = matches!(ch.kind, ct::GUILD_FORUM | ct::GUILD_MEDIA);
+        let post = if forum { "posts" } else { "threads" };
+        field_label(ui, theme, "Hide after inactivity");
+        let saved = ch.default_auto_archive_duration.unwrap_or(DEFAULT_ARCHIVE);
+        let mut v = s.channel.default_auto_archive_duration.unwrap_or(saved);
+        if ui.add_enabled_ui(can, |ui| choice(ui, "rc_default_archive", &mut v, &ARCHIVE_AFTER)).inner {
+            set(&mut s.channel.default_auto_archive_duration, saved, v);
+        }
+        hint(ui, theme, &format!("New {post} hide from the list after this long without messages."));
+        if ch.kind != ct::GUILD_ANNOUNCEMENT {
+            field_label(ui, theme, if forum { "Slowmode in posts" } else { "Slowmode in threads" });
+            let saved = ch.default_thread_rate_limit_per_user.unwrap_or(0);
+            let mut v = s.channel.default_thread_slowmode.unwrap_or(saved);
+            if ui.add_enabled_ui(can, |ui| choice(ui, "rc_thread_slowmode", &mut v, &SLOWMODE)).inner {
+                set(&mut s.channel.default_thread_slowmode, saved, v);
+            }
+            hint(ui, theme, &format!("How long members wait between messages in new {post}."));
+        }
+    }
     if !category {
         ui.add_space(12.0);
         hairline(ui, &pal);
         let nsfw = s.channel.nsfw.unwrap_or(ch.nsfw);
         if let Some(v) = switch_row(ui, &pal, "Age-restricted channel", "Members confirm they are of age before they can view it.", nsfw, can) {
             set(&mut s.channel.nsfw, ch.nsfw, v);
+        }
+        if announcement_switch(ch.kind, state.guild(guild_id).is_some_and(|g| g.rules_channel_id.is_some())) {
+            let on = s.channel.kind.unwrap_or(ch.kind) == ct::GUILD_ANNOUNCEMENT;
+            let tip = "Members of other servers can follow this channel to get its messages in their own.";
+            if let Some(v) = switch_row(ui, &pal, "Announcement channel", tip, on, can) {
+                set(&mut s.channel.kind, ch.kind, if v { ct::GUILD_ANNOUNCEMENT } else { ct::GUILD_TEXT });
+            }
         }
         field_label(ui, theme, "Category");
         let mut cats: Vec<_> = state.channels.values().filter(|c| c.guild_id == Some(guild_id) && c.kind == ct::GUILD_CATEGORY).collect();
@@ -307,6 +344,15 @@ pub(super) fn channel_permissions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_announcement_switch_needs_a_community_or_an_announcement_channel() {
+        assert!(announcement_switch(ct::GUILD_TEXT, true));
+        assert!(!announcement_switch(ct::GUILD_TEXT, false));
+        assert!(announcement_switch(ct::GUILD_ANNOUNCEMENT, false), "to switch back");
+        assert!(!announcement_switch(ct::GUILD_FORUM, true));
+        assert!(!announcement_switch(ct::GUILD_VOICE, true));
+    }
 
     fn ow(id: u64, kind: u8, allow: u64, deny: u64) -> Overwrite {
         Overwrite { id: Id(id), kind, allow: Perms(allow), deny: Perms(deny) }
