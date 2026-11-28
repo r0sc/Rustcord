@@ -4,7 +4,7 @@ use crate::ui::threads::ARCHIVE_AFTER;
 mod forum;
 
 /// Slowmode presets (seconds).
-pub(super) const SLOWMODE: [(u32, &str); 14] = [
+pub(in crate::ui) const SLOWMODE: [(u32, &str); 14] = [
     (0, "Off"),
     (5, "5s"),
     (10, "10s"),

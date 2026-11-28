@@ -19,6 +19,8 @@
 //! - `track` (per frame, top of the main layout): a thread or forum post created here opens as
 //!   the selected channel (`ChannelOpened`); it is docked in the panel beside its parent instead,
 //!   like the web client. Also drops the thread list once its channel is closed.
+//! - `edit` (thread menu rows): Edit thread / Edit post (name, hide time, slowmode, lock, who may
+//!   invite, a post's tags), Pin post, Delete thread / post; gated by `AppState::thread_rights`.
 //! - Chat header bits for threads: `breadcrumb` (parent › thread) and `header_glyph`.
 //!
 //! Hook-up guide: docs/SOCIAL_DESIGN.md. Gates: `can_create_thread`, `can_join_thread`,
@@ -27,7 +29,7 @@
 
 use super::icons::Icon;
 use super::messages::{MenuIcon, Pal, icon_button, icon_label, menu_item, menu_setup, small_button, vector_button, vector_icon};
-use super::{Modal, UiCx, bold, dialog, dialog_buttons, one_line};
+use super::{Modal, UiCx, bold, dialog, dialog_buttons, dialog_closable, one_line};
 use crate::backend::{ArchivedThreads, Command, SocialCommand, ThreadList};
 use crate::model::{Channel, Id, channel_type};
 use crate::state::AppState;
@@ -36,6 +38,8 @@ use crate::theme::bold_family;
 use egui::epaint::QuadraticBezierShape;
 use egui::{Align, Color32, CornerRadius, CursorIcon, FontId, Frame, Label, Layout, Margin, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, pos2, vec2};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+mod edit;
 
 /// Sidebar row height (channel rows' 32 px).
 const ROW_H: f32 = 32.0;
@@ -60,6 +64,8 @@ pub struct ThreadsUi {
     /// A thread / forum post just asked for: (parent, starter message, sent at unix ms). Once it
     /// opens, `track` docks it in the panel beside its parent.
     pub(super) pending: Option<(Id, Option<Id>, u64)>,
+    /// Edit thread / Edit post: the open dialog's drafts (`edit::show`, drawn by `track`).
+    edit: Option<edit::EditThread>,
 }
 
 /// Popup id of the Threads popout (`RUSTCORD_OPEN=threads` opens it).
@@ -98,6 +104,7 @@ pub fn sidebar_rows(ui: &mut egui::Ui, cx: &mut UiCx<'_>, parent: Id, threads: &
     let gap = ui.spacing().item_spacing.y;
     let size = cx.theme.font.size;
     for (i, &t) in threads.iter().enumerate() {
+        edit::demo(ui, cx, t);
         let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
         let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
         // From under the parent's glyph (first row) or the previous row; on past the curve
@@ -181,6 +188,7 @@ pub(super) fn thread_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: Id) {
     if can_archive && menu_item(ui, label, MenuIcon::Glyph("🗄"), pal.text) {
         cx.cmd.send(Command::Social(SocialCommand::SetThreadArchived { thread_id: t, archived: !archived }));
     }
+    edit::menu_items(ui, cx, t);
     ui.separator();
     if menu_item(ui, "Copy link", MenuIcon::Icon(Icon::Link), pal.text) {
         let place = guild.map_or_else(|| "@me".to_owned(), |g| g.0.to_string());
@@ -646,6 +654,7 @@ pub(super) fn archive_combo(ui: &mut egui::Ui, salt: &str, minutes: &mut u32) {
 /// parent once it opens (`ChannelOpened` selects it), and drops the thread list (and a forum's
 /// thumbnails) once its channel is no longer the open one.
 pub(super) fn track(cx: &mut UiCx<'_>, ppp: f32) {
+    edit::show(cx);
     if let Some((parent, from_message, sent)) = cx.view.threads_ui.pending {
         let opened = cx.state.selected_channel.and_then(|s| cx.state.channels.get(&s)).filter(|c| c.is_thread() && c.parent_id == Some(parent));
         // From a message the thread id is the message id; otherwise it is newer than the request.

@@ -244,6 +244,15 @@ pub struct ChannelPatch {
     pub default_thread_slowmode: Option<u32>,
     /// 0 text / 5 announcement: the announcement switch (servers with the NEWS feature).
     pub kind: Option<u8>,
+    // ----- threads and forum posts (the same PATCH on the thread's id)
+    /// A locked thread can only be unarchived by moderators.
+    pub locked: Option<bool>,
+    /// Private threads: whether members may add people.
+    pub invitable: Option<bool>,
+    /// Minutes the thread hides after (60, 1440, 4320, 10080).
+    pub auto_archive_duration: Option<u32>,
+    /// A forum post's tags (≤ 5, from the forum's `available_tags`).
+    pub applied_tags: Option<Vec<Id>>,
     // ----- forum and media channels
     /// The whole tag list (≤ 20): kept tags carry their id, new ones a draft id
     /// (`ForumTag::is_draft`) that is not sent.

@@ -32,6 +32,7 @@ const MAX_INVITE_USES: u32 = 100;
 const MAX_SLOWMODE: u32 = 21_600;
 /// `auto_archive_duration` values (minutes): 1 hour, 24 hours, 3 days, 1 week.
 const MAX_FORUM_TAGS: usize = 20;
+const MAX_POST_TAGS: usize = 5;
 const ARCHIVE_MINUTES: [u32; 4] = [60, 1440, 4320, 10_080];
 /// Channel types `POST /guilds/{g}/channels` takes: text, voice, category, announcement, stage, forum.
 const CHANNEL_KINDS: [u8; 6] = [0, 2, 4, 5, 13, 15];
@@ -658,6 +659,24 @@ fn channel_patch_body(p: &ChannelPatch) -> Result<Map<String, Value>, ApiError> 
         }
         m.insert("type".into(), k.into());
     }
+    if let Some(l) = p.locked {
+        m.insert("locked".into(), l.into());
+    }
+    if let Some(i) = p.invitable {
+        m.insert("invitable".into(), i.into());
+    }
+    if let Some(d) = p.auto_archive_duration {
+        if !ARCHIVE_MINUTES.contains(&d) {
+            return Err(local("Threads can hide after 1 hour, 24 hours, 3 days or 1 week."));
+        }
+        m.insert("auto_archive_duration".into(), d.into());
+    }
+    if let Some(tags) = &p.applied_tags {
+        if tags.len() > MAX_POST_TAGS {
+            return Err(local("A post can have at most 5 tags."));
+        }
+        m.insert("applied_tags".into(), json!(tags));
+    }
     if let Some(tags) = &p.available_tags {
         m.insert("available_tags".into(), forum_tags_body(tags)?);
     }
@@ -940,6 +959,13 @@ mod tests {
         let reaction = Some(Some(crate::model::DefaultReaction { emoji_id: Some(Id(5)), emoji_name: Some("party".into()) }));
         let c = ChannelPatch { default_reaction_emoji: reaction, ..Default::default() };
         assert_eq!(Value::Object(channel_patch_body(&c).unwrap()), json!({"default_reaction_emoji":{"emoji_id":"5","emoji_name":"party"}}));
+        let c = ChannelPatch { locked: Some(true), invitable: Some(false), auto_archive_duration: Some(10_080), applied_tags: Some(vec![Id(7), Id(8)]), slowmode: Some(30), ..Default::default() };
+        assert_eq!(
+            Value::Object(channel_patch_body(&c).unwrap()),
+            json!({"rate_limit_per_user":30,"locked":true,"invitable":false,"auto_archive_duration":10080,"applied_tags":["7","8"]})
+        );
+        assert!(channel_patch_body(&ChannelPatch { applied_tags: Some((1..=6).map(Id).collect()), ..Default::default() }).is_err());
+        assert!(channel_patch_body(&ChannelPatch { auto_archive_duration: Some(5), ..Default::default() }).is_err());
         assert!(channel_patch_body(&ChannelPatch { available_tags: Some(vec![tag(7, " ", None)]), ..Default::default() }).is_err());
         assert!(channel_patch_body(&ChannelPatch { available_tags: Some(vec![tag(7, &"a".repeat(21), None)]), ..Default::default() }).is_err());
         assert!(channel_patch_body(&ChannelPatch { available_tags: Some((1..=21).map(|i| tag(i, "t", None)).collect()), ..Default::default() }).is_err());

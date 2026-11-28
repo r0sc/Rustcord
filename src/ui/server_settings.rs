@@ -532,6 +532,7 @@ mod members;
 mod overview;
 mod roles;
 
+pub(in crate::ui) use channel::SLOWMODE;
 use channel::{channel_overview, channel_permissions};
 use members::{bans, invites, members};
 use overview::{EMOJI_PX, emoji, overview, reset, safety};

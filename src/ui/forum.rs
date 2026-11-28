@@ -187,7 +187,7 @@ fn tag_filter(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, available: &[Foru
 
 /// A tag as a toggle pill: quiet fill; while picked the chip colours (`chip` fill, `link` text
 /// and outline), never the accent.
-fn tag_pill(ui: &mut egui::Ui, pal: &Pal, text: &str, on: bool) -> egui::Response {
+pub(super) fn tag_pill(ui: &mut egui::Ui, pal: &Pal, text: &str, on: bool) -> egui::Response {
     let color = if on { pal.link } else { pal.text };
     let g = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(pal.meta()), color);
     let (rect, resp) = ui.allocate_exact_size(g.size() + vec2(20.0, 10.0), Sense::click());
@@ -199,7 +199,7 @@ fn tag_pill(ui: &mut egui::Ui, pal: &Pal, text: &str, on: bool) -> egui::Respons
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-fn tag_label(t: &ForumTag) -> String {
+pub(super) fn tag_label(t: &ForumTag) -> String {
     match t.emoji_name.as_deref().filter(|e| !e.is_empty()) {
         Some(e) => format!("{e} {}", t.name),
         None => t.name.clone(),

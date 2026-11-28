@@ -7,7 +7,7 @@
 
 use super::super::AppState;
 use crate::backend::AccountCommand;
-use crate::model::{Id, Overwrite, perm};
+use crate::model::{Id, Overwrite, channel_type, perm};
 
 const MANAGE_GUILD: &str = "You need the Manage Server permission.";
 const MANAGE_CHANNELS: &str = "You need the Manage Channels permission.";
@@ -24,6 +24,8 @@ const EXPRESSIONS: &str = "You need the Create Expressions or Manage Expressions
 const MANAGE_EXPRESSIONS: &str = "You need the Manage Expressions permission.";
 const INVITE: &str = "You need the Create Invite permission in this channel.";
 const OWNER_ONLY: &str = "Only the server owner can do this.";
+const MANAGE_THREAD: &str = "You need the Manage Threads permission, or you must have started this thread.";
+const MANAGE_THREADS: &str = "You need the Manage Threads permission.";
 const MFA_FIRST: &str = "Turn on two-factor authentication for your own account first (Settings > My Account).";
 const TRANSFER_SELF: &str = "You already own this server.";
 const OWNER_LEAVE: &str = "You own this server. Transfer it or delete it in Server Settings before leaving.";
@@ -60,6 +62,19 @@ impl AppState {
             // In a category its overwrites count.
             C::CreateChannel { guild_id, parent_id, .. } => {
                 need(parent_id.map_or_else(|| guild(*guild_id), channel), perm::MANAGE_CHANNELS, CREATE_CHANNELS)
+            }
+            // Threads and posts follow their own rules: their parent's Manage Threads, or the
+            // creator for the plain edits (lock, slowmode and pinning stay with moderators).
+            C::UpdateChannel { channel_id, patch } if self.channels.get(channel_id).is_some_and(|c| c.is_thread()) => {
+                let r = self.thread_rights(&self.channels[channel_id]);
+                if r.manage {
+                    return Ok(());
+                }
+                let plain = patch.locked.is_none() && patch.flags.is_none() && patch.slowmode.is_none();
+                check(r.edit && plain, if r.edit { MANAGE_THREADS } else { MANAGE_THREAD })
+            }
+            C::DeleteChannel { channel_id } if self.channels.get(channel_id).is_some_and(|c| c.is_thread()) => {
+                check(self.thread_rights(&self.channels[channel_id]).delete, MANAGE_THREADS)
             }
             C::UpdateChannel { channel_id, .. } | C::DeleteChannel { channel_id } => {
                 need(channel(*channel_id), perm::MANAGE_CHANNELS, MANAGE_CHANNELS)
@@ -132,6 +147,32 @@ impl AppState {
     }
 }
 
+/// What I may do to one thread or forum post (`AppState::thread_rights`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThreadRights {
+    /// Rename, hide time, who may invite, tags: moderators and the creator.
+    pub edit: bool,
+    /// Lock, slowmode and pinning: moderators.
+    pub manage: bool,
+    /// Delete: moderators, and the creator of a forum or media post.
+    pub delete: bool,
+}
+
+impl AppState {
+    /// My rights on `thread` (any thread, listed or joined), from its parent's permissions
+    /// (Manage Threads, with the 2FA rule of the server) and who started it.
+    // shortcut: a creator deleting their own forum post is assumed from the web client's menu,
+    // not from the API reference; confirm live, narrow `delete` to `manage` if Discord refuses.
+    pub fn thread_rights(&self, thread: &crate::model::Channel) -> ThreadRights {
+        let parent = thread.parent_id.and_then(|p| self.channels.get(&p));
+        let mask = parent.and_then(|p| p.guild_id).and_then(|g| self.guild(g)).map_or(perm::ALL, |g| self.mfa_mask(g));
+        let manage = thread.parent_id.is_some_and(|p| self.channel_permissions(p) & mask & perm::MANAGE_THREADS != 0);
+        let owner = thread.owner_id.is_some_and(|o| self.is_me(o));
+        let post = parent.is_some_and(|p| matches!(p.kind, channel_type::GUILD_FORUM | channel_type::GUILD_MEDIA));
+        ThreadRights { edit: manage || owner, manage, delete: manage || (owner && post) }
+    }
+}
+
 /// Any of `bits`.
 fn need(have: u64, bits: u64, why: &'static str) -> Result<(), &'static str> {
     check(have & bits != 0, why)
@@ -144,7 +185,7 @@ fn check(ok: bool, why: &'static str) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::RolePatch;
+    use crate::backend::{ChannelPatch, RolePatch};
     use crate::model::*;
 
     const G: Id = Id(10);
@@ -196,6 +237,41 @@ mod tests {
         assert_eq!(s.account_check(&cmd(0)), Ok(()), "switching it off needs no 2FA");
         s.me.as_mut().unwrap().mfa_enabled = true;
         assert_eq!(s.account_check(&cmd(1)), Ok(()));
+    }
+
+    #[test]
+    fn threads_follow_manage_threads_or_their_creator() {
+        const FORUM: Id = Id(40);
+        const POST: Id = Id(41);
+        const THREAD: Id = Id(42);
+        let mut s = state(0);
+        s.channels.insert(FORUM, Channel { id: FORUM, kind: channel_type::GUILD_FORUM, guild_id: Some(G), ..Default::default() });
+        let thread = |id: Id, parent: Id, owner: Id| Channel { id, kind: channel_type::PUBLIC_THREAD, guild_id: Some(G), parent_id: Some(parent), owner_id: Some(owner), ..Default::default() };
+        s.channels.insert(POST, thread(POST, FORUM, ME));
+        s.channels.insert(THREAD, thread(THREAD, TEXT, ME));
+        let edit = |c: Id, patch| AccountCommand::UpdateChannel { channel_id: c, patch };
+        let rename = || ChannelPatch { name: Some("x".into()), ..Default::default() };
+        let lock = || ChannelPatch { locked: Some(true), ..Default::default() };
+        // The creator: plain edits and, for a forum post, delete; not lock, slowmode, pin or a text thread's delete.
+        assert_eq!(s.account_check(&edit(THREAD, rename())), Ok(()));
+        assert_eq!(s.account_check(&edit(THREAD, lock())), Err(MANAGE_THREADS));
+        assert_eq!(s.account_check(&edit(THREAD, ChannelPatch { slowmode: Some(5), ..Default::default() })), Err(MANAGE_THREADS));
+        assert_eq!(s.account_check(&edit(POST, ChannelPatch { flags: Some(2), ..Default::default() })), Err(MANAGE_THREADS));
+        assert_eq!(s.account_check(&AccountCommand::DeleteChannel { channel_id: POST }), Ok(()));
+        assert_eq!(s.account_check(&AccountCommand::DeleteChannel { channel_id: THREAD }), Err(MANAGE_THREADS));
+        // Someone else's thread without the permission: nothing.
+        s.channels.get_mut(&THREAD).unwrap().owner_id = Some(OWNER);
+        assert_eq!(s.account_check(&edit(THREAD, rename())), Err(MANAGE_THREAD));
+        // Manage Threads does it all (Manage Channels alone does not).
+        assert_eq!(s.account_check(&edit(THREAD, lock())), Err(MANAGE_THREAD));
+        let mut m = state(perm::MANAGE_THREADS);
+        m.channels.insert(THREAD, thread(THREAD, TEXT, OWNER));
+        assert_eq!(m.account_check(&edit(THREAD, lock())), Ok(()));
+        assert_eq!(m.account_check(&AccountCommand::DeleteChannel { channel_id: THREAD }), Ok(()));
+        let c = state(perm::MANAGE_CHANNELS);
+        let mut c = c;
+        c.channels.insert(THREAD, thread(THREAD, TEXT, OWNER));
+        assert_eq!(c.account_check(&edit(THREAD, rename())), Err(MANAGE_THREAD));
     }
 
     #[test]
