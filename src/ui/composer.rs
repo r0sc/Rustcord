@@ -471,7 +471,8 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
         let text = crate::plugins::compose::text_replace(text);
         // "@silent " first: no notifications for this message.
         let (text, silent) = tools::strip_silent(&text).map_or_else(|| (text.clone(), false), |t| (t.to_owned(), true));
-        let quick = if tray.files.is_empty() { tools::parse_quick(&text) } else { None };
+        // Files in the tray, or still being prepared, make it a message with files: no shortcut then.
+        let quick = if tray.files.is_empty() && tray.loading == 0 { tools::parse_quick(&text) } else { None };
         let text = if quick.is_none() && tools::convert_emoticons(cx) { tools::emoticons(&text) } else { text };
         // `/tts text` goes out as a spoken message.
         let tts = tools::tts_command(cx, ch, &text, !tray.files.is_empty());

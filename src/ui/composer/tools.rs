@@ -63,6 +63,21 @@ pub(super) fn substitute(content: &str, old: &str, new: &str) -> Option<String> 
     (out != content).then_some(out)
 }
 
+/// The text `s/old/new` makes of `content`, or why not: `old` is not in it, nothing is left of it
+/// (`text_only`: no attachments keep the message alive) or it grows past `max` characters.
+/// `clean` is the outgoing text filter (ClearURLs).
+fn substitution(content: &str, old: &str, new: &str, max: usize, text_only: bool, clean: impl FnOnce(String) -> String) -> Result<String, String> {
+    let out = substitute(content, old, new).ok_or_else(|| format!("\"{old}\" is not in your last message"))?;
+    if out.trim().is_empty() && text_only {
+        return Err("That would leave your message empty".into());
+    }
+    let out = clean(out);
+    if out.chars().count() > max {
+        return Err(format!("That would make your message over {max} characters"));
+    }
+    Ok(out)
+}
+
 /// The reaction for `token` of `+token`: a unicode emoji, a `:shortcode:` (unicode first, then
 /// `custom(name)`: the wire text of a custom emoji I can use here) or a custom emoji's wire text.
 pub(super) fn react_emoji(token: &str, custom: impl Fn(&str) -> Option<String>, usable_id: impl Fn(Id) -> bool) -> Option<Emoji> {
@@ -216,12 +231,10 @@ pub(super) fn run_quick(cx: &mut UiCx<'_>, ch: Id, quick: Quick) -> Result<(), S
         Quick::Substitute { old, new } => {
             let me = cx.state.me.as_ref().map(|u| u.id);
             let last = cx.state.messages.get(&ch).and_then(|c| c.msgs.iter().rev().find(|m| Some(m.author.id) == me && m.can_edit())).ok_or_else(|| "You have no message here to edit".to_owned())?;
-            let content = substitute(&last.content, &old, &new).ok_or_else(|| format!("\"{old}\" is not in your last message"))?;
-            if content.trim().is_empty() && last.attachments.is_empty() {
-                return Err("That would leave your message empty".into());
-            }
+            let max = crate::plugins::compose::max_len(cx.state.me.as_ref().map_or(0, |u| u.premium_type));
+            let content = substitution(&last.content, &old, &new, max, last.attachments.is_empty(), crate::plugins::chat::outgoing)?;
             let message_id = last.id;
-            cx.cmd.send(Command::EditMessage { channel_id: ch, message_id, content: crate::plugins::chat::outgoing(content) });
+            cx.cmd.send(Command::EditMessage { channel_id: ch, message_id, content });
         }
     }
     Ok(())
@@ -284,6 +297,19 @@ mod tests {
         assert_eq!(substitute("teh cat and teh dog", "teh", "the").as_deref(), Some("the cat and teh dog"));
         assert_eq!(substitute("hi", "x", "y"), None);
         assert_eq!(substitute("hi", "hi", "hi"), None);
+    }
+
+    #[test]
+    fn a_substitution_keeps_the_message_within_its_limits() {
+        let id = |s: String| s;
+        assert_eq!(substitution("teh cat", "teh", "the", 10, true, id).as_deref(), Ok("the cat"));
+        assert_eq!(substitution("teh cat", "dog", "the", 10, true, id), Err("\"dog\" is not in your last message".into()));
+        assert_eq!(substitution("hi", "hi", " ", 10, true, id), Err("That would leave your message empty".into()));
+        assert_eq!(substitution("hi", "hi", " ", 10, false, id).as_deref(), Ok(" "), "an attachment keeps it alive");
+        assert_eq!(substitution("ab", "a", "xxxxxxxxxx", 5, true, id), Err("That would make your message over 5 characters".into()));
+        assert_eq!(substitution("ab", "a", "xxx", 5, true, id).as_deref(), Ok("xxxb"), "exactly at the limit is fine");
+        // ClearURLs may shorten it back under the limit.
+        assert!(substitution("ab", "a", "xxxxxxxxxx", 5, true, |s| s.replace('x', "")).is_ok());
     }
 
     #[test]
