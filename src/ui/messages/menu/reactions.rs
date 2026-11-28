@@ -245,7 +245,8 @@ fn people(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, (ch, mid): (Id, Id), 
             ui.painter().rect_filled(rect, pal.radius, pal.tint());
         }
         let url = images::user_avatar_url(guild_id, u, member.as_ref(), 64, false);
-        crate::ui::avatar_at(ui, cx.images, &url, Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), Vec2::splat(28.0)), false, 1.0);
+        let at = Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), Vec2::splat(28.0));
+        crate::ui::sidebar::user_avatar_at(ui, cx.images, &url, at, false, 1.0, (u.id, &name));
         let removable = moderator || me == Some(u.id);
         let name_w = rect.width() - 48.0 - if removable { 36.0 } else { 8.0 };
         let g = ui.painter().layout(name, FontId::new(pal.size, crate::theme::medium_family()), pal.text, name_w.max(20.0));
