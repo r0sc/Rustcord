@@ -61,7 +61,8 @@ directly as a **user** client. Not a port of the official client.
   approved, pure Rust): re_mp4 =0.5.1 (MP4/MOV demux), symphonia-core + symphonia-codec-aac
   =0.6.1 (AAC-LC; MPL-2.0, unmodified), symphonia-bundle-mp3 + symphonia-bundle-flac =0.6.1 (MP3 and FLAC
   audio attachments, `plugins/voice_messages/files.rs`), symphonia-format-ogg +
-  symphonia-codec-vorbis =0.6.1 (Ogg Vorbis sound files and soundboard sounds, `sounds/file.rs`). Emoji data (approved): emojis 0.9.1. Build-only: embed-resource 3 (Windows build-dependency, icon resource),
+  symphonia-codec-vorbis =0.6.1 (Ogg Vorbis sound files, soundboard sounds and audio attachments: `sounds/file.rs`,
+  `plugins/voice_messages/files.rs`). Emoji data (approved): emojis 0.9.1. Build-only: embed-resource 3 (Windows build-dependency, icon resource),
   resvg 0.49 (dev-dependency, `examples/export_icons.rs`). Linux / macOS (target-gated, approved):
   libc 0.2 (`cfg(unix)`: font mmap, `malloc_trim`, `/proc`, libproc), Linux ksni =0.3.7
   (`async-io` + `blocking`, never its `tokio` default), zbus 5.19 (`async-io` + `blocking-api`,

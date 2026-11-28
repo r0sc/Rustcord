@@ -201,7 +201,7 @@ retakes the screenshots.</sub>
   notifications, freedesktop notifications on Linux and Notification Center on macOS.
 - App sounds for messages, mentions, calls, voice join and leave, mute, deafen, push to talk and
   streams. Each sound can be turned off, and one volume setting covers all of them. Messages,
-  mentions and incoming calls can use your own WAV or Ogg Opus file, everywhere or for one
+  mentions and incoming calls can use your own WAV, Ogg or MP3 file, everywhere or for one
   server, channel or DM.
 - Music controls above the user panel on Windows and Linux: what the computer plays, with pause and next. Only you see it, and it can be turned off in Settings → Appearance.
 - App lock: an optional PIN (and Windows Hello on Windows) at start, after a time without use and when opened from the tray. Notifications show no message text while it is locked. It only hides the window; the cache on disk is not encrypted. A forgotten PIN means signing out.
