@@ -1,5 +1,7 @@
 use super::*;
 
+mod pills;
+
 // Channel / DM list
 // ---------------------------------------------------------------------------
 
@@ -47,7 +49,11 @@ pub fn channel_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     }
     let moved = super::super::arrival(ui.ctx(), cx.state, cx.view).guild;
     let out = super::super::motion::arriving(ui, moved, |ui| match guild {
-        Some(gid) => Some(area.show(ui, |ui| guild_channels(ui, cx, gid))),
+        Some(gid) => {
+            let out = area.show(ui, |ui| guild_channels(ui, cx, gid));
+            pills::show(ui, cx, gid, out.inner_rect);
+            Some(out)
+        }
         None => dm_list(ui, cx, area.content_margin(egui::Margin { left: 0, right: 0, top: 0, bottom: 12 })),
     });
     // The list fades into the card at its scrolled edges; the top one takes the server's band along.
@@ -132,6 +138,7 @@ fn demo_unread(ctx: &egui::Context, state: &mut AppState, guild_id: Id) {
 fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     demo_long_list(cx.state, guild_id);
     demo_unread(ui.ctx(), cx.state, guild_id);
+    pills::demo(cx.state, guild_id);
     let mut items = cx.state.sidebar_channels_with(guild_id, crate::plugins::sidebar::show_hidden());
     if cx.view.hide_muted.contains(&guild_id) {
         drop_muted(cx.state, &mut items);
@@ -154,6 +161,8 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     // Categories fold open and shut (paint only, `motion::Fold`): k is the current one's.
     let (mut fold, mut k, mut moving) = (super::super::motion::Fold::default(), 1.0, false);
     let mut plate = Plate::new(ui, egui::Id::unique(("rc_plate", guild_id.0)), ROW_H, ui.max_rect().top());
+    // Rows that may want a "New unreads" pill: (channel, top y, level).
+    let mut seen: Vec<(Id, f32, pills::Level)> = Vec::new();
     for (i, item) in items.into_iter().enumerate() {
         match item {
             SidebarItem::Category { id, name } => {
@@ -183,7 +192,9 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                 if shown {
                     let folds = (!stays).then(|| (egui::Id::unique(("rc_fold", id)), k));
                     fold.row(ui, folds, |ui| {
+                        let top = ui.cursor().top();
                         channel_row(ui, cx, id, &mut plate);
+                        seen.push((id, top, pills::level(cx.state, id)));
                         if occupied {
                             voice_users(ui, cx, guild_id, id, &plate);
                         }
@@ -200,6 +211,10 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     }
     fold.end(ui.ctx());
     ui.data_mut(|d| d.insert_temp(fold_moving_id(), moving));
+    // A category folding moves rows each frame: the pills keep what they said.
+    if !moving {
+        pills::record(ui, guild_id, &seen, ui.clip_rect().y_range());
+    }
     plate.finish(ui, cx);
 }
 
@@ -247,6 +262,17 @@ pub(in crate::ui) fn listed_channels(s: &AppState, view: &ViewState, guild_id: I
 
 fn reveal_id() -> egui::Id {
     egui::Id::unique("rc_reveal_row")
+}
+
+fn reveal_pad_id() -> egui::Id {
+    egui::Id::unique("rc_reveal_pad")
+}
+
+/// `reveal` that also leaves the neighbours in view (room for the list's pills): a click on a "New
+/// unreads" pill.
+pub(in crate::ui) fn reveal_padded(ctx: &egui::Context, id: Id) {
+    reveal(ctx, id);
+    ctx.data_mut(|d| d.insert_temp(reveal_pad_id(), 44.0_f32));
 }
 
 /// Scrolls the sidebar to channel `id` once its row is drawn (the navigation keys, the quick
@@ -437,7 +463,8 @@ fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, plate: &mut Plate) 
 
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
     if ui.data(|d| d.get_temp::<Id>(reveal_id())) == Some(id) {
-        ui.scroll_to_rect(row, None);
+        let pad = ui.data_mut(|d| d.remove_temp::<f32>(reveal_pad_id())).unwrap_or(0.0);
+        ui.scroll_to_rect(row.expand2(vec2(0.0, pad)), None);
         ui.data_mut(|d| d.remove::<Id>(reveal_id()));
     }
     if selected {
