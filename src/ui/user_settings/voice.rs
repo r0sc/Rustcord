@@ -280,7 +280,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
             ui.add_space(8.0);
             field_label(ui, &pal, "Input sensitivity");
             // Inactive while the automatic threshold is on; the meter still shows the level.
-            ui.add_enabled_ui(!s.voice_auto_sensitivity, |ui| sensitivity(ui, &pal, threshold_db, (v.channel_id.is_some() || crate::voice::audio::mic_testing()).then_some(v.level)));
+            ui.add_enabled_ui(!s.voice_auto_sensitivity, |ui| sensitivity(ui, &pal, threshold_db, s.voice_auto_sensitivity, (v.channel_id.is_some() || crate::voice::audio::mic_testing()).then_some(v.level)));
         }
         InputMode::PushToTalk { .. } => {}
     }
@@ -541,7 +541,7 @@ pub(super) fn reset_section(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>, pal
 
 /// Threshold slider (-100..=0 dB) over my live input level (`level` 0..=1 on the same scale;
 /// None outside a call). True when changed.
-fn sensitivity(ui: &mut egui::Ui, pal: &Pal, db: &mut f32, level: Option<f32>) -> bool {
+fn sensitivity(ui: &mut egui::Ui, pal: &Pal, db: &mut f32, auto: bool, level: Option<f32>) -> bool {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 24.0), Sense::click_and_drag());
     let track = Rect::from_center_size(rect.center(), vec2(w - 16.0, 8.0));
@@ -553,6 +553,16 @@ fn sensitivity(ui: &mut egui::Ui, pal: &Pal, db: &mut f32, level: Option<f32>) -
         *db = new;
     }
     let p = ui.painter();
+    if auto {
+        // Rustcord sets the threshold itself: no manual one is shown, only the level.
+        p.rect_filled(track, 4.0, pal.tk.rule);
+        if let Some(l) = level {
+            let lx = egui::lerp(track.left()..=track.right(), l.clamp(0.0, 1.0));
+            p.rect_filled(Rect::from_min_max(track.min, egui::pos2(lx, track.max.y)), 4.0, pal.text.gamma_multiply(0.5));
+        }
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, false, "Input level"));
+        return false;
+    }
     // Below the threshold amber, above it green (transmitting), like Discord's bar.
     p.rect_filled(Rect::from_min_max(track.min, egui::pos2(x_of(*db), track.max.y)), 4.0, pal.tk.attention.gamma_multiply(0.7));
     p.rect_filled(Rect::from_min_max(egui::pos2(x_of(*db), track.min.y), track.max), 4.0, pal.tk.positive.gamma_multiply(0.7));
