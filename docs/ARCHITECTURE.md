@@ -355,7 +355,7 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   whole window), `focus:<n>` (ui/mod.rs `raw_input_hook`: drops the focus, then presses Tab n
   times, one per frame from frame 14, so the screenshot shows the focus ring where it lands; a
   negative n presses Shift+Tab, starting from the last control drawn. In the Nightshade fixture at
-  1180x760: 1 the inbox button, 6 the first server tile, 13 the first channel row; with
+  1180x760: 1 the inbox button, 6 the first server tile, 12 the Events row, 14 the first channel row; with
   `RUSTCORD_OPEN=server-menu` 11 its first item; with `settings:windows` 4 the settings search,
   -3 the first switch; with `modal:create-channel` 6 its name field. More than 16 presses need a
   later `RUSTCORD_SCREENSHOT_FRAME`).
