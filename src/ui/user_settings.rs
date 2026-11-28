@@ -159,7 +159,7 @@ impl Page {
             Page::VoiceVideo => ("Voice & video", "voice", "microphone speaker camera push to talk input output gain qos quality of service attenuation noise suppression rnnoise background noise voice isolation studio profile reset defaults"),
             Page::Clips => ("Clips", "clips", "clips recording record voice"),
             Page::Chat => ("Chat", "chat", "text images embeds links media emoji reactions spoilers mention suggestions autocomplete"),
-            Page::Notifications => ("Notifications", "notifications", "desktop taskbar push mute servers sound sounds ping ring ringtone volume keyword alerts words quiet hours schedule pause snooze custom file wav ogg opus own"),
+            Page::Notifications => ("Notifications", "notifications", "desktop taskbar push mute servers sound sounds ping ring ringtone volume keyword alerts words quiet hours schedule pause snooze custom file wav ogg opus own away idle afk inactive timeout phone mobile"),
             Page::Keybinds => ("Keybinds", "keybinds", "shortcuts hotkeys keyboard"),
             Page::Language => ("Language", "language", "locale"),
             // One id on every OS; title and rows say Windows, Linux or macOS.

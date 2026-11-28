@@ -1,8 +1,11 @@
-//! CustomIdle (PLUGINS_NOTES S45): like the official client's auto-idle, with my own timeout.
-//! After N minutes without input anywhere on the system (Windows `GetLastInputInfo`, macOS
-//! CoreGraphics) an Online status becomes Idle with one op 3 (`afk: true`, as the official
-//! client sends it); the first input after that restores Online with one more.
-//! Never persisted (no settings write), only while Online, a no-op on Linux.
+//! Auto idle and the push timeout, like the official client's. After the push timeout (5 min
+//! unless changed) without input anywhere on the system (Windows `GetLastInputInfo`, macOS
+//! CoreGraphics) my session goes away with one op 3 (`afk: true`, the status stays) so Discord
+//! sends mobile pushes; after the idle timeout (10 min) an Online status becomes Idle with one
+//! more; the first input restores Online with one more. Only my own presence changes and only
+//! while Online: never a message, never a settings write, a no-op on Linux.
+//! The two times are kept on this device in a file of their own (`auto-idle`); the CustomIdle
+//! plugin's timeout, while the plugin is on, replaces the idle one (PLUGINS_NOTES S45).
 
 use super::{Plugin, enabled, opt_int};
 use crate::backend::{ChatCommand, Command, CommandSender};
@@ -12,38 +15,108 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-/// While auto-idle: the status to restore.
-static RESTORE: Mutex<Option<UserStatus>> = Mutex::new(None);
+/// How far away I am: the session is marked away (pushes go to the phone), or the status is Idle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Away {
+    Afk,
+    Idle,
+}
 
-/// How often an auto-idle session looks for the user's return (input in any app counts, and
+/// While away: how far, and so what to undo.
+static RESTORE: Mutex<Option<Away>> = Mutex::new(None);
+
+/// How often an away session looks for the user's return (input in any app counts, and
 /// nothing wakes a window that input doesn't reach).
 const RETURN_POLL: Duration = Duration::from_secs(5);
 
 /// The `watch_return` thread is running.
 static WATCHING: AtomicBool = AtomicBool::new(false);
 
+/// Minutes until Idle, and until pushes go to the phone; 0 = never. Defaults like the official client's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timeouts {
+    pub idle: u32,
+    pub push: u32,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self { idle: 10, push: 5 }
+    }
+}
+
+/// The choices of the idle timeout (minutes, 0 = never) and of the push timeout.
+pub const IDLE_CHOICES: [u32; 6] = [0, 5, 10, 15, 30, 60];
+pub const PUSH_CHOICES: [u32; 6] = [1, 2, 5, 10, 15, 30];
+
+static TIMEOUTS: Mutex<Option<Timeouts>> = Mutex::new(None);
+
+fn file() -> std::path::PathBuf {
+    crate::config::paths().config_dir.join("auto-idle")
+}
+
+/// `idle push` in minutes, one line; anything else is the defaults.
+fn parse(text: &str) -> Timeouts {
+    let mut it = text.split_whitespace().map(str::parse::<u32>);
+    match (it.next(), it.next()) {
+        (Some(Ok(idle)), Some(Ok(push))) if IDLE_CHOICES.contains(&idle) && PUSH_CHOICES.contains(&push) => Timeouts { idle, push },
+        _ => Timeouts::default(),
+    }
+}
+
+/// The times in use: read from the file once per run, then what `set_timeouts` set.
+pub fn timeouts() -> Timeouts {
+    let mut t = TIMEOUTS.lock().unwrap_or_else(|e| e.into_inner());
+    *t.get_or_insert_with(|| std::fs::read_to_string(file()).map(|s| parse(&s)).unwrap_or_default())
+}
+
+/// Sets the times for this run and saves them.
+pub fn set_timeouts(t: Timeouts) -> Result<(), String> {
+    *TIMEOUTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(t);
+    crate::config::write_atomic(&file(), format!("{} {}\n", t.idle, t.push).as_bytes())
+}
+
+/// The idle and push times in force (None = off). The plugin's own timeout replaces the idle
+/// one while it is on; a push time that is not before the idle one never gets its turn.
+fn limits_of(t: Timeouts, plugin_idle: Option<u32>) -> (Option<Duration>, Option<Duration>) {
+    let mins = |m: u32| (m > 0).then(|| Duration::from_secs(u64::from(m) * 60));
+    let idle = mins(plugin_idle.unwrap_or(t.idle));
+    (idle, mins(t.push).filter(|p| idle.is_none_or(|i| *p < i)))
+}
+
+fn limits() -> (Option<Duration>, Option<Duration>) {
+    let plugin = enabled(Plugin::CustomIdle).then(|| opt_int(Plugin::CustomIdle, "idleTimeout").clamp(0, 60) as u32);
+    limits_of(timeouts(), plugin)
+}
+
 /// Called from `App::logic` (also while minimized) on the main screen.
 pub fn logic(ctx: &egui::Context, state: &AppState, cmd: &CommandSender) {
-    let timeout = enabled(Plugin::CustomIdle).then(|| opt_int(Plugin::CustomIdle, "idleTimeout")).filter(|&m| m > 0).map(|m| Duration::from_secs(m as u64 * 60));
+    let (idle_t, push_t) = limits();
     let mut restore = RESTORE.lock().unwrap_or_else(|e| e.into_inner());
-    if timeout.is_none() && restore.is_none() {
+    if idle_t.is_none() && push_t.is_none() && restore.is_none() {
         return;
     }
     let Some(idle) = system_idle() else { return };
     if state.conn != crate::backend::ConnState::Connected {
         return;
     }
-    if let Some(status) = step(&mut restore, state.chat.my_status, idle, timeout) {
-        cmd.send(Command::Chat(ChatCommand::SetStatus { status, afk: status == UserStatus::Idle }));
+    if let Some((status, afk)) = step(&mut restore, state.chat.my_status, idle, idle_t, push_t) {
+        cmd.send(Command::Chat(ChatCommand::SetStatus { status, afk }));
     }
-    match (*restore, timeout) {
+    let soonest = [idle_t, push_t].into_iter().flatten().min();
+    match (*restore, soonest) {
         (Some(_), Some(t)) => watch_return(ctx, t),
-        (None, Some(t)) if state.chat.my_status == Some(UserStatus::Online) => ctx.request_repaint_after(t.saturating_sub(idle) + Duration::from_secs(1)),
+        (None, Some(_)) if state.chat.my_status == Some(UserStatus::Online) => {
+            // The next time that is still ahead.
+            if let Some(next) = [idle_t, push_t].into_iter().flatten().filter(|t| *t > idle).min() {
+                ctx.request_repaint_after(next - idle + Duration::from_secs(1));
+            }
+        }
         _ => {}
     }
 }
 
-/// While auto-idle: polls the system idle time off the UI thread and wakes the UI only once input
+/// While away: polls the system idle time off the UI thread and wakes the UI only once input
 /// was seen (a 5 s repaint would run a full UI pass for as long as the user is away).
 fn watch_return(ctx: &egui::Context, timeout: Duration) {
     if WATCHING.swap(true, Ordering::Relaxed) {
@@ -71,20 +144,33 @@ fn watch_return(ctx: &egui::Context, timeout: Duration) {
     }
 }
 
-/// One check: the status to send, if this is a transition. `timeout` None: plugin off (an
-/// auto-idle still in force is ended).
-fn step(restore: &mut Option<UserStatus>, status: Option<UserStatus>, idle: Duration, timeout: Option<Duration>) -> Option<UserStatus> {
-    let away = timeout.is_some_and(|t| idle >= t);
-    match *restore {
-        None if away && status == Some(UserStatus::Online) => {
-            *restore = Some(UserStatus::Online);
-            Some(UserStatus::Idle)
+/// One check: the op 3 (status, afk) to send, if this is a transition. A time of None is off
+/// (an away state still in force is ended).
+fn step(restore: &mut Option<Away>, status: Option<UserStatus>, idle: Duration, idle_t: Option<Duration>, push_t: Option<Duration>) -> Option<(UserStatus, bool)> {
+    let reached = |t: Option<Duration>| t.is_some_and(|t| idle >= t);
+    let want = if reached(idle_t) {
+        Some(Away::Idle)
+    } else if reached(push_t) {
+        Some(Away::Afk)
+    } else {
+        None
+    };
+    match (*restore, want) {
+        // Away from Online, never from another status.
+        (None, Some(level)) if status == Some(UserStatus::Online) => {
+            *restore = Some(level);
+            Some((if level == Away::Idle { UserStatus::Idle } else { UserStatus::Online }, true))
         }
-        // Back: restore, unless the user picked another status meanwhile (the echo of my op 3
-        // may not have arrived yet: still the old status then).
-        Some(prev) if !away => {
+        (Some(Away::Afk), Some(Away::Idle)) if status == Some(UserStatus::Online) => {
+            *restore = Some(Away::Idle);
+            Some((UserStatus::Idle, true))
+        }
+        // Back (or the times were switched off): Online again, unless the user picked another
+        // status meanwhile (the echo of my op 3 may not have arrived yet: still the old one then).
+        (Some(level), None) => {
             *restore = None;
-            matches!(status, Some(s) if s == UserStatus::Idle || s == prev).then_some(prev)
+            let mine = if level == Away::Idle { UserStatus::Idle } else { UserStatus::Online };
+            (status == Some(mine) || status == Some(UserStatus::Idle)).then_some((UserStatus::Online, false))
         }
         _ => None,
     }
@@ -127,26 +213,55 @@ mod tests {
     use super::*;
     use UserStatus::*;
 
+    const MIN: Duration = Duration::from_secs(60);
+    fn mins(m: u32) -> Option<Duration> {
+        Some(MIN * m)
+    }
+
     #[test]
-    fn custom_idle_transitions() {
-        let (min, t) = (Duration::from_secs(60), Some(Duration::from_secs(600)));
+    fn idle_and_push_transitions() {
+        let (i, p) = (mins(10), mins(5));
         let mut r = None;
         // Active, or not online: nothing.
-        assert_eq!(step(&mut r, Some(Online), 9 * min, t), None);
-        assert_eq!(step(&mut r, Some(Dnd), 11 * min, t), None);
-        assert_eq!(step(&mut r, Some(Online), 11 * min, None), None);
-        // Away: one Idle, then nothing while still away.
-        assert_eq!(step(&mut r, Some(Online), 10 * min, t), Some(Idle));
-        assert_eq!(step(&mut r, Some(Idle), 30 * min, t), None);
-        // Input: one Online.
-        assert_eq!(step(&mut r, Some(Idle), Duration::ZERO, t), Some(Online));
-        assert_eq!(step(&mut r, Some(Online), Duration::ZERO, t), None);
-        // The user picked Do Not Disturb while idle: kept.
-        assert_eq!(step(&mut r, Some(Online), 10 * min, t), Some(Idle));
-        assert_eq!(step(&mut r, Some(Dnd), Duration::ZERO, t), None);
+        assert_eq!(step(&mut r, Some(Online), 4 * MIN, i, p), None);
+        assert_eq!(step(&mut r, Some(Dnd), 11 * MIN, i, p), None);
+        assert_eq!(step(&mut r, Some(Online), 11 * MIN, None, None), None);
+        // Five minutes: marked away, still Online (pushes go to the phone), once.
+        assert_eq!(step(&mut r, Some(Online), 5 * MIN, i, p), Some((Online, true)));
+        assert_eq!(step(&mut r, Some(Online), 7 * MIN, i, p), None);
+        // Ten: Idle, once.
+        assert_eq!(step(&mut r, Some(Online), 10 * MIN, i, p), Some((Idle, true)));
+        assert_eq!(step(&mut r, Some(Idle), 30 * MIN, i, p), None);
+        // Input: one Online, not away.
+        assert_eq!(step(&mut r, Some(Idle), Duration::ZERO, i, p), Some((Online, false)));
+        assert_eq!(step(&mut r, Some(Online), Duration::ZERO, i, p), None);
+        // Back after only the push stage: Online, not away.
+        assert_eq!(step(&mut r, Some(Online), 6 * MIN, i, p), Some((Online, true)));
+        assert_eq!(step(&mut r, Some(Online), Duration::ZERO, i, p), Some((Online, false)));
+        // A long absence in one go skips the push stage.
+        assert_eq!(step(&mut r, Some(Online), 40 * MIN, i, p), Some((Idle, true)));
+        // The user picked Do Not Disturb while away: kept.
+        assert_eq!(step(&mut r, Some(Dnd), Duration::ZERO, i, p), None);
         assert_eq!(r, None);
-        // Switched off while idle: back online.
-        assert_eq!(step(&mut r, Some(Online), 10 * min, t), Some(Idle));
-        assert_eq!(step(&mut r, Some(Idle), 20 * min, None), Some(Online));
+        // Never idle, but still the push time.
+        assert_eq!(step(&mut r, Some(Online), 60 * MIN, None, p), Some((Online, true)));
+        // Switched off while away: back online.
+        assert_eq!(step(&mut r, Some(Online), 20 * MIN, None, None), Some((Online, false)));
+        assert_eq!(step(&mut r, Some(Online), 10 * MIN, i, None), Some((Idle, true)));
+        assert_eq!(step(&mut r, Some(Idle), 20 * MIN, None, None), Some((Online, false)));
+    }
+
+    #[test]
+    fn the_times_come_from_one_line_and_a_late_push_time_is_dropped() {
+        assert_eq!(parse("15 2\n"), Timeouts { idle: 15, push: 2 });
+        assert_eq!(parse("0 30"), Timeouts { idle: 0, push: 30 });
+        for bad in ["", "x y", "7 5", "10 0", "10"] {
+            assert_eq!(parse(bad), Timeouts::default(), "{bad:?}");
+        }
+        // The push time must come before the idle one; the plugin's timeout replaces the idle one.
+        assert_eq!(limits_of(Timeouts { idle: 5, push: 10 }, None), (mins(5), None));
+        assert_eq!(limits_of(Timeouts { idle: 10, push: 5 }, None), (mins(10), mins(5)));
+        assert_eq!(limits_of(Timeouts { idle: 10, push: 5 }, Some(0)), (None, mins(5)));
+        assert_eq!(limits_of(Timeouts { idle: 10, push: 5 }, Some(3)), (mins(3), None));
     }
 }

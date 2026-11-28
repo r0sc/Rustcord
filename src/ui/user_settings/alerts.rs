@@ -13,6 +13,7 @@ use egui::{ComboBox, Key, RichText, TextEdit, WidgetInfo, vec2};
 /// True when `cx.settings` changed (the caller saves).
 pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     text_to_speech(ui, cx);
+    away(ui, cx);
     quiet_hours(ui, cx) | keyword_alerts(ui, cx)
 }
 
@@ -27,6 +28,26 @@ fn text_to_speech(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     if super::choice_row(ui, cx.theme, "tts_notifications", "Read messages aloud from", Some(hint_text), &mut scope, &[(T::All, "All channels"), (T::Current, "The open channel"), (T::Never, "Never")])
         && let Err(e) = tts::set_notify_scope(scope)
     {
+        cx.view.toast(format!("Could not save this setting: {e}"), true);
+    }
+}
+
+/// Away: when pushes start going to the phone, and when an Online status turns Idle. Only my own
+/// presence changes (op 3), on this device; Windows and macOS read the idle time.
+fn away(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    use crate::plugins::idle::{IDLE_CHOICES, PUSH_CHOICES, set_timeouts, timeouts};
+    let label = |m: u32, never: &str| if m == 0 { never.to_owned() } else if m == 60 { "1 hour".to_owned() } else { format!("{m} minutes").replace("1 minutes", "1 minute") };
+    section(ui, cx.theme, "While you're away");
+    let mut t = timeouts();
+    let before = t;
+    let push: Vec<(u32, String)> = PUSH_CHOICES.iter().map(|m| (*m, label(*m, "Never"))).collect();
+    let push: Vec<(u32, &str)> = push.iter().map(|(m, l)| (*m, l.as_str())).collect();
+    super::choice_row(ui, cx.theme, "push_timeout", "Push notification inactive timeout", Some("After this long without keyboard or mouse use, Rustcord marks you away, so Discord sends your notifications to your phone. Your status stays the same."), &mut t.push, &push);
+    let idle: Vec<(u32, String)> = IDLE_CHOICES.iter().map(|m| (*m, label(*m, "Never"))).collect();
+    let idle: Vec<(u32, &str)> = idle.iter().map(|(m, l)| (*m, l.as_str())).collect();
+    let hint = if crate::plugins::enabled(crate::plugins::Plugin::CustomIdle) { "The CustomIdle plugin's time is in use while the plugin is on." } else { "An Online status turns Idle after this long, and Online again with your next keystroke or click. Another status you picked is never changed." };
+    super::choice_row(ui, cx.theme, "idle_timeout", "Go idle after", Some(hint), &mut t.idle, &idle);
+    if t != before && let Err(e) = set_timeouts(t) {
         cx.view.toast(format!("Could not save this setting: {e}"), true);
     }
 }
