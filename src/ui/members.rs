@@ -311,8 +311,9 @@ fn member_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, user: 
         let at = pos2(name_rect.right() + 4.0 + chip_w, name_rect.center().y - 8.0);
         super::messages::paint_role_icon(ui, cx.images, role, Rect::from_min_size(at, Vec2::splat(16.0)), chip_color);
     }
-    // A group's owner wears a crown after the name (the owner menu items live in `friends`).
-    let owner_mark = guild_id.is_none() && cx.state.selected_channel.and_then(|c| cx.state.channels.get(&c)).is_some_and(|c| c.kind == channel_type::GROUP_DM && c.owner_id == Some(user.id));
+    // A server's or a group's owner wears a crown after the name (the owner menu items live in `friends`).
+    let owner_label = owner_label(cx.state, guild_id, user.id);
+    let owner_mark = owner_label.is_some();
     let owner_rect = owner_mark.then(|| Rect::from_center_size(pos2(name_rect.right() + 4.0 + chip_w + icon_w + 7.0, name_rect.center().y), Vec2::splat(14.0)));
     if let Some(r) = owner_rect {
         super::icons::paint(ui.painter(), super::icons::Icon::Crown, r, chip_color, ring);
@@ -344,13 +345,25 @@ fn member_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, user: 
     let real = cx.state.real_display_name(guild_id, user, member);
     let tip = (name != real && ui.rect_contains_pointer(name_rect)).then(|| format!("{real}
 @{}", user.username)).or(tip);
-    let tip = owner_rect.filter(|r| ui.rect_contains_pointer(*r)).map(|_| "Group owner".to_owned()).or(tip);
+    let tip = owner_rect.filter(|r| ui.rect_contains_pointer(*r)).and(owner_label).map(str::to_owned).or(tip);
     let resp = match tip {
         Some(t) => resp.on_hover_text(t),
         None => resp,
     };
     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         cx.view.open_profile_at(user.id, guild_id, at);
+    }
+}
+
+/// Who wears the crown: a server's owner, or the owner of the group DM that is open.
+fn owner_label(state: &AppState, guild_id: Option<Id>, user: Id) -> Option<&'static str> {
+    match guild_id {
+        Some(g) => state.guild(g).is_some_and(|g| g.owner_id == user).then_some("Server owner"),
+        None => state
+            .selected_channel
+            .and_then(|c| state.channels.get(&c))
+            .is_some_and(|c| c.kind == channel_type::GROUP_DM && c.owner_id == Some(user))
+            .then_some("Group owner"),
     }
 }
 
@@ -476,5 +489,15 @@ mod tests {
         assert_eq!(group_label("42", &roles), "Maintainers");
         assert_eq!(group_label("43", &roles), "Members");
         assert_eq!(group_label("weird", &roles), "Members");
+    }
+
+    #[test]
+    fn the_server_owner_wears_the_crown() {
+        let mut s = AppState::default();
+        s.guilds.push(crate::model::Guild { id: Id(10), owner_id: Id(5), ..Default::default() });
+        assert_eq!(owner_label(&s, Some(Id(10)), Id(5)), Some("Server owner"));
+        assert_eq!(owner_label(&s, Some(Id(10)), Id(6)), None);
+        assert_eq!(owner_label(&s, Some(Id(11)), Id(5)), None, "a server that is not known");
+        assert_eq!(owner_label(&s, None, Id(5)), None, "no group open");
     }
 }
