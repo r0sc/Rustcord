@@ -509,6 +509,7 @@ cargo run --example export_icons
 | Themes (`*.toml`) | `…\config\themes\` | `…/themes/` | `…/themes/` |
 | Local profile overrides | `…\config\overrides\` (`overrides.toml` and image copies) | `…/overrides/` | `…/overrides/` |
 | Cache (snapshot, images) | `%LOCALAPPDATA%\Rustcord\cache\` | `~/.cache/rustcord/` | `~/Library/Caches/Rustcord/` |
+| Unsent message drafts (`drafts.json`, text only; deleted on logout with the cache) | `…\cache\drafts.json` | `~/.cache/rustcord/drafts.json` | `~/Library/Caches/Rustcord/drafts.json` |
 | Updates (downloads, `state.toml`) | `%LOCALAPPDATA%\Rustcord\cache\update\` | `~/.cache/rustcord/update/` | `~/Library/Caches/Rustcord/update/` |
 | Discord's device cookies and the logged-out fingerprint (`device.json`, kept across restarts and logouts; owner-only on Linux and macOS) | `…\config\device.json` | `…/device.json` | `…/device.json` |
 | Login token | Windows Credential Manager (generic credential `user-token.Rustcord`) | Secret Service | Keychain |
