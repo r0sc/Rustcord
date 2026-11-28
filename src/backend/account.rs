@@ -190,6 +190,10 @@ pub enum AccountCommand {
     JoinGuild { guild_id: Id },
     /// `GET /guilds/{g}/member-verification` -> `VerificationLoaded`.
     FetchMemberVerification { guild_id: Id },
+    /// `GET /guilds/{g}` -> `GuildConfigLoaded`: the settings the cached guild does not keep
+    /// (inactive and system channels, verification level, features). Sent when a server
+    /// settings page opens and after its save.
+    FetchGuildConfig { guild_id: Id },
     /// `PUT /guilds/{g}/requests/@me` with every form field and its `response` -> `Done(Some(g))`
     /// when approved at once (rules only: I am in), `Done(None)` when it waits for review.
     SubmitJoinRequest { guild_id: Id, version: Option<String>, form_fields: Vec<serde_json::Value> },
@@ -214,6 +218,9 @@ pub struct GuildPatch {
     pub verification_level: Option<u8>,
     /// 0-2.
     pub explicit_content_filter: Option<u8>,
+    /// The whole `system_channel_flags` field (each set bit SUPPRESSES one system message).
+    pub system_channel_flags: Option<u64>,
+    pub premium_progress_bar_enabled: Option<bool>,
 }
 
 /// Fields of `AccountCommand::UpdateChannel`; None = unchanged.
@@ -387,6 +394,7 @@ pub enum OpKind {
     FetchGuildProfile,
     JoinGuild,
     FetchMemberVerification,
+    FetchGuildConfig,
     SubmitJoinRequest,
 }
 
@@ -463,6 +471,7 @@ impl AccountCommand {
             C::FetchGuildProfile { guild_id } => (OpKind::FetchGuildProfile, Some(*guild_id)),
             C::JoinGuild { guild_id } => (OpKind::JoinGuild, Some(*guild_id)),
             C::FetchMemberVerification { guild_id } => (OpKind::FetchMemberVerification, Some(*guild_id)),
+            C::FetchGuildConfig { guild_id } => (OpKind::FetchGuildConfig, Some(*guild_id)),
             C::SubmitJoinRequest { guild_id, .. } => (OpKind::SubmitJoinRequest, Some(*guild_id)),
         };
         AccountOp { kind, target }
@@ -567,6 +576,8 @@ pub enum AccountEvent {
     GuildProfileLoaded { guild_id: Id, result: Result<Option<crate::model::GuildProfile>, String> },
     /// `FetchMemberVerification`.
     VerificationLoaded { guild_id: Id, result: Result<crate::model::MemberVerification, String> },
+    /// `FetchGuildConfig`.
+    GuildConfigLoaded { guild_id: Id, result: Result<crate::model::GuildConfig, String> },
 }
 
 /// Answer of an account write: `Done` keyed by `op`, the error prefixed with `what`.
@@ -997,6 +1008,10 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
         ),
         C::FetchMemberVerification { guild_id } => rest(session, sink, move |api| async move { api.member_verification(guild_id).await }, move |result| {
             Some(ev(AccountEvent::VerificationLoaded { guild_id, result }))
+        }),
+        C::FetchGuildConfig { guild_id } => rest(session, sink, move |api| async move { api.guild_config(guild_id).await }, move |r| {
+            let result = r.map_err(|e| format!("Could not load the server settings: {e}"));
+            Some(ev(AccountEvent::GuildConfigLoaded { guild_id, result }))
         }),
         C::SubmitJoinRequest { guild_id, version, form_fields } => rest(
             session,

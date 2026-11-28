@@ -104,6 +104,34 @@ pub struct Guild {
     pub voice_states: Vec<VoiceState>,
 }
 
+/// What `GET /guilds/{g}` adds to the cached guild: the server settings pages read it when they
+/// open (the gateway guild is cut down to what the rest of the UI reads).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct GuildConfig {
+    /// Inactive (AFK) voice channel and its timeout in seconds (60, 300, 900, 1800, 3600).
+    pub afk_channel_id: Option<Id>,
+    #[serde(deserialize_with = "null_default")]
+    pub afk_timeout: u32,
+    /// The channel for join and boost messages.
+    pub system_channel_id: Option<Id>,
+    /// `SystemChannelFlags`: each bit SUPPRESSES one kind of system message.
+    #[serde(deserialize_with = "null_default")]
+    pub system_channel_flags: u64,
+    /// The boost progress bar above the channel list.
+    #[serde(deserialize_with = "null_default")]
+    pub premium_progress_bar_enabled: bool,
+    /// 0 none, 1 low, 2 medium, 3 high, 4 highest.
+    #[serde(deserialize_with = "null_default")]
+    pub verification_level: u8,
+    /// 0 off, 1 members without roles, 2 all members.
+    #[serde(deserialize_with = "null_default")]
+    pub explicit_content_filter: u8,
+    /// Every feature of the server (the cached guild keeps only the few the UI draws).
+    #[serde(deserialize_with = "null_default")]
+    pub features: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CustomEmoji {

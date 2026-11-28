@@ -89,6 +89,10 @@ pub struct AccountState {
     /// The apply / rules form's questions: (guild, None while loading). Set it and send
     /// `FetchMemberVerification` when the form opens; clear it when it closes.
     pub verification: Option<(Id, Option<Result<MemberVerification, String>>)>,
+    /// Server settings > Overview / Safety Setup: the guild's settings the cached guild lacks
+    /// (None while loading). Set it and send `FetchGuildConfig` when the page opens; the page
+    /// leaving clears it.
+    pub guild_config: Option<(Id, Option<Result<GuildConfig, String>>)>,
     /// A server just joined from its tag card that wants new members to accept its rules (its
     /// cached profile has MEMBER_VERIFICATION_GATE_ENABLED): the UI opens the rules form.
     // shortcut: read from the profile, not the join answer's `show_verification_form`; pass that
@@ -377,6 +381,13 @@ impl AppState {
             }
             E::VerificationLoaded { guild_id, result } => {
                 if let Some((g, v)) = self.account.verification.as_mut()
+                    && *g == guild_id
+                {
+                    *v = Some(result);
+                }
+            }
+            E::GuildConfigLoaded { guild_id, result } => {
+                if let Some((g, v)) = self.account.guild_config.as_mut()
                     && *g == guild_id
                 {
                     *v = Some(result);
@@ -906,6 +917,19 @@ mod tests {
         assert!(matches!(s.account.verification, Some((G2, None))));
         s.apply_account(AccountEvent::VerificationLoaded { guild_id: G2, result: Ok(MemberVerification::default()) });
         assert!(matches!(s.account.verification, Some((G2, Some(Ok(_))))));
+    }
+
+    #[test]
+    fn the_guild_config_lands_only_while_its_page_waits_for_that_server() {
+        let mut s = state(&[G1]);
+        s.apply_account(AccountEvent::GuildConfigLoaded { guild_id: G1, result: Ok(GuildConfig::default()) });
+        assert!(s.account.guild_config.is_none(), "no page open");
+        s.account.guild_config = Some((G2, None));
+        s.apply_account(AccountEvent::GuildConfigLoaded { guild_id: G1, result: Err("x".into()) });
+        assert!(matches!(s.account.guild_config, Some((G2, None))), "another server's answer");
+        let cfg = GuildConfig { verification_level: 2, ..Default::default() };
+        s.apply_account(AccountEvent::GuildConfigLoaded { guild_id: G2, result: Ok(cfg.clone()) });
+        assert_eq!(s.account.guild_config, Some((G2, Some(Ok(cfg)))));
     }
 
     #[test]

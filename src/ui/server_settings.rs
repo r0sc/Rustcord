@@ -154,6 +154,7 @@ fn leave_page(cx: &mut UiCx<'_>) {
     }
     cx.state.account.bans = None;
     cx.state.account.invites = None;
+    cx.state.account.guild_config = None;
     if cx.view.server_settings_ui.page == Some(Page::Emoji)
         && let Some((g, _)) = cx.view.server_settings
         && let Some(guild) = cx.state.guild(g)
@@ -188,7 +189,25 @@ fn enter(cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
                 cx.cmd.send(Command::Account(cmd));
             }
         }
+        Page::Overview => fetch_config(cx, guild_id),
         _ => {}
+    }
+}
+
+/// Asks for the guild's own settings (`GuildConfig`) for the page that shows them; a
+/// page showing them for a server I may not edit stays without them.
+pub(super) fn fetch_config(cx: &mut UiCx<'_>, guild_id: Id) {
+    let cmd = AccountCommand::FetchGuildConfig { guild_id };
+    if cx.state.account_check(&AccountCommand::UpdateGuild { guild_id, patch: GuildPatch::default() }).is_err() {
+        return;
+    }
+    if crate::config::offline_mode() {
+        // No backend offline: a sample (docs/ARCHITECTURE.md Test hooks).
+        let demo = overview::demo_config(cx.state, guild_id);
+        cx.state.account.guild_config = Some((guild_id, Some(Ok(demo))));
+    } else {
+        cx.state.account.guild_config = Some((guild_id, None));
+        cx.cmd.send(Command::Account(cmd));
     }
 }
 

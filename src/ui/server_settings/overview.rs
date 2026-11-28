@@ -1,9 +1,15 @@
 use super::*;
 
 mod danger;
+mod system;
+
+pub(super) use system::demo_config;
 
 pub(super) fn overview(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
-    settled(cx);
+    // Saved: the gateway's GUILD_UPDATE carries only what the cache keeps, so read the rest again.
+    if settled(cx).is_some() {
+        fetch_config(cx, guild_id);
+    }
     let pal = Pal::new(cx.theme);
     let Some(g) = cx.state.guild(guild_id) else { return };
     let check = cx.state.account_check(&AccountCommand::UpdateGuild { guild_id, patch: GuildPatch::default() });
@@ -62,8 +68,12 @@ pub(super) fn overview(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         }
     }
     hint(ui, theme, "For members who haven't chosen their own.");
+    let retry = system::rows(ui, &pal, theme, cx.state, guild_id, s, can);
     let dirty = s.guild != GuildPatch::default();
     let name_ok = s.guild.name.as_ref().is_none_or(|n| (2..=100).contains(&n.trim().chars().count()));
+    if retry {
+        fetch_config(cx, guild_id);
+    }
     danger::ownership(ui, cx, guild_id);
     match save_bar(ui, cx, dirty, (!name_ok).then_some("Server names are 2-100 characters.")) {
         Some(true) => {

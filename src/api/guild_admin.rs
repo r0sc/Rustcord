@@ -377,6 +377,12 @@ impl ApiClient {
         self.send_coded(Method::PUT, url, Some(json!({})), &[]).await.map(drop).map_err(join_readable)
     }
 
+    /// `GET /guilds/{g}`: the guild object's settings (`GuildConfig`).
+    pub async fn guild_config(&self, guild_id: Id) -> Result<crate::model::GuildConfig, ApiError> {
+        let url = Self::url(&["guilds", &guild_id.to_string()]);
+        json_of(self.send_coded(Method::GET, url, None, &[]).await.map_err(readable)?).await
+    }
+
     /// `GET /guilds/{g}/member-verification` (rules and application questions, `with_guild`
     /// left out = false).
     pub async fn member_verification(&self, guild_id: Id) -> Result<MemberVerification, ApiError> {
@@ -588,6 +594,12 @@ fn guild_patch_body(p: &GuildPatch) -> Result<Map<String, Value>, ApiError> {
     }
     if let Some(f) = p.explicit_content_filter {
         m.insert("explicit_content_filter".into(), f.into());
+    }
+    if let Some(f) = p.system_channel_flags {
+        m.insert("system_channel_flags".into(), f.into());
+    }
+    if let Some(b) = p.premium_progress_bar_enabled {
+        m.insert("premium_progress_bar_enabled".into(), b.into());
     }
     Ok(m)
 }
