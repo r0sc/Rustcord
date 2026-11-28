@@ -18,7 +18,7 @@ pub enum SpotifyCommand {
 
 /// A Discord-issued Spotify token lives an hour; use it for less.
 const TOKEN_TTL: Duration = Duration::from_secs(50 * 60);
-/// The connections are read again this often while nothing wakes the manager.
+/// A failed read of the connections is tried again after this.
 const RECHECK: Duration = Duration::from_secs(300);
 /// The first read waits for the session to settle.
 const FIRST_READ: Duration = Duration::from_secs(20);
@@ -88,38 +88,54 @@ impl Drop for ClearOnDrop {
     }
 }
 
-/// Keeps `spotify::own_activity` current: reads the connection, and while it shows Spotify as my
-/// status asks Spotify what plays every `POLL`. Idle (no request to Spotify) otherwise.
+/// Keeps `spotify::own_activity` current: reads the connection once, and while it shows Spotify
+/// as my status (and I share activity) asks Spotify what plays every `POLL`. It reads the
+/// connections again only after a USER_CONNECTIONS_UPDATE, a Connections toggle or a switch of
+/// "Share detected activity" (`spotify::recheck`); a failed read is the one retry on a timer.
 pub(super) async fn manager(api: Arc<ApiClient>) {
     let _clear = ClearOnDrop;
     tokio::time::sleep(FIRST_READ).await;
-    let mut me = None;
+    let (mut me, mut kept) = (None, None);
     loop {
-        let conn = api.connections().await.ok().and_then(spotify_of).filter(|c| c.show_activity == Some(true));
-        let Some(conn) = conn else {
+        if !sp::allowed() {
             sp::set_own(None);
-            tokio::select! { () = tokio::time::sleep(RECHECK) => {}, () = sp::rechecked() => {} }
+            sp::rechecked().await;
+            continue;
+        }
+        let list = match api.connections().await {
+            Ok(list) => list,
+            Err(_) => {
+                tokio::select! { () = tokio::time::sleep(RECHECK) => {}, () = sp::rechecked() => {} }
+                continue;
+            }
+        };
+        let Some(conn) = spotify_of(list).filter(|c| c.show_activity == Some(true)) else {
+            sp::set_own(None);
+            sp::rechecked().await;
             continue;
         };
         if me.is_none() {
             me = api.me().await.ok().map(|u| u.id.0);
         }
-        follow(&api, &conn.id, me.unwrap_or_default()).await;
+        // A refused token waits for the next change of the connections: asking again changes nothing.
+        if !follow(&api, &conn.id, me.unwrap_or_default(), &mut kept).await {
+            sp::set_own(None);
+            sp::rechecked().await;
+        }
     }
 }
 
-/// Polls while the connection stays on; returns after `RECHECK` or a wake-up so the connection
-/// is read again.
-async fn follow(api: &ApiClient, id: &str, me: u64) {
-    let mut kept: Option<(Secret, Instant)> = None;
+/// Polls while the connection stays on and I share activity; returns on a wake-up (the
+/// connections are read again, true) or when Discord or Spotify refuses the token (false).
+async fn follow(api: &ApiClient, id: &str, me: u64, kept: &mut Option<(Secret, Instant)>) -> bool {
     let mut last: Option<(sp::Playback, u64)> = None;
-    let deadline = tokio::time::Instant::now() + RECHECK;
     let mut fresh = false;
     loop {
-        let Ok(t) = token(api, id, &mut kept, std::mem::take(&mut fresh)).await else {
-            sp::set_own(None);
-            return;
-        };
+        if !sp::allowed() {
+            return true;
+        }
+        let was_fresh = fresh;
+        let Ok(t) = token(api, id, kept, std::mem::take(&mut fresh)).await else { return false };
         let now = unix_ms();
         match sp::current(&t).await {
             Ok(now_playing) => {
@@ -129,6 +145,8 @@ async fn follow(api: &ApiClient, id: &str, me: u64) {
                     last = new;
                 }
             }
+            // A new token refused too: Spotify has revoked the link.
+            Err(sp::Failure::Token) if was_fresh => return false,
             Err(sp::Failure::Token) => fresh = true,
             Err(sp::Failure::Limited(secs)) => tokio::time::sleep(Duration::from_secs(secs)).await,
             // Spotify down or a network error: keep what is shown, try again at the next poll.
@@ -136,8 +154,7 @@ async fn follow(api: &ApiClient, id: &str, me: u64) {
         }
         tokio::select! {
             () = tokio::time::sleep(sp::POLL) => {}
-            () = sp::rechecked() => return,
-            () = tokio::time::sleep_until(deadline) => return,
+            () = sp::rechecked() => return true,
         }
     }
 }

@@ -21,6 +21,7 @@
 
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -135,8 +136,23 @@ static CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 /// Asks the manager to read the connection again (a Connections change, a Listen along).
 static RECHECK: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
+/// "Share detected activity" (settings 11.3): the song is part of it, so off means no activity.
+static ALLOWED: AtomicBool = AtomicBool::new(true);
+
+pub fn allowed() -> bool {
+    ALLOWED.load(Ordering::Relaxed)
+}
+
+/// Follows the sharing switch; a change wakes the manager and the gateway.
+pub fn allow(on: bool) {
+    if ALLOWED.swap(on, Ordering::Relaxed) != on {
+        RECHECK.notify_one();
+        CHANGED.notify_one();
+    }
+}
+
 pub fn own_activity() -> Option<Value> {
-    OWN.lock().ok()?.clone()
+    OWN.lock().ok()?.clone().filter(|_| allowed())
 }
 
 /// Sets what op 3 carries and wakes the gateway when it differs from before.
@@ -285,6 +301,17 @@ mod tests {
 
     const TRACK: &str = "4uLU6hMCjMI75M1A2tKUQC";
     const ART: &str = "ab67616d0000b2734f8ef2c2c1b3a9a1c4d5e6f7";
+
+    #[test]
+    fn the_song_is_not_published_while_activity_sharing_is_off() {
+        set_own(Some(json!({"type": 2})));
+        assert!(own_activity().is_some());
+        allow(false);
+        assert!(!allowed() && own_activity().is_none(), "11.3 off: nothing goes out");
+        allow(true);
+        assert!(own_activity().is_some());
+        set_own(None);
+    }
 
     fn answer() -> Value {
         json!({

@@ -554,7 +554,11 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
                 api.connections().await
             },
             |result| Some(match result {
-                Ok(list) => BackendEvent::Social(SocialEvent::ConnectionsLoaded(Ok(list))),
+                Ok(list) => {
+                    // The Spotify manager reads the connections only when told (no timer).
+                    crate::now_playing::spotify::recheck();
+                    BackendEvent::Social(SocialEvent::ConnectionsLoaded(Ok(list)))
+                }
                 Err(e) => BackendEvent::ActionFailed(format!("Could not change the connection: {e}")),
             }),
         ),
