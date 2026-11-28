@@ -205,6 +205,11 @@ pub struct Message {
     pub nonce: Option<serde_json::Value>,
     #[serde(deserialize_with = "null_default")]
     pub pinned: bool,
+    /// Discord's keyword filter (Content & social: profanity, sexual content, slurs) marked this
+    /// message. UNVERIFIED: the wire field's name is a guess (no real payload was captured), so
+    /// nothing sets it yet; the cover in `ui/messages.rs` reads it (extra-037).
+    #[serde(rename = "keyword_filter_flagged", deserialize_with = "null_default", skip_serializing_if = "std::ops::Not::not")]
+    pub keyword_flagged: bool,
     /// Sent with `/tts`: read aloud where the reader allows it (plugins/voice/tts.rs).
     #[serde(deserialize_with = "null_default", skip_serializing_if = "std::ops::Not::not")]
     pub tts: bool,

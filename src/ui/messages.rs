@@ -2056,7 +2056,15 @@ fn message_block(
 /// shortcut: matched per message and pass while the list isn't empty; memoize by message id if
 /// RUSTCORD_FRAME_STATS shows +chat growing.
 fn hidden_word(cx: &UiCx<'_>, msg: &Message) -> bool {
-    crate::alerts::hides(&cx.settings.hidden_words, cx.state.me.as_ref().map(|u| u.id), msg)
+    let me = cx.state.me.as_ref().map(|u| u.id);
+    crate::alerts::hides(&cx.settings.hidden_words, me, msg) || keyword_covered(cx, me, msg)
+}
+
+/// Content & social > Keyword filters (6.30.1 profanity, .2 sexual content, .3 slurs): a message
+/// Discord's filter marked is folded like a hidden word until shown. Not mine; any switch on.
+fn keyword_covered(cx: &UiCx<'_>, me: Option<Id>, msg: &Message) -> bool {
+    let on = || (1..=3).any(|n| cx.state.account.settings.proto_varint(6, &[30, n], true).is_some_and(|v| v != 0));
+    msg.keyword_flagged && Some(msg.author.id) != me && on()
 }
 
 /// A hidden-word message folded to one thin line; the whole line is a button that shows it.
@@ -3868,6 +3876,28 @@ mod tests {
         }
         let texts = h.texts();
         assert!(texts.iter().any(|t| t.contains("async")) && !texts.iter().any(|t| t == "Hidden message"), "{texts:?}");
+    }
+
+    #[test]
+    fn flagged_messages_fold_only_while_a_keyword_filter_is_on() {
+        use crate::api::settings_proto::SettingValue;
+        let mut h = Harness::new();
+        let ch = h.state.selected_channel.unwrap();
+        let me = h.state.me.as_ref().map(|u| u.id);
+        let msgs = &mut h.state.messages.get_mut(&ch).unwrap().msgs;
+        msgs.truncate(3);
+        for m in msgs.iter_mut().filter(|m| Some(m.author.id) != me).take(1) {
+            m.keyword_flagged = true;
+        }
+        let folded = |h: &mut Harness| {
+            for _ in 0..3 {
+                h.frame();
+            }
+            h.texts().iter().filter(|t| *t == "Hidden message").count()
+        };
+        assert_eq!(folded(&mut h), 0, "no filter on: a flagged message shows");
+        h.state.account.settings.set_local(6, &[(vec![30, 2], SettingValue::Wrapped(1))]);
+        assert_eq!(folded(&mut h), 1, "the flagged message folds with its Show line");
     }
 
     fn key(k: egui::Key, modifiers: egui::Modifiers) -> Vec<egui::Event> {
