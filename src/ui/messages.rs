@@ -1028,7 +1028,7 @@ fn chat(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, panel: bool) {
         linked::demo(cx, ch);
     }
     // An age-restricted channel asks first, a blocked account sees why (gate.rs).
-    if let Some(g) = gate::current(ui.ctx(), cx, ch) {
+    if let Some(g) = gate::current(ui.ctx(), cx.state, ch) {
         gate::show(ui, cx, &pal, ch, g);
         if !panel {
             pickers::close_if_open(ui.ctx(), cx);
@@ -3305,7 +3305,7 @@ fn local_format(iso: &str, fmt: &str) -> String {
 }
 
 mod automod;
-mod gate;
+pub(super) mod gate;
 mod header;
 mod keys;
 mod linked;

@@ -707,6 +707,10 @@ impl RustcordApp {
         for ch in [self.state.selected_channel, self.view.thread_panel, self.state.split_channel].into_iter().flatten() {
             // Forum / media channels have no message history (forum.rs lists their posts).
             let chat = self.state.channels.get(&ch).is_some_and(crate::model::Channel::is_text_chat);
+            // An age or spoiler gate in front: nothing is loaded or marked read before Continue.
+            if messages::gate::current(ctx, &self.state, ch).is_some() {
+                continue;
+            }
             if online && chat && !self.state.fresh_channels.contains(&ch) && self.state.can_view(ch) {
                 let entry = self.state.messages.entry(ch).or_default();
                 if !entry.loading {

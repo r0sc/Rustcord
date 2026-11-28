@@ -7,7 +7,7 @@ use super::*;
 use crate::model::Channel;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Gate {
+pub(in crate::ui) enum Gate {
     /// The account may not see adult content.
     Blocked,
     /// Asks "continue?" before the first look.
@@ -47,10 +47,11 @@ fn is_acked(ctx: &egui::Context, ch: Id, gate: Gate) -> bool {
     ctx.data(|d| d.get_temp::<HashSet<(Id, Gate)>>(acked_id())).is_some_and(|s| s.contains(&(ch, gate)))
 }
 
-/// The gate in front of `ch` this pass, if any.
-pub(super) fn current(ctx: &egui::Context, cx: &UiCx<'_>, ch: Id) -> Option<Gate> {
-    let src = source(cx.state, cx.state.channels.get(&ch)?);
-    let minor = cx.state.me.as_ref().is_some_and(|me| me.age_blocked());
+/// The gate in front of `ch` this pass, if any. While one stands, the channel's history is not
+/// fetched and it is not marked read (ui/mod.rs `selection_effects`).
+pub(in crate::ui) fn current(ctx: &egui::Context, state: &AppState, ch: Id) -> Option<Gate> {
+    let src = source(state, state.channels.get(&ch)?);
+    let minor = state.me.as_ref().is_some_and(|me| me.age_blocked());
     needed(src, minor, |g| is_acked(ctx, src.id, g))
 }
 
