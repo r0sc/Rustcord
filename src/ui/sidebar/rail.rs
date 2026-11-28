@@ -38,6 +38,81 @@ pub(super) fn unread_dm_tiles(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     }
 }
 
+/// A server's voice channels with people in them, in channel order: (channel, name, kind, people
+/// sorted by id). Threads and stage-less rows aside, this is what the server tooltip lists.
+pub(super) fn voice_activity(s: &AppState, guild_id: Id) -> Vec<(Id, String, u8, Vec<Id>)> {
+    let mut busy: Vec<_> = s
+        .voice_states
+        .iter()
+        .filter_map(|(ch, users)| {
+            let c = s.channels.get(ch).filter(|c| c.guild_id == Some(guild_id))?;
+            let mut people: Vec<Id> = users.keys().copied().collect();
+            people.sort_unstable();
+            Some((c.position, *ch, c.name.clone().unwrap_or_default(), c.kind, people))
+        })
+        .collect();
+    busy.sort_by_key(|b| (b.0, b.1));
+    busy.into_iter().map(|(_, id, name, kind, people)| (id, name, kind, people)).collect()
+}
+
+/// How many avatars one channel shows in the tooltip before "+n".
+const TIP_AVATARS: usize = 7;
+
+/// The voice part of a server's tooltip: each channel in use with its people's avatars.
+pub(super) fn voice_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
+    let busy = voice_activity(cx.state, guild_id);
+    if busy.is_empty() {
+        return;
+    }
+    let muted = cx.theme.colors.text_muted.to_color32();
+    let bg = ui.visuals().window_fill();
+    ui.add_space(4.0);
+    for (_, name, kind, people) in busy.iter().take(4) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            super::super::messages::vector_icon(ui, icons::channel(*kind, false, false, false).0, 14.0, muted, bg);
+            ui.label(egui::RichText::new(name).color(muted));
+        });
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            for &u in people.iter().take(TIP_AVATARS) {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+                let user = cx.state.users.get(&u).or(cx.state.me.as_ref().filter(|m| m.id == u));
+                let who = user.map_or_else(|| "Unknown user".to_owned(), |x| x.display_name().to_owned());
+                match user.map(|x| super::super::images::user_avatar_url(Some(guild_id), x, None, 48, false)) {
+                    Some(url) => user_avatar_at(ui, cx.images, &url, rect, false, 1.0, (u, &who)),
+                    None => paint_initial(ui.painter(), rect, 10.0, u.0, &who, ui.visuals().dark_mode),
+                }
+            }
+            if people.len() > TIP_AVATARS {
+                ui.label(egui::RichText::new(format!("+{}", people.len() - TIP_AVATARS)).color(muted));
+            }
+        });
+    }
+    if busy.len() > 4 {
+        ui.label(egui::RichText::new(format!("and {} more in voice", busy.len() - 4)).color(muted));
+    }
+}
+
+/// RUSTCORD_NAV_DEMO=voice-busy: every voice channel of every server holds the cached users
+/// (local state only), so a server tile's tooltip lists them.
+pub(super) fn demo_voice_busy(state: &mut AppState) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if ONCE.is_completed() || !nav_demo("voice-busy") {
+        return;
+    }
+    ONCE.call_once(|| {
+        let users: Vec<Id> = state.users.keys().copied().collect();
+        let voice: Vec<(Id, Option<Id>)> = state.channels.values().filter(|c| c.kind == ct::GUILD_VOICE).map(|c| (c.id, c.guild_id)).collect();
+        for (ch, guild_id) in voice {
+            for &user_id in &users {
+                let v = crate::model::VoiceState { guild_id, channel_id: Some(ch), user_id, ..Default::default() };
+                state.voice_states.entry(ch).or_default().insert(user_id, v);
+            }
+        }
+    });
+}
+
 /// RUSTCORD_NAV_DEMO=dm-unread: the first three DMs are unread (the second with 3 mentions, the third
 /// with 120), local state only.
 pub(super) fn demo_dm_unread(state: &mut AppState) {
@@ -79,5 +154,26 @@ mod tests {
         // Closed in the list and nothing newer: not under Home either.
         hidden.insert(Id(2), Some(Id(12)));
         assert_eq!(unread_dms(&s, &hidden), vec![(Id(3), 4)]);
+    }
+
+    #[test]
+    fn voice_activity_lists_busy_channels_of_that_server_in_order() {
+        let mut s = AppState::default();
+        let vc = |id, guild, pos| Channel { id: Id(id), kind: ct::GUILD_VOICE, guild_id: Some(Id(guild)), position: pos, name: Some(format!("v{id}")), ..Default::default() };
+        for c in [vc(10, 1, 2), vc(11, 1, 1), vc(12, 2, 0), vc(13, 1, 0)] {
+            s.channels.insert(c.id, c);
+        }
+        let put = |s: &mut AppState, ch: u64, user: u64| {
+            let v = crate::model::VoiceState { guild_id: Some(Id(1)), channel_id: Some(Id(ch)), user_id: Id(user), ..Default::default() };
+            s.voice_states.entry(Id(ch)).or_default().insert(Id(user), v);
+        };
+        put(&mut s, 10, 7);
+        put(&mut s, 10, 5);
+        put(&mut s, 11, 6);
+        put(&mut s, 12, 9);
+        let got = voice_activity(&s, Id(1));
+        let ids: Vec<_> = got.iter().map(|g| (g.0, g.3.clone())).collect();
+        assert_eq!(ids, vec![(Id(11), vec![Id(6)]), (Id(10), vec![Id(5), Id(7)])], "channel order, people by id, other servers left out");
+        assert!(voice_activity(&s, Id(3)).is_empty());
     }
 }

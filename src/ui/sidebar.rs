@@ -79,6 +79,7 @@ pub fn guild_bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
             ui.add_space(4.0);
             home_button(ui, cx);
             rail::demo_dm_unread(cx.state);
+            rail::demo_voice_busy(cx.state);
             rail::unread_dm_tiles(ui, cx);
             crate::plugins::sidebar::read_all_button(ui, cx);
 
@@ -345,7 +346,7 @@ fn demo_boost(state: &mut AppState) {
 /// (every vector icon over the window, `icons::sheet`), `no-tray` (Linux: the settings page as
 /// without a tray host, `user_settings/app.rs`), `press:<shortcut>` (that key combination,
 /// e.g. `Alt+Down`, pressed once at frame 14 where the focus is; `user_settings::parse` names),
-/// `dm-unread` (the first three DMs unread, with 1, 3 and 120 mentions: their tiles under Home), /// `join:<voice channel id>[,leave]` (the call island and the user panel's voice section: join at 2 s, connected at 3 s, muted at 4 s, leave at 6 s), `unread` (3 s after start the open server's last text channel turns unread), `ping-again` (a second `ping` mention 1.5 s later), `long-list` (40 local channels in the open server's first category), `scroll:<px>` (the channel list opens
+/// `voice-busy` (every voice channel holds the cached users: the server tooltip lists them), `dm-unread` (the first three DMs unread, with 1, 3 and 120 mentions: their tiles under Home), /// `join:<voice channel id>[,leave]` (the call island and the user panel's voice section: join at 2 s, connected at 3 s, muted at 4 s, leave at 6 s), `unread` (3 s after start the open server's last text channel turns unread), `ping-again` (a second `ping` mention 1.5 s later), `long-list` (40 local channels in the open server's first category), `scroll:<px>` (the channel list opens
 /// scrolled by that much), `ping` (3 s after start one mention reaches a server that is not open), `collapsed` (the open server's first category folded at start; a click opens it), `music` / `music:paused` (the user panel's music row with a demo track; the real media session is
 /// not read; a click on Play / Pause flips it).
 pub(super) fn nav_demo(flag: &str) -> bool {
@@ -540,6 +541,11 @@ fn tile_corners(t: f32) -> CornerRadius {
 /// Server-bar tooltip: the name in bold, right of the icon; a server's `mark` (verified,
 /// partnered, boost level: `icons::guild_mark`) 16 px before it.
 fn side_tooltip(resp: &egui::Response, text: &str, mark: Option<Icon>) {
+    side_tooltip_with(resp, text, mark, |_| {});
+}
+
+/// `side_tooltip` with more under the name (the server tooltip's voice list).
+fn side_tooltip_with(resp: &egui::Response, text: &str, mark: Option<Icon>, more: impl FnOnce(&mut egui::Ui)) {
     let mut tip = egui::Tooltip::for_enabled(resp);
     tip.popup = tip.popup.align(egui::RectAlign::RIGHT).align_alternatives(&[]).gap(12.0);
     tip.show(|ui| {
@@ -550,6 +556,7 @@ fn side_tooltip(resp: &egui::Response, text: &str, mark: Option<Icon>) {
             }
             ui.label(egui::RichText::new(text).family(crate::theme::bold_family()));
         });
+        more(ui);
     });
 }
 
@@ -615,7 +622,8 @@ fn guild_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, badges: &HashMap<I
             *target = Some(t);
         }
     } else {
-        side_tooltip(&resp, &if unavailable { format!("{name} (unavailable)") } else { name.clone() }, mark.map(|m| m.0));
+        let title = if unavailable { format!("{name} (unavailable)") } else { name.clone() };
+        side_tooltip_with(&resp, &title, mark.map(|m| m.0), |ui| rail::voice_list(ui, cx, id));
     }
     if resp.clicked() {
         cx.state.select_guild(Some(id));
