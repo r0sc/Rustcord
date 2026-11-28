@@ -69,6 +69,7 @@ fn token(look: Look) -> TextFormat {
     TextFormat { font_id: FontId::proportional(look.size), color: look.link, ..Default::default() }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn inlines(ctx: &egui::Context, state: &AppState, g: Option<Id>, items: &[Inline], look: Look, st: Style, link: Option<()>, out: &mut LayoutJob) {
     for it in items {
         match it {
