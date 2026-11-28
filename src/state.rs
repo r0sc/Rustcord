@@ -1715,6 +1715,7 @@ fn merge_guild(old: &mut Guild, new: Guild) {
     old.features = new.features;
     old.premium_subscription_count = new.premium_subscription_count;
     old.mfa_level = new.mfa_level;
+    old.nsfw_level = new.nsfw_level;
     old.rules_channel_id = new.rules_channel_id;
     old.unavailable = false;
 }

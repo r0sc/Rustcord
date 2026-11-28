@@ -387,7 +387,7 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
 - Wave 4 hooks (offline only; nothing is sent). `RUSTCORD_MSG_DEMO`: `sensitive` / `sensitive-blur` /
   `sensitive-teen` (ui/messages/media/filter.rs: flagged and plain pictures in a DM from a stranger,
   from a friend and in a server channel, under the account's filter / everything blurred / as a teen
-  account), `age` / `age-teen` / `spoiler` (ui/messages/gate.rs: the open channel age-restricted, also
+  account), `age` / `age-teen` / `age-server` / `spoiler` (ui/messages/gate.rs: the open channel age-restricted, also
   for an account that may not see it / a spoiler channel: the gate), `automod` (an AutoMod alert card,
   a thin one, the blocked and undeliverable notices), `topic` (a long topic with links; its dialog
   opens), `linked` (a linked role in the open server: the link tag after names), `rolegradient` (role

@@ -128,11 +128,22 @@ pub struct Guild {
     pub mfa_level: u8,
     /// The community's rules channel (its icon is `Icon::Rules`).
     pub rules_channel_id: Option<Id>,
+    /// 0 default, 1 explicit, 2 safe, 3 age-restricted (`Guild::age_restricted`).
+    #[serde(deserialize_with = "null_default")]
+    pub nsfw_level: u8,
     /// Who is in voice (GUILD_CREATE; READY_SUPPLEMENTAL arrives as `VoiceStateUpdate`s).
     /// Runtime-only like `channels`: the state moves them into `AppState::voice_states`, and
     /// they are never written to the disk cache.
     #[serde(deserialize_with = "null_default", skip_serializing)]
     pub voice_states: Vec<VoiceState>,
+}
+
+impl Guild {
+    /// An 18+ server: its channels are behind the age gate like an age-restricted channel
+    /// (Discord's explicit and age-restricted levels).
+    pub fn age_restricted(&self) -> bool {
+        matches!(self.nsfw_level, 1 | 3)
+    }
 }
 
 /// What `GET /guilds/{g}` adds to the cached guild: the server settings pages read it when they

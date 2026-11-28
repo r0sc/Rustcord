@@ -21,11 +21,26 @@ fn source<'a>(state: &'a AppState, ch: &'a Channel) -> &'a Channel {
     ch.parent_id.filter(|_| ch.is_thread()).and_then(|p| state.channels.get(&p)).unwrap_or(ch)
 }
 
+/// Whether the server of `src` is 18+: then the age question is about the server, asked once for
+/// all its channels.
+fn server_restricted(state: &AppState, src: &Channel) -> bool {
+    src.guild_id.and_then(|g| state.guild(g)).is_some_and(|g| g.age_restricted())
+}
+
+/// What an answer to `gate` is remembered for: the server for the age question of an 18+ server,
+/// else the channel.
+fn ack_key(state: &AppState, src: &Channel, gate: Gate) -> Id {
+    match src.guild_id.filter(|_| gate == Gate::Age && server_restricted(state, src)) {
+        Some(g) => g,
+        None => src.id,
+    }
+}
+
 /// Which gate stands in front of `src` for an account that is (`minor`) or is not allowed adult
-/// content, given what was already acknowledged. DMs have none.
-pub(super) fn needed(src: &Channel, minor: bool, acked: impl Fn(Gate) -> bool) -> Option<Gate> {
+/// content, given what was already acknowledged. `server`: its server is 18+. DMs have none.
+pub(super) fn needed(src: &Channel, server: bool, minor: bool, acked: impl Fn(Gate) -> bool) -> Option<Gate> {
     src.guild_id?;
-    if src.nsfw {
+    if src.nsfw || server {
         if minor {
             return Some(Gate::Blocked);
         }
@@ -52,16 +67,19 @@ fn is_acked(ctx: &egui::Context, ch: Id, gate: Gate) -> bool {
 pub(in crate::ui) fn current(ctx: &egui::Context, state: &AppState, ch: Id) -> Option<Gate> {
     let src = source(state, state.channels.get(&ch)?);
     let minor = state.me.as_ref().is_some_and(|me| me.age_blocked());
-    needed(src, minor, |g| is_acked(ctx, src.id, g))
+    needed(src, server_restricted(state, src), minor, |g| is_acked(ctx, ack_key(state, src, g), g))
 }
 
 /// Draws the gate; "Continue" remembers the answer for this channel until Rustcord closes.
 pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, gate: Gate) {
-    let src = cx.state.channels.get(&ch).map_or(ch, |c| source(cx.state, c).id);
+    let src_channel = cx.state.channels.get(&ch).map(|c| source(cx.state, c));
+    let src = src_channel.map_or(ch, |c| c.id);
+    let server = src_channel.is_some_and(|c| server_restricted(cx.state, c));
+    let what = if server { "server" } else { "channel" };
     let (icon, title, body) = match gate {
-        Gate::Blocked => (Icon::Lock, "You can't view this channel", "It is age-restricted, and your account isn't allowed to see adult content. Discord decides this from your age; you can check it in Discord's own apps."),
-        Gate::Age => (Icon::Shield, "This channel is age-restricted", "It may contain content that isn't suitable for everyone. You have to be an adult to continue."),
-        Gate::Spoiler => (Icon::EyeOff, "This is a spoiler channel", "What is said here may spoil something for you. Its name and topic are below."),
+        Gate::Blocked => (Icon::Lock, format!("You can't view this {what}"), "It is age-restricted, and your account isn't allowed to see adult content. Discord decides this from your age; you can check it in Discord's own apps."),
+        Gate::Age => (Icon::Shield, format!("This {what} is age-restricted"), "It may contain content that isn't suitable for everyone. You have to be an adult to continue."),
+        Gate::Spoiler => (Icon::EyeOff, "This is a spoiler channel".to_owned(), "What is said here may spoil something for you. Its name and topic are below."),
     };
     let (mut go, mut leave) = (false, false);
     ui.vertical_centered(|ui| {
@@ -94,7 +112,8 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, gate
         });
     });
     if go {
-        ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<HashSet<(Id, Gate)>>(acked_id()).insert((src, gate)));
+        let key = src_channel.map_or(src, |c| ack_key(cx.state, c, gate));
+        ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<HashSet<(Id, Gate)>>(acked_id()).insert((key, gate)));
         ui.ctx().request_repaint();
     }
     if leave {
@@ -102,9 +121,14 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, gate
     }
 }
 
-/// "Go back": the first channel of the server that has no gate of its own, else the DMs.
+/// "Go back": the first channel of the server that has no gate of its own, else the DMs (an 18+
+/// server has none: always the DMs).
 fn go_back(cx: &mut UiCx<'_>, from: Id) {
     let Some(guild) = cx.state.channels.get(&from).and_then(|c| c.guild_id) else { return };
+    if cx.state.guild(guild).is_some_and(|g| g.age_restricted()) {
+        cx.state.select_guild(None);
+        return;
+    }
     let open = cx.state.sidebar_channels(guild).into_iter().find_map(|it| match it {
         crate::state::SidebarItem::Channel { id } if id != from => cx.state.channels.get(&id).filter(|c| c.is_text_chat() && !c.nsfw).map(|c| c.id),
         _ => None,
@@ -116,15 +140,20 @@ fn go_back(cx: &mut UiCx<'_>, from: Id) {
 }
 
 /// `RUSTCORD_MSG_DEMO=spoiler` makes the open channel a spoiler channel with a topic. /// `RUSTCORD_MSG_DEMO=age` (offline only) makes the open channel age-restricted, `age-teen` also
-/// an account that may not see adult content: the gate shows (once per run).
+/// an account that may not see adult content: the gate shows (once per run). `age-server` makes the
+/// whole server 18+ instead.
 pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id) {
-    if !crate::config::offline_mode() || !(demo_flag("age") || demo_flag("age-teen") || demo_flag("spoiler")) {
+    if !crate::config::offline_mode() || !(demo_flag("age") || demo_flag("age-teen") || demo_flag("age-server") || demo_flag("spoiler")) {
         return;
     }
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
+        // `age-server`: the whole server is 18+, the channel itself is not.
+        if demo_flag("age-server") && let Some(g) = cx.state.channels.get(&ch).and_then(|c| c.guild_id) && let Some(g) = cx.state.guilds.iter_mut().find(|x| x.id == g) {
+            g.nsfw_level = 3;
+        }
         if let Some(c) = cx.state.channels.get_mut(&ch) {
-            c.nsfw = !demo_flag("spoiler");
+            c.nsfw = !demo_flag("spoiler") && !demo_flag("age-server");
             if demo_flag("spoiler") {
                 c.flags |= crate::model::SPOILER_FLAG;
                 c.topic.get_or_insert_with(|| "The season finale, plot twists and all".into());
@@ -151,17 +180,34 @@ mod tests {
     #[test]
     fn an_age_restricted_channel_asks_once_and_a_minor_is_blocked() {
         let none = |_: Gate| false;
-        assert_eq!(needed(&channel(Some(1), false), false, none), None);
-        assert_eq!(needed(&channel(Some(1), true), false, none), Some(Gate::Age));
-        assert_eq!(needed(&channel(Some(1), true), false, |g| g == Gate::Age), None, "answered");
-        assert_eq!(needed(&channel(Some(1), true), true, |g| g == Gate::Age), Some(Gate::Blocked), "an answer never lets a minor in");
-        assert_eq!(needed(&channel(None, true), true, none), None, "DMs have no gate");
+        assert_eq!(needed(&channel(Some(1), false), false, false, none), None);
+        assert_eq!(needed(&channel(Some(1), true), false, false, none), Some(Gate::Age));
+        assert_eq!(needed(&channel(Some(1), true), false, false, |g| g == Gate::Age), None, "answered");
+        assert_eq!(needed(&channel(Some(1), true), false, true, |g| g == Gate::Age), Some(Gate::Blocked), "an answer never lets a minor in");
+        assert_eq!(needed(&channel(None, true), false, true, none), None, "DMs have no gate");
         let spoiler = Channel { flags: crate::model::SPOILER_FLAG, ..channel(Some(1), false) };
-        assert_eq!(needed(&spoiler, false, none), Some(Gate::Spoiler));
-        assert_eq!(needed(&spoiler, false, |g| g == Gate::Spoiler), None, "told once");
-        assert_eq!(needed(&spoiler, true, none), Some(Gate::Spoiler), "no age check, a minor reads spoilers too");
+        assert_eq!(needed(&spoiler, false, false, none), Some(Gate::Spoiler));
+        assert_eq!(needed(&spoiler, false, false, |g| g == Gate::Spoiler), None, "told once");
+        assert_eq!(needed(&spoiler, false, true, none), Some(Gate::Spoiler), "no age check, a minor reads spoilers too");
         let both = Channel { nsfw: true, ..spoiler };
-        assert_eq!(needed(&both, false, |g| g == Gate::Age), Some(Gate::Spoiler), "the age question comes first, then the notice");
+        assert_eq!(needed(&both, false, false, |g| g == Gate::Age), Some(Gate::Spoiler), "the age question comes first, then the notice");
+    }
+
+    #[test]
+    fn an_age_restricted_server_gates_all_its_channels_once() {
+        let none = |_: Gate| false;
+        let plain = channel(Some(1), false);
+        assert_eq!(needed(&plain, true, false, none), Some(Gate::Age), "a plain channel of an 18+ server");
+        assert_eq!(needed(&plain, true, false, |g| g == Gate::Age), None, "answered for the server");
+        assert_eq!(needed(&plain, true, true, |g| g == Gate::Age), Some(Gate::Blocked));
+        assert_eq!(needed(&channel(None, false), true, false, none), None, "DMs never");
+        let mut state = AppState::default();
+        state.guilds.push(crate::model::Guild { id: Id(1), nsfw_level: 3, ..Default::default() });
+        state.guilds.push(crate::model::Guild { id: Id(2), nsfw_level: 2, ..Default::default() });
+        assert!(server_restricted(&state, &plain) && !server_restricted(&state, &channel(Some(2), false)) && !server_restricted(&state, &channel(None, false)));
+        assert_eq!(ack_key(&state, &plain, Gate::Age), Id(1), "the answer is the server's");
+        assert_eq!(ack_key(&state, &plain, Gate::Spoiler), Id(5), "a spoiler notice stays per channel");
+        assert_eq!(ack_key(&state, &channel(Some(2), true), Gate::Age), Id(5), "a safe server's restricted channel asks for itself");
     }
 
     #[test]

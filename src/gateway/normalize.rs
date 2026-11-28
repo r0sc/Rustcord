@@ -286,6 +286,8 @@ struct GuildWire {
     premium_tier: u8,
     #[serde(deserialize_with = "null_default")]
     mfa_level: u8,
+    #[serde(deserialize_with = "null_default")]
+    nsfw_level: u8,
     rules_channel_id: Option<Id>,
     #[serde(deserialize_with = "null_default")]
     features: Vec<String>,
@@ -334,6 +336,7 @@ impl GuildWire {
             features: self.features,
             premium_subscription_count: self.premium_subscription_count,
             mfa_level: self.mfa_level,
+            nsfw_level: self.nsfw_level,
             rules_channel_id: self.rules_channel_id,
             voice_states: self.voice_states,
         };
@@ -348,6 +351,7 @@ impl GuildWire {
             g.premium_tier = p.premium_tier;
             g.features = p.features;
             g.mfa_level = p.mfa_level;
+            g.nsfw_level = p.nsfw_level;
             g.rules_channel_id = p.rules_channel_id;
         }
         // Only what the UI reads: a big guild lists ~40 features.
@@ -1076,7 +1080,7 @@ mod tests {
         let r = ready_of(
             r#"{"t":"READY","s":1,"op":0,"d":{"user":{"id":"1","username":"me"},"session_id":"s2",
             "guilds":[{"id":"10","data_mode":"full",
-              "properties":{"id":"10","name":"Nested","owner_id":"1","icon":"abc","default_message_notifications":1,"premium_tier":2,"mfa_level":1,"rules_channel_id":"100"},
+              "properties":{"id":"10","name":"Nested","owner_id":"1","icon":"abc","default_message_notifications":1,"premium_tier":2,"mfa_level":1,"nsfw_level":3,"rules_channel_id":"100"},
               "channels":[{"id":"100","type":0}],"roles":[],"emojis":[{"id":"9","name":"e"}],
               "members":[{"user":{"id":"3","username":"x"},"roles":[]},{"user":{"id":"1","username":"me"},"roles":["7"]}]}],
             "private_channels":[
@@ -1090,6 +1094,7 @@ mod tests {
         let g = &d.guilds[0];
         assert_eq!((g.id, g.name.as_str(), g.owner_id, g.icon.as_deref()), (Id(10), "Nested", Id(1), Some("abc")));
         assert_eq!((g.default_message_notifications, g.premium_tier, g.mfa_level), (1, 2, 1));
+        assert!(g.nsfw_level == 3 && g.age_restricted(), "nested properties carry nsfw_level too");
         assert_eq!(g.rules_channel_id, Some(Id(100)));
         assert_eq!(g.emojis.len(), 1);
         assert_eq!(g.channels[0].guild_id, Some(Id(10)));
