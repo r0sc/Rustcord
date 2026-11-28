@@ -4,12 +4,14 @@
 //! current by GUILD_SCHEDULED_EVENT_*; nothing polls. Interested is one request per click.
 
 use super::*;
-use crate::backend::{CommunityCommand, EventsSlot, Fetch, Reply, can_create_events};
+use crate::backend::{CommunityCommand, EventChange, EventsSlot, Fetch, Reply, can_create_events, can_manage_event};
 use crate::model::{ScheduledEvent, event_entity, event_status, repeat_text};
 use crate::ui::messages::{Btn, button};
 use crate::ui::semibold;
 use chrono::{DateTime, Datelike, Local, Utc};
 use egui::{Label, RichText};
+
+mod editor;
 
 /// The open dialog (egui memory, one at a time).
 #[derive(Clone, Default)]
@@ -86,6 +88,17 @@ pub(super) fn entry(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         n => format!("Events, {n}"),
     };
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+    if can_create_events(cx.state, guild_id).is_ok() {
+        resp.context_menu(|ui| {
+            super::super::dark::menu(ui, cx, |ui, cx| {
+                menu_setup(ui);
+                if menu_item(ui, "Create event", MenuIcon::Icon(Icon::Plus), cx.theme.colors.text.to_color32()) {
+                    editor::open(ui.ctx(), guild_id, None);
+                    ui.close();
+                }
+            });
+        });
+    }
     if resp.clicked() {
         open(ui.ctx(), cx, guild_id);
     }
@@ -124,8 +137,13 @@ fn poll(cx: &mut UiCx<'_>, d: &mut Dialog) {
     });
 }
 
-/// The dialog, while one is open for the open server.
+/// The list and the form, whichever is open for the open server.
 pub(super) fn dialog(ctx: &egui::Context, cx: &mut UiCx<'_>) {
+    list(ctx, cx);
+    editor::show(ctx, cx);
+}
+
+fn list(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let Some(mut d) = ctx.data_mut(|m| m.remove_temp::<Dialog>(dialog_id())) else { return };
     if cx.state.selected_guild != Some(d.guild_id) {
         return;
@@ -137,6 +155,13 @@ pub(super) fn dialog(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let mut again = false;
     let resp = crate::ui::dialog(ctx, &theme, "rc_events", 520.0, "Events", |ui| {
         let events = cx.state.events.list(guild_id).to_vec();
+        if can_create_events(cx.state, guild_id).is_ok() {
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), 32.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if button(ui, &pal, Btn::Primary, "Create event", true).clicked() {
+                    editor::open(ui.ctx(), guild_id, None);
+                }
+            });
+        }
         if let Some(e) = &d.error
             && events.is_empty()
         {
@@ -226,6 +251,10 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, d: &mut Dialog, ev: &Sc
                 }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if can_manage_event(cx.state, ev).is_ok() {
+                    let more = crate::ui::messages::vector_button(ui, pal, crate::ui::icons::Icon::More, "More", 32.0, false, pal.text);
+                    egui::Popup::menu(&more).id(egui::Id::unique(("rc_event_menu", ev.id))).show(|ui| manage_menu(ui, cx, ev));
+                }
                 let kind = if mine { Btn::Primary } else { Btn::Secondary };
                 let r = button(ui, pal, kind, "Interested", !waiting);
                 r.widget_info(|| WidgetInfo::selected(Role::Button, !waiting, mine, "Interested"));
@@ -240,6 +269,42 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, d: &mut Dialog, ev: &Sc
         });
     });
     ui.add_space(4.0);
+}
+
+/// Edit, start, end, cancel and the link of an event I may manage.
+fn manage_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ev: &ScheduledEvent) {
+    use crate::backend::Command;
+    menu_setup(ui);
+    let (text, danger) = (cx.theme.colors.text.to_color32(), cx.theme.colors.danger.to_color32());
+    let change = |cx: &mut UiCx<'_>, change| {
+        let cmd = CommunityCommand::ChangeEvent { guild_id: ev.guild_id, event_id: ev.id, change };
+        match cmd.check(cx.state) {
+            Ok(()) => cx.cmd.send(Command::Community(cmd)),
+            Err(why) => cx.view.toast(why, true),
+        }
+    };
+    if ev.status == event_status::SCHEDULED && menu_item(ui, "Start event", MenuIcon::Icon(Icon::Play), text) {
+        change(cx, EventChange::Start);
+    }
+    if ev.is_active() && menu_item(ui, "End event", MenuIcon::Icon(Icon::Check), text) {
+        change(cx, EventChange::End);
+    }
+    if menu_item(ui, "Edit event", MenuIcon::Icon(Icon::Edit), text) {
+        editor::open(ui.ctx(), ev.guild_id, Some(ev));
+    }
+    if menu_item(ui, "Copy event link", MenuIcon::Icon(Icon::Link), text) {
+        ui.ctx().copy_text(format!("https://discord.com/events/{}/{}", ev.guild_id, ev.id));
+    }
+    ui.separator();
+    if menu_item(ui, "Cancel event", MenuIcon::Icon(Icon::Trash), danger) {
+        cx.view.confirm = Some(crate::ui::Confirm {
+            title: "Cancel this event?".to_owned(),
+            body: format!("\"{}\" is removed for everyone.", ev.name),
+            button: "Cancel event".to_owned(),
+            danger: true,
+            then: Command::Community(CommunityCommand::ChangeEvent { guild_id: ev.guild_id, event_id: ev.id, change: EventChange::Cancel }),
+        });
+    }
 }
 
 /// Where the event takes place: a channel (its icon and name) or the place somebody typed.
@@ -288,11 +353,12 @@ fn clamp_lines(text: &str, rows: usize) -> String {
     format!("{}…", lines[..rows].join("\n").trim_end())
 }
 
-/// RUSTCORD_NAV_DEMO=events: once, three events in the open server, the dialog open (offline
-/// screenshots; nothing is sent).
+/// RUSTCORD_NAV_DEMO=events: once, three events in the open server, the dialog open; `events-empty`:
+/// none; `event-editor`: the form for a new event; `event-edit`: the form for the second one
+/// (offline screenshots; nothing is sent).
 fn demo(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    if !nav_demo("events") && !nav_demo("events-empty") {
+    if !(nav_demo("events") || nav_demo("events-empty") || nav_demo("event-editor") || nav_demo("event-edit")) {
         return;
     }
     ONCE.call_once(|| {
@@ -305,6 +371,10 @@ fn demo(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
         let hour = chrono::Duration::hours;
         let channel = cx.state.channels.values().find(|c| c.guild_id == Some(guild_id) && matches!(c.kind, ct::GUILD_VOICE | ct::GUILD_STAGE_VOICE)).map(|c| (c.id, c.kind));
         let me = cx.state.me.clone();
+        // The demo account manages events (Create event and the card menus show).
+        if let Some(g) = cx.state.guilds.iter_mut().find(|g| g.id == guild_id) {
+            g.owner_id = me.as_ref().map_or(g.owner_id, |u| u.id);
+        }
         let mk = |id: u64, name: &str, from: DateTime<Utc>, status: u8| ScheduledEvent {
             id: Id(id),
             guild_id,
@@ -328,7 +398,14 @@ fn demo(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
         let book = ScheduledEvent { description: Some("Chapters four to six.".into()), ..mk(9_102, "Book club", now + hour(24 * 9), event_status::SCHEDULED) };
         cx.state.events.set_fetched(guild_id, vec![game, live, book]);
         cx.state.events.rsvp(guild_id, Id(9_101), true, true);
-        ctx.data_mut(|d| d.insert_temp(dialog_id(), Dialog { guild_id, ..Default::default() }));
+        let first = cx.state.events.list(guild_id).iter().find(|e| e.id == Id(9_101)).cloned();
+        if nav_demo("event-editor") {
+            editor::open(ctx, guild_id, None);
+        } else if nav_demo("event-edit") {
+            editor::open(ctx, guild_id, first.as_ref());
+        } else {
+            ctx.data_mut(|d| d.insert_temp(dialog_id(), Dialog { guild_id, ..Default::default() }));
+        }
     });
 }
 

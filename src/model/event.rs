@@ -5,10 +5,11 @@ use super::{Id, User, null_default};
 use chrono::{DateTime, Datelike, Local, Utc, Weekday};
 use serde::{Deserialize, Serialize};
 
-/// `status`: scheduled, running (finished = 3 and cancelled = 4 leave the list).
+/// `status`: scheduled, running, finished, cancelled (the last two leave the list).
 pub mod event_status {
     pub const SCHEDULED: u8 = 1;
     pub const ACTIVE: u8 = 2;
+    pub const COMPLETED: u8 = 3;
 }
 
 /// `entity_type`: where the event takes place.
@@ -144,6 +145,8 @@ pub enum Repeat {
 }
 
 impl Repeat {
+    pub const ALL: [Repeat; 6] = [Repeat::Never, Repeat::Weekly, Repeat::EveryOtherWeek, Repeat::Monthly, Repeat::Yearly, Repeat::Weekdays];
+
     /// "Weekly on Monday" for an event starting at `start`.
     pub fn label(self, start: DateTime<Local>) -> String {
         let day = weekday_name(start.weekday());
@@ -209,14 +212,15 @@ pub fn weekday_name(d: Weekday) -> &'static str {
     ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][d.num_days_from_monday() as usize]
 }
 
+/// A local date and time as an instant (None in the hour a clock change skips).
+pub fn local_time(date: chrono::NaiveDate, hour: u32, minute: u32) -> Option<DateTime<Local>> {
+    use chrono::TimeZone;
+    Local.from_local_datetime(&date.and_hms_opt(hour, minute, 0)?).earliest()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
-
-    fn local_time(date: chrono::NaiveDate, hour: u32, minute: u32) -> Option<DateTime<Local>> {
-        Local.from_local_datetime(&date.and_hms_opt(hour, minute, 0)?).earliest()
-    }
 
     const LIST: &str = r#"[{"id":"5","guild_id":"1","channel_id":null,"creator_id":"9","name":"Game night","description":null,
         "scheduled_start_time":"2026-12-05T19:30:00.000000+00:00","scheduled_end_time":null,"status":1,"entity_type":3,
@@ -257,7 +261,7 @@ mod tests {
         let yearly = Repeat::Yearly.rule(start).unwrap();
         assert_eq!((yearly.by_month, yearly.by_month_day), (Some(vec![12]), Some(vec![5])));
         assert_eq!(Repeat::Weekdays.rule(start).unwrap().by_weekday, Some(vec![0, 1, 2, 3, 4]));
-        for r in [Repeat::Never, Repeat::Weekly, Repeat::EveryOtherWeek, Repeat::Monthly, Repeat::Yearly, Repeat::Weekdays] {
+        for r in Repeat::ALL {
             assert_eq!(Repeat::of(r.rule(start).as_ref()), Some(r), "{r:?} round trip");
         }
         assert_eq!(Repeat::Monthly.label(start), "Monthly on the first Saturday");
