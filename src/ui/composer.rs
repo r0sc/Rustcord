@@ -10,13 +10,14 @@
 //! without notifications, `+:emoji:` reacts to the last message, `s/old/new` edits mine, emoticons become
 //! emoji (synced setting), over-long text goes out as `message.txt`. Right-click: Cut, Copy, Paste,
 //! Select all (`composer/text_menu.rs`). A draft that is only `/name` opens the slash command picker
-//! (`composer/commands.rs`; the index is fetched once per server, DM and my own apps).
+//! (`composer/commands.rs`; the index is fetched once per server, DM and my own apps). The text shows
+//! styled while typing (`composer/style.rs`, a layouter only).
 //! Test hooks (`RUSTCORD_MSG_DEMO`, see `messages::demo`): `attach` (tray with sample files and
 //! an error), `upload` (an upload in flight), `typing` (two people typing), `gif` (GIF tab with
 //! placeholder categories and results), `ac` / `ac-channel` / `ac-emoji` (`@` / `#` / `:`
 //! autocomplete open), `cooldown` (send cooldown), `drop` (the drag-and-drop overlay), `online` (no
 //! "Offline" chip, for README screenshots), `select` (a draft with "brave" selected, for the keys),
-//! `slash` / `slash-chosen` / `slash-fuzzy` / `slash-none` / `slash-loading` / `slash-failed` (the slash picker with a fixture index, or none).
+//! `style` (markdown in the draft, styled), `slash` / `slash-chosen` / `slash-fuzzy` / `slash-none` / `slash-loading` / `slash-failed` (the slash picker with a fixture index, or none).
 //! OWNERSHIP: composer engineer.
 
 use super::autocomplete::{self, Row};
@@ -44,6 +45,7 @@ mod keys;
 pub(in crate::ui) use keys::chat_keys;
 mod commands;
 mod handoff;
+mod style;
 mod text_menu;
 mod tools;
 mod tray;
@@ -275,6 +277,8 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
     }
     let thread_ok = super::threads::has_threads(kind) && cx.state.can_create_thread(ch, false);
     let mut member_query = None;
+    let picked = mentions(&ctx, ch);
+    let cx_code_bg = cx.theme.colors.code_background.to_color32();
     // A command picked earlier stays with this channel's draft, also after a look at other channels.
     let chosen = commands::chosen_here(cx, ch);
     let ac_id = edit_id.with("ac");
@@ -360,7 +364,23 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
                             .show(ui, |ui| {
                                 // Keys for the open popup first, so the input never sees them.
                                 let keys = ac.take_keys(ui);
+                                // Bold, code, spoilers and picked names show styled; the text is untouched.
+                                let font = egui::TextStyle::Body.resolve(ui.style());
+                                let line_height = ui.fonts_mut(|f| f.row_height(&font)) + ui.spacing().extra_text_line_spacing;
+                                let look = style::Look {
+                                    text: pal.text,
+                                    dim: pal.muted,
+                                    link: pal.link,
+                                    code_bg: cx_code_bg,
+                                    spoiler_bg: pal.tk.selected,
+                                    chip_fg: pal.tk.accent_ink,
+                                    chip_bg: pal.tk.chip,
+                                    font,
+                                    line_height,
+                                };
+                                let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| ui.fonts_mut(|f| f.layout_job(style::job(buf.as_str(), &look, &picked, wrap)));
                                 let edit = TextEdit::multiline(draft)
+                                    .layouter(&mut layouter)
                                     .id(edit_id)
                                     .hint_text(fit_hint(ui, hint))
                                     .desired_rows(1)
@@ -1072,6 +1092,15 @@ fn demo_setup(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id) {
                 .map(|(width, height)| GifItem { width, height, ..Default::default() });
             let items = categories.into_iter().chain(gifs).collect();
             cx.state.chat.gifs = Some(GifView { query: None, result: Some(Ok(items)) });
+        }
+        if demo("style") {
+            let draft = "**bold** *italic* __under__ ~~strike~~ `code` ||spoiler|| hi @Ferris https://rust-lang.org
+> a quote with **bold**
+# heading
+-# small print
+- list item";
+            cx.view.drafts.insert(ch, draft.into());
+            remember_mention(ctx, ch, "@Ferris", "<@1>");
         }
         for (flag, draft) in [("ac", "@"), ("ac-channel", "see #"), ("ac-emoji", "nice :sm")] {
             if demo(flag) {

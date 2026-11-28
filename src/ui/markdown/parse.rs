@@ -61,12 +61,56 @@ pub struct Doc {
 
 pub fn parse(text: &str) -> Doc {
     let text = text.trim();
-    let mut p = Parser { work: 0, budget: 64 * text.len() + 4096, spoilers: 0 };
+    let mut p = Parser { work: 0, budget: 64 * text.len() + 4096, spoilers: 0, base: 0, marks: None };
     let mut out = Out::default();
     p.run(text, Ctx { line_start: true, ..Ctx::default() }, &mut out);
     let blocks = out.finish();
     let jumbo = is_jumbo(&blocks);
     Doc { blocks, jumbo }
+}
+
+/// What a stretch of the source is, for the composer's styled-while-typing view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkKind {
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+    Spoiler,
+    Code,
+    CodeBlock,
+    /// A heading's line (its `# ` is the opening marker).
+    Heading,
+    /// A subtext line (`-# `): muted.
+    Subtext,
+    Link,
+    /// A mention, custom emoji, timestamp, slash command, @everyone or @here.
+    Token,
+    /// Only a marker: a quote's `> `, a list's `- `.
+    Marker,
+}
+
+/// A stretch of the source text the parser recognised, in bytes of the text given to `marks`.
+/// The first `open` bytes and the last `close` bytes are its markers (`**`), the rest its content.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mark {
+    pub start: usize,
+    pub end: usize,
+    pub open: usize,
+    pub close: usize,
+    pub kind: MarkKind,
+}
+
+/// Where the same rules as `parse` find formatting in `text`, with positions, markers kept (the
+/// composer shows them). Text that is not a finished construct (`**half`) has no mark. Marks of
+/// nested constructs overlap; an outer one comes before the ones inside it.
+#[allow(dead_code)] // used by the copy of this file in composer/style.rs
+pub fn marks(text: &str) -> Vec<Mark> {
+    let mut p = Parser { work: 0, budget: 64 * text.len() + 4096, spoilers: 0, base: 0, marks: Some(Vec::new()) };
+    p.run(text, Ctx { line_start: true, ..Ctx::default() }, &mut Out::default());
+    let mut marks = p.marks.unwrap_or_default();
+    marks.sort_by_key(|m| (m.start, std::cmp::Reverse(m.end)));
+    marks
 }
 
 #[derive(Clone, Copy, Default)]
@@ -86,6 +130,10 @@ struct Parser {
     work: usize,
     budget: usize,
     spoilers: usize,
+    /// Byte offset of the text being parsed inside the whole input (nested parses slice it).
+    base: usize,
+    /// Recording the marks of `marks()`; None for a normal parse.
+    marks: Option<Vec<Mark>>,
 }
 
 type Rule = fn(&mut Parser, &str, usize, Ctx, &mut Out) -> Option<usize>;
@@ -125,6 +173,21 @@ impl Parser {
         }
     }
 
+    /// Records `s[i..j]` (offsets in the text being parsed) when `marks()` is asking.
+    fn mark(&mut self, i: usize, j: usize, open: usize, close: usize, kind: MarkKind) {
+        let base = self.base;
+        if let Some(m) = &mut self.marks {
+            m.push(Mark { start: base + i, end: base + j, open, close, kind });
+        }
+    }
+
+    /// `run` on `s[a..b]`, remembering where that sits in the whole input.
+    fn run_at(&mut self, s: &str, a: usize, b: usize, ctx: Ctx, out: &mut Out) {
+        self.base += a;
+        self.run(&s[a..b], ctx, out);
+        self.base -= a;
+    }
+
     fn exhausted(&self) -> bool {
         self.work > self.budget
     }
@@ -136,7 +199,7 @@ impl Parser {
     /// Parse `s[a..b]` as the content of an inline container (inherits line state).
     fn inner(&mut self, s: &str, a: usize, b: usize, c: Ctx, out: &mut Out) {
         let ctx = Ctx { prev: s[..a].chars().next_back(), nest: c.nest + 1, ..c };
-        self.run(&s[a..b], ctx, out);
+        self.run_at(s, a, b, ctx, out);
     }
 
     /// First `k >= from` where `pat` starts and is not followed by `not_followed`.
@@ -182,18 +245,21 @@ impl Parser {
 
     fn bold(&mut self, s: &str, i: usize, c: Ctx, out: &mut Out) -> Option<usize> {
         let j = self.delimited(s, i, &c, "**", Some(b'*'))?;
+        self.mark(i, j + 2, 2, 2, MarkKind::Bold);
         self.inner(s, i + 2, j, Ctx { style: Style { bold: true, ..c.style }, ..c }, out);
         Some(j + 2 - i)
     }
 
     fn underline(&mut self, s: &str, i: usize, c: Ctx, out: &mut Out) -> Option<usize> {
         let j = self.delimited(s, i, &c, "__", Some(b'_'))?;
+        self.mark(i, j + 2, 2, 2, MarkKind::Underline);
         self.inner(s, i + 2, j, Ctx { style: Style { underline: true, ..c.style }, ..c }, out);
         Some(j + 2 - i)
     }
 
     fn strike(&mut self, s: &str, i: usize, c: Ctx, out: &mut Out) -> Option<usize> {
         let j = self.delimited(s, i, &c, "~~", None)?;
+        self.mark(i, j + 2, 2, 2, MarkKind::Strike);
         self.inner(s, i + 2, j, Ctx { style: Style { strike: true, ..c.style }, ..c }, out);
         Some(j + 2 - i)
     }
@@ -207,6 +273,7 @@ impl Parser {
             b'_' if !c.prev.is_some_and(is_word) => self.underscore_italic_end(s, i)?,
             _ => return None,
         };
+        self.mark(i, j + 1, 1, 1, MarkKind::Italic);
         self.inner(s, i + 1, j, Ctx { style: Style { italic: true, ..c.style }, ..c }, out);
         Some(j + 1 - i)
     }
@@ -277,6 +344,7 @@ impl Parser {
 
     fn spoiler(&mut self, s: &str, i: usize, c: Ctx, out: &mut Out) -> Option<usize> {
         let j = self.delimited(s, i, &c, "||", None)?;
+        self.mark(i, j + 2, 2, 2, MarkKind::Spoiler);
         let idx = self.spoilers;
         self.spoilers += 1;
         let mut sub = Out::default();
@@ -294,6 +362,7 @@ impl Parser {
         if inner.bytes().all(|b| b == b'\n') {
             return None;
         }
+        self.mark(i, j + 3, 3, 3, MarkKind::CodeBlock);
         let (lang, code) = split_lang(inner);
         out.block(Block::CodeBlock { lang, code });
         Some(j + 3 - i)
@@ -312,6 +381,7 @@ impl Parser {
         if code.bytes().all(|b| b == b'`') {
             return None;
         }
+        self.mark(i, j + d, d, d, MarkKind::Code);
         out.inline(Inline::InlineCode(code.to_owned()));
         Some(j + d - i)
     }
@@ -342,7 +412,8 @@ impl Parser {
         };
         let mut sub = Out::default();
         let ctx = Ctx { line_start: true, in_quote: true, prev: None, nest: c.nest + 1, ..c };
-        self.run(&s[a..b], ctx, &mut sub);
+        self.mark(i + sp, a, a - i - sp, 0, MarkKind::Marker);
+        self.run_at(s, a, b, ctx, &mut sub);
         out.block(Block::Quote(sub.finish()));
         Some(b - i + nl(s, b))
     }
@@ -359,7 +430,8 @@ impl Parser {
         if len == 0 {
             return None;
         }
-        let content = self.line_inlines(&r[..len], c);
+        self.mark(i, i + 3 + len, 3, 0, MarkKind::Subtext);
+        let content = self.line_inlines(&r[..len], i + 3, c);
         out.block(Block::Subtext(content));
         Some(3 + len + nl(s, i + 3 + len))
     }
@@ -382,17 +454,21 @@ impl Parser {
         if len == 0 {
             return None;
         }
-        let content = self.line_inlines(&r[..len], c);
-        out.block(Block::Heading { level: level as u8, content });
         let end = i + sp + level + 1 + len;
+        self.mark(i + sp, end, level + 1, 0, MarkKind::Heading);
+        let content = self.line_inlines(&r[..len], i + sp + level + 1, c);
+        out.block(Block::Heading { level: level as u8, content });
         Some(end - i + nl(s, end))
     }
 
     /// Single-line content of a heading/subtext: trimmed, parsed inline.
-    fn line_inlines(&mut self, line: &str, c: Ctx) -> Vec<Inline> {
+    /// `at`: where `line` starts in the text being parsed.
+    fn line_inlines(&mut self, line: &str, at: usize, c: Ctx) -> Vec<Inline> {
         let mut sub = Out::default();
         let ctx = Ctx { line_start: false, prev: Some(' '), nest: c.nest + 1, ..c };
+        self.base += at + (line.len() - line.trim_start().len());
         self.run(line.trim(), ctx, &mut sub);
+        self.base -= at + (line.len() - line.trim_start().len());
         flatten(sub.finish())
     }
 
@@ -428,6 +504,7 @@ impl Parser {
             return None;
         }
         let mut sub = Out::default();
+        self.mark(i, end, 1, end - close, MarkKind::Link);
         self.inner(s, i + 1, close, Ctx { in_link: true, ..c }, &mut sub);
         out.inline(Inline::Link { label: flatten(sub.finish()), url, masked: true });
         Some(end - i)
@@ -512,7 +589,10 @@ impl Parser {
         });
         let mut sub = Out::default();
         let ctx = Ctx { line_start: true, prev: Some(' '), nest: c.nest + 1, list_depth: c.list_depth + 1, ..c };
-        self.run(&rest[body_start..end], ctx, &mut sub);
+        self.mark(i + sp, i + sp + marker, marker, 0, MarkKind::Marker);
+        self.base += i;
+        self.run_at(rest, body_start, end, ctx, &mut sub);
+        self.base -= i;
         out.block(Block::ListItem { ordered, depth: c.list_depth, content: sub.finish() });
         Some(end + nl(rest, end))
     }
@@ -545,6 +625,7 @@ impl Parser {
         } else {
             return None;
         };
+        self.mark(i, i + len, 0, 0, MarkKind::Token);
         out.inline(inline);
         Some(len)
     }
@@ -565,6 +646,7 @@ impl Parser {
             return None;
         }
         let url = &t[..scheme + 2 + tail];
+        self.mark(i, i + url.len() + 2, 1, 1, MarkKind::Link);
         out.inline(Inline::Link { label: vec![Inline::Text(url.to_owned(), c.style)], url: url.to_owned(), masked: false });
         Some(url.len() + 2)
     }
@@ -576,6 +658,7 @@ impl Parser {
         let n = url_len(&s[i..])?;
         self.work += n;
         let url = &s[i..i + n];
+        self.mark(i, i + n, 0, 0, MarkKind::Link);
         out.inline(Inline::Link { label: vec![Inline::Text(url.to_owned(), c.style)], url: url.to_owned(), masked: false });
         Some(n)
     }
@@ -1282,5 +1365,56 @@ mod tests {
             b.iter().map(|b| if let Block::ListItem { content, .. } = b { 1 + depth(content) } else { 0 }).max().unwrap_or(0)
         }
         assert!(depth(&d.blocks) <= MAX_NEST as usize);
+    }
+    /// (kind, source text, markers in front, markers behind) of every mark in `s`.
+    fn seen(s: &str) -> Vec<(MarkKind, &str, usize, usize)> {
+        marks(s).iter().map(|m| (m.kind, &s[m.start..m.end], m.open, m.close)).collect()
+    }
+
+    #[test]
+    fn marks_keep_their_markers_and_source_positions() {
+        use MarkKind::*;
+        assert_eq!(seen("a **b** c"), [(Bold, "**b**", 2, 2)]);
+        assert_eq!(seen("**a *b* c**"), [(Bold, "**a *b* c**", 2, 2), (Italic, "*b*", 1, 1)], "the outer one comes first");
+        assert_eq!(seen("x ||s|| `c` ~~d~~ __u__"), [(Spoiler, "||s||", 2, 2), (Code, "`c`", 1, 1), (Strike, "~~d~~", 2, 2), (Underline, "__u__", 2, 2)]);
+        assert_eq!(seen("é **ü** ñ _i_"), [(Bold, "**ü**", 2, 2), (Italic, "_i_", 1, 1)], "byte offsets of multibyte text");
+        assert_eq!(seen("```rs
+let x;
+```"), [(CodeBlock, "```rs
+let x;
+```", 3, 3)]);
+        assert_eq!(seen("see <@12> and @everyone"), [(Token, "<@12>", 0, 0), (Token, "@everyone", 0, 0)]);
+        assert_eq!(seen("[x](https://a.example) https://b.example"), [(Link, "[x](https://a.example)", 1, 20), (Link, "https://b.example", 0, 0)]);
+    }
+
+    #[test]
+    fn marks_find_line_constructs_at_their_place() {
+        use MarkKind::*;
+        assert_eq!(seen("# **big** one"), [(Heading, "# **big** one", 2, 0), (Bold, "**big**", 2, 2)]);
+        assert_eq!(seen("hi
+> quoted *q*"), [(Marker, "> ", 2, 0), (Italic, "*q*", 1, 1)]);
+        assert_eq!(seen("-# note"), [(Subtext, "-# note", 3, 0)]);
+        assert_eq!(seen("- one
+- **two**"), [(Marker, "-", 1, 0), (Marker, "-", 1, 0), (Bold, "**two**", 2, 2)]);
+        assert_eq!(seen("a
+   # h"), [(MarkKind::Heading, "# h", 2, 0)]);
+    }
+
+    #[test]
+    fn unfinished_markdown_has_no_marks() {
+        for s in ["**half", "*a", "`x", "||s", "[a](b", "snake_case_word", "2 * 3 * 4", "", "plain text"] {
+            assert!(marks(s).is_empty(), "{s:?}: {:?}", marks(s));
+        }
+    }
+
+    #[test]
+    fn marks_do_not_change_what_parse_sees() {
+        let s = "# h **b** `c` ||s||
+> q
+- l
+-# x";
+        let before = parse(s);
+        let _ = marks(s);
+        assert_eq!(parse(s).blocks, before.blocks);
     }
 }
