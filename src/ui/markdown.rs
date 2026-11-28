@@ -4,6 +4,7 @@
 //! custom emoji, timestamps, escapes.
 //! OWNERSHIP: markdown implementer.
 
+mod emoji_card;
 mod highlight;
 mod parse;
 
@@ -17,6 +18,18 @@ use parse::{Block, Doc, Inline, Style};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+
+/// Test hook (offline demo): the custom emoji whose popout opens when it is drawn, once.
+static DEMO_OPEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `RUSTCORD_MSG_DEMO=emoji-card`: the popout of emoji `id` opens at its next draw, and emoji
+/// `other` (not in my servers) gets a canned source answer.
+pub(in crate::ui) fn demo_emoji_card(id: Id, other: Id) {
+    DEMO_OPEN.store(id.0, std::sync::atomic::Ordering::Relaxed);
+    if let Some(source) = emoji_card::parse_source(&serde_json::json!({"guild": {"id": "990", "name": "Rust Gamers"}})) {
+        emoji_card::remember(other, source);
+    }
+}
 
 pub struct MdOpts<'a> {
     pub guild_id: Option<Id>,
@@ -350,7 +363,7 @@ impl Md<'_, '_> {
 
     fn emoji(&mut self, ui: &mut Ui, name: &str, id: Id, animated: bool, size: f32) {
         let (side, req) = if self.jumbo { (48.0, 96) } else { (22.0 * size / self.pal.size, 48) };
-        let (rect, r) = ui.allocate_exact_size(egui::vec2(side, side), Sense::hover());
+        let (rect, r) = ui.allocate_exact_size(egui::vec2(side, side), Sense::click());
         let animate = animated && (self.cx.settings.animate_others == AnimateMode::Always || r.hovered());
         // Only fetch/decode the animated variant while it actually plays; the static frame covers the rest.
         let anim_tex = if animate { self.cx.images.get(ui.ctx(), &crate::api::cdn::emoji_url(id, true, req), req, true) } else { None };
@@ -364,7 +377,12 @@ impl Md<'_, '_> {
                 ui.painter().rect_filled(rect.shrink(side * 0.1), 4, self.pal.code_bg);
             }
         }
-        r.on_hover_text(format!(":{name}:"));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Custom emoji {name}")));
+        let r = r.on_hover_text(format!(":{name}:")).on_hover_cursor(CursorIcon::PointingHand);
+        if DEMO_OPEN.compare_exchange(id.0, 0, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed).is_ok() {
+            egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&r));
+        }
+        emoji_card::popup(&r, self.cx, name, id, animated);
     }
 
     fn timestamp(&self, ui: &mut Ui, unix: i64, style: char, look: Look<'_>) {

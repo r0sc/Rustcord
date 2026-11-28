@@ -9,6 +9,7 @@ pub(super) fn media_parts(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &
     let (links, embeds) = (view.chat_shows(10), view.chat_shows(12));
     attachments(ui, cx, lc, msg);
     demo_invites(ui, cx, lc, msg);
+    demo_emoji(ui, cx, lc, msg);
     for code in crate::ui::guild_card::invite::codes(&msg.content) {
         crate::ui::guild_card::invite::card(ui, cx, &lc.pal, &code, lc.me == Some(msg.author.id));
         ui.add_space(4.0);
@@ -59,6 +60,24 @@ fn demo_invites(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
         }
         crate::ui::guild_card::invite::card(ui, cx, &lc.pal, code, false);
     }
+}
+
+/// `RUSTCORD_MSG_DEMO=emoji-card` / `emoji-card-other` (offline only): under the newest message a
+/// line with two custom emoji, one in my first server and one in a server I am not in (with a
+/// canned source answer); the popout of the first / the second opens by itself.
+fn demo_emoji(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
+    let which = ["emoji-card", "emoji-card-other"].into_iter().position(super::demo);
+    if !crate::config::offline_mode() || which.is_none() || cx.state.messages.get(&lc.ch).and_then(|c| c.msgs.last()).is_none_or(|m| m.id != msg.id) {
+        return;
+    }
+    let (mine, other) = (Id(7_700_000_000_000_001), Id(7_700_000_000_000_002));
+    if let Some(g) = cx.state.guilds.first_mut().filter(|g| g.emojis.iter().all(|e| e.id != mine)) {
+        g.emojis.push(crate::model::CustomEmoji { id: mine, name: "ferris".into(), animated: false, available: true });
+    }
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| markdown::demo_emoji_card(if which == Some(0) { mine } else { other }, other));
+    let opts = MdOpts { guild_id: lc.guild_id, mentions: &[], id_salt: Id(msg.id.0 ^ 1), color: None, highlight: &[], bg: None };
+    markdown::render(ui, cx, &format!("<:ferris:{}> and <:wave:{}>", mine.0, other.0), &opts);
 }
 
 /// The lightbox (viewer.rs) on `msg`'s media at `item`, with the author as the header shows them.

@@ -265,7 +265,7 @@ fn trait_chips(ui: &mut egui::Ui, images: &mut ImageCache, pal: &Pal, traits: &[
 }
 
 /// The full-width button (268 x 32) and what a failed join / application said.
-fn action(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, g: Id, member: bool, profile: Option<&GuildProfile>) {
+pub(in crate::ui) fn action(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, g: Id, member: bool, profile: Option<&GuildProfile>) {
     let join_op = AccountCommand::JoinGuild { guild_id: g }.op();
     let apply_op = AccountCommand::SubmitJoinRequest { guild_id: g, version: None, form_fields: Vec::new() }.op();
     let (join, apply) = (cx.state.account.ops.get(&join_op).cloned(), cx.state.account.ops.get(&apply_op).cloned());
