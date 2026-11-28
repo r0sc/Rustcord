@@ -352,8 +352,11 @@ mod setup {
             let names = (0..count as usize)
                 .filter_map(|i| {
                     let name = (**creds.add(i)).TargetName;
+                    if name.is_null() {
+                        return None;
+                    }
                     let len = (0..).take_while(|&n| *name.add(n) != 0).count();
-                    (!name.is_null()).then(|| String::from_utf16_lossy(std::slice::from_raw_parts(name, len)))
+                    Some(String::from_utf16_lossy(std::slice::from_raw_parts(name, len)))
                 })
                 .collect();
             CredFree(creds.cast());
