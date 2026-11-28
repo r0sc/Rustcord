@@ -22,8 +22,10 @@ pub(super) fn unread_dm_tiles(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     let c = cx.theme.colors.clone();
     for (id, count) in unread_dms(cx.state, &cx.view.hidden_dms) {
         let selected = cx.state.selected_channel == Some(id);
+        // The avatar goes first: its own click widget must sit under the slot's, which takes the input.
+        let at = ui.cursor().min;
+        dms::dm_avatar_at(ui, cx, id, Rect::from_center_size(pos2(at.x + ui.available_width() / 2.0, at.y + ICON / 2.0), Vec2::splat(ICON)));
         let (row, icon, resp, _, h, _) = icon_slot(ui, ("rc_dm_tile", id), (selected, true));
-        dms::dm_avatar_at(ui, cx, id, icon);
         let pop = ping(ui.ctx(), resp.id, count, false, &cx.state.conn);
         decorate(ui, &c, (row, icon, &resp), (h, CornerRadius::same(ICON as u8 / 2)), (count, pop));
         let name = cx.state.channel_name(id);
