@@ -81,6 +81,8 @@ pub(super) fn search_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, width:
     }
     let resp = ui.put(Rect::from_min_max(rect.min + vec2(8.0, 0.0), rect.max - vec2(26.0, 0.0)), edit);
     ctx.options_mut(|o| o.input_options.surrender_focus_on = surrender);
+    // Right-click: Cut, Copy, Paste, Select all (extra-003).
+    super::composer::text_menu(ui, &resp, &mut text);
     if focus {
         resp.request_focus();
     }
