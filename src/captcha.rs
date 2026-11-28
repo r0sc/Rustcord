@@ -34,6 +34,7 @@ pub enum CaptchaReply {
 /// shows the widget over whatever screen is up (`Inline::sync`) and, once the user solved it, sends
 /// `retry` again with the answer (`AccountCommand::JoinWithCaptcha`).
 #[derive(Debug)]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // only the webview reads one
 pub struct JoinOffer {
     /// The join's progress entry: it fails when the captcha is given up.
     pub op: AccountOp,

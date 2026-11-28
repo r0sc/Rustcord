@@ -208,9 +208,11 @@ pub enum AccountCommand {
     SubmitJoinRequest { guild_id: Id, version: Option<String>, form_fields: Vec<serde_json::Value> },
     /// A join Discord wanted a captcha for (`AccountEvent::JoinCaptcha`), sent again with the
     /// widget's token the user got by solving it. `retry` is that join (`AcceptInvite` or
-    /// `JoinGuild`).
+    /// `JoinGuild`). Only the webview (Windows, macOS) sends one.
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     JoinWithCaptcha { retry: Box<AccountCommand>, key: Secret, challenge: CaptchaChallenge },
     /// The captcha was cancelled, timed out or could not be shown: that join (`op`) fails.
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     CancelJoinCaptcha { op: AccountOp, unavailable: bool },
     // ----- the small server pages (Stickers, ...); no gateway event, so the page fetches again after a write.
     /// A page's own data -> `ServerExtra`.
