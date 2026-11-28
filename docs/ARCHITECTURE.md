@@ -55,10 +55,11 @@ directly as a **user** client. Not a port of the official client.
   UI_Shell, UI_WindowsAndMessaging, System_LibraryLoader – add more windows-sys *features* if
   needed, that's fine), rsa 0.10 + sha2 0.11 + getrandom 0.4 (`sys_rng`) for the QR login key,
   qrcodegen 1.8, zeroize 1.9. Voice (pinned, approved): davey 0.2.0, opus-rs 0.1.42, cpal 0.18.2,
-  aes-gcm 0.10.3, chacha20poly1305 0.10.1, tokio `net`. Video (pinned, approved): openh264 0.9.10,
+  aes-gcm 0.10.3, chacha20poly1305 0.10.1, tokio `net`, nnnoiseless 0.5.2 (noise suppression, default features off). Video (pinned, approved): openh264 0.9.10,
   windows-capture 2.0.1, `windows` 0.62.2 (Media Foundation features). Media playback (pinned,
   approved, pure Rust): re_mp4 =0.5.1 (MP4/MOV demux), symphonia-core + symphonia-codec-aac
-  =0.6.1 (AAC-LC; MPL-2.0, unmodified). Emoji data (approved): emojis 0.9.1. Build-only: embed-resource 3 (Windows build-dependency, icon resource),
+  =0.6.1 (AAC-LC; MPL-2.0, unmodified), symphonia-bundle-mp3 + symphonia-bundle-flac =0.6.1 (MP3 and FLAC
+  audio attachments, `plugins/voice_messages/files.rs`). Emoji data (approved): emojis 0.9.1. Build-only: embed-resource 3 (Windows build-dependency, icon resource),
   resvg 0.49 (dev-dependency, `examples/export_icons.rs`). Linux / macOS (target-gated, approved):
   libc 0.2 (`cfg(unix)`: font mmap, `malloc_trim`, `/proc`, libproc), Linux ksni =0.3.7
   (`async-io` + `blocking`, never its `tokio` default), zbus 5.19 (`async-io` + `blocking-api`,
@@ -136,17 +137,17 @@ cargo check
 | cache | `src/cache/*`, `src/ui/images.rs` |
 | theme+notify | `src/theme/*`, `src/notify.rs` |
 | ui-shell | `src/ui/mod.rs`, `login.rs`, `members.rs`, `chrome.rs` (frameless window: title bar buttons, drag, edge resize), `motion.rs` (DESIGN §7 tokens and helpers) |
-| cosmetics | `src/ui/cosmetics.rs` (shared renderers), `src/api/{cosmetics,collectibles}.rs`, `src/ui/user_settings/{cosmetics,connections}.rs`, `src/theme/gradient.rs`: see `docs/COSMETICS_NOTES.md` |
-| ui-messages | `src/ui/messages.rs` (+ `messages/{header,keys,media,media/{mosaic,spoiler},menu,menu/reactions,rows}.rs`: keyboard mode, row kinds, grids, spoilers, the View reactions dialog), `composer.rs` (+ `composer/{handoff,keys,text_menu,tools,typing}.rs`), `polls.rs`, `forward.rs` |
+| cosmetics | `src/ui/cosmetics.rs` (shared renderers; `cosmetics/name_fonts.rs`: the display-name fonts, fetched at runtime and cached, never bundled), `src/api/{cosmetics,collectibles}.rs`, `src/ui/user_settings/{cosmetics,connections}.rs`, `src/theme/gradient.rs`: see `docs/COSMETICS_NOTES.md` |
+| ui-messages | `src/ui/messages.rs` (+ `messages/{header,keys,media,media/{audio,mosaic,spoiler,textfile},menu,menu/reactions,rows}.rs`: keyboard mode, row kinds, audio and text file cards, grids, spoilers, the View reactions dialog), `composer.rs` (+ `composer/{handoff,keys,text_menu,tools,typing}.rs`), `polls.rs`, `forward.rs` |
 | sounds | `src/sounds.rs` (gates, cues, player threads), `src/sounds/synth.rs` (recipes), `src/ui/user_settings/sounds.rs`; hooks in `ui/mod.rs` (`sound_cues`, the ping in `drain_events`) |
 | navigation | `src/ui/switcher.rs` (quick switcher, navigation keys; called from `user_settings/app.rs` `global_keys`), helpers in `sidebar.rs` / `server_menu.rs` |
 | alerts | `src/alerts.rs`, `src/ui/user_settings/alerts.rs`, the Keywords tab in `ui/inbox.rs`; hooks: `ui/mod.rs` `drain_events`, `messages.rs` `for_me`, tray items in `notify.rs` |
-| markdown | `src/ui/markdown.rs`, `src/ui/markdown/parse.rs`, `src/ui/markdown/highlight.rs` (code block colours) |
+| markdown | `src/ui/markdown.rs`, `src/ui/markdown/parse.rs`, `src/ui/markdown/highlight.rs` (code block colours), `src/ui/markdown/emoji_card.rs` (a clicked custom emoji's popout) |
 | phase2-profile | `src/overrides.rs` (local banner/avatar and local cosmetics: client-only, never uploaded) |
-| social / server / settings UI | `src/ui/{sidebar,friends,inbox,profile,profile_modal,threads,forum,server_menu,server_settings,user_settings}.rs`, `src/ui/{sidebar,server_menu,server_settings,user_settings}/*`: split in `docs/SOCIAL_UI_DESIGN.md` |
-| profile | `src/ui/guild_card.rs` (server tag card: join / apply on click), badge popover and `tag_button` in `cosmetics.rs`, server marks (`icons::guild_mark`): see `docs/GUILD_CARD_NOTES.md` |
+| social / server / settings UI | `src/ui/{sidebar,friends,inbox,profile,profile_modal,threads,forum,server_menu,server_settings,user_settings}.rs`, `src/ui/{sidebar,server_menu,server_settings,threads,user_settings}/*`: split in `docs/SOCIAL_UI_DESIGN.md` |
+| profile | `src/ui/guild_card.rs` (server tag card: join / apply on click; `guild_card/invite.rs`: invite cards under messages and the invite link popup), badge popover and `tag_button` in `cosmetics.rs`, server marks (`icons::guild_mark`): see `docs/GUILD_CARD_NOTES.md` |
 | integrator | `src/model/*` (`mod.rs` Id, ReadyData, GatewayEvent; `perm.rs`, `user.rs`, `guild.rs`, `channel.rs`, `message.rs`), the enums and structs in `src/backend/*` (`Command` in `mod.rs`; chat, social and account requests and events in their own files), `src/main.rs`, `src/config.rs`, `src/auth.rs`, `Cargo.toml` |
-| voice | `src/voice/*`, split per file in `docs/VOICE_DESIGN.md` (audio) and `docs/VIDEO_DESIGN.md` (video, Go Live); the call UI `src/ui/{call,dm_call}.rs` (+ `call/menus.rs`: device, input mode and volume menus shared by the call bar and the voice panel) |
+| voice | `src/voice/*`, split per file in `docs/VOICE_DESIGN.md` (audio) and `docs/VIDEO_DESIGN.md` (video, Go Live); the call UI `src/ui/{call,dm_call}.rs` (+ `call/menus.rs`: device, input mode and volume menus shared by the call bar and the voice panel; `call/preview.rs`: the camera preview dialog and Test video) |
 | chat essentials | `src/api/chat.rs`, `src/api/upload.rs`, `src/state/chat.rs`, `src/emoji.rs`, gateway typing/presence/op 3/op 8: split in `docs/CHAT_ESSENTIALS_DESIGN.md` |
 | social | `src/api/social.rs`, `src/state/social.rs`, gateway thread/recipient/note dispatches: split in `docs/SOCIAL_DESIGN.md` |
 | account & server | `src/api/account.rs`, `src/api/settings_proto.rs`, `src/api/guild_admin.rs`, `src/state/account.rs`, gateway settings-proto/ban dispatches: split in `docs/ACCOUNT_SERVER_DESIGN.md` |
@@ -361,6 +362,21 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   `channel-drag-owner` (I own the open server), `lift-server` / `lift-channel` (the second
   server / the channel help lifted with Ctrl+D and moved one place down, nothing dropped; offline
   only) and `dark-sidebar` (Lilac with the dark sidebar, this run only).
+- More `RUSTCORD_MSG_DEMO` names (offline only; on the newest message of the open channel; nothing
+  is sent and nothing plays): `invite` (ui/messages/media.rs: four invite cards with canned answers:
+  an open server, one I am in, a dead invite, a failed lookup), `emoji-card` / `emoji-card-other` (two
+  custom emoji, the popout of the one from my first server / from a server I am not in opens by
+  itself), `textfile` (a .rs file, a short .txt, a 400-line log and a binary .txt, bytes written into
+  the disk cache first), `audio` / `audio-playing` (a .wav, a silent .mp3 and a too-large .flac;
+  `audio-playing` paints the first as playing without opening a speaker), `code` (one fence each of
+  Rust, css, html and ansi), `share` (ui/forward.rs: Share profile for the first other user).
+- More `RUSTCORD_NAV_DEMO` names (offline only): `wave:1` with `RUSTCORD_OPEN=channel:<1:1 DM id>`
+  (ui/friends.rs: that person became a friend yesterday, no message yet: the Wave button shows),
+  `connect:waiting` with `RUSTCORD_OPEN=settings:connections` (the "Finish linking GitHub" line),
+  `games` with `profile` and `RUSTCORD_OPEN=modal:profile` (the full profile with Recently played, no
+  connections or widgets above it), `namefonts` (ui/cosmetics/name_fonts.rs: stock Windows fonts
+  stand in for five name-style faces; nothing is fetched or cached). The `friends` demo's first
+  incoming request carries a 110-character note (Pending wraps it to two lines).
 - `RUSTCORD_MOD_DEMO=1` with `RUSTCORD_OPEN=modal:kick` (ui/server_menu/mod_view.rs): the Mod View with a sample member, timeout and messages instead of its fetch. `RUSTCORD_VOICE_DEMO=reset` (offline only, with `RUSTCORD_OPEN=settings:voice`): the Reset voice settings question open. `RUSTCORD_VOICE_DEMO=mictest` (same page): the mic test shown running, no device opened. In `RUSTCORD_CALL_DEMO`: `camtest` (the Voice page's Test video with a synthetic picture), `campreview` (the Always preview video dialog, no camera opened), `videooff` (the fourth person's video disabled for me).
 - `RUSTCORD_FAKE_GAME=<name>` (activity/scan.rs): game detection reports that game, started 47
   minutes ago (its icon from the saved games list `cache/detectable.tsv` when the name is in it):
