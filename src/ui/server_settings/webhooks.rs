@@ -72,6 +72,14 @@ fn avatar_url(w: &Webhook) -> Option<String> {
     w.avatar.as_deref().filter(|h| !h.is_empty()).map(|_| cdn::avatar_url(&user, AVATAR_PX, false))
 }
 
+/// The channels I may see and manage webhooks in.
+fn postable_channels(state: &AppState, guild_id: Id) -> Vec<(Id, String)> {
+    let need = perm::VIEW_CHANNEL | perm::MANAGE_WEBHOOKS;
+    let mut v = channels_of(state, guild_id, &KINDS);
+    v.retain(|(id, _)| state.channel_permissions(*id) & need == need);
+    v
+}
+
 /// Asks for the list; offline there is no backend, so a sample takes its place.
 pub(super) fn fetch(cx: &mut UiCx<'_>, guild_id: Id) {
     if allowed(cx.state, guild_id).is_err() {
@@ -134,7 +142,7 @@ fn subtitle(state: &AppState, w: &Webhook) -> String {
 }
 
 /// A snowflake's day, as "14.09.2026".
-fn created_on(id: Id) -> String {
+pub(super) fn created_on(id: Id) -> String {
     chrono::DateTime::from_timestamp_millis(i64::try_from(id.timestamp_ms()).unwrap_or(0)).map_or_else(String::new, |t| t.with_timezone(&chrono::Local).format("%d.%m.%Y").to_string())
 }
 
@@ -149,7 +157,7 @@ pub(super) fn webhooks(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     let check = allowed(state, guild_id);
     let status = op_state(state, cx.view.server_settings_ui.op).cloned();
     let busy = matches!(status, Some(OpState::Pending));
-    let channels = channels_of(state, guild_id, &KINDS);
+    let channels = postable_channels(state, guild_id);
     let list = match &state.account.extras {
         x if x.guild_id == guild_id => x.webhooks.as_ref(),
         _ => None,
@@ -207,15 +215,19 @@ pub(super) fn webhooks(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                 });
                 if let Some(w) = saved.filter(|w| w.token.is_some()) {
                     field_label(ui, theme, "Webhook URL");
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Label::new(RichText::new(w.masked_url()).color(pal.muted)).selectable(false).truncate());
-                        if button(ui, &pal, Btn::Secondary, "Copy URL", true).on_hover_text("Copy the webhook URL to the clipboard").clicked()
-                            && let Some(url) = w.url()
-                        {
-                            ui.ctx().copy_text(url.expose().to_owned());
-                            copied = true;
-                        }
-                    });
+                    // The label shrinks, so a large font never pushes the button out of the form.
+                    egui::Sides::new().shrink_left().show(
+                        ui,
+                        |ui| drop(ui.add(egui::Label::new(RichText::new(w.masked_url()).color(pal.muted)).selectable(false).truncate())),
+                        |ui| {
+                            if button(ui, &pal, Btn::Secondary, "Copy URL", true).on_hover_text("Copy the webhook URL to the clipboard").clicked()
+                                && let Some(url) = w.url()
+                            {
+                                ui.ctx().copy_text(url.expose().to_owned());
+                                copied = true;
+                            }
+                        },
+                    );
                 }
                 let problem = d.problem();
                 if let Some(why) = problem.filter(|_| !d.name.is_empty()) {
