@@ -98,9 +98,7 @@ pub fn folder_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, folder_id: i64) {
     let text = cx.theme.colors.text.to_color32();
     let unread = f.guild_ids.iter().any(|g| cx.state.channels.values().any(|c| c.guild_id == Some(*g) && cx.state.is_unread(c.id)));
     if ui.add_enabled_ui(unread, |ui| menu_item(ui, "Mark folder as read", MenuIcon::Icon(Icon::Check), text)).inner {
-        for g in &f.guild_ids {
-            mark_server_read(cx, *g);
-        }
+        mark_servers_read(cx, &f.guild_ids.clone());
     }
     ui.separator();
     if !cx.state.account.settings.loaded {

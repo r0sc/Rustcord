@@ -917,7 +917,8 @@ impl AppState {
         self.unread_pass(None)
     }
 
-    /// Total mentions/unread DMs for the home button badge.
+    /// Total mentions/unread DMs.
+    #[cfg(test)]
     pub fn dm_unread_count(&self) -> u32 {
         self.dm_order
             .iter()

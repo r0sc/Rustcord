@@ -344,7 +344,12 @@ fn mark_read_item(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, text: Colo
 
 /// Mark as read on a server (its menu, Shift+Esc): every unread channel and joined thread, acked in bulk (§3.11).
 pub(super) fn mark_server_read(cx: &mut UiCx<'_>, guild_id: Id) {
-    let acks = cx.state.mark_guild_read(guild_id);
+    mark_servers_read(cx, &[guild_id]);
+}
+
+/// Several servers at once (a folder): one `MarkAllRead`, which the backend splits into chunks of 100.
+pub(super) fn mark_servers_read(cx: &mut UiCx<'_>, guild_ids: &[Id]) {
+    let acks: Vec<_> = guild_ids.iter().flat_map(|&g| cx.state.mark_guild_read(g)).collect();
     for (ch, _) in &acks {
         cx.view.pending_acks.remove(ch);
     }

@@ -292,7 +292,7 @@ fn folder_open_id(folder: i64) -> egui::Id {
 /// first server alone, the others in a named folder; `folder-open` opens it).
 fn demo_folders(ui: &egui::Ui, state: &mut AppState) {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    if ONCE.is_completed() || !(nav_demo("folders") || nav_demo("folder-open")) {
+    if ONCE.is_completed() || !crate::config::offline_mode() || !(nav_demo("folders") || nav_demo("folder-open")) {
         return;
     }
     ONCE.call_once(|| {
@@ -352,7 +352,7 @@ fn demo_boost(state: &mut AppState) {
 /// (every vector icon over the window, `icons::sheet`), `no-tray` (Linux: the settings page as
 /// without a tray host, `user_settings/app.rs`), `press:<shortcut>` (that key combination,
 /// e.g. `Alt+Down`, pressed once at frame 14 where the focus is; `user_settings::parse` names),
-/// `pills` (with `long-list`, `scroll:<px>`: a mention above and an unread below the list's view: the pills), `channel-drag` (the second text channel is held in a drag: marker line and name at the pointer under `RUSTCORD_POINTER`), `channel-drag-owner` (I own the open server, for the move checks), `lift-server` / `lift-channel` (the second server / the channel help lifted with Ctrl+D and moved one place down, nothing dropped), `dark-sidebar` (Lilac with the dark sidebar on, this run only), `voice-busy` (every voice channel holds the cached users: the server tooltip lists them), `dm-unread` (the first three DMs unread, with 1, 3 and 120 mentions: their tiles under Home), /// `join:<voice channel id>[,leave]` (the call island and the user panel's voice section: join at 2 s, connected at 3 s, muted at 4 s, leave at 6 s), `unread` (3 s after start the open server's last text channel turns unread), `ping-again` (a second `ping` mention 1.5 s later), `long-list` (40 local channels in the open server's first category), `scroll:<px>` (the channel list opens
+/// `pills` (with `long-list`, `scroll:<px>`: a mention above and an unread below the list's view: the pills), `channel-drag` (the second text channel is held in a drag: marker line and name at the pointer under `RUSTCORD_POINTER`), `channel-drag-owner` (I own the open server, for the move checks), `lift-server` / `lift-channel` (the second server / the channel help lifted with Ctrl+D and moved one place down, nothing dropped), `dark-sidebar` (Lilac with the dark sidebar on, this run only), `voice-busy` (every voice channel holds the cached users: the server tooltip lists them), `dm-unread` (the first three DMs unread, with 1, 3 and 120 mentions: their tiles under Home), `join:<voice channel id>[,leave]` (the call island and the user panel's voice section: join at 2 s, connected at 3 s, muted at 4 s, leave at 6 s), `unread` (3 s after start the open server's last text channel turns unread), `ping-again` (a second `ping` mention 1.5 s later), `long-list` (40 local channels in the open server's first category), `scroll:<px>` (the channel list opens
 /// scrolled by that much), `ping` (3 s after start one mention reaches a server that is not open), `collapsed` (the open server's first category folded at start; a click opens it), `music` / `music:paused` (the user panel's music row with a demo track; the real media session is
 /// not read; a click on Play / Pause flips it).
 pub(super) fn nav_demo(flag: &str) -> bool {
@@ -576,7 +576,8 @@ fn home_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     // (the one place hover is purple).
     let tile = c.surface.to_color32().lerp_to_gamma(tk.accent, morph);
     logo_mark(ui.painter(), icon, corners, tile, tk.accent_ink.lerp_to_gamma(tk.on_accent, morph));
-    let dms = cx.state.dm_unread_count();
+    // Unread DMs have their own tiles under Home; the badge counts friend requests, as Discord's does.
+    let dms = cx.state.pending_count() as u32;
     let pop = ping(ui.ctx(), resp.id, dms, false, &cx.state.conn);
     decorate(ui, &c, (row, icon, &resp), (h, corners), (dms, pop));
 
@@ -680,8 +681,11 @@ pub(super) fn mark_read(cx: &mut UiCx<'_>, channels: impl IntoIterator<Item = Id
 pub(super) fn user_context_menu(resp: &egui::Response, cx: &mut UiCx<'_>, user: Id, guild_id: Option<Id>, at: (egui::Pos2, Align2)) {
     egui::Popup::context_menu(resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         // Discord's voice rows are in it at the top level: about 570 px for a moderator of a member in
-        // voice, which the popup's on-screen constraint shows whole in a 700 px window.
-        dark::menu(ui, cx, |ui, cx| user_menu(ui, cx, user, guild_id, at));
+        // voice; more rows (plugins, Developer Mode) scroll instead of leaving the window.
+        let max = ui.ctx().content_rect().height() - 16.0;
+        dark::menu(ui, cx, |ui, cx| {
+            egui::ScrollArea::vertical().max_height(max).show(ui, |ui| user_menu(ui, cx, user, guild_id, at));
+        });
         let clicked = ui.ctx().data_mut(|d| d.remove_temp::<Option<egui::LayerId>>(super::messages::menu_click_id())).flatten();
         if clicked == Some(ui.layer_id()) {
             ui.close();

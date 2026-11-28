@@ -352,6 +352,15 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   `RUSTCORD_OPEN=server-menu` 11 its first item; with `settings:windows` 4 the settings search,
   -3 the first switch; with `modal:create-channel` 6 its name field. More than 16 presses need a
   later `RUSTCORD_SCREENSHOT_FRAME`).
+- Sidebar hooks of `RUSTCORD_NAV_DEMO` (ui/sidebar.rs, `sidebar/rail.rs`, `sidebar/lift.rs`,
+  `sidebar/channels/*`; local state only, nothing sent): `dm-unread` (the first three DMs unread
+  with 1, 3 and 120 mentions: their tiles under Home), `voice-busy` (every voice channel holds the
+  cached users: the server tooltip lists them), `pills` (with `long-list` and `scroll:<px>`: a
+  mention above and an unread below the view; `scroll:<px>` forces the offset every frame, so
+  test a pill's click without it), `channel-drag` (the second text channel is held in a drag),
+  `channel-drag-owner` (I own the open server), `lift-server` / `lift-channel` (the second
+  server / the channel help lifted with Ctrl+D and moved one place down, nothing dropped; offline
+  only) and `dark-sidebar` (Lilac with the dark sidebar, this run only).
 - `RUSTCORD_MOD_DEMO=1` with `RUSTCORD_OPEN=modal:kick` (ui/server_menu/mod_view.rs): the Mod View with a sample member, timeout and messages instead of its fetch. `RUSTCORD_VOICE_DEMO=reset` (offline only, with `RUSTCORD_OPEN=settings:voice`): the Reset voice settings question open. `RUSTCORD_VOICE_DEMO=mictest` (same page): the mic test shown running, no device opened. In `RUSTCORD_CALL_DEMO`: `camtest` (the Voice page's Test video with a synthetic picture), `campreview` (the Always preview video dialog, no camera opened), `videooff` (the fourth person's video disabled for me).
 - `RUSTCORD_FAKE_GAME=<name>` (activity/scan.rs): game detection reports that game, started 47
   minutes ago (its icon from the saved games list `cache/detectable.tsv` when the name is in it):
