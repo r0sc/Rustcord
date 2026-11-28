@@ -103,9 +103,9 @@ fn info(cx: &UiCx<'_>) -> Option<Info> {
     let channel = cx.state.voice.channel_id?;
     let guild = cx.state.channels.get(&channel).and_then(|c| c.guild_id);
     let me = cx.state.me.as_ref()?;
-    // Server mute or stage suppression (the voice state the gateway gave me) counts as muted too.
-    let server_muted = cx.state.voice_states.get(&channel).and_then(|m| m.get(&me.id)).is_some_and(|v| v.mute || v.suppress);
-    let silenced = cx.view.self_mute || cx.view.self_deaf || server_muted;
+    // Discord refuses a sound to a deafened user and one a moderator muted or suppressed; a self-mute is fine.
+    let held = cx.state.voice_states.get(&channel).and_then(|m| m.get(&me.id)).is_some_and(|v| v.deaf || v.mute || v.suppress);
+    let silenced = cx.view.self_deaf || held;
     Some(Info { channel, guild, place: Place { guild_id: guild, permissions: cx.state.channel_permissions(channel), premium_type: me.premium_type, silenced } })
 }
 
@@ -208,7 +208,7 @@ fn contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, st: &mut Ui, first: bool) {
     if let (true, Some(g)) = (want_here, call.guild) {
         cx.cmd.send(Command::LoadSounds(Source::Guild(g)));
     }
-    let nitro = call.place.premium_type != 0;
+    let nitro = call.place.premium_type == soundboard::NITRO;
     let here_name = call.guild.and_then(|g| cx.state.guild(g)).map(|g| g.name.clone());
     let others: Vec<(Id, String)> = if nitro { cx.state.guilds.iter().filter(|g| Some(g.id) != call.guild).map(|g| (g.id, g.name.clone())).collect() } else { Vec::new() };
     let list = soundboard::store(|s| groups(s, &cx.settings.favorite_sounds, call.guild.zip(here_name.as_deref()), &others, &st.query));

@@ -267,8 +267,8 @@ pub enum Blocked {
 impl Blocked {
     pub fn text(self) -> &'static str {
         match self {
-            Blocked::Muted => "Unmute to play sounds.",
-            Blocked::NoPermission => "You don't have permission to use the soundboard here.",
+            Blocked::Muted => "You can't play sounds while deafened or muted by a moderator.",
+            Blocked::NoPermission => "You need the Speak and Use Soundboard permissions here.",
             Blocked::NeedsNitro => "Sounds from other servers need Nitro.",
             Blocked::NoExternal => "You don't have permission to use sounds from other servers here.",
             Blocked::Unavailable => "This server no longer has the boost level for this sound.",
@@ -277,7 +277,8 @@ impl Blocked {
 }
 
 /// Where I am playing: the call's server (None = a DM or group call), my permissions in the
-/// channel (ignored in a DM call), my account's `premium_type`, and whether I am muted or deafened.
+/// channel (ignored in a DM call), my account's `premium_type`, and whether I am deafened or
+/// muted or suppressed by a moderator (a self-mute does not stop a sound: Discord allows it).
 #[derive(Clone, Copy, Debug)]
 pub struct Place {
     pub guild_id: Option<Id>,
@@ -286,22 +287,25 @@ pub struct Place {
     pub silenced: bool,
 }
 
-/// May I play `sound` here? Muted or deafened: no. In a server the Use Soundboard permission is
-/// needed for every sound. A sound of another server (or any server's in a DM call) needs Nitro
+/// Discord's `premium_type` of full Nitro (1 is Classic, 3 is Basic: neither unlocks other servers' sounds).
+pub const NITRO: u8 = 2;
+
+/// May I play `sound` here? Deafened or muted by a moderator: no. In a server the Speak and Use
+/// Soundboard permissions are needed for every sound. A sound of another server (or any server's in a DM call) needs Nitro
 /// (the real `premium_type`), and in a server also Use External Sounds. Discord's own default
 /// sounds are for everyone.
 pub fn blocked(sound: &Sound, at: Place) -> Option<Blocked> {
     if at.silenced {
         return Some(Blocked::Muted);
     }
-    if at.guild_id.is_some() && at.permissions & perm::USE_SOUNDBOARD == 0 {
+    if at.guild_id.is_some() && at.permissions & (perm::USE_SOUNDBOARD | perm::SPEAK) != (perm::USE_SOUNDBOARD | perm::SPEAK) {
         return Some(Blocked::NoPermission);
     }
     if !sound.available {
         return Some(Blocked::Unavailable);
     }
     if sound.guild_id.is_some() && sound.guild_id != at.guild_id {
-        if at.premium_type == 0 {
+        if at.premium_type != NITRO {
             return Some(Blocked::NeedsNitro);
         }
         if at.guild_id.is_some() && at.permissions & perm::USE_EXTERNAL_SOUNDS == 0 {
@@ -440,16 +444,20 @@ mod tests {
 
     #[test]
     fn who_may_play_which_sound() {
-        let all = perm::USE_SOUNDBOARD | perm::USE_EXTERNAL_SOUNDS;
+        let all = perm::USE_SOUNDBOARD | perm::USE_EXTERNAL_SOUNDS | perm::SPEAK;
+        let own = perm::USE_SOUNDBOARD | perm::SPEAK;
         let at = |g: Option<u64>, permissions, premium_type| Place { guild_id: g.map(Id), permissions, premium_type, silenced: false };
         // Own server and default sounds: the permission.
-        assert_eq!(blocked(&sound(Some(1)), at(Some(1), perm::USE_SOUNDBOARD, 0)), None);
-        assert_eq!(blocked(&sound(None), at(Some(1), perm::USE_SOUNDBOARD, 0)), None);
+        assert_eq!(blocked(&sound(Some(1)), at(Some(1), own, 0)), None);
+        assert_eq!(blocked(&sound(None), at(Some(1), own, 0)), None);
         assert_eq!(blocked(&sound(None), at(Some(1), 0, 2)), Some(Blocked::NoPermission));
         // Another server: Nitro, and Use External Sounds in a server.
         assert_eq!(blocked(&sound(Some(2)), at(Some(1), all, 0)), Some(Blocked::NeedsNitro));
-        assert_eq!(blocked(&sound(Some(2)), at(Some(1), perm::USE_SOUNDBOARD, 2)), Some(Blocked::NoExternal));
-        assert_eq!(blocked(&sound(Some(2)), at(Some(1), all, 1)), None, "Nitro Basic counts: premium_type 1");
+        assert_eq!(blocked(&sound(Some(2)), at(Some(1), own, 2)), Some(Blocked::NoExternal));
+        assert_eq!(blocked(&sound(Some(2)), at(Some(1), all, 1)), Some(Blocked::NeedsNitro), "Nitro Classic does not count");
+        assert_eq!(blocked(&sound(Some(2)), at(Some(1), all, 3)), Some(Blocked::NeedsNitro), "nor does Nitro Basic");
+        assert_eq!(blocked(&sound(Some(2)), at(Some(1), all, 2)), None);
+        assert_eq!(blocked(&sound(None), at(Some(1), perm::USE_SOUNDBOARD, 2)), Some(Blocked::NoPermission), "Speak is needed too");
         // A DM call has no permissions; defaults are free, other servers' sounds need Nitro.
         assert_eq!(blocked(&sound(None), at(None, 0, 0)), None);
         assert_eq!(blocked(&sound(Some(2)), at(None, 0, 0)), Some(Blocked::NeedsNitro));
