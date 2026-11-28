@@ -57,7 +57,7 @@ pub(super) fn popup(ctx: &egui::Context, cx: &mut UiCx<'_>, pal: &Pal, anchor: R
     let frame = Frame::popup(&ctx.global_style()).fill(pal.tk.raised).stroke(Stroke::new(1.0, pal.tk.rule)).corner_radius(pal.card_radius()).inner_margin(Margin::same(8));
     let mut out = None;
     let w = anchor.width().max(280.0);
-    egui::Area::new(layer().id).order(Order::Foreground).fixed_pos(anchor.left_bottom() + vec2(0.0, 6.0)).fade_in(false).show(ctx, |ui| {
+    egui::Area::new(layer().id).order(Order::Foreground).pivot(egui::Align2::RIGHT_TOP).fixed_pos(anchor.right_bottom() + vec2(0.0, 6.0)).fade_in(false).show(ctx, |ui| {
         crate::ui::motion::own(ctx, ui.layer_id());
         frame.show(ui, |ui| {
             ui.set_width(w - 16.0);
