@@ -43,7 +43,7 @@ fn demo() -> Vec<Integration> {
     let app = |id, name: &str| Some(crate::api::guild_admin::IntegrationApp { id: Id(id), name: name.into(), ..Default::default() });
     vec![
         Integration { id: Id(1), name: "Ticket Tool".into(), kind: "discord".into(), user: user("ana"), synced_at: Some("2026-09-14T10:00:00+00:00".into()), application: app(11, "Ticket Tool"), ..Default::default() },
-        Integration { id: Id(2), name: "Rusty".into(), kind: "discord".into(), user: user("ben"), application: app(12, "Rusty"), ..Default::default() },
+        Integration { id: Id(1_100_000_000_000_000_000), name: "Rusty".into(), kind: "discord".into(), user: user("ben"), application: app(12, "Rusty"), ..Default::default() },
         Integration { id: Id(3), name: "ferris_live".into(), kind: "twitch".into(), user: user("ana"), subscriber_count: Some(128), ..Default::default() },
         Integration { id: Id(4), name: "Ferris Channel".into(), kind: "youtube".into(), user: user("ben"), subscriber_count: Some(1), ..Default::default() },
     ]
@@ -52,7 +52,8 @@ fn demo() -> Vec<Integration> {
 /// The line under a row's name: who added it and when, or the subscriber count.
 fn subtitle(i: &Integration) -> String {
     let by = i.user.as_ref().map(|u| u.global_name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| u.username.clone())).filter(|n| !n.is_empty());
-    let when = i.synced_at.as_deref().map(crate::ui::format_timestamp).filter(|t| !t.is_empty());
+    // Apps usually carry no sync time: the day the integration was made stands in.
+    let when = i.synced_at.as_deref().map(crate::ui::format_timestamp).filter(|t| !t.is_empty()).or_else(|| Some(super::webhooks::created_on(i.id)).filter(|d| i.is_app() && !d.is_empty()));
     let mut parts = Vec::new();
     if !i.is_app() && let Some(n) = i.subscriber_count {
         parts.push(format!("{n} {}", if n == 1 { "subscriber" } else { "subscribers" }));
@@ -105,7 +106,7 @@ pub(super) fn integrations(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
             for (title, rows, none) in [("Apps", apps, "No apps yet. Add one from its own page or an app directory."), ("Linked accounts", links, "No Twitch or YouTube accounts are linked.")] {
                 section_count(ui, theme, title, rows.len());
                 if title == "Apps" {
-                    hint(ui, theme, &format!("{} of {MAX_INTEGRATIONS} integrations used", list.len()));
+                    hint(ui, theme, &format!("{} of {MAX_INTEGRATIONS} integrations used, apps and linked accounts together", list.len()));
                 }
                 ui.add_space(4.0);
                 if rows.is_empty() {
@@ -165,7 +166,7 @@ mod tests {
     fn rows_say_who_added_them() {
         let d = demo();
         assert!(subtitle(&d[0]).starts_with("Added by ana on "));
-        assert_eq!(subtitle(&d[1]), "Added by ben");
+        assert!(subtitle(&d[1]).starts_with("Added by ben on ") && subtitle(&d[1]).len() > 20, "no sync time: the id's day");
         assert_eq!(subtitle(&d[2]), "128 subscribers · Added by ana");
         assert_eq!(subtitle(&d[3]), "1 subscriber · Added by ben");
         assert_eq!(subtitle(&Integration::default()), "");
