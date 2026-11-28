@@ -85,7 +85,7 @@ impl Bind {
             Bind::ToggleDeafen => "Toggle deafen",
             Bind::ToggleStreamerMode => "Toggle streamer mode",
             Bind::Inbox => "Open inbox",
-            Bind::Search => "Search the Channel",
+            Bind::Search => "Search the channel",
             Bind::Pins => "Pinned messages",
             Bind::AcceptCall => "Answer incoming call",
             Bind::Soundboard => "Open soundboard",
