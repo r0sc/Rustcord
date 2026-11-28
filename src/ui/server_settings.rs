@@ -214,7 +214,10 @@ pub(super) fn fetch_config(cx: &mut UiCx<'_>, guild_id: Id) {
         let demo = overview::demo_config(cx.state, guild_id);
         cx.state.account.guild_config = Some((guild_id, Some(Ok(demo))));
     } else {
-        cx.state.account.guild_config = Some((guild_id, None));
+        // After a save the old values stay on show until the new ones land (no jump to "Loading").
+        if !matches!(cx.state.account.guild_config, Some((g, Some(Ok(_)))) if g == guild_id) {
+            cx.state.account.guild_config = Some((guild_id, None));
+        }
         cx.cmd.send(Command::Account(cmd));
     }
 }
