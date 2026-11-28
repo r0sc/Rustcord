@@ -104,7 +104,8 @@ impl Fmt {
             italics: self.italic,
             underline: line(self.underline),
             strikethrough: line(self.strike),
-            line_height: Some(look.line_height),
+            // Code keeps its own line box: pinned to the plain line height it sits higher than the text.
+            line_height: if self.mono { None } else { Some(look.line_height) },
             ..Default::default()
         }
     }
