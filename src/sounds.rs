@@ -34,11 +34,18 @@ pub enum Sound {
     PttOff,
     StreamStart,
     StreamEnd,
+    CameraOn,
+    CameraOff,
+    /// A moderator moved me to another voice channel.
+    Moved,
+    /// Someone starts or stops watching my stream (see `Sound::UNWIRED`).
+    ViewerJoin,
+    ViewerLeave,
 }
 
 impl Sound {
     /// In settings order.
-    pub const ALL: [Sound; 15] = [
+    pub const ALL: [Sound; 18] = [
         Sound::Message,
         Sound::Mention,
         Sound::IncomingRing,
@@ -54,7 +61,17 @@ impl Sound {
         Sound::PttOff,
         Sound::StreamStart,
         Sound::StreamEnd,
+        Sound::CameraOn,
+        Sound::CameraOff,
+        Sound::Moved,
     ];
+
+    /// Sounds that exist but have no settings row yet: the gateway's STREAM_UPDATE (the viewers of my
+    /// stream) is not read, so nothing triggers them (`Snap::viewers` stays empty). They join `ALL` once it is.
+    pub const UNWIRED: [Sound; 2] = [Sound::ViewerJoin, Sound::ViewerLeave];
+
+    /// Every sound, shown or not (`ALL` and `UNWIRED`).
+    const COUNT: usize = Self::ALL.len() + Self::UNWIRED.len();
 
     /// The sounds that can be replaced by the user's own file.
     pub const CUSTOM: [Sound; 3] = [Sound::Message, Sound::Mention, Sound::IncomingRing];
@@ -77,6 +94,11 @@ impl Sound {
             Sound::PttOff => "ptt_off",
             Sound::StreamStart => "stream_start",
             Sound::StreamEnd => "stream_end",
+            Sound::CameraOn => "camera_on",
+            Sound::CameraOff => "camera_off",
+            Sound::Moved => "moved",
+            Sound::ViewerJoin => "viewer_join",
+            Sound::ViewerLeave => "viewer_leave",
         }
     }
 
@@ -97,6 +119,11 @@ impl Sound {
             Sound::PttOff => "Push to talk off",
             Sound::StreamStart => "Stream start",
             Sound::StreamEnd => "Stream end",
+            Sound::CameraOn => "Camera on",
+            Sound::CameraOff => "Camera off",
+            Sound::Moved => "Moved",
+            Sound::ViewerJoin => "Viewer join",
+            Sound::ViewerLeave => "Viewer leave",
         }
     }
 
@@ -111,6 +138,11 @@ impl Sound {
             Sound::Disconnect => "You leave voice.",
             Sound::PttOn => "Your push-to-talk key opens your microphone.",
             Sound::StreamStart => "You or someone in your voice channel goes live.",
+            Sound::CameraOn => "You turn your camera on in a call.",
+            Sound::CameraOff => "You turn your camera off.",
+            Sound::Moved => "A moderator moves you to another voice channel.",
+            Sound::ViewerJoin => "Someone starts watching your stream.",
+            Sound::ViewerLeave => "Someone stops watching your stream.",
             _ => return None,
         })
     }
@@ -159,7 +191,7 @@ const TAIL: Duration = Duration::from_millis(50);
 const RING_MAX: Duration = Duration::from_secs(60);
 
 static PLAYING: AtomicUsize = AtomicUsize::new(0);
-static LAST: Mutex<[Option<Instant>; 15]> = Mutex::new([None; 15]);
+static LAST: Mutex<[Option<Instant>; Sound::COUNT]> = Mutex::new([None; Sound::COUNT]);
 /// The looping ring: which sound, with which file, and its stop flag.
 static RING: Mutex<Option<Ring>> = Mutex::new(None);
 type Ring = (Sound, Option<String>, Arc<AtomicBool>);
@@ -311,6 +343,10 @@ pub struct Snap {
     pub others: Vec<Id>,
     /// Sorted: who is live in my channel (me included); empty unless connected.
     pub streams: Vec<Id>,
+    /// Sorted: who watches my stream. Nothing feeds it yet (STREAM_UPDATE is not read).
+    pub viewers: Vec<Id>,
+    /// My camera is on in the call.
+    pub camera: bool,
     pub mute: bool,
     pub deaf: bool,
     /// Push to talk: the key is held.
@@ -335,6 +371,8 @@ impl Snap {
             connected,
             others,
             streams,
+            viewers: Vec::new(),
+            camera: connected && state.voice.video.camera_on,
             mute,
             deaf,
             ptt: ptt_mode && connected && me.is_some_and(|m| state.voice.speaking.contains(&m)),
@@ -371,7 +409,8 @@ impl Cues {
         } else if mine.is_some() && mine != self.joined {
             self.joined = mine;
             self.settle = Some(t + SETTLE);
-            Some(Sound::Join)
+            // From one connected channel straight to another, without my asking (a request shows as joining first): moved.
+            Some(if prev.connected && prev.channel.is_some() { Sound::Moved } else { Sound::Join })
         } else {
             None
         };
@@ -383,6 +422,7 @@ impl Cues {
             None
         };
         let same_call = mine.is_some() && prev.connected && prev.channel == now.channel && me.is_none();
+        let camera = (same_call && now.camera != prev.camera).then_some(if now.camera { Sound::CameraOn } else { Sound::CameraOff });
         let ptt = (same_call && now.ptt != prev.ptt).then_some(if now.ptt { Sound::PttOn } else { Sound::PttOff });
         let settled = now.gateway && self.settle.is_none_or(|s| t >= s);
         let crowd = (same_call && settled)
@@ -396,12 +436,16 @@ impl Cues {
                     Some(Sound::StreamEnd)
                 } else if gone(&now.streams, &prev.streams) {
                     Some(Sound::StreamStart)
+                } else if gone(&prev.viewers, &now.viewers) {
+                    Some(Sound::ViewerLeave)
+                } else if gone(&now.viewers, &prev.viewers) {
+                    Some(Sound::ViewerJoin)
                 } else {
                     None
                 }
             })
             .flatten();
-        switch.or(me).or(ptt).or(crowd)
+        switch.or(me).or(camera).or(ptt).or(crowd)
     }
 }
 
@@ -437,8 +481,10 @@ mod tests {
         s.sounds.enabled = false;
         assert_eq!(g(&s, Sound::Message, false, false), None);
         let keys: std::collections::HashSet<_> = Sound::ALL.iter().map(|x| x.key()).collect();
-        assert_eq!(keys.len(), 15);
-        assert!(Sound::ALL.iter().enumerate().all(|(i, x)| *x as usize == i));
+        assert_eq!(keys.len(), 18);
+        assert!(Sound::ALL.iter().chain(&Sound::UNWIRED).enumerate().all(|(i, x)| *x as usize == i), "the table index of each sound");
+        let all: std::collections::HashSet<_> = Sound::ALL.iter().chain(&Sound::UNWIRED).map(|x| x.key()).collect();
+        assert_eq!(all.len(), Sound::COUNT);
     }
 
     #[test]
@@ -522,10 +568,27 @@ mod tests {
             ],
         );
         assert_eq!(out, vec![None; 4]);
-        // Another channel plays Join, leaving Disconnect; a join that never connected is silent.
+        // My camera, in a call only; a moderator's move is Moved, my own switch (joining first) is Join.
         let mut c = Cues::default();
         c.step(in_call(&[], &[]), t0);
+        assert_eq!(c.step(Snap { camera: true, ..in_call(&[], &[]) }, t0), Some(Sound::CameraOn));
+        assert_eq!(c.step(Snap { camera: true, ..in_call(&[], &[]) }, t0), None);
+        assert_eq!(c.step(in_call(&[], &[]), t0), Some(Sound::CameraOff));
+        assert_eq!(c.step(Snap { channel: Some(C2), connected: true, ..snap() }, t0), Some(Sound::Moved));
+        let mut c = Cues::default();
+        c.step(in_call(&[], &[]), t0);
+        assert_eq!(c.step(Snap { channel: Some(C2), ..snap() }, t0), None, "joining");
         assert_eq!(c.step(Snap { channel: Some(C2), connected: true, ..snap() }, t0), Some(Sound::Join));
+        // Viewers of my stream, once something feeds them.
+        let mut c = Cues::default();
+        c.step(in_call(&[], &[A]), t0);
+        let later = t0 + Duration::from_secs(3);
+        assert_eq!(c.step(Snap { viewers: vec![B], ..in_call(&[], &[A]) }, later), Some(Sound::ViewerJoin));
+        assert_eq!(c.step(in_call(&[], &[A]), later), Some(Sound::ViewerLeave));
+        // A join that never connected is silent; leaving plays Disconnect.
+        let mut c = Cues::default();
+        c.step(in_call(&[], &[]), t0);
+        assert_eq!(c.step(Snap { channel: Some(C2), connected: true, ..snap() }, t0), Some(Sound::Moved));
         assert_eq!(c.step(snap(), t0), Some(Sound::Disconnect));
         c.step(Snap { channel: Some(C1), ..snap() }, t0);
         assert_eq!(c.step(snap(), t0), None);

@@ -74,6 +74,11 @@ fn recipe(sound: Sound) -> Recipe {
         Sound::Undeafen => (&CLICK, vec![n(0.0, B4, 40.0, 0.9), n(45.0, E5, 90.0, 1.0)], None, -10.0),
         Sound::PttOn => (&CLICK, vec![n(0.0, D6, 14.0, 1.0)], None, -15.0),
         Sound::PttOff => (&CLICK, vec![n(0.0, A5, 10.0, 1.0)], None, -17.0),
+        Sound::CameraOn => (&CLICK, vec![n(0.0, E5, 35.0, 0.9), n(40.0, A5, 90.0, 1.0)], None, -11.0),
+        Sound::CameraOff => (&CLICK, vec![n(0.0, A5, 30.0, 0.9), n(35.0, E5, 60.0, 1.0)], None, -13.0),
+        Sound::Moved => (&KNOCK, vec![n(0.0, D5, 70.0, 0.8), n(80.0, FS5, 70.0, 0.9), n(160.0, A5, 200.0, 1.0)], None, -8.0),
+        Sound::ViewerJoin => (&KNOCK, vec![n(0.0, FS5, 60.0, 0.8), n(70.0, B5, 150.0, 1.0)], None, -9.0),
+        Sound::ViewerLeave => (&KNOCK, vec![n(0.0, B5, 50.0, 0.9), n(50.0, FS5, 90.0, 1.0)], None, -11.0),
         Sound::StreamStart => {
             (&BELL, vec![n(0.0, E5, 45.0, 0.7), n(35.0, A5, 45.0, 0.75), n(70.0, B5, 45.0, 0.8), n(105.0, E6, 260.0, 1.0)], None, -8.0)
         }
@@ -154,7 +159,7 @@ mod tests {
 
     #[test]
     fn clean_and_at_level() {
-        for s in Sound::ALL {
+        for s in Sound::ALL.into_iter().chain(Sound::UNWIRED) {
             let pcm = render(s);
             assert!(pcm.iter().all(|x| x.is_finite()), "{s:?}");
             let peak_db = 20.0 * pcm.iter().fold(0.0f32, |m, x| m.max(x.abs())).log10();
@@ -177,6 +182,8 @@ mod tests {
             (Sound::Mute, Sound::Unmute),
             (Sound::Deafen, Sound::Undeafen),
             (Sound::PttOff, Sound::PttOn),
+            (Sound::CameraOff, Sound::CameraOn),
+            (Sound::ViewerLeave, Sound::ViewerJoin),
         ] {
             assert!(audible_ms(out) < audible_ms(on), "{out:?} {} vs {on:?} {}", audible_ms(out), audible_ms(on));
         }
@@ -188,7 +195,7 @@ mod tests {
     fn export_wavs() {
         let dir = std::env::var_os("RUSTCORD_SOUND_OUT").map_or_else(|| std::env::temp_dir().join("rustcord-sounds"), Into::into);
         std::fs::create_dir_all(&dir).unwrap();
-        for s in Sound::ALL {
+        for s in Sound::ALL.into_iter().chain(Sound::UNWIRED) {
             let pcm: Vec<u8> = render(s).iter().flat_map(|x| ((x * 32767.0) as i16).to_le_bytes()).collect();
             let mut w = Vec::new();
             w.extend(b"RIFF");
