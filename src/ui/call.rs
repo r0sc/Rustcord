@@ -77,6 +77,9 @@ pub struct CallUi {
     frames: Option<Arc<VideoFrames>>,
     /// Screen share picker form (screen_share.rs).
     pub(super) share: ShareForm,
+    /// People whose camera I turned off for myself ("Disable video"): their tile shows the avatar and
+    /// their video is not asked for. Only for this call.
+    video_off: HashSet<Id>,
     /// The camera preview dialog before going live (`preview.rs`).
     cam_preview: bool,
     /// Header menu: tiles of people with no video or stream are left out (while anyone has one).
@@ -144,6 +147,7 @@ pub fn sync(view: &mut ViewState, state: &mut AppState, cmd: &CommandSender, fra
         None => {
             ui.watching.clear();
             ui.focus = None;
+            ui.video_off.clear();
         }
         Some(_) if !is_open(state) => {
             for (stream_key, _) in ui.watching.drain() {
@@ -300,6 +304,12 @@ fn not_in_call(recipients: &[Id], here: &[Id], ringing: &[Id], me: Option<Id>) -
     recipients.iter().copied().filter(|u| Some(*u) != me && !here.contains(u) && !ringing.contains(u)).collect()
 }
 
+/// Whether a tile shows a person's camera: mine while it is on, theirs while it is on and I have not
+/// turned it off for myself (Disable video).
+fn camera_shown(mine: bool, my_camera_on: bool, their_camera_on: bool, disabled: bool) -> bool {
+    if mine { my_camera_on } else { their_camera_on && !disabled }
+}
+
 /// Stream tiles first, then everyone in the call by name; me even before my voice state echoes.
 fn tiles(cx: &UiCx<'_>, ch: Id) -> Vec<Tile> {
     let s = &*cx.state;
@@ -324,7 +334,7 @@ fn tiles(cx: &UiCx<'_>, ch: Id) -> Vec<Tile> {
         }
         let stream = if mine { v.screen_share.clone() } else { flag(|v| v.self_stream).then(|| stream_key(guild_id, ch, id)) };
         let cam = VideoKey::User(id);
-        let camera = if mine { v.camera_on } else { v.remote.contains_key(&cam) };
+        let camera = camera_shown(mine, v.camera_on, v.remote.contains_key(&cam), cx.view.call_ui.video_off.contains(&id));
         if let Some(k) = &stream {
             let key = VideoKey::Stream(k.clone());
             let video = (mine || v.remote.contains_key(&key)).then_some(key);
@@ -727,6 +737,29 @@ fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: &Tile, rect: Rect, (glow, arriv
             }
         }
     }
+    // Disable video / Enable video: their camera is on in the call; this changes only what I see.
+    if matches!(t.key, TileKey::User(_)) && !t.mine && cx.state.voice.video.remote.contains_key(&VideoKey::User(t.user)) {
+        let off = cx.view.call_ui.video_off.contains(&t.user);
+        let hot = ui.rect_contains_pointer(rect) || cx.view.call_ui.focus.as_ref() == Some(&t.key);
+        let x = Rect::from_min_size(pos2(rect.right() - 40.0, rect.top() + 8.0), Vec2::splat(32.0));
+        let id = ui.make_persistent_id(("call_video_off", t.user));
+        // Always there while off (it is the way back); otherwise on hover or while the tile has focus.
+        let resp = ui.interact(x, id, if hot || off { Sense::click() } else { Sense::focusable_noninteractive() });
+        if hot || off || resp.has_focus() {
+            let alpha = if resp.hovered() || resp.has_focus() { 230 } else { 170 };
+            ui.painter().circle_filled(x.center(), 16.0, Color32::from_black_alpha(alpha));
+            let icon = if off { Icon::Camera } else { Icon::CameraOff };
+            icons::paint(ui.painter(), icon, Rect::from_center_size(x.center(), Vec2::splat(16.0)), FG, Color32::TRANSPARENT);
+        }
+        let tip = if off { format!("Enable {}'s video", t.name) } else { format!("Disable {}'s video", t.name) };
+        resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &tip));
+        if resp.on_hover_text(&tip).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            let set = &mut cx.view.call_ui.video_off;
+            if !set.remove(&t.user) {
+                set.insert(t.user);
+            }
+        }
+    }
     // Also while joining or before the first frame (a watch that never decodes must be stoppable).
     let call = &cx.view.call_ui;
     let stoppable = |k: &String| call.watching.contains_key(k) || cx.state.voice.video.remote.contains_key(&VideoKey::Stream(k.clone()));
@@ -1035,6 +1068,8 @@ pub(super) fn demo(cx: &mut UiCx<'_>) {
                 cx.view.call_ui.cam_preview = true;
                 demo_frame(&frames, VideoKey::User(me), (1280, 720), false);
             }
+            // The fourth person's camera turned off for me.
+            "videooff" => cx.view.call_ui.video_off.extend(others.get(3)),
             "hidevoice" => cx.view.call_ui.hide_voice_only = true,
             "hidestrip" => cx.view.call_ui.hide_strip = true,
             "connecting" => cx.state.voice.connected = false,
@@ -1125,6 +1160,36 @@ fn demo_frame(frames: &VideoFrames, key: VideoKey, (w, h): (u32, u32), desktop: 
 mod tests {
     use super::*;
     use crate::voice::video::VideoEvent;
+
+    #[test]
+    fn disabling_video_hides_only_their_camera_for_me() {
+        assert!(camera_shown(false, false, true, false), "their camera is on");
+        assert!(!camera_shown(false, false, true, true), "disabled for me");
+        assert!(!camera_shown(false, false, false, false), "their camera is off");
+        assert!(camera_shown(true, true, false, true), "my own camera is never disabled");
+        assert!(!camera_shown(true, false, true, false));
+    }
+
+    #[test]
+    fn a_disabled_camera_is_not_asked_for_and_a_new_call_starts_over() {
+        let ctx = egui::Context::default();
+        let frames = Arc::new(VideoFrames::new(ctx.clone()));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let cmd = CommandSender(tx);
+        let (mut state, mut view) = (AppState::default(), ViewState::default());
+        let p = egui::Painter::new(ctx, egui::LayerId::background(), Rect::EVERYTHING);
+        let r = Rect::from_min_size(pos2(0.0, 0.0), vec2(16.0, 9.0));
+        let key = VideoKey::User(Id(5));
+        sync(&mut view, &mut state, &cmd, &frames);
+        // Painted: asked for. Not painted the next pass (the tile shows the avatar): asked to stop.
+        paint_video(&p, &mut view.call_ui, &key, r, false);
+        sync(&mut view, &mut state, &cmd, &frames);
+        assert!(matches!(rx.try_recv(), Ok(Command::Video(VideoCommand::SetVideoVisible { visible: true, .. }))));
+        view.call_ui.video_off.insert(Id(5));
+        sync(&mut view, &mut state, &cmd, &frames);
+        assert!(matches!(rx.try_recv(), Ok(Command::Video(VideoCommand::SetVideoVisible { visible: false, .. }))));
+        assert!(view.call_ui.video_off.is_empty(), "no call here: a finished call forgets it");
+    }
 
     #[test]
     fn the_priority_key_needs_a_server_channel_and_the_permission() {
