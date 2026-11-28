@@ -99,7 +99,7 @@ impl Page {
     pub fn from_name(name: &str) -> Option<Page> {
         let id = |prefix: &str| name.strip_prefix(prefix)?.parse().ok().map(Id);
         (Page::SERVER.into_iter().chain(Page::PEOPLE).chain(Page::MODERATION))
-            .find(|p| p.title().eq_ignore_ascii_case(name) || (*p == Page::Safety && name.eq_ignore_ascii_case("safety")))
+            .find(|p| p.title().eq_ignore_ascii_case(name) || (*p == Page::Safety && name.eq_ignore_ascii_case("safety")) || (*p == Page::Template && name.eq_ignore_ascii_case("template")))
             .or_else(|| id("role-").map(Page::Role))
             .or_else(|| id("channel-").map(Page::Channel))
     }
