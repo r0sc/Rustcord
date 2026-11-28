@@ -27,6 +27,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
+pub mod automod;
 mod extras;
 mod integrations;
 mod links;
@@ -35,6 +36,7 @@ mod soundboard;
 
 use raw::{Failed, Payload};
 
+pub use automod::{Rule, RuleForm, RuleKind};
 pub use integrations::{AddedBy, Integration, IntegrationApp, MAX_INTEGRATIONS, Webhook, WebhookSource, webhook_problem};
 pub use soundboard::{SoundFile, read_sound, sound_name_problem, soundboard_slots};
 pub use links::{Requirement, RoleLinks, comparison, is_flag};

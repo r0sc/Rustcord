@@ -7,7 +7,8 @@
 //! `DeleteEmoji`); User Management: Members (op 37 list + `ChatCommand::SearchMembers`; roles,
 //! nickname, kick, ban through server_menu.rs), Invites (`InvitesView` + `FetchGuildInvites`,
 //! `DeleteInvite`), Bans (`BansView` + `FetchBans` paging, `Unban`); Moderation: Safety Setup
-//! (verification level, explicit media filter: `UpdateGuild`; 2FA requirement: `SetGuildMfa`);
+//! (verification level, explicit media filter: `UpdateGuild`; 2FA requirement: `SetGuildMfa`), AutoMod
+//! (rules: `SaveAutoModRule`, `DeleteAutoModRule`);
 //! last, the owner's red Delete server row (its question is drawn here, over any page; the
 //! guild's own settings come from `fetch_config`). `Page::Channel` is Edit
 //! Channel / Edit Category with its own nav: Overview (name, topic, slowmode, age-restricted,
@@ -57,6 +58,8 @@ pub enum Page {
     Bans,
     /// Safety Setup: verification level, explicit media filter, the 2FA requirement.
     Safety,
+    /// AutoMod rules: blocked words, spam, mention spam, member profiles.
+    AutoMod,
     /// Edit Channel / Edit Category of this channel.
     Channel(Id),
     /// Roles > Edit Role.
@@ -67,7 +70,7 @@ impl Page {
     /// Nav groups: the server's own pages, then User Management.
     const SERVER: [Page; 7] = [Page::Overview, Page::Roles, Page::Emoji, Page::Stickers, Page::Soundboard, Page::Widget, Page::Template];
     const PEOPLE: [Page; 3] = [Page::Members, Page::Invites, Page::Bans];
-    const MODERATION: [Page; 1] = [Page::Safety];
+    const MODERATION: [Page; 2] = [Page::Safety, Page::AutoMod];
     const APPS: [Page; 2] = [Page::Integrations, Page::Webhooks];
 
     pub fn title(self) -> &'static str {
@@ -85,6 +88,7 @@ impl Page {
             Page::Invites => "Invites",
             Page::Bans => "Bans",
             Page::Safety => "Safety setup",
+            Page::AutoMod => "AutoMod",
         }
     }
 
@@ -104,10 +108,11 @@ impl Page {
             Page::Invites => Icon::Link,
             Page::Bans => Icon::Ban,
             Page::Safety => Icon::Lock,
+            Page::AutoMod => Icon::Block,
         }
     }
 
-    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, roles, emoji, stickers, soundboard, widget, template, integrations, webhooks, members, invites, bans, safety,
+    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, roles, emoji, stickers, soundboard, widget, template, integrations, webhooks, members, invites, bans, safety, automod,
     /// `role-<id>` (Edit Role), `channel-<id>` (Edit Channel).
     pub fn from_name(name: &str) -> Option<Page> {
         let id = |prefix: &str| name.strip_prefix(prefix)?.parse().ok().map(Id);
@@ -130,6 +135,7 @@ impl Page {
             Page::Template => ok(AccountCommand::CreateTemplate { guild_id, name: String::new(), description: String::new() }),
             Page::Integrations => integrations::allowed(state, guild_id).is_ok(),
             Page::Webhooks => webhooks::allowed(state, guild_id).is_ok(),
+            Page::AutoMod => automod::allowed(state, guild_id).is_ok(),
             Page::Members => state.guild_permissions(guild_id) & (perm::KICK_MEMBERS | perm::BAN_MEMBERS | perm::MANAGE_ROLES | perm::MANAGE_NICKNAMES) != 0,
             Page::Invites => ok(AccountCommand::FetchGuildInvites { guild_id }),
             Page::Bans => ok(AccountCommand::FetchBans { guild_id, after: None }),
@@ -180,6 +186,8 @@ pub struct ServerSettingsUi {
     template: template::Draft,
     /// Webhooks: the form of a new webhook or the one being edited.
     webhook: webhooks::Draft,
+    /// AutoMod: the rule being made or changed.
+    automod: automod::Draft,
     /// Edit role > Links.
     links: roles::links::Draft,
     /// Roles: the role being dragged.
@@ -282,6 +290,7 @@ fn enter(cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
         Page::Template => template::fetch(cx, guild_id),
         Page::Integrations => integrations::fetch(cx, guild_id),
         Page::Webhooks => webhooks::fetch(cx, guild_id),
+        Page::AutoMod => automod::fetch(cx, guild_id),
         _ => {}
     }
 }
@@ -441,6 +450,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
             Page::Template => template::template(ui, cx, guild_id),
             Page::Integrations => integrations::integrations(ui, cx, guild_id),
             Page::Webhooks => webhooks::webhooks(ui, cx, guild_id),
+            Page::AutoMod => automod::automod(ui, cx, guild_id),
             Page::Members => members(ui, cx, guild_id),
             Page::Invites => invites(ui, cx, guild_id),
             Page::Bans => bans(ui, cx, guild_id),
@@ -634,6 +644,7 @@ fn role_color(r: &GuildRole, pal: &Pal) -> Color32 {
     if r.color == 0 { pal.muted } else { rgb(r.color) }
 }
 
+mod automod;
 mod channel;
 mod integrations;
 mod members;
@@ -667,6 +678,7 @@ mod tests {
         assert_eq!(Page::from_name("soundboard"), Some(Page::Soundboard));
         assert_eq!(Page::from_name("integrations"), Some(Page::Integrations));
         assert_eq!(Page::from_name("webhooks"), Some(Page::Webhooks));
+        assert_eq!(Page::from_name("automod"), Some(Page::AutoMod));
         assert_eq!(Page::from_name("role-42"), Some(Page::Role(Id(42))));
         assert_eq!(Page::from_name("channel-7"), Some(Page::Channel(Id(7))));
         assert_eq!(Page::from_name(""), None);

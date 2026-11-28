@@ -258,6 +258,12 @@ pub enum AccountCommand {
     UpdateSound { guild_id: Id, sound_id: Id, name: String, volume: f32, emoji: Option<Option<String>> },
     /// `DELETE /guilds/{g}/soundboard-sounds/{id}` (confirm first).
     DeleteSound { guild_id: Id, sound_id: Id },
+    /// `POST /guilds/{g}/auto-moderation/rules` (no `rule_id`) or `PATCH .../rules/{id}` with
+    /// `body` (`RuleForm::body`, or `{"enabled"}` for a switch): one request per Save. Manage
+    /// Server; the page asks `FetchServerExtra` again.
+    SaveAutoModRule { guild_id: Id, rule_id: Option<Id>, body: serde_json::Value },
+    /// `DELETE /guilds/{g}/auto-moderation/rules/{id}` (confirm first).
+    DeleteAutoModRule { guild_id: Id, rule_id: Id },
 }
 
 /// Fields of `AccountCommand::UpdateGuild`; None = unchanged.
@@ -487,6 +493,8 @@ pub enum OpKind {
     UploadSound,
     UpdateSound,
     DeleteSound,
+    SaveAutoModRule,
+    DeleteAutoModRule,
 }
 
 impl AccountCommand {
@@ -585,6 +593,8 @@ impl AccountCommand {
             C::UploadSound { guild_id, .. } => (OpKind::UploadSound, Some(*guild_id)),
             C::UpdateSound { sound_id, .. } => (OpKind::UpdateSound, Some(*sound_id)),
             C::DeleteSound { sound_id, .. } => (OpKind::DeleteSound, Some(*sound_id)),
+            C::SaveAutoModRule { guild_id, rule_id, .. } => (OpKind::SaveAutoModRule, Some(rule_id.unwrap_or(*guild_id))),
+            C::DeleteAutoModRule { rule_id, .. } => (OpKind::DeleteAutoModRule, Some(*rule_id)),
         };
         AccountOp { kind, target }
     }
@@ -644,6 +654,8 @@ impl AccountCommand {
                 | C::UploadSound { .. }
                 | C::UpdateSound { .. }
                 | C::DeleteSound { .. }
+                | C::SaveAutoModRule { .. }
+                | C::DeleteAutoModRule { .. }
                 | C::DeleteInvite { .. }
                 | C::SyncChannelPermissions { .. }
                 | C::SetPermissionOverwrite { .. }
@@ -1247,6 +1259,12 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
         C::DeleteSound { guild_id, sound_id } => {
             rest(session, sink, move |api| async move { api.delete_sound(guild_id, sound_id).await }, done(op, "Could not delete the sound"));
         }
+        C::SaveAutoModRule { guild_id, rule_id, body } => {
+            rest(session, sink, move |api| async move { api.save_automod_rule(guild_id, rule_id, body).await }, done(op, "Could not save the rule"));
+        }
+        C::DeleteAutoModRule { guild_id, rule_id } => {
+            rest(session, sink, move |api| async move { api.delete_automod_rule(guild_id, rule_id).await }, done(op, "Could not delete the rule"));
+        }
         C::SubmitJoinRequest { guild_id, version, form_fields } => rest(
             session,
             sink,
@@ -1354,6 +1372,8 @@ mod tests {
             AccountCommand::UploadSound { guild_id: g, name: "a".into(), path: PathBuf::new(), volume: 1.0, emoji: None },
             AccountCommand::UpdateSound { guild_id: g, sound_id: u, name: "a".into(), volume: 1.0, emoji: None },
             AccountCommand::DeleteSound { guild_id: g, sound_id: u },
+            AccountCommand::SaveAutoModRule { guild_id: g, rule_id: None, body: serde_json::Value::Null },
+            AccountCommand::DeleteAutoModRule { guild_id: g, rule_id: u },
             AccountCommand::UpdateEmoji { guild_id: g, emoji_id: u, name: "a".into(), roles: Vec::new() },
             AccountCommand::DeleteInvite { code: "x".into() },
         ] {

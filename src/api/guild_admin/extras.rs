@@ -5,6 +5,7 @@
 
 use super::raw::{FormFile, multipart};
 use super::integrations::{Integration, Webhook};
+use super::automod::Rule;
 use super::links::RoleLinks;
 use super::{ApiClient, ApiError, json_of, local};
 use crate::model::Id;
@@ -28,6 +29,8 @@ pub enum ExtraKind {
     Template,
     Integrations,
     Webhooks,
+    /// AutoMod rules.
+    AutoMod,
     /// A role's connection requirements (Roles > Links).
     RoleLinks(Id),
 }
@@ -92,6 +95,7 @@ pub enum Extra {
     Template(Option<Template>),
     Integrations(Vec<Integration>),
     Webhooks(Vec<Webhook>),
+    AutoMod(Vec<Rule>),
     RoleLinks(RoleLinks),
 }
 
@@ -106,6 +110,7 @@ pub struct ServerExtras {
     pub template: Option<Result<Option<Template>, String>>,
     pub integrations: Option<Result<Vec<Integration>, String>>,
     pub webhooks: Option<Result<Vec<Webhook>, String>>,
+    pub automod: Option<Result<Vec<Rule>, String>>,
     /// The role asked about and its link settings.
     pub role_links: Option<(Id, Result<RoleLinks, String>)>,
 }
@@ -122,6 +127,7 @@ impl ServerExtras {
             (_, Ok(Extra::Template(v))) => self.template = Some(Ok(v)),
             (_, Ok(Extra::Integrations(v))) => self.integrations = Some(Ok(v)),
             (_, Ok(Extra::Webhooks(v))) => self.webhooks = Some(Ok(v)),
+            (_, Ok(Extra::AutoMod(v))) => self.automod = Some(Ok(v)),
             (ExtraKind::RoleLinks(r), Ok(Extra::RoleLinks(v))) => self.role_links = Some((r, Ok(v))),
             (ExtraKind::RoleLinks(r), Err(e)) => self.role_links = Some((r, Err(e))),
             (_, Ok(Extra::RoleLinks(_))) => {}
@@ -132,6 +138,7 @@ impl ServerExtras {
             (ExtraKind::Template, Err(e)) => self.template = Some(Err(e)),
             (ExtraKind::Integrations, Err(e)) => self.integrations = Some(Err(e)),
             (ExtraKind::Webhooks, Err(e)) => self.webhooks = Some(Err(e)),
+            (ExtraKind::AutoMod, Err(e)) => self.automod = Some(Err(e)),
         }
     }
 
@@ -146,6 +153,7 @@ impl ServerExtras {
             ExtraKind::Template => self.template = None,
             ExtraKind::Integrations => self.integrations = None,
             ExtraKind::Webhooks => self.webhooks = None,
+            ExtraKind::AutoMod => self.automod = None,
             ExtraKind::RoleLinks(_) => self.role_links = None,
         }
     }
@@ -228,6 +236,7 @@ impl ApiClient {
             ExtraKind::Template => Extra::Template(self.guild_json::<Vec<Template>>(guild_id, "templates").await?.into_iter().next()),
             ExtraKind::Integrations => Extra::Integrations(self.guild_json(guild_id, "integrations").await?),
             ExtraKind::Webhooks => Extra::Webhooks(self.guild_json(guild_id, "webhooks").await?),
+            ExtraKind::AutoMod => Extra::AutoMod(self.automod_rules(guild_id).await?),
             ExtraKind::RoleLinks(role_id) => Extra::RoleLinks(self.role_links(guild_id, role_id).await?),
         })
     }
