@@ -173,6 +173,8 @@ pub struct ServerSettingsUi {
     template: template::Draft,
     /// Webhooks: the form of a new webhook or the one being edited.
     webhook: webhooks::Draft,
+    /// Edit role > Links.
+    links: roles::links::Draft,
     /// Roles: the role being dragged.
     drag: Option<Id>,
     /// The write this page waits on (save bar, emoji upload, revoke).

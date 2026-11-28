@@ -247,6 +247,9 @@ pub enum AccountCommand {
     UpdateWebhook { webhook_id: Id, name: String, channel_id: Id, avatar: Option<Option<PathBuf>> },
     /// `DELETE /webhooks/{id}` (confirm first).
     DeleteWebhook { webhook_id: Id },
+    /// `PUT /guilds/{g}/roles/{r}/connections/configuration` with `body` (`RoleLinks::body`: the
+    /// answer read before, its requirements edited). Manage Roles. UNCONFIRMED wire format.
+    SetRoleLinks { guild_id: Id, role_id: Id, body: serde_json::Value },
 }
 
 /// Fields of `AccountCommand::UpdateGuild`; None = unchanged.
@@ -472,6 +475,7 @@ pub enum OpKind {
     CreateWebhook,
     UpdateWebhook,
     DeleteWebhook,
+    SetRoleLinks,
 }
 
 impl AccountCommand {
@@ -566,6 +570,7 @@ impl AccountCommand {
             C::CreateWebhook { channel_id, .. } => (OpKind::CreateWebhook, Some(*channel_id)),
             C::UpdateWebhook { webhook_id, .. } => (OpKind::UpdateWebhook, Some(*webhook_id)),
             C::DeleteWebhook { webhook_id } => (OpKind::DeleteWebhook, Some(*webhook_id)),
+            C::SetRoleLinks { role_id, .. } => (OpKind::SetRoleLinks, Some(*role_id)),
         };
         AccountOp { kind, target }
     }
@@ -621,6 +626,7 @@ impl AccountCommand {
                 | C::CreateWebhook { .. }
                 | C::UpdateWebhook { .. }
                 | C::DeleteWebhook { .. }
+                | C::SetRoleLinks { .. }
                 | C::DeleteInvite { .. }
                 | C::SyncChannelPermissions { .. }
                 | C::SetPermissionOverwrite { .. }
@@ -1203,6 +1209,12 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
         C::DeleteWebhook { webhook_id } => {
             rest(session, sink, move |api| async move { api.delete_webhook(webhook_id).await }, done(op, "Could not delete the webhook"));
         }
+        C::SetRoleLinks { guild_id, role_id, body } => rest(
+            session,
+            sink,
+            move |api| async move { api.set_role_links(guild_id, role_id, body).await },
+            done(op, "Could not save the role's links"),
+        ),
         C::SubmitJoinRequest { guild_id, version, form_fields } => rest(
             session,
             sink,
@@ -1306,6 +1318,7 @@ mod tests {
             AccountCommand::CreateWebhook { channel_id: u, name: "a".into(), avatar: None },
             AccountCommand::UpdateWebhook { webhook_id: u, name: "a".into(), channel_id: g, avatar: None },
             AccountCommand::DeleteWebhook { webhook_id: u },
+            AccountCommand::SetRoleLinks { guild_id: g, role_id: u, body: serde_json::Value::Null },
             AccountCommand::UpdateEmoji { guild_id: g, emoji_id: u, name: "a".into(), roles: Vec::new() },
             AccountCommand::DeleteInvite { code: "x".into() },
         ] {

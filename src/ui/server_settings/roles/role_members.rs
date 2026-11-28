@@ -11,6 +11,8 @@ pub(super) enum Tab {
     Display,
     Permissions,
     Members,
+    /// Connection requirements (`links.rs`); its own flag lives in the page's drafts.
+    Links,
 }
 
 impl Tab {

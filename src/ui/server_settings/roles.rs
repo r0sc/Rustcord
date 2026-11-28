@@ -1,6 +1,7 @@
 use super::*;
 
 mod role_members;
+pub(super) mod links;
 
 /// New positions after moving the role at `from` to slot `to` (after its removal) of `order`
 /// (highest first, @everyone not included): the roles in between take over the positions of
@@ -267,7 +268,7 @@ pub(super) const PERMS: &[(&str, &[PermRow])] = &[
 ];
 
 pub(super) fn role_editor(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, role_id: Id) {
-    settled(cx);
+    let saved = settled(cx).is_some();
     let pal = Pal::new(cx.theme);
     let theme = &*cx.theme;
     let state = &*cx.state;
@@ -296,12 +297,20 @@ pub(super) fn role_editor(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, ro
     }
     if !everyone {
         // Display | Permissions | Manage members: the shared segmented control (§9), never an accent underline.
-        let mut tab = role_members::Tab::of(s.perms_tab, role_members::active(ui, role_id));
-        let tabs = [(role_members::Tab::Display, "Display"), (role_members::Tab::Permissions, "Permissions"), (role_members::Tab::Members, "Manage members")];
-        ui.allocate_ui(vec2(ui.available_width().min(460.0), 36.0), |ui| crate::ui::login::segmented(ui, theme, &mut tab, &tabs));
+        links::demo_open(&mut s.links);
+        let mut tab = if s.links.open { role_members::Tab::Links } else { role_members::Tab::of(s.perms_tab, role_members::active(ui, role_id)) };
+        let tabs = [(role_members::Tab::Display, "Display"), (role_members::Tab::Permissions, "Permissions"), (role_members::Tab::Members, "Manage members"), (role_members::Tab::Links, "Links")];
+        ui.allocate_ui(vec2(ui.available_width().min(580.0), 36.0), |ui| crate::ui::login::segmented(ui, theme, &mut tab, &tabs));
         let (perms, members) = tab.flags();
         s.perms_tab = perms;
+        s.links.open = tab == role_members::Tab::Links;
         role_members::set_active(ui, role_id, members);
+        if s.links.open {
+            // Its own draft and save bar.
+            apply(cx, guild_id, acts);
+            links::show(ui, cx, guild_id, role_id, saved, can);
+            return;
+        }
         if members {
             // Nothing here is a draft: no save bar.
             apply(cx, guild_id, acts);
