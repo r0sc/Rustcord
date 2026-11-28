@@ -93,6 +93,36 @@ impl AppState {
         });
     }
 
+    // ----- what my permissions allow in a voice channel (the owner and administrators have them all)
+
+    /// Why I can't join voice channel `id`: no Connect, or it is full and I can't move members in.
+    pub fn join_block(&self, id: Id) -> Option<&'static str> {
+        let ch = self.channels.get(&id)?;
+        let here = self.voice_states.get(&id);
+        let me_in = self.me.as_ref().is_some_and(|m| here.is_some_and(|s| s.contains_key(&m.id)));
+        join_block(self.channel_permissions(id), ch.user_limit.unwrap_or(0), here.map_or(0, HashMap::len), me_in)
+    }
+
+    /// Speak: without it I stay muted in `id`.
+    pub fn can_speak(&self, id: Id) -> bool {
+        self.allowed(id, perm::SPEAK)
+    }
+
+    /// Video: the camera and Go Live (Discord's Stream permission).
+    pub fn can_video(&self, id: Id) -> bool {
+        self.allowed(id, perm::STREAM)
+    }
+
+    /// Use Voice Activity: without it the channel is push to talk for me.
+    pub fn can_use_vad(&self, id: Id) -> bool {
+        self.allowed(id, perm::USE_VAD)
+    }
+
+    /// A channel the cache does not know blocks nothing.
+    fn allowed(&self, id: Id, bit: u64) -> bool {
+        !self.channels.contains_key(&id) || self.channel_permissions(id) & bit != 0
+    }
+
     // ----- stage channels
 
     /// Stage moderators run the stage: Manage Channels, Mute Members and Move Members there
@@ -126,6 +156,19 @@ impl AppState {
     pub fn hand_raised(&self, channel_id: Id, user_id: Id) -> bool {
         self.voice_states.get(&channel_id).and_then(|m| m.get(&user_id)).is_some_and(|v| v.suppress && v.request_to_speak_timestamp.is_some())
     }
+}
+
+/// The toast when I may not join a voice channel.
+pub const NO_CONNECT: &str = "You don't have permission to join this voice channel.";
+/// The toast when it is full.
+pub const FULL: &str = "This voice channel is full.";
+
+/// `join_block` from plain numbers: my permissions there, its user limit, how many are in, whether I am.
+fn join_block(perms: u64, limit: u32, inside: usize, me_in: bool) -> Option<&'static str> {
+    if perms & perm::CONNECT == 0 {
+        return Some(NO_CONNECT);
+    }
+    (limit > 0 && !me_in && inside >= limit as usize && perms & perm::MOVE_MEMBERS == 0).then_some(FULL)
 }
 
 #[cfg(test)]
@@ -175,5 +218,36 @@ mod tests {
         assert!(!s.can_moderate_stage(CH) && s.can_request_to_speak(CH));
         s.guilds[0].roles = role(perm::MANAGE_CHANNELS | perm::MUTE_MEMBERS | perm::MOVE_MEMBERS);
         assert!(s.can_moderate_stage(CH) && !s.can_request_to_speak(CH));
+    }
+
+    #[test]
+    fn a_locked_or_full_channel_blocks_a_join_unless_i_may_move_members() {
+        assert_eq!(join_block(0, 0, 0, false), Some(NO_CONNECT));
+        assert_eq!(join_block(perm::CONNECT, 0, 50, false), None, "no limit");
+        assert_eq!(join_block(perm::CONNECT, 2, 2, false), Some(FULL));
+        assert_eq!(join_block(perm::CONNECT, 2, 1, false), None);
+        assert_eq!(join_block(perm::CONNECT, 2, 2, true), None, "already inside");
+        assert_eq!(join_block(perm::CONNECT | perm::MOVE_MEMBERS, 2, 2, false), None, "Move Members goes past the limit");
+        assert_eq!(join_block(perm::ALL, 1, 1, false), None, "owners and administrators");
+    }
+
+    #[test]
+    fn voice_permissions_follow_the_channel_overwrites() {
+        const VC: Id = Id(7);
+        let mut s = AppState { me: Some(User { id: ME, ..Default::default() }), ..Default::default() };
+        let everyone = perm::VIEW_CHANNEL | perm::CONNECT | perm::SPEAK | perm::STREAM | perm::USE_VAD;
+        s.guilds = vec![Guild { id: G, owner_id: Id(99), roles: vec![Role { id: G, permissions: Perms(everyone), ..Default::default() }], ..Default::default() }];
+        s.my_members.insert(G, Member::default());
+        let deny = |bits| vec![Overwrite { id: G, kind: 0, allow: Perms(0), deny: Perms(bits) }];
+        let voice = |overwrites, limit| Channel { id: VC, kind: channel_type::GUILD_VOICE, guild_id: Some(G), permission_overwrites: overwrites, user_limit: limit, ..Default::default() };
+        s.channels.insert(VC, voice(Vec::new(), Some(1)));
+        assert!(s.join_block(VC).is_none() && s.can_speak(VC) && s.can_video(VC) && s.can_use_vad(VC));
+        s.voice_states.insert(VC, [(Id(2), VoiceState { channel_id: Some(VC), guild_id: Some(G), user_id: Id(2), ..Default::default() })].into_iter().collect());
+        assert_eq!(s.join_block(VC), Some(FULL));
+        s.channels.insert(VC, voice(deny(perm::CONNECT | perm::SPEAK | perm::STREAM | perm::USE_VAD), None));
+        assert_eq!(s.join_block(VC), Some(NO_CONNECT));
+        assert!(!s.can_speak(VC) && !s.can_video(VC) && !s.can_use_vad(VC));
+        // Without a view of the channel nothing is allowed; an unknown channel blocks nothing.
+        assert!(s.can_speak(Id(404)) && s.join_block(Id(404)).is_none());
     }
 }

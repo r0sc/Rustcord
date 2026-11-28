@@ -85,6 +85,34 @@ pub(in crate::ui) fn demo(cx: &mut UiCx<'_>) {
                 }
                 states.insert(me, VoiceState { guild_id, channel_id: Some(ch), user_id: me, suppress: true, ..Default::default() });
             }
+            // The connected channel takes Speak, Video and Use Voice Activity from everyone.
+            "denied" => {
+                let bits = crate::model::perm::SPEAK | crate::model::perm::STREAM | crate::model::perm::USE_VAD;
+                if let (Some(c), Some(g)) = (cx.state.channels.get_mut(&ch), guild_id) {
+                    c.permission_overwrites.push(crate::model::Overwrite { id: g, kind: 0, allow: crate::model::Perms(0), deny: crate::model::Perms(bits) });
+                }
+            }
+            // Two more voice rooms in this server: one I may not join (a lock), one full (limit 2, two inside).
+            "rooms" => {
+                let parent = cx.state.channels.get(&ch).and_then(|c| c.parent_id);
+                let room = |n: u64, name: &str, limit: Option<u32>, deny: u64| crate::model::Channel {
+                    id: Id(ch.0 + n),
+                    kind: crate::model::channel_type::GUILD_VOICE,
+                    guild_id,
+                    parent_id: parent,
+                    name: Some(name.into()),
+                    position: n as i32 + 5,
+                    user_limit: limit,
+                    permission_overwrites: guild_id.map(|g| crate::model::Overwrite { id: g, kind: 0, allow: crate::model::Perms(0), deny: crate::model::Perms(deny) }).into_iter().collect(),
+                    ..Default::default()
+                };
+                let (locked, full) = (room(1, "Staff room", None, crate::model::perm::CONNECT), room(2, "Small room", Some(2), 0));
+                cx.state.channels.extend([(locked.id, locked), (full.id, full.clone())]);
+                let states = cx.state.voice_states.entry(full.id).or_default();
+                for &user_id in others.iter().take(2) {
+                    states.insert(user_id, VoiceState { guild_id, channel_id: Some(full.id), user_id, ..Default::default() });
+                }
+            }
             "video" => {
                 let v = &mut cx.state.voice.video;
                 v.camera_on = true;

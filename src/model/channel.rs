@@ -69,6 +69,9 @@ pub struct Channel {
     /// Slowmode seconds (0 = off).
     #[serde(deserialize_with = "null_default")]
     pub rate_limit_per_user: u32,
+    /// Voice channels: the most people allowed in (None / 0 = no limit).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_limit: Option<u32>,
     /// ISO-8601 time of the newest pin (CHANNEL_PINS_UPDATE keeps it current).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_pin_timestamp: Option<String>,

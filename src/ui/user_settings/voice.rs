@@ -296,6 +296,9 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
             }
         }
     });
+    if let Some(ch) = v.channel_id.filter(|c| !cx.state.can_use_vad(*c)) {
+        hint(ui, cx.theme, &format!("You don't have permission to use voice activity in {}, so you need push to talk to be heard there.", cx.state.channel_name(ch)));
+    }
     ui.add_space(16.0);
     match &mut mode {
         InputMode::VoiceActivity { threshold_db } => {

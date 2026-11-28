@@ -38,6 +38,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
+/// Tooltips of the controls my permissions in the channel take away.
+pub(in crate::ui) const NO_VIDEO: &str = "You don't have permission to use video in this channel.";
+const NO_SPEAK: &str = "You don't have permission to speak in this channel.";
+
 /// How long a clicked Ring button waits for the gateway's CALL_UPDATE before it can be clicked again.
 const RING_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -140,6 +144,8 @@ pub fn sync(view: &mut ViewState, state: &mut AppState, cmd: &CommandSender, fra
         cmd.send(video(VideoCommand::StopCameraPreview));
     }
     crate::voice::audio::set_priority_allowed(can_prioritize(state));
+    let here = state.voice.channel_id.filter(|_| state.voice.connected);
+    crate::voice::audio::set_input_permissions(here.is_none_or(|c| state.can_use_vad(c)), here.is_none_or(|c| state.can_speak(c)));
     let ui = &mut view.call_ui;
     ui.frames.get_or_insert_with(|| frames.clone());
     let mut want = std::mem::take(&mut ui.want);
@@ -353,7 +359,7 @@ fn tiles(cx: &UiCx<'_>, ch: Id) -> Vec<Tile> {
         let mine = Some(id) == me;
         let (mut muted, mut deaf) = (flag(|v| v.self_mute || v.mute), flag(|v| v.self_deaf || v.deaf));
         if mine {
-            (muted, deaf) = (muted || cx.view.self_mute, deaf || cx.view.self_deaf);
+            (muted, deaf) = (muted || cx.view.self_mute || !s.can_speak(ch), deaf || cx.view.self_deaf);
         }
         let stream = if mine { v.screen_share.clone() } else { flag(|v| v.self_stream).then(|| stream_key(guild_id, ch, id)) };
         let cam = VideoKey::User(id);
@@ -926,6 +932,9 @@ impl MediaButton<'_> {
 
 /// Camera button: on with the camera picked in Voice & Video settings, or off.
 pub(super) fn toggle_camera(cx: &mut UiCx<'_>) {
+    if !cx.state.voice.video.camera_on && !video_allowed(cx.state) {
+        return cx.view.toast(NO_VIDEO, true);
+    }
     if !cx.state.voice.video.camera_on && preview::wanted(cx) {
         return preview::open(cx);
     }
@@ -936,8 +945,16 @@ pub(super) fn toggle_camera(cx: &mut UiCx<'_>) {
     cx.cmd.send(video(cmd));
 }
 
+/// The camera and Go Live are allowed in the connected channel (the Video permission).
+pub(in crate::ui) fn video_allowed(state: &AppState) -> bool {
+    state.voice.channel_id.is_none_or(|c| state.can_video(c))
+}
+
 /// Screen-share button: the picker, or Stop Streaming while I share or Go Live is connecting.
 pub(super) fn toggle_share(cx: &mut UiCx<'_>) {
+    if !cx.state.voice.video.sharing() && !video_allowed(cx.state) {
+        return cx.view.toast(NO_VIDEO, true);
+    }
     let v = &mut cx.state.voice.video;
     if v.sharing() {
         v.share_starting = false;
@@ -965,17 +982,19 @@ pub(super) fn toggle_mute(cx: &mut UiCx<'_>, mic: bool) {
 fn controls(ui: &mut egui::Ui, cx: &mut UiCx<'_>, bar: Rect) -> f32 {
     let v = &cx.state.voice;
     let (connected, cam, share) = (v.connected, v.video.camera_on, v.video.sharing());
-    let (mute, deaf) = (cx.view.self_mute || cx.view.self_deaf, cx.view.self_deaf);
+    let speak = cx.state.voice.channel_id.is_none_or(|c| cx.state.can_speak(c));
+    let (mute, deaf) = (cx.view.self_mute || cx.view.self_deaf || !speak, cx.view.self_deaf);
     let wait = |tip| if connected { tip } else { "Connecting…" };
-    // Linux / macOS: no camera or screen capture yet (disabled with the reason).
-    let send = connected && capture::SUPPORTED;
-    let unsupported = |tip: &'static str, no: &'static str| if capture::SUPPORTED { tip } else { no };
+    // Linux / macOS: no camera or screen capture yet; without the Video permission neither (disabled with the reason).
+    let video_ok = video_allowed(cx.state);
+    let send = connected && capture::SUPPORTED && video_ok;
+    let unsupported = |tip: &'static str, no: &'static str| if !video_ok { NO_VIDEO } else if capture::SUPPORTED { tip } else { no };
     let sound_tip = soundboard::tip(cx, ui.ctx());
     let buttons = [
         MediaButton { icon: Icon::Camera, tip: unsupported(wait(if cam { "Turn off camera" } else { "Turn on camera" }), capture::NO_CAMERA), on: cam, red: false, slashed: false, enabled: send },
         MediaButton { icon: Icon::Screen, tip: unsupported(wait(if share { "Stop streaming" } else { "Share your screen" }), capture::NO_SHARE), on: share, red: false, slashed: false, enabled: send },
         MediaButton { icon: Icon::Soundboard, tip: if connected { &sound_tip } else { "Connecting…" }, on: false, red: false, slashed: false, enabled: connected },
-        MediaButton { icon: Icon::Mic, tip: if mute { "Unmute" } else { "Mute" }, on: false, red: false, slashed: mute, enabled: true },
+        MediaButton { icon: Icon::Mic, tip: if !speak { NO_SPEAK } else if mute { "Unmute" } else { "Mute" }, on: false, red: false, slashed: mute, enabled: true },
         MediaButton { icon: Icon::Headphones, tip: if deaf { "Undeafen" } else { "Deafen" }, on: false, red: false, slashed: deaf, enabled: true },
         MediaButton { icon: Icon::Hangup, tip: "Disconnect", on: false, red: true, slashed: false, enabled: true },
     ];

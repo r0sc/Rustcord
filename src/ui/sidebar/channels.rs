@@ -11,6 +11,7 @@ mod rows;
 /// Channel list of the selected guild, or the DM list when no guild is selected, on the card
 /// `paint_card` draws. Its bottom is left free for the floating user panel.
 pub fn channel_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    settle_join(&ui.ctx().clone(), cx);
     let edge = line(&cx.theme.colors);
     let guild = cx.state.selected_guild;
     let title = guild.map(|g| cx.state.guild(g).map(|g| g.name.clone()).unwrap_or_default());
@@ -297,11 +298,54 @@ pub(in crate::ui) fn reveal(ctx: &egui::Context, id: Id) {
     ctx.data_mut(|d| d.insert_temp(reveal_id(), id));
 }
 
+/// The voice channel an age question holds back (0 = none): it is joined once the question is
+/// answered with Continue (`settle_join`).
+static JOIN_AFTER_GATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// One join of a voice or stage channel, from a click: refused with the reason when I may not
+/// (no Connect, a full channel), behind the age question first in an age-restricted channel or
+/// server, else sent.
+pub(in crate::ui) fn join_voice(cx: &mut UiCx<'_>, id: Id) {
+    if let Some(why) = cx.state.join_block(id) {
+        return cx.view.toast(why, true);
+    }
+    let Some(ch) = cx.state.channels.get(&id) else { return };
+    let restricted = ch.nsfw || ch.guild_id.and_then(|g| cx.state.guild(g)).is_some_and(|g| g.age_restricted());
+    if restricted {
+        JOIN_AFTER_GATE.store(id.0, std::sync::atomic::Ordering::Relaxed);
+        cx.state.select_channel(id);
+        cx.view.settings_open = false;
+    } else {
+        cx.cmd.send(Command::JoinVoice { guild_id: ch.guild_id, channel_id: id });
+    }
+}
+
+/// Once per pass: the join the age question held back goes ahead after Continue, and is dropped
+/// when another channel is open (Go back).
+fn settle_join(ctx: &egui::Context, cx: &mut UiCx<'_>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let id = Id(JOIN_AFTER_GATE.load(Relaxed));
+    if id.is_zero() {
+        return;
+    }
+    if cx.state.selected_channel != Some(id) {
+        return JOIN_AFTER_GATE.store(0, Relaxed);
+    }
+    if super::super::messages::gate::current(ctx, cx.state, id).is_some() {
+        return;
+    }
+    JOIN_AFTER_GATE.store(0, Relaxed);
+    let guild_id = cx.state.channels.get(&id).and_then(|c| c.guild_id);
+    if cx.state.join_block(id).is_none() && cx.state.voice.channel_id != Some(id) {
+        cx.cmd.send(Command::JoinVoice { guild_id, channel_id: id });
+    }
+}
+
 /// What a click on a channel row does: join a voice or stage channel, else open it.
 pub(in crate::ui) fn open_channel(cx: &mut UiCx<'_>, id: Id) {
     let Some(ch) = cx.state.channels.get(&id) else { return };
     if matches!(ch.kind, ct::GUILD_VOICE | ct::GUILD_STAGE_VOICE) && cx.state.voice.channel_id != Some(id) {
-        cx.cmd.send(Command::JoinVoice { guild_id: ch.guild_id, channel_id: id });
+        join_voice(cx, id);
     } else {
         cx.state.select_channel(id);
         cx.view.settings_open = false;
@@ -476,6 +520,8 @@ fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, plate: &mut Plate, 
     let name = ch.name.clone().unwrap_or_else(|| cx.state.channel_name(id));
     let selected = cx.state.selected_channel == Some(id);
     let connected = voice && cx.state.voice.channel_id == Some(id);
+    // A voice channel I can't join: a lock, and the reason on hover.
+    let block = if voice && !connected { cx.state.join_block(id) } else { None };
 
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
     if ui.data(|d| d.get_temp::<Id>(reveal_id())) == Some(id) {
@@ -511,7 +557,9 @@ fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, plate: &mut Plate, 
         let color = row_text_color(c, !supported || muted, selected || unread || hovered);
         // 20 px icon after 8 px of row padding, then the name; it follows the name's colour.
         let slot = Rect::from_center_size(pos2(row.left() + ROW_INSET + 18.0, row.center().y), Vec2::splat(20.0));
-        icons::paint_channel(ui.painter(), icons::of(&cx.state.channels[&id], cx.state), slot, color, fill);
+        let (icon, mark) = icons::of(&cx.state.channels[&id], cx.state);
+        let mark = if block == Some(crate::state::voice::NO_CONNECT) { Some(icons::Badge::Lock) } else { mark };
+        icons::paint_channel(ui.painter(), (icon, mark), slot, color, fill);
         let mut right = row.right() - ROW_INSET - 8.0;
         if voice && hovered {
             let pal = Pal::new(cx.theme);
@@ -556,6 +604,10 @@ fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, plate: &mut Plate, 
     if let (true, Some(drag)) = (voice, resp.dnd_release_payload::<server_menu::VoiceDrag>()) {
         server_menu::drop_voice(cx, &drag, id);
     }
+    let resp = match block {
+        Some(why) => resp.on_hover_text(why),
+        None => resp,
+    };
     let label = format!("{name}{}", lift::lifted_hint(ui.ctx(), id));
     let was_lifted = lift::is_lifted(ui.ctx(), id);
     if let Some(g) = guild_id {
@@ -592,8 +644,14 @@ fn channel_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, guild_id: Option<I
             if menu_item(ui, "Disconnect", MenuIcon::Icon(Icon::Hangup), danger) {
                 cx.cmd.send(Command::LeaveVoice);
             }
-        } else if menu_item(ui, "Join voice", MenuIcon::Glyph("🔊"), text) {
-            cx.cmd.send(Command::JoinVoice { guild_id, channel_id: id });
+        } else {
+            let block = cx.state.join_block(id);
+            let item = ui.add_enabled_ui(block.is_none(), |ui| menu_item(ui, "Join voice", MenuIcon::Glyph("🔊"), text));
+            if let Some(why) = block {
+                item.response.on_hover_text(why);
+            } else if item.inner {
+                join_voice(cx, id);
+            }
         }
         if menu_item(ui, "Open chat", MenuIcon::Glyph("💬"), text) {
             cx.state.select_channel(id);

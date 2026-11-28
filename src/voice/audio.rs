@@ -255,6 +255,22 @@ pub fn recover_ducking() {
     duck::recover();
 }
 
+/// What my permissions in the connected channel allow: voice activity (Use Voice Activity) and
+/// speaking at all (Speak). Set by `ui::call::sync`; both open until a channel says otherwise.
+static VAD_ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static SPEAK_ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn set_input_permissions(vad: bool, speak: bool) {
+    VAD_ALLOWED.store(vad, Relaxed);
+    SPEAK_ALLOWED.store(speak, Relaxed);
+}
+
+/// Whether the input gate `open` may open the mic: without Use Voice Activity only push to talk
+/// does, as Discord makes such a channel push to talk.
+fn gate_allowed(mode: InputMode, vad_allowed: bool, open: bool) -> bool {
+    open && (vad_allowed || matches!(mode, InputMode::PushToTalk { .. }))
+}
+
 /// The Push to Talk (Priority) key (virtual-key code, 0 = none) and whether I may use it here (the
 /// Priority Speaker permission in the connected server channel, set by `ui::call::sync`).
 static PRIORITY_KEY: AtomicU32 = AtomicU32::new(0);
@@ -596,9 +612,10 @@ impl Engine {
             InputMode::VoiceActivity { threshold_db } => (self.vad.open(db, threshold_db), threshold_db),
             InputMode::PushToTalk { .. } => (self.ptt.open(now), f32::NEG_INFINITY),
         };
+        let gate = gate_allowed(self.cfg.mode, VAD_ALLOWED.load(Relaxed), gate);
         // The priority key is a push-to-talk key of its own: it opens the mic and marks the voice as priority.
         let priority = !self.cfg.muted && priority_vk().is_some() && self.priority.open(now);
-        let open = !self.cfg.muted && (gate || priority);
+        let open = !self.cfg.muted && SPEAK_ALLOWED.load(Relaxed) && (gate || priority);
         if priority != self.priority_sent {
             self.priority_sent = priority;
             self.send(Captured::Priority(priority));
@@ -908,5 +925,13 @@ mod tests {
         report(&mut e, -10.0);
         let levels: Vec<f32> = ev_rx.try_iter().filter_map(|ev| if let VoiceEvent::LocalLevel(l) = ev { Some(l) } else { None }).collect();
         assert_eq!(levels, [0.5, 0.6, 0.0]);
+    }
+
+    #[test]
+    fn voice_activity_needs_its_permission_and_push_to_talk_does_not() {
+        let (va, ptt) = (InputMode::VoiceActivity { threshold_db: -50.0 }, InputMode::PushToTalk { vk: 0x56 });
+        assert!(gate_allowed(va, true, true) && !gate_allowed(va, true, false));
+        assert!(!gate_allowed(va, false, true), "no Use Voice Activity: voice activity stays closed");
+        assert!(gate_allowed(ptt, false, true), "push to talk still opens it");
     }
 }
