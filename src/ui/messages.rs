@@ -2014,6 +2014,12 @@ fn message_block(
         memo.hit = targets::at(ui.ctx(), pos);
         ui.ctx().request_repaint();
     }
+    // Alt+click anywhere on a row marks it unread (Discord); a link or button keeps its own click.
+    if cx.view.editing != Some((lc.ch, msg.id)) && ui.rect_contains_pointer(rect) && ui.input(|i| i.modifiers.alt && i.pointer.primary_clicked()) {
+        menu::mark_unread(cx, lc.ch, msg.id);
+        memo.bar_closed = false;
+        ui.ctx().request_repaint();
+    }
     // Hover is on at once and fades out over FAST (DESIGN §7).
     let h = super::motion::trail(ui.ctx(), egui::Id::unique("rc_msg_trail").with(msg.id.0), hovered);
     let mut shapes = Vec::new();
@@ -4144,6 +4150,34 @@ mod tests {
         h.frame_with(vec![esc()]);
         assert!(h.state.is_unread(ch), "the first Esc only cancels the reply");
         assert!(h.view.pending_acks.is_empty());
+    }
+
+    #[test]
+    fn alt_click_marks_a_message_unread_and_a_plain_click_does_not() {
+        let mut h = Harness::new();
+        let ch = h.state.selected_channel.unwrap();
+        h.frame();
+        h.frame();
+        let out = h.frame_with(Vec::new());
+        let pos = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text().contains("Nice. I'm building") => Some(t.visual_bounding_rect().center()),
+                _ => None,
+            })
+            .expect("the message text");
+        let click = |h: &mut Harness, mods: egui::Modifiers| {
+            let btn = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: mods };
+            h.frame_with(vec![egui::Event::ModifiersChanged(mods), egui::Event::PointerMoved(pos)]);
+            h.frame_with(vec![btn(true)]);
+            h.frame_with(vec![btn(false)]);
+        };
+        let before = h.state.unread_marker;
+        click(&mut h, egui::Modifiers::NONE);
+        assert_eq!(h.state.unread_marker, before, "a plain click on a row marks nothing");
+        click(&mut h, egui::Modifiers::ALT);
+        assert!(h.state.unread_marker.is_some_and(|(c, _)| c == ch) && h.state.unread_marker != before, "Alt+click marks the message unread");
     }
 
     #[test]

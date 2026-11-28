@@ -54,6 +54,11 @@ pub(super) fn hover_toolbar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo
                 cx.cmd.send(Command::DeleteMessage { channel_id: lc.ch, message_id: h.id });
                 ui.ctx().request_repaint();
             }
+            // Discord's hover bar starts a thread too, where the channel has them and I may.
+            if !h.system && super::super::threads::has_threads(lc.kind) && cx.state.can_create_thread(lc.ch, false) && vector_button(ui, &pal, Icon::Thread, "Create thread", SIDE, false, pal.text).clicked() {
+                super::super::threads::open_create(cx, lc.ch, Some(h.id));
+                ui.ctx().request_repaint();
+            }
             if h.forwardable && vector_button(ui, &pal, Icon::Forward, "Forward", SIDE, false, pal.text).clicked() {
                 super::super::forward::open(cx, lc.ch, h.id);
                 ui.ctx().request_repaint();
