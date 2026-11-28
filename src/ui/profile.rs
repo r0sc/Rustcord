@@ -552,12 +552,13 @@ pub(super) fn activity_section(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, 
             use crate::now_playing::spotify::Along;
             let (label, enabled) = match &along_state {
                 Some(Along::Starting) => ("Starting…", false),
-                Some(Along::Started) => ("Listening along", false),
+                Some(Along::Started) => ("Playing on your Spotify", false),
                 _ => ("Listen along", true),
             };
             let r = super::messages::button(ui, pal, Btn::Secondary, label, enabled);
             let hint = "Plays this song on your Spotify at the same point. Needs Spotify Premium.";
-            if r.on_hover_text(hint).on_disabled_hover_text(hint).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            let r = r.on_hover_text(hint).on_disabled_hover_text(hint);
+            if (if enabled { r.on_hover_cursor(egui::CursorIcon::PointingHand) } else { r }).clicked() {
                 let ask = crate::backend::SpotifyCommand::ListenAlong { user, track_id: track.clone(), start_ms: *start_ms, end_ms: *end_ms };
                 cx.cmd.send(crate::backend::Command::Spotify(ask));
             }

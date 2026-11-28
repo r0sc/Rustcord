@@ -363,7 +363,7 @@ fn emoji_grid(ui: &mut egui::Ui, pal: &Pal, query: &mut String, frequent: &[(Str
 #[allow(clippy::too_many_arguments)]
 fn flyout(ctx: &egui::Context, id: egui::Id, row: Rect, resp: &egui::Response, layer: egui::LayerId, children: &[egui::Id], nested: bool, add: impl FnOnce(&mut egui::Ui)) {
     let open = if nested { ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) } else { egui::Popup::is_id_open(ctx, id) };
-    let near = children.iter().filter_map(|c| ctx.memory(|m| m.area_rect(*c))).fold(ctx.memory(|m| m.area_rect(id)).map_or(row, |r| row.union(r)), |a, r| a.union(r)).expand(6.0);
+    let near = children.iter().filter(|c| ctx.data(|d| d.get_temp::<bool>(**c)).unwrap_or(false)).filter_map(|c| ctx.memory(|m| m.area_rect(*c))).fold(ctx.memory(|m| m.area_rect(id)).map_or(row, |r| row.union(r)), |a, r| a.union(r)).expand(6.0);
     let away = open && ctx.pointer_hover_pos().is_some_and(|p| !near.contains(p));
     // The right arrow on a focused row opens it too (keyboard).
     let want = resp.hovered() || resp.clicked() || (resp.has_focus() && ctx.input(|i| i.key_pressed(egui::Key::ArrowRight)));
@@ -454,6 +454,12 @@ pub(in crate::ui) fn account_popout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &
                     let bg = ui.visuals().window_fill;
                     let child = child_ids.iter().zip(TIMED_STATUSES).find(|(_, t)| *t == s).map(|(id, _)| *id);
                     let open = child.is_some_and(|id| ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false));
+                    // One timed flyout at a time: a row under the pointer closes the others.
+                    if resp.hovered() || resp.has_focus() {
+                        for other in child_ids.iter().filter(|o| Some(**o) != child) {
+                            ctx.data_mut(|d| d.insert_temp(*other, false));
+                        }
+                    }
                     let fill = if open || resp.hovered() || resp.has_focus() { ui.visuals().widgets.hovered.weak_bg_fill } else { bg };
                     ui.painter().rect_filled(row, item_r, fill);
                     paint_status(ui.painter(), pos2(row.left() + 14.0, row.center().y), 5.0, s.presence(), &c, fill);
