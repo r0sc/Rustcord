@@ -141,14 +141,22 @@ pub(super) fn open(ctx: &egui::Context, guild_id: Id, event: Option<&ScheduledEv
     ctx.data_mut(|d| d.insert_temp(editor_id(), Editor::new(guild_id, event, Local::now())));
 }
 
-/// Voice or stage channels I can see, in the sidebar's order.
+/// Voice or stage channels Discord lets me hold an event in, in the sidebar's order: Connect for a
+/// voice channel; Manage Channels, Mute Members and Move Members for a stage.
 fn channels_of(cx: &UiCx<'_>, guild_id: Id, kind: u8) -> Vec<(Id, String)> {
-    let want = if kind == event_entity::STAGE { ct::GUILD_STAGE_VOICE } else { ct::GUILD_VOICE };
+    use crate::model::perm;
+    let (want, needs) = if kind == event_entity::STAGE {
+        (ct::GUILD_STAGE_VOICE, perm::MANAGE_CHANNELS | perm::MUTE_MEMBERS | perm::MOVE_MEMBERS)
+    } else {
+        (ct::GUILD_VOICE, perm::CONNECT)
+    };
     cx.state
         .sidebar_channels(guild_id)
         .into_iter()
         .filter_map(|i| match i {
-            SidebarItem::Channel { id } if cx.state.channels.get(&id).is_some_and(|c| c.kind == want) => Some((id, cx.state.channel_name(id))),
+            SidebarItem::Channel { id } if cx.state.channels.get(&id).is_some_and(|c| c.kind == want) && cx.state.channel_permissions(id) & needs == needs => {
+                Some((id, cx.state.channel_name(id)))
+            }
             _ => None,
         })
         .collect()
@@ -169,13 +177,14 @@ pub(super) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let pal = Pal::new(&theme);
     let busy = ed.pending.is_some();
     let channels = channels_of(cx, ed.guild_id, ed.kind);
+    let has_stage = ed.kind == event_entity::STAGE || !channels_of(cx, ed.guild_id, event_entity::STAGE).is_empty();
     if ed.channel.is_some_and(|c| !channels.iter().any(|(id, _)| *id == c)) {
         ed.channel = None;
     }
     let title = if ed.event_id.is_some() { "Edit event" } else { "Create event" };
     let mut submit = false;
     let resp = crate::ui::dialog_closable(ctx, &theme, "rc_event_editor", 520.0, title, !busy, |ui| {
-        ui.add_enabled_ui(!busy, |ui| fields(ui, &theme, &pal, &mut ed, &channels, &mut submit));
+        ui.add_enabled_ui(!busy, |ui| fields(ui, &theme, &pal, &mut ed, &channels, has_stage, &mut submit));
         if let Some(e) = &ed.error {
             ui.add_space(4.0);
             crate::ui::server_menu::error_text(ui, &theme, e);
@@ -210,19 +219,15 @@ pub(super) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     ctx.data_mut(|d| d.insert_temp(editor_id(), ed));
 }
 
-fn fields(ui: &mut egui::Ui, theme: &crate::theme::Theme, pal: &Pal, ed: &mut Editor, channels: &[(Id, String)], submit: &mut bool) {
+fn fields(ui: &mut egui::Ui, theme: &crate::theme::Theme, pal: &Pal, ed: &mut Editor, channels: &[(Id, String)], has_stage: bool, submit: &mut bool) {
     use crate::ui::server_menu::field_label;
     field_label(ui, theme, "Where is your event?");
-    ui.horizontal(|ui| {
-        for (kind, label) in [(event_entity::VOICE, "Voice channel"), (event_entity::STAGE, "Stage channel"), (event_entity::EXTERNAL, "Somewhere else")] {
-            let on = ed.kind == kind;
-            let r = button(ui, pal, if on { Btn::Primary } else { Btn::Secondary }, label, true);
-            r.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, label));
-            if r.clicked() {
-                ed.kind = kind;
-            }
-        }
-    });
+    let mut kinds = vec![(event_entity::VOICE, "Voice channel")];
+    if has_stage {
+        kinds.push((event_entity::STAGE, "Stage channel"));
+    }
+    kinds.push((event_entity::EXTERNAL, "Somewhere else"));
+    crate::ui::login::segmented(ui, theme, &mut ed.kind, &kinds);
     if ed.kind == event_entity::EXTERNAL {
         field_label(ui, theme, "Location");
         ui.add(egui::TextEdit::singleline(&mut ed.location).char_limit(100).hint_text("A place, or a link").desired_width(f32::INFINITY));
@@ -283,9 +288,9 @@ fn fields(ui: &mut egui::Ui, theme: &crate::theme::Theme, pal: &Pal, ed: &mut Ed
 fn when_row(ui: &mut egui::Ui, theme: &crate::theme::Theme, label: &str, date: &mut String, time: &mut String) {
     crate::ui::server_menu::field_label(ui, theme, label);
     ui.horizontal(|ui| {
-        let d = ui.add(egui::TextEdit::singleline(date).char_limit(10).hint_text("2026-12-05").desired_width(130.0));
+        let d = ui.add(egui::TextEdit::singleline(date).char_limit(10).hint_text("YYYY-MM-DD").desired_width(130.0));
         d.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, format!("{label}, date")));
-        let t = ui.add(egui::TextEdit::singleline(time).char_limit(5).hint_text("19:30").desired_width(70.0));
+        let t = ui.add(egui::TextEdit::singleline(time).char_limit(5).hint_text("HH:MM").desired_width(84.0));
         t.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, format!("{label}, time")));
     });
 }

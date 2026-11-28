@@ -212,7 +212,7 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, d: &mut Dialog, ev: &Sc
     if covered.is_some() {
         ui.add_space(-spacing);
     }
-    egui::Frame::new().fill(pal.bg).corner_radius(body).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
+    egui::Frame::new().fill(pal.surface).stroke(Stroke::new(1.0, pal.tk.rule)).corner_radius(body).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 4.0;
         let start = ev.start().map(|t| t.with_timezone(&Local));
@@ -228,7 +228,7 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, d: &mut Dialog, ev: &Sc
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let (slot, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-                crate::ui::icons::paint(ui.painter(), icon, slot, pal.muted, pal.bg);
+                crate::ui::icons::paint(ui.painter(), icon, slot, pal.muted, pal.surface);
                 ui.add(Label::new(RichText::new(place).size(pal.meta()).color(pal.muted)).truncate().selectable(false));
             });
         }
@@ -251,7 +251,7 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, d: &mut Dialog, ev: &Sc
                 }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if can_manage_event(cx.state, ev).is_ok() {
+                {
                     let more = crate::ui::messages::vector_button(ui, pal, crate::ui::icons::Icon::More, "More", 32.0, false, pal.text);
                     egui::Popup::menu(&more).id(egui::Id::unique(("rc_event_menu", ev.id))).show(|ui| manage_menu(ui, cx, ev));
                 }
@@ -283,27 +283,32 @@ fn manage_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ev: &ScheduledEvent) {
             Err(why) => cx.view.toast(why, true),
         }
     };
-    if ev.status == event_status::SCHEDULED && menu_item(ui, "Start event", MenuIcon::Icon(Icon::Play), text) {
+    let manage = can_manage_event(cx.state, ev).is_ok();
+    if manage && ev.status == event_status::SCHEDULED && menu_item(ui, "Start event", MenuIcon::Icon(Icon::Play), text) {
         change(cx, EventChange::Start);
     }
-    if ev.is_active() && menu_item(ui, "End event", MenuIcon::Icon(Icon::Check), text) {
+    if manage && ev.is_active() && menu_item(ui, "End event", MenuIcon::Icon(Icon::Check), text) {
         change(cx, EventChange::End);
     }
-    if menu_item(ui, "Edit event", MenuIcon::Icon(Icon::Edit), text) {
+    if manage && menu_item(ui, "Edit event", MenuIcon::Icon(Icon::Edit), text) {
         editor::open(ui.ctx(), ev.guild_id, Some(ev));
     }
     if menu_item(ui, "Copy event link", MenuIcon::Icon(Icon::Link), text) {
         ui.ctx().copy_text(format!("https://discord.com/events/{}/{}", ev.guild_id, ev.id));
     }
-    ui.separator();
-    if menu_item(ui, "Cancel event", MenuIcon::Icon(Icon::Trash), danger) {
-        cx.view.confirm = Some(crate::ui::Confirm {
-            title: "Cancel this event?".to_owned(),
-            body: format!("\"{}\" is removed for everyone.", ev.name),
-            button: "Cancel event".to_owned(),
-            danger: true,
-            then: Command::Community(CommunityCommand::ChangeEvent { guild_id: ev.guild_id, event_id: ev.id, change: EventChange::Cancel }),
-        });
+    // Discord ends a live event; only one that has not begun is cancelled.
+    if manage && ev.status == event_status::SCHEDULED {
+        ui.separator();
+        if menu_item(ui, "Cancel event", MenuIcon::Icon(Icon::Trash), danger) {
+            // The shared dialog's other button says "Cancel", so this one says what happens.
+            cx.view.confirm = Some(crate::ui::Confirm {
+                title: "Cancel this event?".to_owned(),
+                body: format!("\"{}\" is removed for everyone.", ev.name),
+                button: "Remove event".to_owned(),
+                danger: true,
+                then: Command::Community(CommunityCommand::ChangeEvent { guild_id: ev.guild_id, event_id: ev.id, change: EventChange::Cancel }),
+            });
+        }
     }
 }
 
