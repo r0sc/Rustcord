@@ -53,6 +53,10 @@ symphonia-bundle-flac = "=0.6.1"
 symphonia-bundle-mp3 = "=0.6.1"
 # AAC-LC decode for in-app video sound (pure Rust, MPL-2.0 unmodified; approved). docs/MEDIA_DESIGN.md
 symphonia-codec-aac = "=0.6.1"
+# Ogg Vorbis for the user's sound files and the soundboard (pure Rust, MPL-2.0 unmodified; crates.io
+# download sizes 33 KB and 32 KB, no new transitive crates).
+symphonia-codec-vorbis = "=0.6.1"
+symphonia-format-ogg = "=0.6.1"
 # Codec parameters and audio buffers that the AAC decoder takes and returns (approved).
 symphonia-core = "=0.6.1"
 # `net`: voice UDP socket.

@@ -1,5 +1,5 @@
 //! The user's own sound files (Settings > Notifications > Custom sounds): WAV (PCM 8 / 16 / 24 /
-//! 32 bit or 32 bit float, also in the extensible form), Ogg Opus and MP3, decoded here with what is
+//! 32 bit or 32 bit float, also in the extensible form), Ogg Opus, Ogg Vorbis and MP3, decoded here with what is
 //! already in the tree. The format is read from the content, not the extension. A file over 5 MB
 //! is refused, and only its first 10 s play (the last 10 ms fade out). Read and decoded locally.
 //! The soundboard (`voice::soundboard`) decodes the sounds it fetches with `decode`.
@@ -33,7 +33,8 @@ pub(crate) fn load(path: &Path) -> Result<Pcm, Fail> {
 /// The sound in `bytes` (the format read from them), cut to 10 s.
 pub(crate) fn decode(bytes: &[u8]) -> Result<Pcm, Fail> {
     let pcm = if bytes.starts_with(b"OggS") {
-        opus(bytes)
+        // The first packet names the codec: Opus has its own head, Vorbis starts with 0x01 "vorbis".
+        if bytes.windows(8).take(64).any(|w| w == b"OpusHead") { opus(bytes) } else { vorbis(bytes) }
     } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
         wav(bytes)
     } else if bytes.starts_with(b"ID3") || bytes.len() > 2 && bytes[0] == 0xFF && bytes[1] & 0xE0 == 0xE0 {
@@ -107,16 +108,36 @@ fn opus(b: &[u8]) -> Option<Pcm> {
 
 /// MP3 frames through symphonia (the first two channels), up to one frame more than the cap.
 fn mp3(b: &[u8]) -> Option<Pcm> {
-    use symphonia_core::codecs::CodecParameters;
     use symphonia_core::codecs::audio::AudioDecoderOptions;
-    use symphonia_core::codecs::audio::AudioDecoder as _;
-    use symphonia_core::formats::{FormatOptions, FormatReader as _};
+    use symphonia_core::formats::FormatOptions;
     let mss = symphonia_core::io::MediaSourceStream::new(Box::new(std::io::Cursor::new(b.to_vec())), Default::default());
-    let mut reader = symphonia_bundle_mp3::MpaReader::try_new(mss, FormatOptions::default()).ok()?;
+    let reader = symphonia_bundle_mp3::MpaReader::try_new(mss, FormatOptions::default()).ok()?;
+    let params = audio_params(&reader)?;
+    let dec = symphonia_bundle_mp3::MpaDecoder::try_new(&params.0, &AudioDecoderOptions::default()).ok()?;
+    packets(reader, dec, params.1)
+}
+
+/// Ogg Vorbis through symphonia, the same way.
+fn vorbis(b: &[u8]) -> Option<Pcm> {
+    use symphonia_core::codecs::audio::AudioDecoderOptions;
+    use symphonia_core::formats::FormatOptions;
+    let mss = symphonia_core::io::MediaSourceStream::new(Box::new(std::io::Cursor::new(b.to_vec())), Default::default());
+    let reader = symphonia_format_ogg::OggReader::try_new(mss, FormatOptions::default()).ok()?;
+    let params = audio_params(&reader)?;
+    let dec = symphonia_codec_vorbis::VorbisDecoder::try_new(&params.0, &AudioDecoderOptions::default()).ok()?;
+    packets(reader, dec, params.1)
+}
+
+/// The first track's audio parameters and id.
+fn audio_params(reader: &dyn symphonia_core::formats::FormatReader) -> Option<(symphonia_core::codecs::audio::AudioCodecParameters, u32)> {
+    use symphonia_core::codecs::CodecParameters;
     let track = reader.tracks().first()?;
     let CodecParameters::Audio(params) = track.codec_params.clone()? else { return None };
-    let id = track.id;
-    let mut dec = symphonia_bundle_mp3::MpaDecoder::try_new(&params, &AudioDecoderOptions::default()).ok()?;
+    Some((params, track.id))
+}
+
+/// Decodes the packets of track `id` into interleaved samples, at most one packet past the cap.
+fn packets(mut reader: impl symphonia_core::formats::FormatReader, mut dec: impl symphonia_core::codecs::audio::AudioDecoder, id: u32) -> Option<Pcm> {
     let (mut rate, mut channels, mut samples, mut chunk) = (0, 0, Vec::new(), Vec::<f32>::new());
     // An end without a clean last packet or a damaged frame ends the sound there.
     while let Ok(Some(packet)) = reader.next_packet() {
@@ -258,6 +279,21 @@ mod tests {
         assert_eq!(decode(&wav).unwrap().channels, 1);
         assert_eq!(decode(b"some text that is no sound at all").err(), Some(Fail::Unreadable));
         assert_eq!(decode(&[0xFF, 0xFB, 0x90, 0, 1, 2, 3, 4]).err(), Some(Fail::Unreadable), "a header with no frame");
+    }
+
+    /// No Vorbis file is checked in (an encoder is not part of the tree): `RUSTCORD_TEST_VORBIS=<a
+    /// small .ogg>` runs the decode on one; it is the only way this test checks anything.
+    #[test]
+    fn ogg_vorbis_decodes_and_is_told_from_opus() {
+        let Some(bytes) = std::env::var_os("RUSTCORD_TEST_VORBIS").and_then(|p| std::fs::read(p).ok()) else { return };
+        assert!(bytes.windows(7).any(|w| w == b"vorbis"));
+        let pcm = decode(&bytes).expect("vorbis");
+        assert!(pcm.channels >= 1 && !pcm.samples.is_empty() && (8_000..=192_000).contains(&pcm.rate));
+        assert!(pcm.samples.iter().any(|s| s.abs() > 0.001), "not silence");
+        // Cut anywhere in the headers or the audio: no panic, no sound.
+        for n in [5, 40, 200] {
+            assert!(decode(&bytes[..n.min(bytes.len())]).is_err());
+        }
     }
 
     #[test]
