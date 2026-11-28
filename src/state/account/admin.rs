@@ -49,7 +49,9 @@ impl AppState {
             C::LeaveGuild { guild_id } => {
                 check(self.guild(*guild_id).is_none_or(|g| self.me.as_ref().is_none_or(|me| me.id != g.owner_id)), OWNER_LEAVE)
             }
-            C::UpdateGuild { guild_id, .. } => need(guild(*guild_id), perm::MANAGE_GUILD, MANAGE_GUILD),
+            C::UpdateGuild { guild_id, .. } | C::SetVanity { guild_id, .. } | C::FetchServerExtra { guild_id, kind: ExtraKind::Vanity } => {
+                need(guild(*guild_id), perm::MANAGE_GUILD, MANAGE_GUILD)
+            }
             C::DeleteGuild { guild_id } => check(self.guild(*guild_id).is_some_and(|g| self.is_me(g.owner_id)), OWNER_ONLY),
             // Discord refuses it for an owner without 2FA of their own.
             C::SetGuildMfa { guild_id, level } => {

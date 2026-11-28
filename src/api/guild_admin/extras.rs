@@ -21,6 +21,7 @@ pub const STICKER_PX: u32 = 320;
 pub enum ExtraKind {
     Stickers,
     Emojis,
+    Vanity,
 }
 
 /// One emoji with the roles that may use it (empty = everyone).
@@ -31,6 +32,14 @@ pub struct EmojiInfo {
     pub name: String,
     #[serde(deserialize_with = "crate::model::null_default")]
     pub roles: Vec<Id>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Vanity {
+    /// None = the server has no custom link.
+    pub code: Option<String>,
+    pub uses: u32,
 }
 
 /// A custom sticker of the server (`GET /guilds/{g}/stickers`).
@@ -50,6 +59,7 @@ pub struct Sticker {
 pub enum Extra {
     Stickers(Vec<Sticker>),
     Emojis(Vec<EmojiInfo>),
+    Vanity(Vanity),
 }
 
 /// The answers of the open server's small pages (None = not asked yet or loading).
@@ -58,6 +68,7 @@ pub struct ServerExtras {
     pub guild_id: Id,
     pub stickers: Option<Result<Vec<Sticker>, String>>,
     pub emojis: Option<Result<Vec<EmojiInfo>, String>>,
+    pub vanity: Option<Result<Vanity, String>>,
 }
 
 impl ServerExtras {
@@ -67,8 +78,10 @@ impl ServerExtras {
         match (kind, result) {
             (_, Ok(Extra::Stickers(v))) => self.stickers = Some(Ok(v)),
             (_, Ok(Extra::Emojis(v))) => self.emojis = Some(Ok(v)),
+            (_, Ok(Extra::Vanity(v))) => self.vanity = Some(Ok(v)),
             (ExtraKind::Stickers, Err(e)) => self.stickers = Some(Err(e)),
             (ExtraKind::Emojis, Err(e)) => self.emojis = Some(Err(e)),
+            (ExtraKind::Vanity, Err(e)) => self.vanity = Some(Err(e)),
         }
     }
 
@@ -78,6 +91,7 @@ impl ServerExtras {
         match kind {
             ExtraKind::Stickers => self.stickers = None,
             ExtraKind::Emojis => self.emojis = None,
+            ExtraKind::Vanity => self.vanity = None,
         }
     }
 
@@ -103,6 +117,19 @@ pub fn sticker_problem(name: &str, description: &str, tags: &str) -> Option<&'st
         return Some("The description has 2-100 characters.");
     }
     (!(2..=200).contains(&n(tags))).then_some("Tags have 2-200 characters: words that find the sticker, like happy or wave.")
+}
+
+/// A custom invite link: lowercase letters, digits and dashes. Discord decides the rest (taken,
+/// reserved, too short).
+pub fn vanity_problem(code: &str) -> Option<&'static str> {
+    (!(1..=25).contains(&code.len()) || !code.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+        .then_some("Use up to 25 lowercase letters, numbers or dashes.")
+}
+
+/// A server may have a custom invite link from boost level 3, or with the VANITY_URL feature
+/// (partnered and verified servers); `features` are the server's own, as the REST read lists them.
+pub fn vanity_allowed(features: &[String], premium_tier: u8) -> bool {
+    premium_tier >= 3 || features.iter().any(|f| f == "VANITY_URL")
 }
 
 /// The sticker file as it is sent: a PNG that is not square 320 px is fitted to it; an animated
@@ -142,11 +169,13 @@ impl ApiClient {
         let path = match kind {
             ExtraKind::Stickers => "stickers",
             ExtraKind::Emojis => "emojis",
+            ExtraKind::Vanity => "vanity-url",
         };
         let resp = self.send_admin(Method::GET, Self::url(&["guilds", &g, path]), None, &[]).await?;
         Ok(match kind {
             ExtraKind::Stickers => Extra::Stickers(json_of(resp).await?),
             ExtraKind::Emojis => Extra::Emojis(json_of(resp).await?),
+            ExtraKind::Vanity => Extra::Vanity(json_of(resp).await?),
         })
     }
 
@@ -180,6 +209,16 @@ impl ApiClient {
     pub async fn delete_sticker(&self, guild_id: Id, sticker_id: Id) -> Result<(), ApiError> {
         let url = Self::url(&["guilds", &guild_id.to_string(), "stickers", &sticker_id.to_string()]);
         self.send_admin(Method::DELETE, url, None, &[]).await.map(drop)
+    }
+
+    /// `PATCH /guilds/{g}/vanity-url {"code"}` (None removes the link). Needs boost level 3 or the
+    /// VANITY_URL feature; Discord answers when the code is taken.
+    pub async fn set_vanity(&self, guild_id: Id, code: Option<&str>) -> Result<(), ApiError> {
+        if let Some(why) = code.and_then(vanity_problem) {
+            return Err(local(why));
+        }
+        let url = Self::url(&["guilds", &guild_id.to_string(), "vanity-url"]);
+        self.send_admin(Method::PATCH, url, Some(json!({ "code": code })), &[]).await.map(drop)
     }
 
     /// `PATCH /guilds/{g}/emojis/{e} {"name","roles"}` (`roles` empty = everyone).
@@ -224,6 +263,23 @@ mod tests {
     fn an_emoji_lists_the_roles_that_may_use_it() {
         let e: Vec<EmojiInfo> = serde_json::from_str(r#"[{"id":"9","name":"pog","roles":["3","4"],"animated":false},{"id":"10","name":"x","roles":null}]"#).unwrap();
         assert_eq!((e[0].roles.clone(), e[1].roles.len()), (vec![Id(3), Id(4)], 0));
+    }
+
+    #[test]
+    fn vanity_codes_are_lowercase_words() {
+        assert_eq!(vanity_problem("rust-workshop"), None);
+        for bad in ["", "Rust", "has space", "a/b", "ü", &"a".repeat(26)] {
+            assert!(vanity_problem(bad).is_some(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_link_needs_boost_level_three_or_the_feature() {
+        let feature = vec!["VANITY_URL".to_owned()];
+        assert!(!vanity_allowed(&[], 2) && vanity_allowed(&[], 3) && vanity_allowed(&feature, 0));
+        assert!(!vanity_allowed(&["COMMUNITY".to_owned()], 1));
+        assert_eq!(serde_json::from_str::<Vanity>(r#"{"code":null,"uses":0}"#).unwrap(), Vanity::default());
+        assert_eq!(serde_json::from_str::<Vanity>(r#"{"code":"rw","uses":4}"#).unwrap().code.as_deref(), Some("rw"));
     }
 
     #[test]

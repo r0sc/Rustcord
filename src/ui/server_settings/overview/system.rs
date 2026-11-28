@@ -55,7 +55,8 @@ pub(in crate::ui::server_settings) fn demo_config(state: &AppState, guild_id: Id
         premium_progress_bar_enabled: true,
         verification_level: 2,
         explicit_content_filter: 1,
-        features: vec!["COMMUNITY".into(), "NEWS".into()],
+        // `RUSTCORD_VANITY_DEMO` (offline only): a server that may have a custom invite link; `edit` opens its dialog.
+        features: ["COMMUNITY", "NEWS"].into_iter().chain(std::env::var_os("RUSTCORD_VANITY_DEMO").map(|_| "VANITY_URL")).map(Into::into).collect(),
     }
 }
 

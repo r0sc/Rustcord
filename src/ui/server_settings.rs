@@ -140,6 +140,10 @@ pub struct ServerSettingsUi {
     emoji: Option<(PathBuf, String)>,
     /// Emoji: the one being renamed or limited to roles.
     emoji_edit: Option<EmojiEdit>,
+    /// Overview: the custom invite link dialog (its draft while open) and whether the saved link
+    /// was asked for.
+    vanity: Option<String>,
+    vanity_asked: bool,
     /// Stickers: the one being added or edited.
     sticker: stickers::Draft,
     /// Roles: the role being dragged.

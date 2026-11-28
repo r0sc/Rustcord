@@ -214,6 +214,9 @@ pub enum AccountCommand {
     UpdateSticker { guild_id: Id, sticker_id: Id, name: String, description: String, tags: String },
     /// `DELETE /guilds/{g}/stickers/{s}` (confirm first).
     DeleteSticker { guild_id: Id, sticker_id: Id },
+    /// `PATCH /guilds/{g}/vanity-url {"code"}` (lowercase letters, digits, dashes; None removes
+    /// the link). Boost level 3 or the VANITY_URL feature; the page asks `FetchServerExtra` again.
+    SetVanity { guild_id: Id, code: Option<String> },
 }
 
 /// Fields of `AccountCommand::UpdateGuild`; None = unchanged.
@@ -428,6 +431,7 @@ pub enum OpKind {
     UploadSticker,
     UpdateSticker,
     DeleteSticker,
+    SetVanity,
 }
 
 impl AccountCommand {
@@ -511,6 +515,7 @@ impl AccountCommand {
             C::UploadSticker { guild_id, .. } => (OpKind::UploadSticker, Some(*guild_id)),
             C::UpdateSticker { sticker_id, .. } => (OpKind::UpdateSticker, Some(*sticker_id)),
             C::DeleteSticker { sticker_id, .. } => (OpKind::DeleteSticker, Some(*sticker_id)),
+            C::SetVanity { guild_id, .. } => (OpKind::SetVanity, Some(*guild_id)),
         };
         AccountOp { kind, target }
     }
@@ -557,6 +562,7 @@ impl AccountCommand {
                 | C::UploadSticker { .. }
                 | C::UpdateSticker { .. }
                 | C::DeleteSticker { .. }
+                | C::SetVanity { .. }
                 | C::DeleteInvite { .. }
                 | C::SyncChannelPermissions { .. }
                 | C::SetPermissionOverwrite { .. }
@@ -1089,6 +1095,12 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
         C::DeleteSticker { guild_id, sticker_id } => {
             rest(session, sink, move |api| async move { api.delete_sticker(guild_id, sticker_id).await }, done(op, "Could not delete the sticker"));
         }
+        C::SetVanity { guild_id, code } => rest(
+            session,
+            sink,
+            move |api| async move { api.set_vanity(guild_id, code.as_deref()).await },
+            done(op, "Could not save the invite link"),
+        ),
         C::SubmitJoinRequest { guild_id, version, form_fields } => rest(
             session,
             sink,
@@ -1123,6 +1135,7 @@ mod tests {
             AccountCommand::ReorderChannels { guild_id: g, positions: Vec::new() },
             AccountCommand::UploadEmoji { guild_id: g, name: "a".into(), path: PathBuf::new() },
             AccountCommand::DeleteEmoji { guild_id: g, emoji_id: u },
+            AccountCommand::SetVanity { guild_id: g, code: None },
             AccountCommand::UpdateEmoji { guild_id: g, emoji_id: u, name: "a".into(), roles: Vec::new() },
             AccountCommand::DeleteInvite { code: "x".into() },
         ] {

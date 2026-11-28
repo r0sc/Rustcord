@@ -2,6 +2,7 @@ use super::*;
 
 mod danger;
 mod emoji_edit;
+mod vanity;
 mod safety;
 mod system;
 
@@ -79,6 +80,7 @@ pub(super) fn overview(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     if retry {
         fetch_config(cx, guild_id);
     }
+    vanity::section_row(ui, cx, guild_id, can);
     danger::ownership(ui, cx, guild_id);
     match save_bar(ui, cx, dirty, (!name_ok).then_some("Server names are 2-100 characters.")) {
         Some(true) => {
@@ -89,6 +91,7 @@ pub(super) fn overview(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         Some(false) => reset(cx),
         None => {}
     }
+    vanity::dialog(ui.ctx(), cx, guild_id);
 }
 
 /// A server without an icon: the first letters of its words in `text` 600 on `surface` (the
