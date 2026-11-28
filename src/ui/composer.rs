@@ -41,7 +41,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-mod keys;
+pub(super) mod keys;
 pub(in crate::ui) use keys::chat_keys;
 mod commands;
 mod handoff;

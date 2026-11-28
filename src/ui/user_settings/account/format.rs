@@ -120,7 +120,11 @@ pub(super) fn bio_box(ui: &mut egui::Ui, pal: &Pal, text: &mut String, max: usiz
             }
         }
     });
-    // Ctrl+B / Ctrl+U while the box has the focus.
+    // Ctrl+B / Ctrl+U while the box has the focus; Ctrl+I (else the inbox key) with a selection, as in the composer.
+    crate::ui::composer::keys::note_selection(&ctx, id);
+    if crate::ui::composer::keys::took_italic(&ctx, id) {
+        mark = Some(Mark::Italic);
+    }
     if ctx.memory(|m| m.has_focus(id)) {
         ctx.input_mut(|i| {
             for (key, m) in [(Key::B, Mark::Bold), (Key::U, Mark::Underline)] {

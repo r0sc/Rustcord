@@ -80,7 +80,8 @@ impl egui::Plugin for ItalicHook {
 }
 
 /// Tells the hook whether the box `edit_id` has the focus and a selection (call once per pass).
-pub(super) fn note_selection(ctx: &egui::Context, edit_id: egui::Id) {
+/// Also the About me box's (user_settings/account/format.rs), with `took_italic`.
+pub(in crate::ui) fn note_selection(ctx: &egui::Context, edit_id: egui::Id) {
     ctx.add_plugin(ItalicHook);
     let selected = ctx.memory(|m| m.focused()) == Some(edit_id) && TextEditState::load(ctx, edit_id).and_then(|s| s.cursor.char_range()).is_some_and(|r| !r.is_empty());
     ctx.data_mut(|d| {
@@ -90,6 +91,15 @@ pub(super) fn note_selection(ctx: &egui::Context, edit_id: egui::Id) {
             d.remove::<egui::Id>(selected_id());
         }
     });
+}
+
+/// Whether the hook took a Ctrl+I for the box `edit_id` this pass (then it italicises its selection).
+pub(in crate::ui) fn took_italic(ctx: &egui::Context, edit_id: egui::Id) -> bool {
+    ctx.data_mut(|d| {
+        let hit = d.get_temp::<egui::Id>(italic_id());
+        d.remove::<egui::Id>(italic_id());
+        hit
+    }) == Some(edit_id)
 }
 
 /// The keys of this pass for the box `edit_id` whose text is `draft`: wraps the selection, and
@@ -104,11 +114,7 @@ pub(super) fn take(ctx: &egui::Context, edit_id: egui::Id, draft: &mut String, f
         let wrapped = [Key::B, Key::I, Key::U].into_iter().find(|k| focused && !upload && chord(i, *k));
         (chord(i, Key::E), chord(i, Key::G), upload, wrapped)
     });
-    let italic = ctx.data_mut(|d| {
-        let hit = d.get_temp::<egui::Id>(italic_id());
-        d.remove::<egui::Id>(italic_id());
-        hit
-    }) == Some(edit_id);
+    let italic = took_italic(ctx, edit_id);
     if let Some(m) = wrap_key.and_then(marker).or(italic.then_some("*")) {
         let mut st = TextEditState::load(ctx, edit_id).unwrap_or_default();
         let len = draft.chars().count();
