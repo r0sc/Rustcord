@@ -464,6 +464,7 @@ fn readable((err, code): (ApiError, Option<u64>)) -> ApiError {
         Some(30013) => "This server has reached its channel limit (500, or 50 per category).",
         Some(30016) => "This server already has the maximum of 1,000 invites. Delete some first.",
         Some(30018) => "This server has no free animated emoji slots left.",
+        Some(30039) => "This server has no free sticker slots left.",
         Some(30035) => "This server has reached its limit of bans for people who aren't members.",
         Some(40007) => "You're banned from this server.",
         Some(50024) => "That can't be done with this type of channel.",

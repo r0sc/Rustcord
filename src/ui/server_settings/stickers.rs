@@ -83,9 +83,12 @@ pub(super) fn stickers(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     page_title(ui, theme, "Stickers");
     hint(ui, theme, "PNG, APNG or GIF files of 320×320 pixels, up to 512 KB. A larger PNG is fitted for you.");
     ui.add_space(8.0);
-    let mut b = accent_button(ui, theme, "Upload sticker", upload_check.is_ok() && s.sticker.id.is_none() && !busy);
+    let full = list.is_some_and(|l| l.as_ref().is_ok_and(|l| l.len() >= slots as usize));
+    let mut b = accent_button(ui, theme, "Upload sticker", upload_check.is_ok() && s.sticker.id.is_none() && !busy && !full);
     if let Err(why) = upload_check {
         b = b.on_disabled_hover_text(why);
+    } else if full {
+        b = b.on_disabled_hover_text("No free slots. Delete a sticker first.");
     }
     if b.clicked()
         && let Some(path) = rfd::FileDialog::new().add_filter("Stickers", &["png", "apng", "gif"]).pick_file()
