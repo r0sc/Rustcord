@@ -42,6 +42,7 @@ pub mod search;
 pub mod server_menu;
 pub mod server_settings;
 pub mod sidebar;
+mod streamer_bar;
 pub mod switcher;
 pub mod tabs;
 pub mod threads;
@@ -148,6 +149,8 @@ pub struct ViewState {
     pub confirm_delete: Option<(Id, Id)>,
     /// Set by settings when the theme changed and must be re-applied.
     pub theme_dirty: bool,
+    /// The Streamer mode bar was closed with its x (until the mode is turned on again).
+    pub streamer_bar_hidden: bool,
     pub window_focused: bool,
     /// Channel for which the last member-list subscription / history fetch was issued.
     pub(crate) last_selected: Option<Id>,
@@ -305,6 +308,7 @@ impl Default for ViewState {
             reaction_picker: None,
             confirm_delete: None,
             theme_dirty: false,
+            streamer_bar_hidden: false,
             window_focused: true,
             last_selected: None,
             last_ack: HashMap::new(),
@@ -1333,6 +1337,7 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
     let (channels_w, max_w) = channel_list_width(width, right, cx.view.channel_list_w);
     let edge = sidebar::line(&c);
     frame_stats::time("title", || title_bar(ui, cx, up));
+    let bar_h = streamer_bar::show(ui, cx);
     // The settings panel fades in and settles 0.98 -> 1 over LARGE (§7); closing is instant.
     let hidden = cx.view.chat_hidden();
     let shown = motion::anim(ui.ctx(), egui::Id::unique("rc_settings_layer"), hidden, motion::LARGE, 0.0);
@@ -1364,7 +1369,7 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
                 let rect = ui.max_rect();
                 if let Some(id) = picture {
                     // The part of the picture under the title bar; it is there at once, the scrim fades in over it.
-                    let top = TITLE_BAR_H / (rect.height() + TITLE_BAR_H);
+                    let top = (TITLE_BAR_H + bar_h) / (rect.height() + TITLE_BAR_H + bar_h);
                     ui.painter().image(id, rect, egui::Rect::from_min_max(egui::pos2(0.0, top), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
                 }
                 ui.painter().rect_filled(rect, 0.0, scrim.gamma_multiply(shown));
