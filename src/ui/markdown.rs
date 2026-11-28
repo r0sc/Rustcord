@@ -6,7 +6,7 @@
 
 mod emoji_card;
 mod highlight;
-mod link_guard;
+pub(in crate::ui) mod link_guard;
 pub(in crate::ui) mod oneline;
 mod parse;
 

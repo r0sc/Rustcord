@@ -22,7 +22,7 @@ pub(super) fn domain_of(url: &str) -> Option<String> {
 }
 
 /// Whether the user trusts the domain of `url` (a masked link to it opens without asking).
-pub(super) fn trusted(list: &[String], url: &str) -> bool {
+pub(in crate::ui) fn trusted(list: &[String], url: &str) -> bool {
     domain_of(url).is_some_and(|d| list.contains(&d))
 }
 
@@ -70,7 +70,7 @@ fn set(ctx: &egui::Context, q: Option<(String, bool)>) {
 }
 
 /// A masked link was clicked: ask about it.
-pub(super) fn ask(ctx: &egui::Context, url: &str) {
+pub(in crate::ui) fn ask(ctx: &egui::Context, url: &str) {
     set(ctx, Some((url.to_owned(), false)));
     // Read outside `data_mut`: the context is locked inside it, so reading it there deadlocks.
     let pass = ctx.cumulative_pass_nr();
@@ -79,7 +79,7 @@ pub(super) fn ask(ctx: &egui::Context, url: &str) {
 }
 
 /// Draws the question while one is pending (called by every link; draws once per pass).
-pub(super) fn dialog(ctx: &egui::Context, cx: &mut UiCx<'_>) {
+pub(in crate::ui) fn dialog(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let Some((url, mut trust_it)) = ctx.data(|d| d.get_temp::<Option<(String, bool)>>(pending_id())).flatten() else { return };
     let pass = ctx.cumulative_pass_nr();
     let last = ctx.data(|d| d.get_temp::<u64>(drawn_id()));

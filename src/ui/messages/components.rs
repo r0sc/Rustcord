@@ -7,6 +7,7 @@ use super::*;
 use crate::backend::{ChatCommand, Command, ComponentClick};
 use crate::model::{component_type as ct, Component};
 use crate::state::chat::Click;
+use crate::ui::markdown::link_guard as guard;
 
 /// Gap between buttons and between rows.
 const GAP: f32 = 8.0;
@@ -108,12 +109,20 @@ fn button_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
         (_, _, true) => resp.on_hover_text(format!("Waiting for {}", msg.author.display_name())),
         _ => resp,
     };
+    // A link button's label is not its address: it asks first like a masked link (markdown/link_guard.rs).
+    if link {
+        guard::dialog(ui.ctx(), cx);
+    }
     if !resp.clicked() {
         return;
     }
     if link {
         if let Some(url) = c.url.as_deref().filter(|u| web_url(u)) {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            if guard::trusted(&cx.settings.trusted_domains, url) {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            } else {
+                guard::ask(ui.ctx(), url);
+            }
         }
     } else if premium {
         ui.ctx().open_url(egui::OpenUrl::new_tab(store_url(app_of(msg), c.sku_id)));
