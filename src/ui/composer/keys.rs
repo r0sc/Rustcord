@@ -139,10 +139,11 @@ fn oldest_unread(read: Id, ids: impl IntoIterator<Item = Id>) -> Id {
 /// Shift+PageUp: the oldest unread message of the open channel. Ctrl+Shift+E: the channel on top
 /// of the Inbox's Unreads read. Taken from the input before any text field sees the key.
 pub(in crate::ui) fn chat_keys(ctx: &egui::Context, cx: &mut UiCx<'_>) {
-    let (oldest, top) = ctx.input_mut(|i| (i.consume_key(Modifiers::SHIFT, Key::PageUp), i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::E)));
+    // Settings and other screens keep the keys (Shift+PageUp selects in their text fields).
     if cx.view.settings_open || cx.view.screen != super::super::Screen::Main {
         return;
     }
+    let (oldest, top) = ctx.input_mut(|i| (i.consume_key(Modifiers::SHIFT, Key::PageUp), i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::E)));
     if oldest && let Some(ch) = cx.state.selected_channel {
         match cx.state.unread_marker.filter(|(c, _)| *c == ch) {
             Some((_, read)) => {
