@@ -339,7 +339,7 @@ fn friend_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, id: Id, tab: Frie
     let mut name_bottom = None;
     let mut note_rect = None;
     match (&note, &status) {
-        (Some(note), Some(st)) => {
+        (Some(_), Some(st)) => {
             let at = pos2(text_left, row.center().y);
             name_bottom = Some(name_and_status_rows(ui, cx, name_g, ring, st, at, max_w, 2));
             note_rect = Some(Rect::from_min_max(pos2(text_left, row.top() + 6.0), pos2(text_left + max_w, row.bottom() - 6.0)));
@@ -670,9 +670,11 @@ fn waved_id(ch: Id) -> egui::Id {
     egui::Id::unique("rc_waved").with(ch.0)
 }
 
-/// Whether this session already waved in `ch` (the message itself shows once it arrives).
+/// Whether a wave in `ch` is still in flight (the message itself shows once it arrives; after a
+/// failed send, which only toasts, the button returns once this runs out).
+const WAVE_WAIT: f64 = 10.0;
 fn waved(ctx: &egui::Context, ch: Id) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(waved_id(ch))).unwrap_or(false)
+    ctx.data(|d| d.get_temp::<f64>(waved_id(ch))).is_some_and(|t| ctx.input(|i| i.time) - t < WAVE_WAIT)
 }
 
 /// The Wave button of the DM header: in an empty DM with a friend made this week, one click
@@ -685,7 +687,9 @@ pub(super) fn wave_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: I
     let tip = format!("Wave to {}", cx.state.friend_name(user));
     if super::messages::icon_button(ui, pal, "👋", &tip, 32.0, false, pal.text).clicked() {
         cx.cmd.send(Command::Social(SocialCommand::SendWave { channel_id: ch }));
-        ui.ctx().data_mut(|d| d.insert_temp(waved_id(ch), true));
+        let now = ui.input(|i| i.time);
+        ui.ctx().data_mut(|d| d.insert_temp(waved_id(ch), now));
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(WAVE_WAIT + 0.1));
         ui.ctx().request_repaint();
     }
 }
@@ -1082,7 +1086,7 @@ fn apply_name(cx: &mut UiCx<'_>, d: NameDraft, friend: bool) {
 // Group DM picker / rename (Modal::GroupDm)
 // ---------------------------------------------------------------------------
 
-/// The DM header's "Add Friends to DM" button (a 1:1 DM or a group); 0 wide elsewhere and in a
+/// The DM header's "Add friends to DM" button (a 1:1 DM or a group); 0 wide elsewhere and in a
 /// group that is full.
 pub(super) fn add_to_dm_w(state: &AppState, ch: Id) -> f32 {
     if state.channels.get(&ch).is_some_and(|c| c.is_dm_like() && room_for_more(c)) { 40.0 } else { 0.0 }
@@ -1093,13 +1097,13 @@ fn room_for_more(c: &crate::model::Channel) -> bool {
     c.kind == channel_type::DM || c.recipient_ids.len() < GROUP_MAX - 1
 }
 
-/// "Add Friends to DM" in the chat header: the friend picker. In a 1:1 DM the other person is
+/// "Add friends to DM" in the chat header: the friend picker. In a 1:1 DM the other person is
 /// kept and the pick makes a new group with them; in a group the picks are added to it.
 pub(super) fn add_to_dm_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id) {
     if add_to_dm_w(cx.state, ch) == 0.0 {
         return;
     }
-    if super::messages::vector_button(ui, pal, Icon::PersonAdd, "Add Friends to DM", 32.0, false, pal.text).clicked() {
+    if super::messages::vector_button(ui, pal, Icon::PersonAdd, "Add friends to DM", 32.0, false, pal.text).clicked() {
         open_picker(cx, Some(ch));
     }
 }
@@ -1323,7 +1327,7 @@ fn demo_tab(cx: &mut UiCx<'_>) {
 /// person became a friend yesterday and no message was written yet, so the Wave button shows.
 pub(super) fn demo_wave(state: &mut AppState, ch: Id) {
     static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if sidebar::nav_demo_value("wave").is_none() || DONE.load(std::sync::atomic::Ordering::Relaxed) {
+    if !crate::config::offline_mode() || sidebar::nav_demo_value("wave").is_none() || DONE.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
     let Some(c) = state.channels.get_mut(&ch).filter(|c| c.kind == channel_type::DM) else { return };
