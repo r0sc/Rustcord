@@ -42,6 +42,14 @@ impl ApiClient {
         self.send_json(Method::GET, Self::url(&["users", "@me", "connections"]), None).await
     }
 
+    /// `GET /users/@me/connections/spotify/{id}/access-token` -> `{"access_token": …}`: the
+    /// Spotify token of my own connection, for the Spotify activity and Listen along
+    /// (`now_playing::spotify`). Held as a `Secret` in memory only; no error text carries it.
+    pub async fn spotify_token(&self, id: &str) -> Result<crate::auth::Secret, ApiError> {
+        let v: Value = self.send_json(Method::GET, Self::url(&["users", "@me", "connections", "spotify", id, "access-token"]), None).await?;
+        v["access_token"].as_str().filter(|t| !t.is_empty()).map(|t| crate::auth::Secret::new(t.to_owned())).ok_or_else(|| ApiError::Decode("no Spotify token in the answer".into()))
+    }
+
     /// `PATCH /users/@me/connections/{type}/{id}` with the set toggles (`visibility` and
     /// `metadata_visibility` 0/1, `show_activity`).
     pub async fn update_connection(&self, kind: &str, id: &str, change: &ConnectionChange) -> Result<(), ApiError> {
@@ -161,6 +169,8 @@ mod tests {
         assert_eq!(body(ConnectionChange { visibility: Some(false), ..Default::default() }), serde_json::json!({"visibility":0}));
         assert_eq!(body(ConnectionChange { metadata_visibility: Some(true), ..Default::default() }), serde_json::json!({"metadata_visibility":1}));
         assert_eq!(body(ConnectionChange { show_activity: Some(true), ..Default::default() }), serde_json::json!({"show_activity":true}));
+        let t = ApiClient::url(&["users", "@me", "connections", "spotify", "31x/y", "access-token"]);
+        assert!(t.as_str().ends_with("/users/@me/connections/spotify/31x%2Fy/access-token"), "{t}");
         let r = ApiClient::url(&["users", "@me", "connections", "github", "42", "refresh"]);
         assert!(r.as_str().ends_with("/users/@me/connections/github/42/refresh"), "{r}");
     }

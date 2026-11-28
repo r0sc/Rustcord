@@ -3,12 +3,15 @@
 //! (`mpris`); both are event driven: one blocking thread wakes on an OS event, reads the title,
 //! artist, picture and what the player can do, and repaints only when that changed. Local only: the
 //! track is never sent anywhere, never logged, never put into presence. macOS has no public API.
+//! The Spotify activity and Listen along are separate (`spotify`: they read Spotify's own
+//! player state through the Spotify connection, never this local session).
 
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]
 mod mpris;
+pub mod spotify;
 #[cfg(windows)]
 mod smtc;
 

@@ -117,21 +117,27 @@ pub enum Command {
     /// Quests list, accept, claim, reward code, video progress (`crate::quests`); answered
     /// with `BackendEvent::Quests`. docs/QUESTS_NOTES.md.
     Quests(crate::quests::QuestCommand),
+    /// Listen along on a friend's Spotify song (`backend/spotify.rs`); answered through
+    /// `now_playing::spotify::along`, not an event.
+    Spotify(SpotifyCommand),
 }
 
 mod account;
 mod chat;
 mod community;
 mod social;
+mod spotify;
 
 pub use account::*;
 pub use chat::*;
 pub use community::*;
 pub use social::*;
+pub use spotify::SpotifyCommand;
 use account::handle_account;
 use chat::{ChatBackend, handle_chat};
 use community::handle_community;
 use social::handle_social;
+use spotify::handle_spotify;
 
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -413,7 +419,9 @@ impl Session {
     fn start(api: Arc<ApiClient>, token: Token, remember: bool, props: &Arc<ClientProps>, sink: &EventSink, voice: &VoiceManager) -> Self {
         let gateway = crate::gateway::spawn(token, props.clone(), sink.clone(), voice.feed());
         voice.attach_gateway(Some(gateway.tx.clone()));
-        let (tasks, auth_reported) = (tokio::task::JoinSet::new(), Arc::new(AtomicBool::new(false)));
+        let (mut tasks, auth_reported) = (tokio::task::JoinSet::new(), Arc::new(AtomicBool::new(false)));
+        // Keeps my Spotify activity current while the Spotify connection shows it (idle otherwise).
+        tasks.spawn(spotify::manager(api.clone()));
         Self { api, gateway, tasks, auth_reported, voice: voice.clone(), remember, mfa: Default::default(), gate: None }
     }
 
@@ -1143,6 +1151,7 @@ async fn run(
             Command::Rpc(c) => rpc.send(c),
             Command::RpcRequest(r) => handle_rpc(r, &mut session, &sink, &rpc),
             Command::Quests(c) => handle_quests(c, &mut session, &sink),
+            Command::Spotify(c) => handle_spotify(c, &mut session),
         }
     }
 

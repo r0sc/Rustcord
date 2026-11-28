@@ -508,9 +508,15 @@ pub(super) fn activity_section(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, 
     let same_voice = me.is_some_and(|me| cx.state.voice_states.values().any(|v| v.contains_key(&me) && v.contains_key(&user)));
     let join = a.join_label(friend, same_voice).filter(|_| me != Some(user));
     let custom = rich.map_or(&[][..], |r| &r.buttons[..]);
-    if join.is_none() && custom.is_empty() && link.is_none() {
+    // Listen along: someone else's song with its track and times. Starts only on the click.
+    let along = rich
+        .filter(|_| spotify && me != Some(user))
+        .and_then(|r| Some((r.sync_id.as_deref().filter(|t| crate::now_playing::spotify::valid_track_id(t))?.to_owned(), r.start?, r.end?)));
+    if join.is_none() && custom.is_empty() && link.is_none() && along.is_none() {
         return;
     }
+    crate::now_playing::spotify::attach(ui.ctx());
+    let along_state = along.as_ref().and_then(|(track, ..)| crate::now_playing::spotify::along(user.0, track));
     ui.add_space(8.0);
     // Rich-presence buttons (§11.2): secondary, 32, in a row; each opens its link on the click only.
     ui.horizontal_wrapped(|ui| {
@@ -542,7 +548,25 @@ pub(super) fn activity_section(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, 
         {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
+        if let Some((track, start_ms, end_ms)) = &along {
+            use crate::now_playing::spotify::Along;
+            let (label, enabled) = match &along_state {
+                Some(Along::Starting) => ("Starting…", false),
+                Some(Along::Started) => ("Listening along", false),
+                _ => ("Listen along", true),
+            };
+            let r = super::messages::button(ui, pal, Btn::Secondary, label, enabled);
+            let hint = "Plays this song on your Spotify at the same point. Needs Spotify Premium.";
+            if r.on_hover_text(hint).on_disabled_hover_text(hint).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                let ask = crate::backend::SpotifyCommand::ListenAlong { user, track_id: track.clone(), start_ms: *start_ms, end_ms: *end_ms };
+                cx.cmd.send(crate::backend::Command::Spotify(ask));
+            }
+        }
     });
+    if let Some(crate::now_playing::spotify::Along::Failed(why)) = along_state {
+        ui.add_space(4.0);
+        ui.add(egui::Label::new(RichText::new(why).size(pal.meta()).color(cx.theme.colors.danger.to_color32())).wrap());
+    }
 }
 
 /// Section heading in the label role (13/600, muted, sentence case), 16 px under the previous
