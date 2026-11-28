@@ -44,6 +44,8 @@ pub enum Page {
     Stickers,
     /// The server widget's switch and invite channel.
     Widget,
+    /// Create, sync or delete the server template.
+    Template,
     Members,
     Invites,
     Bans,
@@ -57,7 +59,7 @@ pub enum Page {
 
 impl Page {
     /// Nav groups: the server's own pages, then User Management.
-    const SERVER: [Page; 5] = [Page::Overview, Page::Roles, Page::Emoji, Page::Stickers, Page::Widget];
+    const SERVER: [Page; 6] = [Page::Overview, Page::Roles, Page::Emoji, Page::Stickers, Page::Widget, Page::Template];
     const PEOPLE: [Page; 3] = [Page::Members, Page::Invites, Page::Bans];
     const MODERATION: [Page; 1] = [Page::Safety];
 
@@ -68,6 +70,7 @@ impl Page {
             Page::Emoji => "Emoji",
             Page::Stickers => "Stickers",
             Page::Widget => "Widget",
+            Page::Template => "Server template",
             Page::Members => "Members",
             Page::Invites => "Invites",
             Page::Bans => "Bans",
@@ -83,6 +86,7 @@ impl Page {
             Page::Emoji => Icon::Smile,
             Page::Stickers => Icon::Star,
             Page::Widget => Icon::Puzzle,
+            Page::Template => Icon::Copy,
             Page::Members => Icon::Members,
             Page::Invites => Icon::Link,
             Page::Bans => Icon::Ban,
@@ -90,7 +94,7 @@ impl Page {
         }
     }
 
-    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, roles, emoji, stickers, widget, members, invites, bans, safety,
+    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, roles, emoji, stickers, widget, template, members, invites, bans, safety,
     /// `role-<id>` (Edit Role), `channel-<id>` (Edit Channel).
     pub fn from_name(name: &str) -> Option<Page> {
         let id = |prefix: &str| name.strip_prefix(prefix)?.parse().ok().map(Id);
@@ -109,6 +113,7 @@ impl Page {
             Page::Emoji => ok(AccountCommand::UploadEmoji { guild_id, name: String::new(), path: PathBuf::new() }),
             Page::Stickers => ok(AccountCommand::UploadSticker { guild_id, name: String::new(), description: String::new(), tags: String::new(), path: PathBuf::new() }),
             Page::Widget => ok(AccountCommand::SetWidget { guild_id, enabled: false, channel_id: None }),
+            Page::Template => ok(AccountCommand::CreateTemplate { guild_id, name: String::new(), description: String::new() }),
             Page::Members => state.guild_permissions(guild_id) & (perm::KICK_MEMBERS | perm::BAN_MEMBERS | perm::MANAGE_ROLES | perm::MANAGE_NICKNAMES) != 0,
             Page::Invites => ok(AccountCommand::FetchGuildInvites { guild_id }),
             Page::Bans => ok(AccountCommand::FetchBans { guild_id, after: None }),
@@ -153,6 +158,8 @@ pub struct ServerSettingsUi {
     sticker: stickers::Draft,
     /// Widget: the unsaved edits.
     widget: widget::Draft,
+    /// Server template: the form of a new one.
+    template: template::Draft,
     /// Roles: the role being dragged.
     drag: Option<Id>,
     /// The write this page waits on (save bar, emoji upload, revoke).
@@ -228,6 +235,7 @@ fn enter(cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
         Page::Stickers => stickers::fetch(cx, guild_id),
         Page::Emoji => fetch_emoji_roles(cx, guild_id),
         Page::Widget => widget::fetch(cx, guild_id),
+        Page::Template => template::fetch(cx, guild_id),
         _ => {}
     }
 }
@@ -383,6 +391,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
             Page::Emoji => emoji(ui, cx, guild_id),
             Page::Stickers => stickers::stickers(ui, cx, guild_id),
             Page::Widget => widget::widget(ui, cx, guild_id),
+            Page::Template => template::template(ui, cx, guild_id),
             Page::Members => members(ui, cx, guild_id),
             Page::Invites => invites(ui, cx, guild_id),
             Page::Bans => bans(ui, cx, guild_id),
@@ -581,6 +590,7 @@ mod members;
 mod overview;
 mod roles;
 mod stickers;
+mod template;
 mod widget;
 
 pub(in crate::ui) use channel::SLOWMODE;
@@ -599,6 +609,8 @@ mod tests {
         assert_eq!(Page::from_name("Bans"), Some(Page::Bans));
         assert_eq!(Page::from_name("safety"), Some(Page::Safety));
         assert_eq!(Page::from_name("Safety Setup"), Some(Page::Safety));
+        assert_eq!(Page::from_name("server template"), Some(Page::Template));
+        assert_eq!(Page::from_name("widget"), Some(Page::Widget));
         assert_eq!(Page::from_name("role-42"), Some(Page::Role(Id(42))));
         assert_eq!(Page::from_name("channel-7"), Some(Page::Channel(Id(7))));
         assert_eq!(Page::from_name(""), None);

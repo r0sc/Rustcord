@@ -219,6 +219,13 @@ pub enum AccountCommand {
     SetVanity { guild_id: Id, code: Option<String> },
     /// `PATCH /guilds/{g}/widget {"enabled","channel_id"}` (Manage Server).
     SetWidget { guild_id: Id, enabled: bool, channel_id: Option<Id> },
+    /// `POST /guilds/{g}/templates {"name","description"}` (name 1-100, description ≤ 120; Manage
+    /// Server). A server has one template.
+    CreateTemplate { guild_id: Id, name: String, description: String },
+    /// `PUT /guilds/{g}/templates/{code}`: the template takes the server as it is now.
+    SyncTemplate { guild_id: Id, code: String },
+    /// `DELETE /guilds/{g}/templates/{code}` (confirm first).
+    DeleteTemplate { guild_id: Id, code: String },
 }
 
 /// Fields of `AccountCommand::UpdateGuild`; None = unchanged.
@@ -435,6 +442,9 @@ pub enum OpKind {
     DeleteSticker,
     SetVanity,
     SetWidget,
+    CreateTemplate,
+    SyncTemplate,
+    DeleteTemplate,
 }
 
 impl AccountCommand {
@@ -520,6 +530,9 @@ impl AccountCommand {
             C::DeleteSticker { sticker_id, .. } => (OpKind::DeleteSticker, Some(*sticker_id)),
             C::SetVanity { guild_id, .. } => (OpKind::SetVanity, Some(*guild_id)),
             C::SetWidget { guild_id, .. } => (OpKind::SetWidget, Some(*guild_id)),
+            C::CreateTemplate { guild_id, .. } => (OpKind::CreateTemplate, Some(*guild_id)),
+            C::SyncTemplate { guild_id, .. } => (OpKind::SyncTemplate, Some(*guild_id)),
+            C::DeleteTemplate { guild_id, .. } => (OpKind::DeleteTemplate, Some(*guild_id)),
         };
         AccountOp { kind, target }
     }
@@ -568,6 +581,9 @@ impl AccountCommand {
                 | C::DeleteSticker { .. }
                 | C::SetVanity { .. }
                 | C::SetWidget { .. }
+                | C::CreateTemplate { .. }
+                | C::SyncTemplate { .. }
+                | C::DeleteTemplate { .. }
                 | C::DeleteInvite { .. }
                 | C::SyncChannelPermissions { .. }
                 | C::SetPermissionOverwrite { .. }
@@ -1112,6 +1128,24 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
             move |api| async move { api.set_widget(guild_id, enabled, channel_id).await },
             done(op, "Could not save the widget"),
         ),
+        C::CreateTemplate { guild_id, name, description } => rest(
+            session,
+            sink,
+            move |api| async move { api.create_template(guild_id, &name, &description).await },
+            done(op, "Could not make the template"),
+        ),
+        C::SyncTemplate { guild_id, code } => rest(
+            session,
+            sink,
+            move |api| async move { api.sync_template(guild_id, &code).await },
+            done(op, "Could not sync the template"),
+        ),
+        C::DeleteTemplate { guild_id, code } => rest(
+            session,
+            sink,
+            move |api| async move { api.delete_template(guild_id, &code).await },
+            done(op, "Could not delete the template"),
+        ),
         C::SubmitJoinRequest { guild_id, version, form_fields } => rest(
             session,
             sink,
@@ -1148,6 +1182,9 @@ mod tests {
             AccountCommand::DeleteEmoji { guild_id: g, emoji_id: u },
             AccountCommand::SetVanity { guild_id: g, code: None },
             AccountCommand::SetWidget { guild_id: g, enabled: false, channel_id: None },
+            AccountCommand::CreateTemplate { guild_id: g, name: "a".into(), description: String::new() },
+            AccountCommand::SyncTemplate { guild_id: g, code: "a".into() },
+            AccountCommand::DeleteTemplate { guild_id: g, code: "a".into() },
             AccountCommand::UpdateEmoji { guild_id: g, emoji_id: u, name: "a".into(), roles: Vec::new() },
             AccountCommand::DeleteInvite { code: "x".into() },
         ] {

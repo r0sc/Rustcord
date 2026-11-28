@@ -23,6 +23,7 @@ pub enum ExtraKind {
     Emojis,
     Vanity,
     Widget,
+    Template,
 }
 
 /// One emoji with the roles that may use it (empty = everyone).
@@ -51,6 +52,18 @@ pub struct Widget {
     pub channel_id: Option<Id>,
 }
 
+/// The server's template (a server has at most one).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Template {
+    pub code: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub usage_count: u32,
+    /// The server changed since the template was last synced (None = not told).
+    pub is_dirty: Option<bool>,
+}
+
 /// A custom sticker of the server (`GET /guilds/{g}/stickers`).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
@@ -70,6 +83,7 @@ pub enum Extra {
     Emojis(Vec<EmojiInfo>),
     Vanity(Vanity),
     Widget(Widget),
+    Template(Option<Template>),
 }
 
 /// The answers of the open server's small pages (None = not asked yet or loading).
@@ -80,6 +94,7 @@ pub struct ServerExtras {
     pub emojis: Option<Result<Vec<EmojiInfo>, String>>,
     pub vanity: Option<Result<Vanity, String>>,
     pub widget: Option<Result<Widget, String>>,
+    pub template: Option<Result<Option<Template>, String>>,
 }
 
 impl ServerExtras {
@@ -91,10 +106,12 @@ impl ServerExtras {
             (_, Ok(Extra::Emojis(v))) => self.emojis = Some(Ok(v)),
             (_, Ok(Extra::Vanity(v))) => self.vanity = Some(Ok(v)),
             (_, Ok(Extra::Widget(v))) => self.widget = Some(Ok(v)),
+            (_, Ok(Extra::Template(v))) => self.template = Some(Ok(v)),
             (ExtraKind::Stickers, Err(e)) => self.stickers = Some(Err(e)),
             (ExtraKind::Emojis, Err(e)) => self.emojis = Some(Err(e)),
             (ExtraKind::Vanity, Err(e)) => self.vanity = Some(Err(e)),
             (ExtraKind::Widget, Err(e)) => self.widget = Some(Err(e)),
+            (ExtraKind::Template, Err(e)) => self.template = Some(Err(e)),
         }
     }
 
@@ -106,6 +123,7 @@ impl ServerExtras {
             ExtraKind::Emojis => self.emojis = None,
             ExtraKind::Vanity => self.vanity = None,
             ExtraKind::Widget => self.widget = None,
+            ExtraKind::Template => self.template = None,
         }
     }
 
@@ -185,6 +203,7 @@ impl ApiClient {
             ExtraKind::Emojis => "emojis",
             ExtraKind::Vanity => "vanity-url",
             ExtraKind::Widget => "widget",
+            ExtraKind::Template => "templates",
         };
         let resp = self.send_admin(Method::GET, Self::url(&["guilds", &g, path]), None, &[]).await?;
         Ok(match kind {
@@ -192,6 +211,7 @@ impl ApiClient {
             ExtraKind::Emojis => Extra::Emojis(json_of(resp).await?),
             ExtraKind::Vanity => Extra::Vanity(json_of(resp).await?),
             ExtraKind::Widget => Extra::Widget(json_of(resp).await?),
+            ExtraKind::Template => Extra::Template(json_of::<Vec<Template>>(resp).await?.into_iter().next()),
         })
     }
 
@@ -244,6 +264,30 @@ impl ApiClient {
         self.send_admin(Method::PATCH, url, Some(body), &[]).await.map(drop)
     }
 
+    /// `POST /guilds/{g}/templates {"name","description"}` (name 1-100, description ≤ 120).
+    pub async fn create_template(&self, guild_id: Id, name: &str, description: &str) -> Result<(), ApiError> {
+        let (name, description) = (name.trim(), description.trim());
+        if !(1..=100).contains(&name.chars().count()) || description.chars().count() > 120 {
+            return Err(local("The template's name has 1-100 characters and its description at most 120."));
+        }
+        let url = Self::url(&["guilds", &guild_id.to_string(), "templates"]);
+        let body = json!({ "name": name, "description": (!description.is_empty()).then_some(description) });
+        let resp = self.send_admin(Method::POST, url, Some(body), &[]).await?;
+        // The answer is the template; its code proves it was made.
+        let t: Template = json_of(resp).await?;
+        if t.code.is_empty() { Err(ApiError::Decode("no template in the answer".into())) } else { Ok(()) }
+    }
+
+    /// `PUT /guilds/{g}/templates/{code}`: the template takes the server as it is now.
+    pub async fn sync_template(&self, guild_id: Id, code: &str) -> Result<(), ApiError> {
+        self.send_admin(Method::PUT, template_url(guild_id, code)?, Some(json!({})), &[]).await.map(drop)
+    }
+
+    /// `DELETE /guilds/{g}/templates/{code}`.
+    pub async fn delete_template(&self, guild_id: Id, code: &str) -> Result<(), ApiError> {
+        self.send_admin(Method::DELETE, template_url(guild_id, code)?, None, &[]).await.map(drop)
+    }
+
     /// `PATCH /guilds/{g}/emojis/{e} {"name","roles"}` (`roles` empty = everyone).
     pub async fn update_emoji(&self, guild_id: Id, emoji_id: Id, name: &str, roles: &[Id]) -> Result<(), ApiError> {
         if !super::valid_emoji_name(name) {
@@ -254,6 +298,13 @@ impl ApiClient {
         self.send_admin(Method::PATCH, url, Some(body), &[]).await.map(drop)
     }
 
+}
+
+fn template_url(guild_id: Id, code: &str) -> Result<reqwest::Url, ApiError> {
+    if code.is_empty() || !code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+        return Err(local("That template link isn't valid."));
+    }
+    Ok(ApiClient::url(&["guilds", &guild_id.to_string(), "templates", code]))
 }
 
 #[cfg(test)]
@@ -310,6 +361,19 @@ mod tests {
         let w: Widget = serde_json::from_str(r#"{"enabled":true,"channel_id":"42"}"#).unwrap();
         assert_eq!((w.enabled, w.channel_id), (true, Some(Id(42))));
         assert_eq!(serde_json::from_str::<Widget>(r#"{"enabled":false,"channel_id":null}"#).unwrap(), Widget::default());
+    }
+
+    #[test]
+    fn a_server_has_at_most_one_template() {
+        let t: Vec<Template> = serde_json::from_str(r#"[{"code":"abc","name":"x","description":null,"usage_count":3,"is_dirty":null}]"#).unwrap();
+        assert_eq!((t[0].code.as_str(), t[0].usage_count, t[0].is_dirty), ("abc", 3, None));
+        assert!(serde_json::from_str::<Vec<Template>>("[]").unwrap().is_empty());
+    }
+
+    #[test]
+    fn template_codes_are_path_safe() {
+        assert!(template_url(Id(1), "aB-9_").is_ok());
+        assert!(template_url(Id(1), "../x").is_err() && template_url(Id(1), "").is_err() && template_url(Id(1), "a/b").is_err());
     }
 
     #[test]
