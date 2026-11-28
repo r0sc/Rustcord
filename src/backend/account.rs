@@ -52,7 +52,7 @@ pub enum AccountCommand {
     UpdateAvatar { path: Option<PathBuf> },
     /// `PATCH /users/@me/profile {"banner"}` (Nitro): a picked image file, None = remove.
     UpdateBanner { path: Option<PathBuf> },
-    /// `PATCH /users/@me/profile {"bio"}` (≤ 190 chars, `""` clears).
+    /// `PATCH /users/@me/profile {"bio"}` (≤ `api::account::BIO_MAX` chars, `""` clears).
     UpdateBio { bio: String },
     /// `PATCH /users/@me/profile {"pronouns"}` (≤ 40 chars, `""` clears).
     UpdatePronouns { pronouns: String },

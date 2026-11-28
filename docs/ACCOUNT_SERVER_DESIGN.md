@@ -149,7 +149,7 @@ Build the command with what the control would send: for `SetPermissionOverwrite`
 
 Input checks run in the backend before anything is sent and come back as `Done(Err(text))`
 like server errors, so a form only shows `account.ops[&op]`. Caps worth mirroring in the text
-fields: display name 32, About Me 190, pronouns 40, custom status 128, username 2-32, server
+fields: display name 32, About Me 300, pronouns 40, custom status 128, username 2-32, server
 name 2-100, channel name 1-100, nickname 32, server description 300, emoji name
 `[A-Za-z0-9_]{2,32}`. Images: a path picked with `rfd`; the backend refuses files over 10 MiB
 (`MAX_IMAGE_FILE`) and non-images, then crops to fill 512×512 (avatar, server icon), 1024×409
