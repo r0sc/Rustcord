@@ -59,6 +59,32 @@ pub(in crate::ui) fn demo(cx: &mut UiCx<'_>) {
                     states.insert(user_id, vs);
                 }
             }
+            // The channel is a stage: two speakers and an audience of three, one with a hand up,
+            // me among them. `stage-off` has no live stage; `stage-mod` gives me the moderator permissions (they combine).
+            "stage" | "stage-off" | "stage-mod" => {
+                if let Some(c) = cx.state.channels.get_mut(&ch) {
+                    c.kind = crate::model::channel_type::GUILD_STAGE_VOICE;
+                }
+                let has = |f: &str| flags.split(',').any(|x| x.trim() == f);
+                if !has("stage-off") {
+                    let topic = "Rust 2027: what do you want next?".to_owned();
+                    cx.state.stages.upsert(crate::model::StageInstance { id: ch, guild_id: guild_id.unwrap_or_default(), channel_id: ch, topic, privacy_level: 2 });
+                }
+                if has("stage-mod") && let Some(g) = guild_id.and_then(|g| cx.state.guilds.iter_mut().find(|x| x.id == g)) {
+                    let bits = crate::model::perm::MANAGE_CHANNELS | crate::model::perm::MUTE_MEMBERS | crate::model::perm::MOVE_MEMBERS;
+                    let everyone = g.id;
+                    if let Some(r) = g.roles.iter_mut().find(|r| r.id == everyone) {
+                        r.permissions.0 |= bits | crate::model::perm::VIEW_CHANNEL;
+                    }
+                }
+                let hand = Some("2026-01-01T10:00:00+00:00".to_owned());
+                let states = cx.state.voice_states.entry(ch).or_default();
+                for (i, &user_id) in others.iter().take(5).enumerate() {
+                    let vs = VoiceState { guild_id, channel_id: Some(ch), user_id, suppress: i >= 2, request_to_speak_timestamp: if i == 3 { hand.clone() } else { None }, ..Default::default() };
+                    states.insert(user_id, vs);
+                }
+                states.insert(me, VoiceState { guild_id, channel_id: Some(ch), user_id: me, suppress: true, ..Default::default() });
+            }
             "video" => {
                 let v = &mut cx.state.voice.video;
                 v.camera_on = true;

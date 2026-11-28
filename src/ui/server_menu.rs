@@ -44,6 +44,7 @@ mod join;
 mod mod_view;
 mod moderation;
 mod rail_menu;
+mod stage;
 
 pub use join::{Answer, join_application_modal, join_server_modal};
 pub(super) use join::{check_row, open_application};
@@ -640,8 +641,10 @@ pub fn member_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, use
     let can_view = crate::backend::can_mod_view(cx.state, guild_id).is_ok();
     let can_transfer = super::server_settings::can_hand_to(cx.state, guild_id, user_id);
     let voice = moderation::voice_actions(cx.state, guild_id, user_id).filter(moderation::VoiceActions::any);
+    let on_stage = stage::items_for(cx.state, guild_id, user_id).filter(stage::StageItems::any);
     if roles.is_empty() && !can_nick && !can_kick && !can_ban && !can_timeout
         && voice.is_none()
+        && on_stage.is_none()
         && !(can_view && !me)
         && !can_transfer
     {
@@ -661,6 +664,10 @@ pub fn member_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, use
     if let Some(v) = &voice {
         ui.separator();
         moderation::voice_items(ui, cx, guild_id, user_id, v);
+    }
+    if let Some(st) = &on_stage {
+        ui.separator();
+        stage::items(ui, cx, user_id, st);
     }
     if can_timeout {
         if voice.is_some() {

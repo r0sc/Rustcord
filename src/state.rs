@@ -11,7 +11,7 @@ mod memstats;
 pub mod polls;
 pub mod social;
 pub mod video;
-mod voice;
+pub mod voice;
 
 use crate::backend::ConnState;
 use crate::cache::{SNAPSHOT_VERSION, Snapshot};
@@ -168,6 +168,8 @@ pub struct AppState {
     pub quests: crate::quests::QuestState,
     /// Scheduled events per server (`state/events.rs`). Not cached.
     pub events: events::EventsState,
+    /// The live stages (`state/voice.rs`). Not cached.
+    pub stages: voice::StageState,
 }
 
 /// What `BackendEvent::Voice` reported so far (read by the voice panel).
@@ -227,6 +229,7 @@ impl Default for AppState {
             rpc: Default::default(),
             quests: Default::default(),
             events: Default::default(),
+            stages: Default::default(),
         }
     }
 }
@@ -250,6 +253,7 @@ impl AppState {
             auth_session_id_hash: String::new(),
             session_id: String::new(),
             scheduled_events: Vec::new(),
+            stage_instances: Vec::new(),
         });
         s.me = snap.me;
         for (id, mut msgs) in snap.recent_messages {
@@ -551,6 +555,18 @@ impl AppState {
             }
             GatewayEvent::VoiceStateUpdate(v) => {
                 self.on_voice_state(*v);
+                return None;
+            }
+            GatewayEvent::StageInstanceUpsert(s) => {
+                self.stages.upsert(s);
+                return None;
+            }
+            GatewayEvent::StageInstanceDelete { channel_id } => {
+                self.stages.remove(channel_id);
+                return None;
+            }
+            GatewayEvent::StageInstancesSeen { guild_id, list } => {
+                self.stages.set_guild(guild_id, list);
                 return None;
             }
             GatewayEvent::CallUpdate { channel_id, ringing } => return self.on_call_update(channel_id, ringing),
@@ -1123,6 +1139,7 @@ impl AppState {
         self.account.session_hash = r.auth_session_id_hash;
         self.rpc.session_id = r.session_id;
         self.events_ready(r.scheduled_events);
+        self.stages.set_all(r.stage_instances);
     }
 
     /// Moves a guild's channels into `self.channels` and its voice states (a complete list,

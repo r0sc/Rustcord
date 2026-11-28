@@ -262,7 +262,27 @@ pub struct VoiceState {
     /// Stage audience (may not speak).
     #[serde(deserialize_with = "null_default")]
     pub suppress: bool,
+    /// ISO-8601 time an audience member raised their hand (stage channels); None = not raised.
+    pub request_to_speak_timestamp: Option<String>,
 }
+
+/// A live stage (`stage_instances[]` of a guild, STAGE_INSTANCE_*): the stage channel has a topic
+/// and speakers. Without one the channel is only a room the audience waits in.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct StageInstance {
+    pub id: Id,
+    pub guild_id: Id,
+    pub channel_id: Id,
+    #[serde(deserialize_with = "null_default")]
+    pub topic: String,
+    /// 2 = guild only (the only level left).
+    #[serde(deserialize_with = "null_default")]
+    pub privacy_level: u8,
+}
+
+/// Longest stage topic Discord takes.
+pub const STAGE_TOPIC_MAX: usize = 120;
 
 /// One page of a thread list (thread search or an archived list).
 #[derive(Clone, Debug, Default)]

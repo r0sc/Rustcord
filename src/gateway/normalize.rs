@@ -12,6 +12,7 @@ use std::fmt;
 use std::marker::PhantomData;
 
 mod events;
+mod stage;
 
 /// Envelope without `d`.
 #[derive(Deserialize)]
@@ -312,6 +313,9 @@ struct GuildWire {
     /// Scheduled events (not every payload carries them).
     #[serde(deserialize_with = "null_default")]
     guild_scheduled_events: Vec<ScheduledEvent>,
+    /// Live stages.
+    #[serde(deserialize_with = "null_default")]
+    stage_instances: Vec<StageInstance>,
 }
 
 impl GuildWire {
@@ -319,6 +323,12 @@ impl GuildWire {
     fn take_events(&mut self) -> Vec<ScheduledEvent> {
         let id = if self.id.is_zero() { self.properties.as_ref().map_or(self.id, |p| p.id) } else { self.id };
         events::of_guild(std::mem::take(&mut self.guild_scheduled_events), id)
+    }
+
+    /// The payload's live stages, stamped with the guild's id.
+    fn take_stages(&mut self) -> Vec<StageInstance> {
+        let id = if self.id.is_zero() { self.properties.as_ref().map_or(self.id, |p| p.id) } else { self.id };
+        stage::of_guild(std::mem::take(&mut self.stage_instances), id)
     }
 
     fn into_guild(self) -> (Guild, Vec<MemberWire>) {
@@ -687,9 +697,11 @@ pub(super) fn ready(bytes: &[u8]) -> serde_json::Result<Ready> {
     let mut guilds = Vec::with_capacity(w.guilds.len());
     let mut my_members = Vec::new();
     let mut scheduled_events = Vec::new();
+    let mut stage_instances = Vec::new();
     for mut gw in w.guilds {
         let slot = merged.next().unwrap_or_default();
         scheduled_events.extend(gw.take_events());
+        stage_instances.extend(gw.take_stages());
         let (g, members) = gw.into_guild();
         if let Some(m) = slot.into_iter().chain(members).find(|m| m.user_id() == me) {
             my_members.push((g.id, m.into_member()));
@@ -725,6 +737,7 @@ pub(super) fn ready(bytes: &[u8]) -> serde_json::Result<Ready> {
             auth_session_id_hash: w.auth_session_id_hash,
             session_id: w.session_id.clone(),
             scheduled_events,
+            stage_instances,
         },
         session_id: w.session_id,
         resume_url: w.resume_gateway_url.filter(|u| !u.is_empty()),
@@ -860,9 +873,14 @@ pub(super) fn dispatch(t: &str, b: &[u8], me: Id) -> serde_json::Result<Vec<Gate
         "GUILD_CREATE" => {
             let mut w = data::<GuildWire>(b)?;
             let events = w.take_events();
+            let stages = w.take_stages();
             let (g, members) = w.into_guild();
             let guild_id = g.id;
             let mut out = vec![E::GuildCreate(Box::new(g))];
+            // A guild that comes back with none: its stages ended while it was away (the state drops them on GuildDelete).
+            if !stages.is_empty() {
+                out.push(E::StageInstancesSeen { guild_id, list: stages });
+            }
             if !events.is_empty() {
                 out.push(E::ScheduledEventsSeen { guild_id, events });
             }
@@ -963,6 +981,7 @@ pub(super) fn dispatch(t: &str, b: &[u8], me: Id) -> serde_json::Result<Vec<Gate
             return Ok(out);
         }
         _ if super::social::PEOPLE_EVENTS.contains(&t) => return Ok(super::social::people(t, b)?.into_iter().collect()),
+        _ if stage::EVENTS.contains(&t) => return Ok(stage::dispatch(t, b)?.into_iter().collect()),
         _ if events::EVENTS.contains(&t) => return Ok(events::dispatch(t, b)?.into_iter().collect()),
         _ if super::account::EVENTS.contains(&t) => return Ok(super::account::dispatch(t, b)?.into_iter().collect()),
         _ if super::quests::EVENTS.contains(&t) => return Ok(super::quests::dispatch(t, b)?.into_iter().collect()),

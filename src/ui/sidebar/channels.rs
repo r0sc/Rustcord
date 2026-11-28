@@ -523,6 +523,12 @@ fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, plate: &mut Plate, 
         } else if mentions > 0 {
             right -= badge(ui, c, pos2(right, row.center().y), mentions, None) + 8.0;
         }
+        // A stage that is live.
+        if kind == ct::GUILD_STAGE_VOICE && !hovered && cx.state.stages.get(id).is_some() {
+            let w = ui.painter().layout_no_wrap("Live".into(), bold(11.0), Color32::WHITE).size().x + 12.0;
+            super::super::call::live_pill(ui.painter(), pos2(right - w, row.center().y), crate::theme::Tokens::new(c).danger_fill);
+            right -= w + 6.0;
+        }
         // Out of view no dots either: they would only keep the 80 ms repaint going.
         right -= crate::plugins::sidebar::typing_dots(ui, cx.state, id, pos2(right, row.center().y));
         // Body 500; unread 600 (docs/DESIGN.md §10.2).

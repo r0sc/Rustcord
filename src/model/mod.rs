@@ -148,6 +148,8 @@ pub struct ReadyData {
     pub session_id: String,
     /// `guild_scheduled_events` of the READY guilds (not every payload carries them).
     pub scheduled_events: Vec<ScheduledEvent>,
+    /// `stage_instances` of the READY guilds: the live stages.
+    pub stage_instances: Vec<StageInstance>,
 }
 
 /// How far a command I ran got: Discord took it, the app answered in time, or it did not.
@@ -309,6 +311,13 @@ pub enum GatewayEvent {
     ScheduledEventDelete { guild_id: Id, id: Id },
     /// GUILD_SCHEDULED_EVENT_USER_ADD / _REMOVE.
     ScheduledEventRsvp { guild_id: Id, event_id: Id, user_id: Id, add: bool },
+    // ----- stages (src/state/voice.rs)
+    /// STAGE_INSTANCE_CREATE / _UPDATE.
+    StageInstanceUpsert(StageInstance),
+    /// STAGE_INSTANCE_DELETE.
+    StageInstanceDelete { channel_id: Id },
+    /// The live stages a GUILD_CREATE carries: the guild's whole list.
+    StageInstancesSeen { guild_id: Id, list: Vec<StageInstance> },
     /// The events a GUILD_CREATE carries (the full list is fetched when the Events entry opens).
     ScheduledEventsSeen { guild_id: Id, events: Vec<ScheduledEvent> },
 }

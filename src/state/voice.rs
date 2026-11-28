@@ -2,6 +2,41 @@
 
 use super::AppState;
 use crate::model::*;
+use std::collections::HashMap;
+
+/// `AppState::stages`: the live stages by stage channel, from READY / GUILD_CREATE and
+/// STAGE_INSTANCE_*. A stage channel without one is a room the audience waits in.
+#[derive(Debug, Default)]
+pub struct StageState {
+    live: HashMap<Id, StageInstance>,
+}
+
+impl StageState {
+    pub fn get(&self, channel_id: Id) -> Option<&StageInstance> {
+        self.live.get(&channel_id)
+    }
+
+    pub fn set_all(&mut self, list: Vec<StageInstance>) {
+        self.live = list.into_iter().map(|s| (s.channel_id, s)).collect();
+    }
+
+    pub fn set_guild(&mut self, guild_id: Id, list: Vec<StageInstance>) {
+        self.forget_guild(guild_id);
+        self.live.extend(list.into_iter().map(|s| (s.channel_id, s)));
+    }
+
+    pub fn forget_guild(&mut self, guild_id: Id) {
+        self.live.retain(|_, s| s.guild_id != guild_id);
+    }
+
+    pub fn upsert(&mut self, s: StageInstance) {
+        self.live.insert(s.channel_id, s);
+    }
+
+    pub fn remove(&mut self, channel_id: Id) {
+        self.live.remove(&channel_id);
+    }
+}
 
 impl AppState {
     /// Apply a `BackendEvent::Voice`. Returns user-facing text worth a toast.
@@ -51,9 +86,94 @@ impl AppState {
     }
 
     pub(super) fn clear_guild_voice(&mut self, guild_id: Id) {
+        self.stages.forget_guild(guild_id);
         self.voice_states.retain(|_, users| {
             users.retain(|_, v| v.guild_id != Some(guild_id));
             !users.is_empty()
         });
+    }
+
+    // ----- stage channels
+
+    /// Stage moderators run the stage: Manage Channels, Mute Members and Move Members there
+    /// (Discord's own definition; owners and administrators have them all).
+    pub fn can_moderate_stage(&self, channel_id: Id) -> bool {
+        const NEED: u64 = perm::MANAGE_CHANNELS | perm::MUTE_MEMBERS | perm::MOVE_MEMBERS;
+        self.channel_permissions(channel_id) & NEED == NEED
+    }
+
+    /// Audience members may raise a hand with Request to Speak.
+    pub fn can_request_to_speak(&self, channel_id: Id) -> bool {
+        self.channel_permissions(channel_id) & perm::REQUEST_TO_SPEAK != 0
+    }
+
+    /// Who is on stage and who listens in `channel_id`, as (speakers, audience): speakers by id,
+    /// the audience with raised hands first (oldest first), then by id. `me` counts as part of
+    /// the audience before my own voice state arrives.
+    pub fn stage_people(&self, channel_id: Id) -> (Vec<Id>, Vec<Id>) {
+        let states = self.voice_states.get(&channel_id);
+        let mut ids: Vec<Id> = states.map(|m| m.keys().copied().collect()).unwrap_or_default();
+        let me = self.me.as_ref().map(|u| u.id).filter(|me| self.voice.channel_id == Some(channel_id) && !ids.contains(me));
+        ids.extend(me);
+        let (mut speakers, mut audience): (Vec<Id>, Vec<Id>) = ids.into_iter().partition(|id| states.and_then(|m| m.get(id)).is_some_and(|v| !v.suppress));
+        speakers.sort();
+        let hand = |id: &Id| states.and_then(|m| m.get(id)).and_then(|v| v.request_to_speak_timestamp.clone());
+        audience.sort_by_key(|id| (hand(id).is_none(), hand(id), *id));
+        (speakers, audience)
+    }
+
+    /// Whether the user has a hand up in this stage.
+    pub fn hand_raised(&self, channel_id: Id, user_id: Id) -> bool {
+        self.voice_states.get(&channel_id).and_then(|m| m.get(&user_id)).is_some_and(|v| v.suppress && v.request_to_speak_timestamp.is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CH: Id = Id(5);
+    const G: Id = Id(10);
+    const ME: Id = Id(1);
+
+    fn vs(user: u64, suppress: bool, hand: Option<&str>) -> (Id, VoiceState) {
+        (Id(user), VoiceState { channel_id: Some(CH), guild_id: Some(G), user_id: Id(user), suppress, request_to_speak_timestamp: hand.map(str::to_owned), ..Default::default() })
+    }
+
+    #[test]
+    fn a_stage_splits_speakers_from_the_audience_with_hands_first() {
+        let mut s = AppState::default();
+        s.voice_states.insert(CH, [vs(3, false, None), vs(2, true, None), vs(4, true, Some("2026-01-01T10:00:02+00:00")), vs(5, true, Some("2026-01-01T10:00:01+00:00"))].into_iter().collect());
+        let (speakers, audience) = s.stage_people(CH);
+        assert_eq!(speakers, [Id(3)]);
+        assert_eq!(audience, [Id(5), Id(4), Id(2)]);
+        assert!(s.hand_raised(CH, Id(4)) && !s.hand_raised(CH, Id(2)) && !s.hand_raised(CH, Id(3)));
+    }
+
+    #[test]
+    fn stages_follow_the_events_and_a_guild_payload() {
+        let mut s = AppState::default();
+        let stage = |ch: u64, guild: Id| StageInstance { id: Id(ch), guild_id: guild, channel_id: Id(ch), topic: format!("t{ch}"), privacy_level: 2 };
+        s.stages.set_all(vec![stage(5, G), stage(6, Id(11))]);
+        s.stages.upsert(StageInstance { topic: "new".into(), ..stage(5, G) });
+        assert_eq!(s.stages.get(Id(5)).map(|x| x.topic.as_str()), Some("new"));
+        s.stages.set_guild(G, vec![stage(7, G)]);
+        assert!(s.stages.get(Id(5)).is_none() && s.stages.get(Id(7)).is_some() && s.stages.get(Id(6)).is_some());
+        s.clear_guild_voice(G);
+        assert!(s.stages.get(Id(7)).is_none() && s.stages.get(Id(6)).is_some());
+        s.stages.remove(Id(6));
+        assert!(s.stages.get(Id(6)).is_none());
+    }
+
+    #[test]
+    fn stage_moderators_need_all_three_permissions() {
+        let mut s = AppState { me: Some(User { id: ME, ..Default::default() }), ..Default::default() };
+        let role = |bits: u64| vec![Role { id: G, permissions: Perms(perm::VIEW_CHANNEL | bits), ..Default::default() }];
+        s.guilds = vec![Guild { id: G, owner_id: Id(99), roles: role(perm::MUTE_MEMBERS | perm::MOVE_MEMBERS | perm::REQUEST_TO_SPEAK), ..Default::default() }];
+        s.my_members.insert(G, Member::default());
+        s.channels.insert(CH, Channel { id: CH, kind: channel_type::GUILD_STAGE_VOICE, guild_id: Some(G), ..Default::default() });
+        assert!(!s.can_moderate_stage(CH) && s.can_request_to_speak(CH));
+        s.guilds[0].roles = role(perm::MANAGE_CHANNELS | perm::MUTE_MEMBERS | perm::MOVE_MEMBERS);
+        assert!(s.can_moderate_stage(CH) && !s.can_request_to_speak(CH));
     }
 }

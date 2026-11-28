@@ -18,6 +18,8 @@ mod guide;
 pub use guide::GuideSlot;
 mod onboarding;
 pub use onboarding::OnboardingSlot;
+mod stage;
+pub use stage::{StageAction, clean_topic};
 
 /// One change of a member's voice state (`PATCH /guilds/{g}/members/{u}`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +97,8 @@ pub enum CommunityCommand {
     JoinStatus { guild_id: Id, slot: JoinStatusSlot },
     /// Take my application back (a click on Withdraw); `reply` says how it ended.
     WithdrawJoin { guild_id: Id, reply: Reply },
+    /// One stage action in a stage channel (a click on the stage page or a member's menu).
+    Stage { guild_id: Id, channel_id: Id, action: StageAction },
 }
 
 /// Writes the answer of a request into the `reply` the UI waits on and wakes it.
@@ -194,6 +198,7 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
             EventChange::End => rest(session, sink, move |api| async move { api.set_event_status(guild_id, event_id, event_status::COMPLETED).await }, failed("Could not end the event")),
             EventChange::Cancel => rest(session, sink, move |api| async move { api.cancel_event(guild_id, event_id).await }, failed("Could not cancel the event")),
         },
+        C::Stage { guild_id, channel_id, action } => stage::run(session, sink, guild_id, channel_id, action),
         C::Onboarding { guild_id, slot } => {
             let (questions, wake) = (slot.clone(), sink.clone());
             rest(session, sink, move |api| async move { api.onboarding(guild_id).await }, move |r| {
@@ -342,6 +347,7 @@ impl CommunityCommand {
             C::ModView { guild_id, .. } => can_mod_view(s, *guild_id),
             C::SaveEvent { guild_id, old, .. } => events::can_save(s, *guild_id, old.as_ref().map(|e| e.id)),
             C::ChangeEvent { guild_id, event_id, .. } => events::can_save(s, *guild_id, Some(*event_id)),
+            C::Stage { channel_id, action, .. } => action.check(s, *channel_id),
             C::InviteFriend { .. } | C::Events { .. } | C::Interested { .. } | C::Onboarding { .. } | C::SaveOnboarding { .. } | C::Guide { .. } | C::JoinStatus { .. } | C::WithdrawJoin { .. } => Ok(()),
         }
     }

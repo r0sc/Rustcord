@@ -23,6 +23,8 @@ mod guide;
 pub use guide::{Guide, GuideItem, WelcomeMessage};
 mod onboarding;
 pub use onboarding::{Choice, Onboarding, Prompt, answer_problem, answers_body};
+mod stage;
+pub use stage::StageVoice;
 
 /// The longest timeout Discord takes: 28 days.
 pub const MAX_TIMEOUT_SECS: u32 = 28 * 86_400;

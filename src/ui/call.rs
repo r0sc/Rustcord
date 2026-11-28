@@ -18,6 +18,7 @@ pub(in crate::ui) mod menus;
 mod demo;
 mod preview;
 mod previews;
+pub(in crate::ui) mod stage_page;
 pub(in crate::ui) mod soundboard;
 pub(in crate::ui) use demo::{demo, demo_wants};
 use demo::demo_speak;
@@ -103,6 +104,8 @@ pub struct CallUi {
     demo_done: bool,
     /// New message previews in the corner (`previews.rs`).
     previews: previews::State,
+    /// The stage channel page's topic field (`stage_page.rs`).
+    stage: stage_page::Ui,
 }
 
 /// The connected (or joining) voice channel is the open channel: `main_layout` shows the call.
@@ -552,9 +555,13 @@ pub(super) fn stage(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
     let lights = ui.painter().with_clip_rect(rect.with_max_y(bar.top()));
     let slot = lights.add(Shape::Noop);
     let mut glow = Vec::new();
-    match focus {
-        Some(i) => focused(ui, cx, &tiles, i, area, &mut glow),
-        None => grid_view(ui, cx, &tiles, area, &mut glow),
+    if stage_page::applies(cx.state, ch) {
+        stage_page::show(ui, cx, ch, tiles, area, &mut glow);
+    } else {
+        match focus {
+            Some(i) => focused(ui, cx, &tiles, i, area, &mut glow),
+            None => grid_view(ui, cx, &tiles, area, &mut glow),
+        }
     }
     if !lit {
         glow.clear();
