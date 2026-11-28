@@ -33,6 +33,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 /// Remote videos decoded at once (the backend refuses more).
+/// How long a clicked Ring button waits for the gateway's CALL_UPDATE before it can be clicked again.
+const RING_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 const MAX_REMOTE_VIDEOS: usize = 4;
 /// Same height as the chat header.
 const HEADER_H: f32 = 49.0;
@@ -80,6 +83,8 @@ pub struct CallUi {
     /// People whose camera I turned off for myself ("Disable video"): their tile shows the avatar and
     /// their video is not asked for. Only for this call.
     video_off: HashSet<Id>,
+    /// Ring buttons clicked and when: disabled until the ring shows (the tile turns to ringing) or `RING_WAIT` passes.
+    rung: HashMap<Id, Instant>,
     /// The camera preview dialog before going live (`preview.rs`).
     cam_preview: bool,
     /// Header menu: tiles of people with no video or stream are left out (while anyone has one).
@@ -148,6 +153,7 @@ pub fn sync(view: &mut ViewState, state: &mut AppState, cmd: &CommandSender, fra
             ui.watching.clear();
             ui.focus = None;
             ui.video_off.clear();
+            ui.rung.clear();
         }
         Some(_) if !is_open(state) => {
             for (stream_key, _) in ui.watching.drain() {
@@ -302,6 +308,11 @@ fn shown(hide: bool, has_media: &[bool]) -> Vec<bool> {
 /// The recipients of a group DM that are not in its call (`here`), not being rung and not me.
 fn not_in_call(recipients: &[Id], here: &[Id], ringing: &[Id], me: Option<Id>) -> Vec<Id> {
     recipients.iter().copied().filter(|u| Some(*u) != me && !here.contains(u) && !ringing.contains(u)).collect()
+}
+
+/// A Ring click is still waiting for its CALL_UPDATE.
+fn ring_waiting(sent: Option<Instant>, now: Instant) -> bool {
+    sent.is_some_and(|at| now.saturating_duration_since(at) < RING_WAIT)
 }
 
 /// Whether a tile shows a person's camera: mine while it is on, theirs while it is on and I have not
@@ -723,7 +734,12 @@ fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: &Tile, rect: Rect, (glow, arriv
         let b = Rect::from_min_size(rect.right_bottom() - vec2(8.0 + 60.0, 8.0 + 24.0), vec2(60.0, 24.0));
         if pill_room || ui.rect_contains_pointer(rect) {
             // Drawn like the name pill beside it: 24 px, 13 px text, 97 % while pressed.
-            let enabled = cx.state.voice.connected;
+            let sent = cx.view.call_ui.rung.get(&t.user).copied();
+            let waiting = ring_waiting(sent, Instant::now());
+            if let Some(at) = sent.filter(|_| waiting) {
+                ui.ctx().request_repaint_after(RING_WAIT.saturating_sub(at.elapsed()));
+            }
+            let enabled = cx.state.voice.connected && !waiting;
             let resp = ui.interact(b, ui.make_persistent_id(("call_ring", t.user)), if enabled { Sense::click() } else { Sense::hover() });
             let r = super::motion::pressed(&resp, b);
             let fill = if resp.hovered() && enabled { c.accent.to_color32().gamma_multiply(0.85) } else { c.accent.to_color32() };
@@ -733,6 +749,7 @@ fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: &Tile, rect: Rect, (glow, arriv
             let resp = resp.on_hover_text(format!("Ring {}", t.name)).on_hover_cursor(CursorIcon::PointingHand);
             // One click, one ring: the gateway's CALL_UPDATE then shows them as ringing.
             if resp.clicked() {
+                cx.view.call_ui.rung.insert(t.user, Instant::now());
                 cx.cmd.send(Command::RingCall { channel_id: ch, recipients: Some(vec![t.user]), check_ringable: false });
             }
         }
@@ -1160,6 +1177,14 @@ fn demo_frame(frames: &VideoFrames, key: VideoKey, (w, h): (u32, u32), desktop: 
 mod tests {
     use super::*;
     use crate::voice::video::VideoEvent;
+
+    #[test]
+    fn a_ring_click_waits_for_the_ring_to_show() {
+        let t0 = Instant::now();
+        assert!(!ring_waiting(None, t0));
+        assert!(ring_waiting(Some(t0), t0 + std::time::Duration::from_secs(4)));
+        assert!(!ring_waiting(Some(t0), t0 + RING_WAIT), "after 5 s it can be clicked again");
+    }
 
     #[test]
     fn disabling_video_hides_only_their_camera_for_me() {
