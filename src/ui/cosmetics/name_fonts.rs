@@ -1,7 +1,7 @@
 //! The display-name fonts (docs/COSMETICS_NOTES.md §7): eleven faces besides the default one.
 //! Discord's web app serves them as WOFF2 files named by hash. Rustcord never bundles or commits
 //! one: the first styled name that needs a font starts one background fetch (not offline, not
-//! more than once a week unless a cached file is missing), which finds the faces in the web app's
+//! more than once a week; a failed lookup does not count as one), which finds the faces in the web app's
 //! stylesheets by family name, keeps the original files in the cache folder
 //! (`fonts/name-styles/<hash>.woff2` and `manifest.json`) and decodes them in memory at every
 //! start (the way gg sans is handled, `theme/fonts.rs`). Until a face is ready the name draws as
@@ -239,17 +239,21 @@ async fn fetch(dir: &Path) -> Option<(HashMap<u32, FontData>, u64)> {
     let now = now_secs();
     let lacking = FONTS.iter().any(|f| !faces.contains_key(&f.id));
     if lacking && due(Some(manifest.checked).filter(|t| *t > 0), now) {
-        for (id, hash) in rediscover(&http).await {
-            if faces.contains_key(&id) {
+        let found = rediscover(&http).await;
+        for (id, hash) in found.iter().flatten() {
+            if faces.contains_key(id) {
                 continue;
             }
-            if let Some(f) = download(&http, dir, &hash).await {
-                faces.insert(id, f);
-                manifest.fonts.retain(|(i, _)| *i != id);
-                manifest.fonts.push((id, hash));
+            if let Some(f) = download(&http, dir, hash).await {
+                faces.insert(*id, f);
+                manifest.fonts.retain(|(i, _)| i != id);
+                manifest.fonts.push((*id, hash.clone()));
             }
         }
-        manifest.checked = now;
+        // A failed lookup (no network) is not a check: it is tried again at the next start.
+        if found.is_some() {
+            manifest.checked = now;
+        }
         if let Ok(json) = serde_json::to_vec(&manifest)
             && let Err(e) = crate::config::write_atomic(&dir.join("manifest.json"), &json)
         {
@@ -273,13 +277,16 @@ async fn download(http: &reqwest::Client, dir: &Path, hash: &str) -> Option<Font
     Some(face)
 }
 
-/// (font id, hash) found in the web app's newest stylesheets.
-async fn rediscover(http: &reqwest::Client) -> Vec<(u32, String)> {
-    let Some(html) = async { http.get(format!("{ORIGIN}/app")).send().await.ok()?.text().await.ok() }.await else { return Vec::new() };
+/// (font id, hash) found in the web app's newest stylesheets; None when the page or every sheet
+/// could not be loaded.
+async fn rediscover(http: &reqwest::Client) -> Option<Vec<(u32, String)>> {
+    let html = http.get(format!("{ORIGIN}/app")).send().await.ok()?.text().await.ok()?;
     let sheets: Vec<&str> = html.split("<link href=\"").skip(1).filter_map(|s| s.split('"').next()).filter(|h| h.starts_with("/assets/") && h.ends_with(".css")).collect();
     let mut found: Vec<(u32, String)> = Vec::new();
+    let mut loaded = false;
     for css in sheets.iter().rev().take(SHEETS) {
         let Some(body) = async { http.get(format!("{ORIGIN}{css}")).send().await.ok()?.text().await.ok() }.await else { continue };
+        loaded = true;
         for (id, hash) in faces_in_css(&body) {
             if !found.iter().any(|(i, _)| *i == id) {
                 found.push((id, hash));
@@ -289,7 +296,7 @@ async fn rediscover(http: &reqwest::Client) -> Vec<(u32, String)> {
             break;
         }
     }
-    found
+    loaded.then_some(found)
 }
 
 /// Lowercase letters and digits of a family name, accents of Latin vowels folded: "Néo-Castel" -> "neocastel".
