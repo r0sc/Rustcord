@@ -1,11 +1,10 @@
 //! Edit role > Manage members: everyone Rustcord has loaded who has the role, a remove x on each
 //! row, and Add members (search by name, one click gives the role). A click is one request
-//! (`PUT` / `DELETE /guilds/{g}/members/{u}/roles/{r}`, the gateway's member update shows it).
+//! (`PUT` / `DELETE /guilds/{g}/members/{u}/roles/{r}`); the row moves at once and moves back if the request fails.
 //! Who has a role comes from the member list and member searches; Discord's per-role member
 //! list route is not used, so on a big server the list holds the loaded people only (it says so).
 
 use super::*;
-use crate::ui::server_menu::toggle_role;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Tab {
@@ -36,6 +35,9 @@ struct Mem {
     filter: String,
     add: String,
     adding: bool,
+    /// Who I gave the role (true) or took it from (false) since the tab opened: the loaded members
+    /// still carry their old roles, as nothing patches them after the request.
+    changed: std::collections::HashMap<Id, bool>,
 }
 
 fn mem_id() -> egui::Id {
@@ -64,19 +66,22 @@ pub(super) fn set_active(ui: &egui::Ui, role_id: Id, on: bool) {
 
 /// Members Rustcord has loaded (member list, then member searches), each once, who match `q` (a
 /// name part or an id; empty = all) and have (`has`) or lack the role.
-fn loaded<'a>(state: &'a AppState, guild_id: Id, role_id: Id, has: bool, q: &str) -> Vec<&'a Member> {
+fn loaded<'a>(state: &'a AppState, guild_id: Id, role_id: Id, has: bool, q: &str, changed: &std::collections::HashMap<Id, bool>) -> Vec<&'a Member> {
     let listed = (state.member_lists.get(&guild_id).into_iter().flat_map(|l| &l.items)).filter_map(|it| match it {
         MemberListItem::Member { member, .. } => Some(member),
         MemberListItem::Group { .. } => None,
     });
     let found = (state.chat.member_search.iter()).filter(|s| s.guild_id == guild_id).flat_map(|s| &s.members);
-    let mut seen: Vec<Id> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     let mut out: Vec<&Member> = Vec::new();
     for m in listed.chain(found) {
         let Some(u) = &m.user else { continue };
+        // The first record of a person (the member list's) counts, even when it does not pass the filter.
+        if !seen.insert(u.id) {
+            continue;
+        }
         let named = q.is_empty() || [Some(u.username.as_str()), u.global_name.as_deref(), m.nick.as_deref()].into_iter().flatten().any(|n| n.to_lowercase().contains(q)) || u.id.to_string() == q;
-        if m.roles.contains(&role_id) == has && named && !seen.contains(&u.id) {
-            seen.push(u.id);
+        if changed.get(&u.id).copied().unwrap_or_else(|| m.roles.contains(&role_id)) == has && named {
             out.push(m);
         }
     }
@@ -98,10 +103,20 @@ fn demo(state: &mut AppState, guild_id: Id, role_id: Id) {
 pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, role_id: Id) {
     let pal = Pal::new(cx.theme);
     let mut mem = ui.data(|d| d.get_temp::<Mem>(mem_id())).unwrap_or_default();
-    let (name, color) = match cx.state.guild(guild_id).and_then(|g| g.roles.iter().find(|r| r.id == role_id)) {
-        Some(r) => (r.name.clone(), r.color),
+    let name = match cx.state.guild(guild_id).and_then(|g| g.roles.iter().find(|r| r.id == role_id)) {
+        Some(r) => r.name.clone(),
         None => return,
     };
+    // A refused request puts the person back where the server says they are.
+    mem.changed.retain(|&u, &mut now| {
+        let cmd = if now { AccountCommand::AddMemberRole { guild_id, user_id: u, role_id } } else { AccountCommand::RemoveMemberRole { guild_id, user_id: u, role_id } };
+        let op = cmd.op();
+        let failed = matches!(cx.state.account.ops.get(&op), Some(crate::state::account::OpState::Failed(_)));
+        if failed {
+            cx.state.account.ops.remove(&op);
+        }
+        !failed
+    });
     ui.add_space(12.0);
     demo(cx.state, guild_id, role_id);
     // Whether I may hand this role out at all (Manage Roles, a role below mine); the editor's own
@@ -127,19 +142,19 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, role_id: 
         if changed && cx.state.need_member_search(guild_id, &q, 100) {
             cx.cmd.send(Command::Chat(ChatCommand::SearchMembers { guild_id, query: q.clone(), limit: 100 }));
         }
-        let list = loaded(cx.state, guild_id, role_id, false, &q);
+        let list = loaded(cx.state, guild_id, role_id, false, &q, &mem.changed);
         if list.is_empty() {
             empty(ui, &pal, if q.is_empty() { "Type a name to find people." } else { "No one found." });
         }
         for m in list.into_iter().take(30) {
-            if let Some(id) = member_row(ui, (&*cx.state, &mut *cx.images, &*cx.theme), &pal, guild_id, m, color, can.then_some("Add")) {
+            if let Some(id) = member_row(ui, (&*cx.state, &mut *cx.images), &pal, guild_id, m, can.then_some("Add")) {
                 toggle = Some((id, false));
             }
         }
         ui.add_space(12.0);
     }
     let q = mem.filter.trim().to_lowercase();
-    let have = loaded(cx.state, guild_id, role_id, true, "");
+    let have = loaded(cx.state, guild_id, role_id, true, "", &mem.changed);
     let total = super::role_counts(cx.state, guild_id).map(|c| c.get(&role_id).copied().unwrap_or(0));
     section_count(ui, cx.theme, &format!("Members with {name}"), total.unwrap_or(have.len()));
     if total.is_none() {
@@ -155,19 +170,24 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, role_id: 
     for m in shown {
         let remove = AccountCommand::RemoveMemberRole { guild_id, user_id: m.user.as_ref().map_or(Id(0), |u| u.id), role_id };
         let allowed = cx.state.account_check(&remove).is_ok();
-        if let Some(id) = member_row(ui, (&*cx.state, &mut *cx.images, &*cx.theme), &pal, guild_id, m, color, allowed.then_some("Remove")) {
+        if let Some(id) = member_row(ui, (&*cx.state, &mut *cx.images), &pal, guild_id, m, allowed.then_some("Remove")) {
             toggle = Some((id, true));
         }
     }
     if let Some((user_id, has)) = toggle {
-        toggle_role(cx, guild_id, user_id, role_id, has);
+        // One click is one request; begin() also stops a second click while the first is on its way.
+        let cmd = if has { AccountCommand::RemoveMemberRole { guild_id, user_id, role_id } } else { AccountCommand::AddMemberRole { guild_id, user_id, role_id } };
+        if cx.state.account_check(&cmd).is_ok() && cx.state.account.begin(cmd.op()) {
+            mem.changed.insert(user_id, !has);
+            cx.cmd.send(Command::Account(cmd));
+        }
     }
     ui.data_mut(|d| d.insert_temp(mem_id(), mem));
 }
 
 /// One person: avatar, name, @username and the row's action ("Add" or "Remove"; None = not allowed,
 /// nothing shown). Returns the person's id when the action was clicked.
-fn member_row(ui: &mut egui::Ui, (state, images, theme): (&AppState, &mut crate::ui::images::ImageCache, &crate::theme::Theme), pal: &Pal, guild_id: Id, m: &Member, color: u32, action: Option<&'static str>) -> Option<Id> {
+fn member_row(ui: &mut egui::Ui, (state, images): (&AppState, &mut crate::ui::images::ImageCache), pal: &Pal, guild_id: Id, m: &Member, action: Option<&'static str>) -> Option<Id> {
     let user = m.user.as_ref()?;
     let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
     if !ui.is_rect_visible(row) {
@@ -180,7 +200,7 @@ fn member_row(ui: &mut egui::Ui, (state, images, theme): (&AppState, &mut crate:
     let avatar = Rect::from_center_size(pos2(row.left() + 24.0, row.center().y), Vec2::splat(32.0));
     let url = crate::ui::images::user_avatar_url(Some(guild_id), user, Some(m), 64, false);
     crate::ui::sidebar::user_avatar_at(ui, images, &url, avatar, false, 1.0, (user.id, &name));
-    let ink = if color == 0 { pal.text } else { theme.readable_on_pane(rgb(color), pal.bg) };
+    let ink = pal.text;
     let w = (row.width() * 0.5).max(120.0);
     let n = one_line(ui, name, FontId::new(pal.body(), crate::theme::medium_family()), ink, w);
     ui.painter().galley(pos2(row.left() + 52.0, row.center().y - n.size().y), n, ink);
@@ -215,6 +235,21 @@ mod tests {
     }
 
     #[test]
+    fn a_click_moves_the_person_at_once_and_a_stale_copy_never_lists_them_twice() {
+        let mut state = AppState::default();
+        let g = Id(1);
+        state.chat.member_search.push_back(crate::state::chat::MemberSearch { guild_id: g, query: "a".into(), members: vec![member(10, "alice", &[5]), member(11, "bob", &[])] });
+        let names = |v: Vec<&Member>| v.iter().filter_map(|m| m.user.as_ref().map(|u| u.username.clone())).collect::<Vec<_>>();
+        let changed = std::collections::HashMap::from([(Id(10), false), (Id(11), true)]);
+        assert_eq!(names(loaded(&state, g, Id(5), true, "", &changed)), ["bob"]);
+        assert_eq!(names(loaded(&state, g, Id(5), false, "", &changed)), ["alice"]);
+        // The member list knows bob has the role, an older search does not: one record counts.
+        state.member_lists.entry(g).or_default().items.push(MemberListItem::Member { member: member(11, "bob", &[5]), status: Default::default() });
+        assert!(loaded(&state, g, Id(5), false, "", &Default::default()).iter().all(|m| m.user.as_ref().unwrap().username != "bob"));
+        assert_eq!(names(loaded(&state, g, Id(5), true, "", &Default::default())), ["bob", "alice"]);
+    }
+
+    #[test]
     fn loaded_members_split_by_role_and_match_names_or_ids_once() {
         let mut state = AppState::default();
         let g = Id(1);
@@ -222,10 +257,10 @@ mod tests {
         state.chat.member_search.push_back(crate::state::chat::MemberSearch { guild_id: g, query: "a".into(), members: found.clone() });
         state.chat.member_search.push_back(crate::state::chat::MemberSearch { guild_id: g, query: "al".into(), members: found });
         let names = |v: Vec<&Member>| v.iter().filter_map(|m| m.user.as_ref().map(|u| u.username.clone())).collect::<Vec<_>>();
-        assert_eq!(names(loaded(&state, g, Id(5), true, "")), ["alice"], "listed twice, shown once");
-        assert_eq!(names(loaded(&state, g, Id(5), false, "")), ["bob", "alina"]);
-        assert_eq!(names(loaded(&state, g, Id(5), false, "ali")), ["alina"]);
-        assert_eq!(names(loaded(&state, g, Id(5), false, "11")), ["bob"], "an id finds the person");
-        assert!(loaded(&state, Id(2), Id(5), true, "").is_empty(), "another server's search is not used");
+        assert_eq!(names(loaded(&state, g, Id(5), true, "", &Default::default())), ["alice"], "listed twice, shown once");
+        assert_eq!(names(loaded(&state, g, Id(5), false, "", &Default::default())), ["bob", "alina"]);
+        assert_eq!(names(loaded(&state, g, Id(5), false, "ali", &Default::default())), ["alina"]);
+        assert_eq!(names(loaded(&state, g, Id(5), false, "11", &Default::default())), ["bob"], "an id finds the person");
+        assert!(loaded(&state, Id(2), Id(5), true, "", &Default::default()).is_empty(), "another server's search is not used");
     }
 }
