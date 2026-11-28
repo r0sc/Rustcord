@@ -42,8 +42,9 @@ const ART_PX: u32 = 64;
 /// no cached guild member list there is nothing to show, so the message area takes the space.
 pub fn available(state: &AppState) -> bool {
     let Some(ch) = state.selected_channel else { return false };
-    if thread::is_thread(state) {
-        return thread::available(state);
+    // A thread's own list where it exists (offline demo for now), else the guild list as before.
+    if thread::is_thread(state) && thread::available(state) {
+        return true;
     }
     match state.selected_guild {
         Some(g) => {
@@ -56,7 +57,7 @@ pub fn available(state: &AppState) -> bool {
 
 pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     ui.spacing_mut().item_spacing.y = 0.0;
-    if let Some(t) = cx.state.selected_channel.filter(|_| thread::is_thread(cx.state)) {
+    if let Some(t) = cx.state.selected_channel.filter(|_| thread::is_thread(cx.state) && thread::available(cx.state)) {
         return thread::show(ui, cx, t);
     }
     match cx.state.selected_guild {
