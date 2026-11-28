@@ -1193,7 +1193,8 @@ fn game_tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, wg: &WidgetGame, d
     let (rect, resp) = ui.allocate_exact_size(vec2(w, cover.y + if detailed { 0.0 } else { 20.0 }), Sense::hover());
     let art = Rect::from_min_size(rect.min, cover);
     let painter = ui.painter();
-    painter.rect_filled(art, pal.radius, pal.tk.hover);
+    // From the card's own text colour, so a themed profile's tile shows on its body (the app's tokens may be light on a dark card).
+    painter.rect_filled(art, pal.radius, pal.text.gamma_multiply(0.08));
     let cover_url = game.as_ref().and_then(|g| g.supplemental_game_data.as_ref()?.cover_image_url.as_deref()).and_then(cdn::game_cover_url);
     let icon_url = game.as_ref().and_then(|g| cdn::app_icon_url(g.id, g.icon_hash.as_deref()?, 64));
     if let Some(tex) = cover_url.and_then(|u| cx.images.get(ui.ctx(), &u, px(ui.ctx(), cover.y), false)) {
