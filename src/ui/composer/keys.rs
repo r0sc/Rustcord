@@ -156,7 +156,8 @@ pub(in crate::ui) fn chat_keys(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     if top {
         match cx.state.unread_channels().first().copied() {
             Some(ch) => {
-                let name = cx.state.channel_name(ch);
+                let hash = if cx.state.channels.get(&ch).is_some_and(|c| c.guild_id.is_some()) { "#" } else { "" };
+                let name = format!("{hash}{}", cx.state.channel_name(ch));
                 super::super::sidebar::mark_read(cx, [ch]);
                 cx.view.toast(format!("Marked {name} as read"), false);
             }
