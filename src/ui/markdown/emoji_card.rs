@@ -5,7 +5,9 @@
 //! card's button (`guild_card::action`). Nothing is asked for here by itself.
 
 use crate::api::cdn;
+use crate::backend::{ChatCommand, Command};
 use crate::model::Id;
+use crate::state::chat::EmojiLookup;
 use crate::ui::guild_card;
 use crate::ui::messages::{Btn, Pal, button};
 use crate::ui::{UiCx, icons, semibold};
@@ -21,8 +23,8 @@ pub(super) struct Source {
     pub icon: Option<String>,
 }
 
-/// shortcut: a process-wide map, never pruned (an emoji id is a few bytes and a session meets a
-/// few dozen); nothing fills it until the lookup request is wired into the backend.
+/// Offline demo only (`demo_emoji_card`): canned answers. Real ones live in
+/// `AppState::chat.emoji_sources`.
 static SOURCES: Mutex<Option<HashMap<u64, Source>>> = Mutex::new(None);
 
 /// Stores what a source lookup answered for emoji `id` (see `parse_source`).
@@ -104,8 +106,17 @@ fn body(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, name: &str, id: Id, ani
         });
     });
     ui.separator();
-    let lookup = known(id);
-    match home(&cx.state.guilds, id, lookup) {
+    // An emoji of a server I am not in: ask where it is from, once (the popout was opened).
+    let mine = cx.state.guilds.iter().any(|g| g.emojis.iter().any(|e| e.id == id));
+    if !mine && cx.state.want_emoji_source(id) {
+        cx.cmd.send(Command::Chat(ChatCommand::EmojiSource { id }));
+    }
+    let asked = matches!(cx.state.chat.emoji_sources.get(&id), Some(EmojiLookup::Asked));
+    let answered = match cx.state.chat.emoji_sources.get(&id) {
+        Some(EmojiLookup::Answered(v)) => parse_source(v),
+        _ => None,
+    };
+    match home(&cx.state.guilds, id, answered.or_else(|| known(id))) {
         Home::Mine(g, server, icon) => {
             server_row(ui, cx, pal, g, &server, icon.as_deref());
             ui.add(Label::new(RichText::new("You are in this server.").size(pal.meta()).color(pal.muted)).selectable(false));
@@ -131,7 +142,8 @@ fn body(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, name: &str, id: Id, ani
             }
         }
         Home::Unknown => {
-            ui.add(Label::new(RichText::new("This emoji is from a server you are not in.").size(pal.meta()).color(pal.muted)).wrap());
+            let note = if asked { "Looking up this emoji's server…" } else { "This emoji is from a server you are not in." };
+            ui.add(Label::new(RichText::new(note).size(pal.meta()).color(pal.muted)).wrap());
         }
     }
 }
@@ -177,6 +189,20 @@ mod tests {
         assert_eq!(home(&gs, Id(30), Some(other.clone())), Home::Other(other));
         let mine = Source { guild: Id(1), ..Source { guild: Id(1), name: "x".into(), icon: None } };
         assert!(matches!(home(&gs, Id(30), Some(mine)), Home::Mine(Id(1), ..)), "a server I am in wins");
+    }
+
+    #[test]
+    fn an_emoji_is_looked_up_once_per_session_and_the_cache_is_bounded() {
+        use crate::state::AppState;
+        let mut s = AppState::default();
+        assert!(s.want_emoji_source(Id(5)) && !s.want_emoji_source(Id(5)), "the second open asks nothing");
+        s.chat.emoji_sources.insert(Id(5), EmojiLookup::Failed);
+        assert!(!s.want_emoji_source(Id(5)), "a failure is not retried either");
+        for i in 0..200 {
+            s.want_emoji_source(Id(100 + i));
+            s.chat.emoji_sources.insert(Id(100 + i), EmojiLookup::Failed);
+        }
+        assert!(s.chat.emoji_sources.len() <= 65);
     }
 
     #[test]

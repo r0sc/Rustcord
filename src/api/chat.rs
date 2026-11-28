@@ -22,6 +22,12 @@ const _: () = assert!(GIF_LIMIT >= 20);
 const SUPPRESS_EMBEDS: u64 = 1 << 2;
 
 impl ApiClient {
+    /// `GET /emojis/{id}/source` (undocumented): which server a custom emoji belongs to, as the
+    /// raw answer (parsed by the emoji popout, which accepts both shapes seen).
+    pub async fn emoji_source(&self, id: Id) -> Result<Value, ApiError> {
+        self.send_json(Method::GET, Self::url(&["emojis", &id.to_string(), "source"]), None).await
+    }
+
     /// `POST /channels/{c}/typing`, no body. 204 -> `Ok(None)`; 200
     /// `{"message_send_cooldown_ms"?}` (slowmode) -> `Ok(Some(ms))`. Throttled by the backend.
     /// A ping still waiting on 429s after one resend window is late and dropped (`RateLimited`).

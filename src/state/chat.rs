@@ -55,6 +55,36 @@ pub struct ChatState {
     pub ack_paused: Option<Id>,
     /// Slash command indexes and picked commands (`chat/commands.rs`).
     pub commands: CommandState,
+    /// Where custom emoji come from, asked when a popout opens: one lookup per emoji.
+    pub emoji_sources: HashMap<Id, EmojiLookup>,
+}
+
+/// A source lookup of one custom emoji (the popout in `ui/markdown/emoji_card.rs`).
+#[derive(Debug, Clone)]
+pub enum EmojiLookup {
+    Asked,
+    /// The raw answer.
+    Answered(serde_json::Value),
+    /// Failed; not asked again this session.
+    Failed,
+}
+
+/// Lookups kept; an emoji id is a few bytes, the answer a few hundred.
+const MAX_EMOJI_SOURCES: usize = 64;
+
+impl AppState {
+    /// True once per emoji: the popout may send the lookup.
+    pub fn want_emoji_source(&mut self, id: Id) -> bool {
+        let map = &mut self.chat.emoji_sources;
+        if map.contains_key(&id) {
+            return false;
+        }
+        if map.len() >= MAX_EMOJI_SOURCES {
+            map.retain(|_, l| matches!(l, EmojiLookup::Asked));
+        }
+        map.insert(id, EmojiLookup::Asked);
+        true
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -250,6 +280,9 @@ impl AppState {
             }
             E::CommandIndex { scope, result } => self.apply_command_index(scope, result),
             E::InteractionSent { nonce, result } => self.on_interaction_sent(&nonce, result),
+            E::EmojiSource { id, result } => {
+                self.chat.emoji_sources.insert(id, result.map_or(EmojiLookup::Failed, EmojiLookup::Answered));
+            }
             // Answered by the UI (ui/mod.rs).
             E::Forwarded { .. } | E::PollPosted { .. } => {}
         }

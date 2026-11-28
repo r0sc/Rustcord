@@ -84,6 +84,9 @@ pub enum ChatCommand {
     /// The user pressed Enter on a picked slash command: `POST /interactions` (type 2), once, no
     /// retry -> `InteractionSent`; the app's answer follows as INTERACTION_* events and a message.
     RunCommand(RunCommand),
+    /// The popout of a custom emoji from a server I am not in opened: `GET /emojis/{id}/source`
+    /// -> `EmojiSource`. Sent once per emoji per session (`AppState::want_emoji_source`).
+    EmojiSource { id: Id },
 }
 
 /// A poll as the create dialog sends it: trimmed, empty answers dropped.
@@ -209,6 +212,8 @@ pub enum ChatEvent {
     CommandIndex { scope: IndexScope, result: Result<std::sync::Arc<CommandIndex>, String> },
     /// Answer of `RunCommand` (204 or Discord's refusal), echoing its nonce.
     InteractionSent { nonce: String, result: Result<(), String> },
+    /// Answer of `EmojiSource`, raw.
+    EmojiSource { id: Id, result: Result<serde_json::Value, String> },
 }
 
 
@@ -404,6 +409,7 @@ pub(super) fn handle_chat(cmd: ChatCommand, session: &mut Option<Session>, sink:
         C::FetchCommandIndex { scope } => rest(session, sink, move |api| async move { api.command_index(scope).await }, move |result| {
             Some(chat_ev(ChatEvent::CommandIndex { scope, result: result.map(std::sync::Arc::new) }))
         }),
+        C::EmojiSource { id } => rest(session, sink, move |api| async move { api.emoji_source(id).await }, move |result| Some(chat_ev(ChatEvent::EmojiSource { id, result }))),
         C::RunCommand(run) => {
             let nonce = run.nonce.clone();
             rest(session, sink, move |api| async move { api.interaction(&run).await }, move |result| Some(chat_ev(ChatEvent::InteractionSent { nonce, result })));
