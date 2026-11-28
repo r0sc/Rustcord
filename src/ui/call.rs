@@ -15,7 +15,10 @@
 //! OWNERSHIP: video-ui engineer.
 
 pub(in crate::ui) mod menus;
+mod demo;
 mod preview;
+pub(in crate::ui) use demo::{demo, demo_wants};
+use demo::demo_speak;
 
 use super::dm_call::PULSE_S;
 use super::screen_share::{self, ShareForm};
@@ -26,10 +29,10 @@ use crate::backend::{Command, CommandSender};
 use crate::model::{Id, Presence, VoiceState};
 use crate::state::AppState;
 use crate::voice::video::stream::{CONNECT_TIMEOUT, parse_stream_key, stream_key};
-use crate::voice::video::{MonitorInfo, ScreenSource, VideoCommand, VideoFrames, VideoKey, WindowInfo, capture};
+use crate::voice::video::{VideoCommand, VideoFrames, VideoKey, capture};
 use egui::{Color32, CursorIcon, FontId, Rect, Role, Sense, Shape, Stroke, StrokeKind, TextureHandle, UiBuilder, Vec2, WidgetInfo, pos2, vec2};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Instant;
 
 /// How long a clicked Ring button waits for the gateway's CALL_UPDATE before it can be clicked again.
@@ -1023,173 +1026,6 @@ fn arrow_button(ui: &mut egui::Ui, rect: Rect, salt: &str, tip: &str, enabled: b
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, tip));
     let resp = if open { resp } else { resp.on_hover_text(tip) };
     if enabled { resp.on_hover_cursor(CursorIcon::PointingHand) } else { resp }
-}
-
-/// Test hook `RUSTCORD_CALL_DEMO=<comma list>`, with `RUSTCORD_OPEN=voice:<id>,channel:<id>`
-/// (applied once I am in that call): call states offline mode can't reach. No request is sent
-/// (the visible videos go to the local voice task like any shown tile). `people` (the cached
-/// users join: one speaking, one muted, one deafened and live, one with the camera on),
-/// `video` (their camera as a 4:3 test picture, my camera on, the live stream watched),
-/// `share` (I share my screen), `focus` (the first tile expanded), `chat` (text chat open),
-/// `hidevoice` / `hidestrip` (the header menu's two switches on), `connecting` (still joining), `picker` (the screen share picker with sample sources),
-/// `stream:<picture>` (with `people`: the third user's stream, watched, showing that local PNG /
-/// JPEG instead of `video`'s test desktop; README screenshots), `connect` (joining for the first
-/// 2 s after start, then connected: the island's dot and width; local state only), `speak` (with
-/// `people`: the first person speaks from 2 s to 4 s, `demo_speak`).
-/// `RUSTCORD_CALL_DEMO` lists `flag` (offline demos only).
-pub(super) fn demo_wants(flag: &str) -> bool {
-    std::env::var_os("RUSTCORD_OFFLINE").is_some() && std::env::var("RUSTCORD_CALL_DEMO").is_ok_and(|f| f.split(',').any(|x| x.trim() == flag))
-}
-
-pub(super) fn demo(cx: &mut UiCx<'_>) {
-    static FLAGS: OnceLock<String> = OnceLock::new();
-    let flags = FLAGS.get_or_init(|| std::env::var("RUSTCORD_CALL_DEMO").unwrap_or_default());
-    if cx.state.voice.channel_id.is_some() && flags.split(',').any(|f| f.trim() == "connect") {
-        static START: OnceLock<Instant> = OnceLock::new();
-        cx.state.voice.connected = START.get_or_init(Instant::now).elapsed().as_secs_f32() > 2.0;
-    }
-    if flags.is_empty() || cx.view.call_ui.demo_done {
-        return;
-    }
-    let (Some(ch), Some(me), Some(frames)) = (cx.state.voice.channel_id, cx.state.me.as_ref().map(|u| u.id), cx.view.call_ui.frames.clone()) else { return };
-    cx.view.call_ui.demo_done = true;
-    let guild_id = cx.state.channels.get(&ch).and_then(|c| c.guild_id);
-    let mut others: Vec<Id> = cx.state.users.keys().copied().filter(|&u| u != me).collect();
-    others.sort_unstable();
-    for flag in flags.split(',').map(str::trim) {
-        match flag {
-            "people" => {
-                let states = cx.state.voice_states.entry(ch).or_default();
-                for (i, &user_id) in others.iter().take(4).enumerate() {
-                    let mut vs = VoiceState { guild_id, channel_id: Some(ch), user_id, ..Default::default() };
-                    match i {
-                        // `speak` starts them silent (`demo_speak`).
-                        0 if flags.split(',').any(|f| f.trim() == "speak") => {}
-                        0 => _ = cx.state.voice.speaking.insert(user_id),
-                        1 => vs.self_mute = true,
-                        2 => (vs.self_mute, vs.self_deaf, vs.self_stream) = (true, true, true),
-                        _ => vs.self_video = true,
-                    }
-                    states.insert(user_id, vs);
-                }
-            }
-            "video" => {
-                let v = &mut cx.state.voice.video;
-                v.camera_on = true;
-                demo_frame(&frames, VideoKey::User(me), (1280, 720), false);
-                if let Some(&cam) = others.get(3) {
-                    v.remote.insert(VideoKey::User(cam), (640, 480));
-                    demo_frame(&frames, VideoKey::User(cam), (640, 480), false);
-                }
-                if let Some(&streamer) = others.get(2) {
-                    let key = stream_key(guild_id, ch, streamer);
-                    v.remote.insert(VideoKey::Stream(key.clone()), (1280, 720));
-                    demo_frame(&frames, VideoKey::Stream(key.clone()), (1280, 720), true);
-                    cx.view.call_ui.watching.insert(key, Some(Instant::now()));
-                }
-            }
-            "share" => {
-                let key = stream_key(guild_id, ch, me);
-                demo_frame(&frames, VideoKey::Stream(key.clone()), (1280, 720), true);
-                cx.state.voice.video.screen_share = Some(key);
-                if let Some(vs) = cx.state.voice_states.get_mut(&ch).and_then(|m| m.get_mut(&me)) {
-                    vs.self_stream = true;
-                }
-            }
-            "focus" => cx.view.call_ui.focus = tiles(cx, ch).first().map(|t| t.key.clone()),
-            "chat" => cx.view.call_ui.chat = true,
-            // The "Always preview video" dialog with a synthetic picture (no camera is opened).
-            "camtest" => demo_frame(&frames, VideoKey::User(me), (1280, 720), false),
-            "campreview" => {
-                cx.view.call_ui.cam_preview = true;
-                demo_frame(&frames, VideoKey::User(me), (1280, 720), false);
-            }
-            // The fourth person's camera turned off for me.
-            "videooff" => cx.view.call_ui.video_off.extend(others.get(3)),
-            "hidevoice" => cx.view.call_ui.hide_voice_only = true,
-            "hidestrip" => cx.view.call_ui.hide_strip = true,
-            "connecting" => cx.state.voice.connected = false,
-            "connect" => {}
-            "picker" => {
-                let v = &mut cx.state.voice.video;
-                v.monitors = vec![
-                    MonitorInfo { source: ScreenSource::Monitor(1), name: "Screen 1".into(), width: 2560, height: 1440, primary: true },
-                    MonitorInfo { source: ScreenSource::Monitor(2), name: "Screen 2".into(), width: 1920, height: 1080, primary: false },
-                ];
-                let window = |n: u64, title: &str, process: &str| WindowInfo { source: ScreenSource::Window(n), title: title.into(), process: process.into() };
-                v.windows = vec![window(3, "main.rs - Rustcord", "code.exe"), window(4, "Terminal", "wt.exe"), window(5, "Untitled - Paint", "mspaint.exe")];
-                cx.view.call_ui.share = ShareForm::default();
-                screen_share::demo_pick(&mut cx.view.call_ui.share, ScreenSource::Monitor(1));
-                cx.view.modal = Some(Modal::ScreenShare);
-            }
-            s if s.starts_with("stream:") => {
-                let path = &s["stream:".len()..];
-                let (Some(&streamer), Ok(img)) = (others.get(2), image::open(path)) else {
-                    eprintln!("rustcord: RUSTCORD_CALL_DEMO stream picture {path}: needs `people` and a readable PNG / JPEG");
-                    continue;
-                };
-                let img = img.to_rgba8();
-                let (w, h) = img.dimensions();
-                let key = stream_key(guild_id, ch, streamer);
-                cx.state.voice.video.remote.insert(VideoKey::Stream(key.clone()), (w, h));
-                if let Some(writer) = frames.writer(VideoKey::Stream(key.clone())) {
-                    writer.write(w, h, |px| px.copy_from_slice(img.as_raw()));
-                }
-                cx.view.call_ui.watching.insert(key, Some(Instant::now()));
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Test hook `RUSTCORD_CALL_DEMO=people,speak` (run by the stage): the first person speaks from 2 s to 4 s
-/// after the stage first drew; local state only.
-fn demo_speak(ctx: &egui::Context, cx: &mut UiCx<'_>) {
-    static ON: OnceLock<bool> = OnceLock::new();
-    static START: OnceLock<Instant> = OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var("RUSTCORD_CALL_DEMO").is_ok_and(|v| v.split(',').any(|f| f.trim() == "speak"))) || !cx.view.call_ui.demo_done {
-        return;
-    }
-    let (t, me) = (START.get_or_init(Instant::now).elapsed().as_secs_f32(), cx.state.me.as_ref().map(|u| u.id));
-    let first = cx.state.users.keys().copied().filter(|&u| Some(u) != me).min();
-    let Some(first) = first else { return };
-    if (2.0..4.0).contains(&t) {
-        cx.state.voice.speaking.insert(first);
-    } else {
-        cx.state.voice.speaking.remove(&first);
-    }
-    if let Some(next) = [2.0, 4.0].into_iter().find(|&at| at > t) {
-        ctx.request_repaint_after(std::time::Duration::from_secs_f32(next - t));
-    }
-}
-
-/// A test picture for the demo: a person in front of a warm wall, or a desktop with two windows.
-fn demo_frame(frames: &VideoFrames, key: VideoKey, (w, h): (u32, u32), desktop: bool) {
-    let Some(writer) = frames.writer(key) else { return };
-    writer.write(w, h, |px| {
-        for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let (x, y) = ((i as u32 % w) as f32 / w as f32, (i as u32 / w) as f32 / h as f32);
-            let rgb = if desktop {
-                let window = |l: f32, t: f32, r: f32, b: f32| x > l && x < r && y > t && y < b;
-                if y > 0.94 {
-                    [24, 24, 30]
-                } else if window(0.08, 0.1, 0.55, 0.7) {
-                    if y < 0.15 { [60, 64, 80] } else { [235, 235, 240] }
-                } else if window(0.45, 0.3, 0.9, 0.85) {
-                    if y < 0.35 { [50, 50, 56] } else { [30, 30, 36] }
-                } else {
-                    [(30.0 + 60.0 * x) as u8, (60.0 + 50.0 * y) as u8, 140]
-                }
-            } else {
-                // Distances in picture heights: head and shoulders, centred.
-                let dx = (x - 0.5) * w as f32 / h as f32;
-                let head = dx * dx + (y - 0.42) * (y - 0.42) < 0.03;
-                let body = dx * dx / 0.12 + (y - 1.05) * (y - 1.05) / 0.2 < 1.0;
-                if head || body { [70, 60, 58] } else { [(180.0 - 60.0 * y) as u8, (120.0 - 30.0 * y) as u8, (90.0 + 40.0 * x) as u8] }
-            };
-            *p = [rgb[0], rgb[1], rgb[2], 255];
-        }
-    });
 }
 
 #[cfg(test)]
