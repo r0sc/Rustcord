@@ -82,10 +82,11 @@ impl Saver {
         }
         let now = clean(drafts);
         let result = if now.is_empty() { std::fs::remove_file(path()).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(|e| e.to_string()) } else { crate::config::write_private(&path(), &encode(&now)) };
-        match result {
-            Ok(()) => self.saved = now,
-            Err(e) => eprintln!("rustcord: could not save drafts: {e}"),
+        if let Err(e) = result {
+            eprintln!("rustcord: could not save drafts: {e}");
         }
+        // A failed write waits for the next change: no write and wake every second on a full or read-only disk.
+        self.saved = now;
         self.last_write = Instant::now();
     }
 
