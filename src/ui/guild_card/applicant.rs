@@ -37,12 +37,9 @@ pub(super) fn section(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, g: Id, se
     demo(ui.ctx(), g);
     let mut e: Entry = ui.ctx().data_mut(|d| d.remove_temp(entry_id(g))).unwrap_or_default();
     poll(cx, g, &mut e);
-    let apply_op = AccountCommand::SubmitJoinRequest { guild_id: g, version: None, form_fields: Vec::new() }.op();
     let status = e.status.clone().flatten();
+    let open = withdrawable(&e.status, sent);
     let waiting = e.slot.is_some() || e.withdraw.is_some();
-    // Withdraw while it can be: a status says so, or I sent one this session and nothing says otherwise.
-    let open = status.as_ref().map_or(sent, JoinRequest::can_withdraw);
-    let declined = sent && status.as_ref().is_some_and(|s| matches!(s.status(), JoinStatus::Rejected | JoinStatus::Withdrawn));
     if let Some(s) = &status {
         ui.add(egui::Label::new(RichText::new(s.sentence()).size(pal.meta()).color(pal.muted)).wrap().selectable(true));
     } else if matches!(e.status, Some(None)) {
@@ -65,12 +62,33 @@ pub(super) fn section(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, g: Id, se
         cx.cmd.send(Command::Community(CommunityCommand::WithdrawJoin { guild_id: g, reply: reply.clone() }));
         (e.withdraw, e.error) = (Some(reply), None);
     }
-    if declined && wide(ui, pal, Btn::Primary, "Apply again", !waiting).clicked() {
-        // The card is back at "Apply to join" for this server.
-        cx.state.account.ops.remove(&apply_op);
-        e.status = None;
-    }
     ui.ctx().data_mut(|d| d.insert_temp(entry_id(g), e));
+}
+
+/// Withdraw while it can be: the answer says so, or (no answer yet) I sent one this session.
+fn withdrawable(answer: &Option<Option<JoinRequest>>, sent: bool) -> bool {
+    match answer {
+        Some(Some(s)) => s.can_withdraw(),
+        Some(None) => false,
+        None => sent,
+    }
+}
+
+/// The card's main button after what Check status found: a pending application is "Application
+/// sent" even if I did not send it here; a declined, withdrawn or missing one is "Apply to join".
+pub(super) fn main_action(ctx: &egui::Context, g: Id, which: super::Cta) -> super::Cta {
+    use super::Cta;
+    let answer = ctx.data(|d| d.get_temp::<Entry>(entry_id(g))).and_then(|e| e.status);
+    match (which, answer.as_ref().map(|a| a.as_ref().map(JoinRequest::status))) {
+        (Cta::Apply, Some(Some(JoinStatus::Started | JoinStatus::Submitted))) => Cta::Applied,
+        (Cta::Applied, Some(None | Some(JoinStatus::Rejected | JoinStatus::Withdrawn))) => Cta::Apply,
+        _ => which,
+    }
+}
+
+/// A new application starts: the old answer no longer holds.
+pub(super) fn forget(ctx: &egui::Context, g: Id) {
+    ctx.data_mut(|d| d.remove_temp::<Entry>(entry_id(g)));
 }
 
 /// A full-width button as the card's main action is.
@@ -119,4 +137,39 @@ fn demo(ctx: &egui::Context, g: Id) {
         _ => None,
     };
     ctx.data_mut(|d| d.insert_temp(entry_id(g), Entry { status: Some(status), ..Default::default() }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::guild_card::Cta;
+
+    fn req(s: &str) -> Option<JoinRequest> {
+        Some(JoinRequest { application_status: s.into(), rejection_reason: None })
+    }
+
+    #[test]
+    fn withdraw_shows_only_while_an_application_is_open() {
+        assert!(withdrawable(&Some(req("SUBMITTED")), false));
+        assert!(!withdrawable(&Some(req("REJECTED")), true));
+        assert!(!withdrawable(&Some(None), true), "Discord says there is none");
+        assert!(withdrawable(&None, true) && !withdrawable(&None, false));
+    }
+
+    #[test]
+    fn the_main_button_follows_the_answer() {
+        let ctx = egui::Context::default();
+        let put = |a: Option<Option<JoinRequest>>| ctx.data_mut(|d| d.insert_temp(entry_id(Id(1)), Entry { status: a, ..Default::default() }));
+        assert_eq!(main_action(&ctx, Id(1), Cta::Apply), Cta::Apply);
+        put(Some(req("SUBMITTED")));
+        assert_eq!(main_action(&ctx, Id(1), Cta::Apply), Cta::Applied);
+        put(Some(req("REJECTED")));
+        assert_eq!(main_action(&ctx, Id(1), Cta::Applied), Cta::Apply);
+        put(Some(None));
+        assert_eq!(main_action(&ctx, Id(1), Cta::Applied), Cta::Apply);
+        put(Some(req("APPROVED")));
+        assert_eq!(main_action(&ctx, Id(1), Cta::Applied), Cta::Applied);
+        forget(&ctx, Id(1));
+        assert_eq!(main_action(&ctx, Id(1), Cta::Applied), Cta::Applied);
+    }
 }

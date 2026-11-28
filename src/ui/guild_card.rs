@@ -273,7 +273,7 @@ pub(in crate::ui) fn action(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, g: 
     let join_op = AccountCommand::JoinGuild { guild_id: g }.op();
     let apply_op = AccountCommand::SubmitJoinRequest { guild_id: g, version: None, form_fields: Vec::new() }.op();
     let (join, apply) = (cx.state.account.ops.get(&join_op).cloned(), cx.state.account.ops.get(&apply_op).cloned());
-    let which = cta(member, join.as_ref(), apply.as_ref(), profile);
+    let which = applicant::main_action(ui.ctx(), g, cta(member, join.as_ref(), apply.as_ref(), profile));
     let (label, kind, enabled) = match which {
         Cta::GoTo => ("Go to server", Btn::Primary, true),
         Cta::Joining => ("Joining…", Btn::Primary, false),
@@ -323,6 +323,7 @@ pub(in crate::ui) fn action(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, g: 
             }
         }
         Cta::Apply => {
+            applicant::forget(ui.ctx(), g);
             cx.state.account.ops.remove(&apply_op);
             super::server_menu::open_application(cx, g);
             ui.close();
