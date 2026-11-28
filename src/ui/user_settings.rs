@@ -198,6 +198,8 @@ impl Page {
                 "Desktop notifications",
                 "Flash the taskbar",
                 "Quiet hours",
+                "Push notification inactive timeout",
+                "Go idle after",
                 "Keyword alerts",
                 "Whole word",
                 "All servers",
@@ -240,7 +242,7 @@ impl Page {
     }
 
     /// The nav row's line icon.
-    fn icon(self) -> Icon {
+    pub(super) fn icon(self) -> Icon {
         match self {
             Page::MyAccount => Icon::Person,
             Page::Profiles => Icon::IdCard,
@@ -281,9 +283,14 @@ impl Page {
         Self::GROUPS.iter().flat_map(|g| g.1.iter().copied()).find(|p| p.info().1 == name)
     }
 
+    /// The pages the nav shows (Ctrl+K lists them too).
+    pub(super) fn all() -> impl Iterator<Item = Page> {
+        Self::GROUPS.iter().flat_map(|g| g.1.iter().copied())
+    }
+
     /// The sidebar search: `q` (lowercase, trimmed) in the title, the keywords, a local or synced
     /// option's label (Keybinds: the actions).
-    fn matches(self, q: &str) -> bool {
+    pub(super) fn matches(self, q: &str) -> bool {
         let (title, _, words) = self.info();
         let has = |s: &str| s.to_lowercase().contains(q);
         let binds = self == Page::Keybinds && Bind::ALL.iter().any(|b| has(b.label()));
@@ -450,7 +457,30 @@ fn nav(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         hint(ui, cx.theme, "No settings match. Try another word.");
     }
     ui.add_space(8.0);
-    nav_item(ui, cx.theme, Icon::Leave, "Log out", false, true)
+    let log_out = nav_item(ui, cx.theme, Icon::Leave, "Log out", false, true);
+    build_footer(ui, cx);
+    log_out
+}
+
+/// The build as the footer shows and copies it: version, system, processor.
+fn build_info() -> String {
+    format!("Rustcord {} ({} {})", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// Bottom of the nav: the build (a click copies it, for a bug report) and What's new.
+fn build_footer(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    let pal = Pal::new(cx.theme);
+    let build = build_info();
+    ui.add_space(12.0);
+    let copy = ui.add(egui::Label::new(egui::RichText::new(&build).size(pal.meta()).color(pal.muted)).sense(Sense::click()));
+    copy.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Copy {build}")));
+    if copy.on_hover_text("Copy the version").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        ui.ctx().copy_text(build);
+        cx.view.toast("Version copied", false);
+    }
+    if ui.add(egui::Link::new(egui::RichText::new("What's new").size(pal.meta()))).on_hover_text("Opens this version's release notes in your browser").clicked() {
+        ui.ctx().open_url(egui::OpenUrl::new_tab(super::update::whats_new_url()));
+    }
 }
 
 /// Top of the nav: my avatar (with its status), name and "Edit profile"; a click opens Profiles.
@@ -993,7 +1023,15 @@ pub(super) fn combo_icon(ui: &egui::Ui, rect: egui::Rect, visuals: &egui::style:
 
 #[cfg(test)]
 mod tests {
-    use super::Page;
+    use super::{Page, build_info};
+
+    #[test]
+    fn the_build_line_names_version_and_system() {
+        let b = build_info();
+        assert!(b.starts_with(concat!("Rustcord ", env!("CARGO_PKG_VERSION"), " (")) && b.ends_with(')'), "{b}");
+        assert!(b.contains(std::env::consts::OS));
+        assert_eq!(super::super::update::whats_new_url(), concat!("https://github.com/r0sc/Rustcord/releases/tag/v", env!("CARGO_PKG_VERSION")));
+    }
 
     #[test]
     fn pages_have_names_and_search_finds_options() {

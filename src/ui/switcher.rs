@@ -6,7 +6,7 @@
 
 use super::icons::{self, Icon};
 use super::messages::{self, Pal};
-use super::user_settings::{Bind, shortcut};
+use super::user_settings::{Bind, Page, shortcut};
 use super::{Modal, TITLE_BAR_H, UiCx, ViewState, sidebar};
 use crate::model::{Id, channel_type as ct, relationship_type};
 use crate::state::AppState;
@@ -20,6 +20,8 @@ pub(super) enum Target {
     Channel(Id),
     /// A friend or the recipient of a 1:1 DM.
     Person(Id),
+    /// A settings page (only for text without a prefix).
+    Setting(Page),
 }
 
 /// The switcher's draft: the typed text and its results.
@@ -58,9 +60,10 @@ fn fresh(ctx: &egui::Context, k: &egui::KeyboardShortcut) -> bool {
     })
 }
 
-const KEYS: [Bind; 10] = [
+const KEYS: [Bind; 11] = [
     Bind::QuickSwitcher,
     Bind::Shortcuts,
+    Bind::OpenSettings,
     Bind::PrevChannel,
     Bind::NextChannel,
     Bind::PrevUnread,
@@ -96,6 +99,8 @@ fn act(ctx: &egui::Context, cx: &mut UiCx<'_>, b: Bind, open: bool) {
         Bind::QuickSwitcher => self::open(cx.view, ""),
         // The page is the shortcut list; the layer's gate above keeps this from running under settings.
         Bind::Shortcuts => (cx.view.settings_page, cx.view.settings_open) = (super::user_settings::Page::Keybinds, true),
+        // Opens where the gear does: the page last used.
+        Bind::OpenSettings => cx.view.settings_open = true,
         Bind::PrevChannel | Bind::NextChannel | Bind::PrevUnread | Bind::NextUnread => {
             let (down, unread) = (matches!(b, Bind::NextChannel | Bind::NextUnread), matches!(b, Bind::PrevUnread | Bind::NextUnread));
             if let Some(c) = next_channel(cx.state, cx.view, down, unread) {
@@ -243,6 +248,7 @@ fn recency(s: &AppState, t: Target) -> usize {
         Target::Channel(c) => at(c),
         Target::Person(u) => s.dm_with(u).and_then(at),
         Target::Server(g) => s.recent_channels.iter().position(|c| s.channels.get(c).is_some_and(|c| c.guild_id == Some(g))),
+        Target::Setting(_) => None,
     }
     .unwrap_or(usize::MAX)
 }
@@ -310,6 +316,14 @@ fn search(s: &AppState, query: &str) -> Vec<Target> {
             }
         }
     }
+    // Settings pages by title (a title match ranks below a server or channel of the same quality), else by their other words.
+    if filter == Filter::Any && !q.is_empty() {
+        for p in Page::all() {
+            if let Some(sc) = score(p.title(), &q).map(|sc| sc.min(1500)).or_else(|| p.matches(&q).then_some(100)) {
+                found.push((sc, Target::Setting(p), p.title().to_owned()));
+            }
+        }
+    }
     found.sort_by_cached_key(|(sc, t, name)| (std::cmp::Reverse(*sc), recency(s, *t), name.chars().count(), name.to_lowercase()));
     found.into_iter().take(50).map(|(_, t, _)| t).collect()
 }
@@ -353,6 +367,7 @@ fn describe(s: &AppState, t: Target) -> Info {
             let (unread, mentions) = s.dm_with(u).map_or((false, 0), unread_of);
             Info { name, kind: "person", context, unread, mentions }
         }
+        Target::Setting(p) => Info { name: p.title().to_owned(), kind: "settings page", context: Some("Settings".into()), unread: false, mentions: 0 },
     }
 }
 
@@ -459,6 +474,7 @@ fn go(ctx: &egui::Context, cx: &mut UiCx<'_>, t: Target) {
         Target::Server(g) => cx.state.select_guild(Some(g)),
         Target::Channel(c) => sidebar::open_channel(cx, c),
         Target::Person(u) => super::friends::message_user(cx, u),
+        Target::Setting(p) => (cx.view.settings_open, cx.view.settings_page) = (true, p),
     }
     if let Some(c) = cx.state.selected_channel {
         sidebar::reveal(ctx, c);
@@ -501,6 +517,7 @@ fn row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, t: Target, selected: boo
                 sidebar::user_avatar_at(ui, cx.images, &url, icon, false, 1.0, (u, &info.name));
             }
         }
+        Target::Setting(p) => icons::paint(ui.painter(), p.icon(), icon.shrink(2.0), icon_color, pal.tk.raised.blend(fill)),
     }
     let mut right = rect.right() - 8.0;
     if info.mentions > 0 {
@@ -737,6 +754,19 @@ mod tests {
         let mut h = Harness::new();
         tap(&mut h, Modifiers::COMMAND, Key::Slash);
         assert!(h.view.settings_open && h.view.settings_page == super::super::user_settings::Page::Keybinds);
+    }
+
+    #[test]
+    fn ctrl_comma_opens_settings_and_text_finds_a_page() {
+        let mut h = Harness::new();
+        tap(&mut h, Modifiers::COMMAND, Key::Comma);
+        assert!(h.view.settings_open);
+        let s = state();
+        assert_eq!(search(&s, "keybi").first(), Some(&Target::Setting(Page::Keybinds)), "by title");
+        assert!(search(&s, "hotkeys").contains(&Target::Setting(Page::Keybinds)), "by another word");
+        assert!(!search(&s, "#keybi").contains(&Target::Setting(Page::Keybinds)), "not under a prefix");
+        assert!(search(&s, "").iter().all(|t| !matches!(t, Target::Setting(_))), "not in the recent list");
+        assert_eq!(describe(&s, Target::Setting(Page::Keybinds)).name, "Keybinds");
     }
 
     #[test]

@@ -128,6 +128,11 @@ pub(super) fn title_button(ui: &mut egui::Ui, cx: &UiCx<'_>, up: &Status, inbox:
 // Settings > Windows / Linux / macOS > Updates (§15.3; the rows are in user_settings/app.rs)
 // ---------------------------------------------------------------------------
 
+/// What's new in settings: this version's page on the releases list.
+pub(super) fn whats_new_url() -> String {
+    format!("https://github.com/r0sc/Rustcord/releases/tag/v{}", env!("CARGO_PKG_VERSION"))
+}
+
 /// Description of "Install updates automatically".
 pub(super) fn auto_meta(up: &Status) -> &'static str {
     match up.kind {

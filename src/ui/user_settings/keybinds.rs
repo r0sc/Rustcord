@@ -23,6 +23,7 @@ pub enum Bind {
     Soundboard,
     QuickSwitcher,
     Shortcuts,
+    OpenSettings,
     PrevChannel,
     NextChannel,
     PrevUnread,
@@ -34,7 +35,7 @@ pub enum Bind {
 }
 
 impl Bind {
-    pub(super) const ALL: [Bind; 18] = [
+    pub(super) const ALL: [Bind; 19] = [
         Bind::ToggleMute,
         Bind::ToggleDeafen,
         Bind::ToggleStreamerMode,
@@ -45,6 +46,7 @@ impl Bind {
         Bind::Soundboard,
         Bind::QuickSwitcher,
         Bind::Shortcuts,
+        Bind::OpenSettings,
         Bind::PrevChannel,
         Bind::NextChannel,
         Bind::PrevUnread,
@@ -68,6 +70,7 @@ impl Bind {
             Bind::Soundboard => "soundboard",
             Bind::QuickSwitcher => "quick_switcher",
             Bind::Shortcuts => "shortcuts",
+            Bind::OpenSettings => "open_settings",
             Bind::PrevChannel => "prev_channel",
             Bind::NextChannel => "next_channel",
             Bind::PrevUnread => "prev_unread",
@@ -91,6 +94,7 @@ impl Bind {
             Bind::Soundboard => "Open soundboard",
             Bind::QuickSwitcher => "Open quick switcher",
             Bind::Shortcuts => "Show keyboard shortcuts",
+            Bind::OpenSettings => "Open settings",
             Bind::PrevChannel => "Previous channel",
             Bind::NextChannel => "Next channel",
             Bind::PrevUnread => "Previous unread channel",
@@ -114,6 +118,7 @@ impl Bind {
             Bind::Soundboard => "Ctrl+Shift+B",
             Bind::QuickSwitcher => "Ctrl+K",
             Bind::Shortcuts => "Ctrl+Slash",
+            Bind::OpenSettings => "Ctrl+Comma",
             Bind::PrevChannel => "Alt+Up",
             Bind::NextChannel => "Alt+Down",
             Bind::PrevUnread => "Alt+Shift+Up",
@@ -297,6 +302,7 @@ mod tests {
         assert_eq!(defaults.iter().collect::<std::collections::HashSet<_>>().len(), defaults.len());
         assert_eq!(parse("Ctrl+Nope"), None);
         assert_eq!(parse("Shift+Escape"), Some(KeyboardShortcut::new(Modifiers::SHIFT, Key::Escape)));
+        assert_eq!(parse("Ctrl+Comma"), Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::Comma)));
         assert_eq!(parse("Ctrl+Slash"), Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::Slash)));
         assert_eq!(parse("Ctrl+Minus").map(|k| k.logical_key), Some(Key::Minus));
     }
