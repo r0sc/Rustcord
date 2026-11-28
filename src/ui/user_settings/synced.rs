@@ -397,6 +397,9 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, groups: &'static [Group
         if g.title == "Activity status" {
             changed |= game_connection(ui, cx);
         }
+        if g.title == "Text-to-speech" {
+            changed |= super::app::tts_playback(ui, cx);
+        }
     }
     if let Some((top, values)) = write {
         save(cx, top, values);

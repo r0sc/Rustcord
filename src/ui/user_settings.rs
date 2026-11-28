@@ -154,11 +154,11 @@ impl Page {
             Page::Billing => ("Nitro & billing", "billing", "nitro boost subscriptions gift payment"),
             Page::Appearance => ("Appearance", "appearance", "theme dark light gradient font member list music spotify media now playing pause next colours colors density people aura profile colour"),
             Page::Accessibility => {
-                ("Accessibility", "accessibility", "saturation role colours colors font size scaling zoom spacing reduced motion animation gif tts")
+                ("Accessibility", "accessibility", "saturation role colours colors font size scaling zoom spacing reduced motion animation gif tts text to speech")
             }
             Page::VoiceVideo => ("Voice & video", "voice", "microphone speaker camera push to talk input output gain qos quality of service attenuation noise suppression rnnoise background noise voice isolation studio profile reset defaults"),
             Page::Clips => ("Clips", "clips", "clips recording record voice"),
-            Page::Chat => ("Chat", "chat", "text images embeds links media emoji reactions spoilers"),
+            Page::Chat => ("Chat", "chat", "text images embeds links media emoji reactions spoilers mention suggestions autocomplete"),
             Page::Notifications => ("Notifications", "notifications", "desktop taskbar push mute servers sound sounds ping ring ringtone volume keyword alerts words quiet hours schedule pause snooze custom file wav ogg opus own"),
             Page::Keybinds => ("Keybinds", "keybinds", "shortcuts hotkeys keyboard"),
             Page::Language => ("Language", "language", "locale"),
@@ -632,7 +632,8 @@ fn page(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         Page::Advanced => app::advanced(ui, cx),
         Page::ActivityPrivacy => changed |= presence::show(ui, cx),
         Page::ContentSocial => changed |= alerts::hidden_words(ui, cx),
-        Page::FriendRequests | Page::Chat | Page::Language => {}
+        Page::Chat => changed |= app::mention_suggestions(ui, cx),
+        Page::FriendRequests | Page::Language => {}
     }
     // Profiles > Server Profiles is about one server only.
     if !(p == Page::Profiles && cx.view.user_settings_ui.server_tab.is_some()) {

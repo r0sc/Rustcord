@@ -75,12 +75,6 @@ pub(super) fn accessibility(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         }
     });
 
-    section(ui, cx.theme, "Chat box");
-    changed |= switch_row(ui, cx.theme, "Suggest people while typing @", Some("Off: typing @ opens no member list; a mention still works when typed out."), &mut s.mention_suggestions);
-
-    section(ui, cx.theme, "Text-to-speech playback");
-    changed |= tts_playback(ui, cx.theme, s);
-
     section(ui, cx.theme, "Motion");
     if switch_row(ui, cx.theme, "Reduced motion", Some(if cfg!(windows) { "No UI animations; animated avatars, emoji and effects only while hovered. Also on while Windows' Animation effects are off." } else { "No UI animations; animated avatars, emoji and effects only while hovered." }), &mut s.reduced_motion) {
         changed = true;
@@ -101,21 +95,28 @@ pub(super) fn accessibility(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     changed
 }
 
-/// "Read /tts messages from" (all channels, the open channel, never) and the speech rate with a
-/// Preview that speaks on the user's click.
-fn tts_playback(ui: &mut egui::Ui, theme: &crate::theme::Theme, s: &mut Settings) -> bool {
+/// Chat > "Show suggestions for user mentions".
+pub(super) fn mention_suggestions(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
+    section(ui, cx.theme, "Chat box");
+    switch_row(ui, cx.theme, "Show suggestions for user mentions", Some("Off: typing @ opens no member list; a mention still works when typed out."), &mut cx.settings.mention_suggestions)
+}
+
+/// Under "Allow the /tts command": "Read /tts messages from" (all channels, the open channel,
+/// never) and the speech rate with a Preview that speaks on the user's click.
+pub(super) fn tts_playback(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     use crate::config::TtsScope as T;
+    let (theme, s) = (&*cx.theme, &mut *cx.settings);
     let mut changed = super::choice_row(
         ui,
         theme,
         "tts_scope",
         "Read /tts messages from",
-        Some("Needs \"Allow the /tts command\" below. Never while Streamer Mode is on, for blocked people or in muted channels."),
+        Some("Needs the switch above. Never while Streamer Mode is on, for blocked people or in muted channels and servers."),
         &mut s.tts_scope,
         &[(T::All, "All channels"), (T::Current, "The open channel"), (T::Never, "Never")],
     );
+    section(ui, theme, "Text-to-speech rate");
     ui.horizontal(|ui| {
-        ui.label("Rate");
         let r = ui.add(Slider::new(&mut s.tts_rate, -10..=10).fixed_decimals(0));
         changed |= released(&r);
         if ui.button("Preview").on_hover_text("Speak a sample at this rate").clicked() {
