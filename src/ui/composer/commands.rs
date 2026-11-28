@@ -55,8 +55,9 @@ impl Place {
         if self.guild {
             let in_servers = c.contexts.as_ref().is_none_or(|x| x.contains(&0));
             // Needed permissions; "0" means administrators only (Discord's own meaning).
-            let may = c.needs.is_none_or(|n| self.perms & perm::ADMINISTRATOR != 0 || (n != 0 && self.perms & n == n));
-            in_servers && may && (!c.nsfw || self.nsfw)
+            let admin = self.perms & perm::ADMINISTRATOR != 0;
+            let may = c.needs.is_none_or(|n| admin || (n != 0 && self.perms & n == n));
+            in_servers && may && (admin || self.perms & perm::USE_APPLICATION_COMMANDS != 0) && (!c.nsfw || self.nsfw)
         } else {
             let in_dms = match &c.contexts {
                 Some(x) => x.contains(&2) || (x.contains(&1) && self.dm_with.is_some_and(|u| app.and_then(|a| a.bot_id).is_none_or(|b| b == u))),
@@ -118,30 +119,45 @@ pub(super) fn hits(state: &AppState, ch: Id, typed: &str, only: Option<Id>) -> (
     let place = Place::of(state, ch);
     let words: Vec<String> = typed.split_whitespace().map(str::to_lowercase).collect();
     let trailing = typed.ends_with(char::is_whitespace);
-    let mut found: Vec<(u32, Hit)> = Vec::new();
-    for index in state.channel_commands(ch).ready {
+    let mut found: Vec<(u32, &Slash, Option<&IndexApp>)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let indexes = state.channel_commands(ch).ready;
+    for index in &indexes {
         for c in &index.commands {
             let app = index.app(c.app);
-            if !place.allows(c, app) || found.iter().any(|(_, h)| h.slash.id == c.id && h.slash.path == c.path) {
+            if !place.allows(c, app) || !seen.insert((c.id, &c.path)) {
                 continue;
             }
             if let Some(score) = fit(c, &words, trailing) {
-                found.push((score, Hit { slash: c.clone(), app: app.cloned() }));
+                found.push((score, c, app));
             }
         }
     }
-    found.sort_by_cached_key(|(score, h)| (*score, h.slash.path.len(), h.slash.display()));
+    found.sort_by_cached_key(|(score, c, _)| (*score, c.path.len(), c.display()));
     let mut order: Vec<Id> = Vec::new();
-    for (_, h) in &found {
-        if !order.contains(&h.slash.app) {
-            order.push(h.slash.app);
+    for (_, c, _) in &found {
+        if !order.contains(&c.app) {
+            order.push(c.app);
         }
     }
-    let rail = order.iter().map(|id| found.iter().find(|(_, h)| h.slash.app == *id).and_then(|(_, h)| h.app.clone()).unwrap_or(IndexApp { id: *id, ..Default::default() })).collect();
-    let mut out: Vec<Hit> = found.into_iter().map(|(_, h)| h).filter(|h| only.is_none_or(|a| a == h.slash.app)).collect();
-    out.sort_by_key(|h| order.iter().position(|id| *id == h.slash.app));
-    out.truncate(MAX_HITS);
+    let rail = order.iter().map(|id| found.iter().find(|(_, c, _)| c.app == *id).and_then(|(_, _, a)| a.cloned()).unwrap_or(IndexApp { id: *id, ..Default::default() })).collect();
+    found.retain(|(_, c, _)| only.is_none_or(|a| a == c.app));
+    found.sort_by_key(|(_, c, _)| order.iter().position(|id| *id == c.app));
+    found.truncate(MAX_HITS);
+    let out: Vec<Hit> = found.into_iter().map(|(_, c, a)| Hit { slash: c.clone(), app: a.cloned() }).collect();
     (out, rail)
+}
+
+/// The one listed command whose whole path is typed and followed by a space (`/role add `):
+/// picked as if clicked, unless a command is already picked here.
+pub(super) fn exact(hits: &[Hit], typed: &str, picked: bool) -> Option<usize> {
+    if picked || !typed.ends_with(char::is_whitespace) {
+        return None;
+    }
+    let words: Vec<String> = typed.split_whitespace().map(str::to_lowercase).collect();
+    let mut at = hits.iter().enumerate().filter(|(_, h)| h.slash.path.len() == words.len() && h.slash.path.iter().zip(&words).all(|(p, w)| p.to_lowercase() == *w));
+    let first = at.next()?;
+    at.next().is_none().then_some(first.0)
 }
 
 /// What the popup says when it has no commands to list.
@@ -338,6 +354,10 @@ pub(super) fn popup(ctx: &egui::Context, cx: &mut UiCx<'_>, pal: &Pal, id: egui:
             });
         });
     });
+    // A click on the rail or "Try again" took the focus; the popup lives only while the box has it.
+    if only != v.only || out.retry {
+        ctx.memory_mut(|m| m.request_focus(edit_id));
+    }
     if only != v.only {
         ctx.data_mut(|d| d.insert_temp(filter_id(edit_id), only));
         *selected = 0;
@@ -485,6 +505,18 @@ mod tests {
         Slash { id: Id(id), app: Id(app), shown: p.clone(), path: p, dm_permission: true, ..Default::default() }
     }
 
+    #[test]
+    fn a_fully_typed_name_and_a_space_picks_that_one_command() {
+        let hit = |p: &[&str]| Hit { slash: slash(1, 1, p), app: None };
+        let list = [hit(&["role", "add"]), hit(&["role", "remove"]), hit(&["tts"])];
+        assert_eq!(exact(&list, "role add ", false), Some(0));
+        assert_eq!(exact(&list, "ROLE  Add ", false), Some(0));
+        assert_eq!(exact(&list, "role add", false), None, "no space yet");
+        assert_eq!(exact(&list, "role ", false), None, "only part of the path");
+        assert_eq!(exact(&list, "tts ", true), None, "one is already picked");
+        assert_eq!(exact(&[hit(&["tts"]), hit(&["tts"])], "tts ", false), None, "two apps share the name");
+    }
+
     fn words(s: &str) -> Vec<String> {
         s.split_whitespace().map(str::to_lowercase).collect()
     }
@@ -532,12 +564,14 @@ mod tests {
     #[test]
     fn permissions_contexts_and_age_limits_hide_commands() {
         let admin = Place { guild: true, perms: perm::ADMINISTRATOR, ..Default::default() };
-        let member = Place { guild: true, perms: perm::SEND_MESSAGES, ..Default::default() };
+        let member = Place { guild: true, perms: perm::SEND_MESSAGES | perm::USE_APPLICATION_COMMANDS, ..Default::default() };
+        let muted = Place { guild: true, perms: perm::SEND_MESSAGES, ..Default::default() };
         let mut c = slash(1, 1, &["ban"]);
         assert!(member.allows(&c, None), "no requirement: everyone");
+        assert!(!muted.allows(&c, None), "without Use Application Commands nothing is listed");
         c.needs = Some(perm::BAN_MEMBERS);
         assert!(!member.allows(&c, None) && admin.allows(&c, None));
-        assert!(Place { guild: true, perms: perm::BAN_MEMBERS, ..Default::default() }.allows(&c, None));
+        assert!(Place { guild: true, perms: perm::BAN_MEMBERS | perm::USE_APPLICATION_COMMANDS, ..Default::default() }.allows(&c, None));
         c.needs = Some(0);
         assert!(!Place { guild: true, perms: perm::ALL & !perm::ADMINISTRATOR, ..Default::default() }.allows(&c, None), "zero is administrators only");
         assert!(admin.allows(&c, None));

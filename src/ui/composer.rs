@@ -412,21 +412,22 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
                                 // A draft that is just a command's name opens the slash picker instead.
                                 if let Some(typed) = commands::query(draft) {
                                     let only = commands::app_filter(&ctx, edit_id);
-                                    let mut rail = Vec::new();
-                                    let (hits, accepted) = ac.update(&format!("/{typed}"), &keys, || {
-                                        let (hits, apps) = commands::hits(state, ch, typed, only);
-                                        rail = apps;
-                                        hits
-                                    });
-                                    let status = hits.is_empty().then(|| commands::status(state, ch, typed)).flatten();
-                                    // Only a list takes Enter and Tab; a message ("Loading…") must never swallow a send.
-                                    if status.is_some() && ctx.input(|i| i.key_pressed(Key::Escape)) {
-                                        ac.dismissed = Some(format!("/{typed}"));
+                                    let (found, rail) = commands::hits(state, ch, typed, only);
+                                    let status = found.is_empty().then(|| commands::status(state, ch, typed)).flatten();
+                                    // Nothing to list or say: `/tts hi @Al` is an ordinary draft and its @ still completes.
+                                    if !found.is_empty() || status.is_some() {
+                                        let exact = commands::exact(&found, typed, state.chat.commands.chosen.contains_key(&ch));
+                                        let (hits, accepted) = ac.update(&format!("/{typed}"), &keys, || found);
+                                        let accepted = accepted.or(exact.filter(|_| !hits.is_empty()));
+                                        // Only a list takes Enter and Tab; a message ("Loading…") must never swallow a send.
+                                        if status.is_some() && ctx.input(|i| i.key_pressed(Key::Escape)) {
+                                            ac.dismissed = Some(format!("/{typed}"));
+                                        }
+                                        if !hits.is_empty() || (status.is_some() && ac.dismissed.as_deref() != Some(&format!("/{typed}"))) {
+                                            slash_view = Some(SlashView { typed: typed.to_owned(), hits, rail, status, only, accepted, moved: keys.down != keys.up, focused: resp.has_focus() });
+                                        }
+                                        return resp;
                                     }
-                                    if !hits.is_empty() || (status.is_some() && ac.dismissed.as_deref() != Some(&format!("/{typed}"))) {
-                                        slash_view = Some(SlashView { typed: typed.to_owned(), hits, rail, status, only, accepted, moved: keys.down != keys.up, focused: resp.has_focus() });
-                                    }
-                                    return resp;
                                 }
                                 let (rows, accepted) = ac.update(&word, &keys, || {
                                     if let Some(autocomplete::Trigger::Member(m)) = autocomplete::trigger(&word) {
