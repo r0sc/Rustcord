@@ -101,17 +101,24 @@ impl AppState {
     /// The answer of a follow: the dialog closes with a toast naming the channels, or stays
     /// open with Discord's own words.
     pub(super) fn followed(&mut self, source: Id, target: Id, result: Result<(), String>) -> Option<String> {
-        let open = self.chat.components.follow.as_mut().filter(|f| f.source == source && f.target == Some(target))?;
+        // The dialog is gone when I went to another channel meanwhile: the toast still says how it ended.
+        let open = self.chat.components.follow.as_ref().is_some_and(|f| f.source == source && f.target == Some(target));
+        let names = format!("#{} in #{}", self.channel_name(source), self.channel_name(target));
         match result {
             Ok(()) => {
-                self.chat.components.follow = None;
-                Some(format!("Following #{} in #{}", self.channel_name(source), self.channel_name(target)))
+                if open {
+                    self.chat.components.follow = None;
+                }
+                Some(format!("Following {names}"))
             }
-            Err(e) => {
-                open.busy = false;
-                open.error = Some(e);
+            Err(e) if open => {
+                if let Some(f) = self.chat.components.follow.as_mut() {
+                    f.busy = false;
+                    f.error = Some(e);
+                }
                 None
             }
+            Err(e) => Some(format!("Could not follow {names}: {e}")),
         }
     }
 }
@@ -170,12 +177,14 @@ mod tests {
     fn a_follow_closes_on_success_and_keeps_the_dialog_on_error() {
         let mut s = AppState::default();
         s.chat.components.follow = Some(FollowDraft { source: Id(1), target: Some(Id(2)), busy: true, ..Default::default() });
-        assert_eq!(s.followed(Id(9), Id(2), Ok(())), None, "another follow");
+        assert!(s.followed(Id(9), Id(2), Ok(())).is_some(), "another follow still says how it ended");
+        assert!(s.chat.components.follow.is_some(), "and leaves this dialog open");
         assert_eq!(s.followed(Id(1), Id(2), Err("Missing Permissions".into())), None);
         let f = s.chat.components.follow.as_ref().unwrap();
         assert!(!f.busy && f.error.as_deref() == Some("Missing Permissions"));
         assert!(s.followed(Id(1), Id(2), Ok(())).is_some_and(|t| t.starts_with("Following")));
         assert!(s.chat.components.follow.is_none());
+        assert!(s.followed(Id(1), Id(2), Err("Nope".into())).is_some_and(|t| t.contains("Nope")), "no dialog: a toast");
     }
 
     #[test]
