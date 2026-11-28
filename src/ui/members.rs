@@ -12,6 +12,8 @@ use crate::state::AppState;
 use egui::{Color32, CornerRadius, FontId, Rect, Role as A11yRole, Sense, Shape, Vec2, WidgetInfo, pos2, vec2};
 use std::borrow::Cow;
 
+mod thread;
+
 /// The name style a member's gradient or holographic role gives their name (the same gradient the
 /// display-name styles draw), for the member list and the chat's author lines. None: a solid
 /// role, no role colour, a server without ENHANCED_ROLE_COLORS, role colours off in Accessibility,
@@ -40,6 +42,9 @@ const ART_PX: u32 = 64;
 /// no cached guild member list there is nothing to show, so the message area takes the space.
 pub fn available(state: &AppState) -> bool {
     let Some(ch) = state.selected_channel else { return false };
+    if thread::is_thread(state) {
+        return thread::available(state);
+    }
     match state.selected_guild {
         Some(g) => {
             let empty = state.member_lists.get(&g).is_none_or(|l| l.items.is_empty());
@@ -51,6 +56,9 @@ pub fn available(state: &AppState) -> bool {
 
 pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     ui.spacing_mut().item_spacing.y = 0.0;
+    if let Some(t) = cx.state.selected_channel.filter(|_| thread::is_thread(cx.state)) {
+        return thread::show(ui, cx, t);
+    }
     match cx.state.selected_guild {
         Some(guild_id) => guild_members(ui, cx, guild_id),
         None => group_dm_members(ui, cx),

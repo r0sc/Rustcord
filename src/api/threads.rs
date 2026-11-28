@@ -10,8 +10,8 @@
 
 use super::upload::{self, MAX_FILES};
 use super::{ApiClient, ApiError, net_err};
-use crate::backend::{ArchivedThreads, ForumPost, ThreadList, ThreadQuery, ThreadSettings, ThreadSort};
-use crate::model::{Channel, Id, Message, ThreadMember, ThreadPage, channel_type, null_default};
+use crate::backend::{ArchivedThreads, ForumPost, ThreadList, ThreadPerson, ThreadQuery, ThreadSettings, ThreadSort};
+use crate::model::{Channel, Id, Member, Message, ThreadMember, ThreadPage, channel_type, null_default};
 use reqwest::{Method, Url};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -67,6 +67,21 @@ impl ApiClient {
     /// `DELETE /channels/{t}/thread-members/@me?location=Context+Menu` -> 204.
     pub async fn leave_thread(&self, thread_id: Id) -> Result<(), ApiError> {
         self.send(Method::DELETE, my_membership_url(thread_id), None).await.map(drop)
+    }
+
+    /// `GET /channels/{t}/thread-members?with_member=true&limit=100` -> the people in the thread
+    /// (the first 100). Each carries its `member` (and so its user) with `with_member`.
+    pub async fn thread_members(&self, thread_id: Id) -> Result<Vec<ThreadPerson>, ApiError> {
+        let mut url = Self::url(&["channels", &thread_id.to_string(), "thread-members"]);
+        url.query_pairs_mut().append_pair("with_member", "true").append_pair("limit", "100");
+        let rows: Vec<WireThreadMember> = self.send_json(Method::GET, url, None).await?;
+        Ok(thread_people(rows))
+    }
+
+    /// `DELETE /channels/{t}/thread-members/{u}` -> 204. THREAD_MEMBERS_UPDATE follows.
+    pub async fn remove_thread_member(&self, thread_id: Id, user_id: Id) -> Result<(), ApiError> {
+        let url = Self::url(&["channels", &thread_id.to_string(), "thread-members", &user_id.to_string()]);
+        self.send(Method::DELETE, url, None).await.map(drop)
     }
 
     /// `PATCH /channels/{t}/thread-members/@me/settings {flags?, muted?, mute_config?}` -> 200.
@@ -162,6 +177,25 @@ fn thread_settings_body(p: &ThreadSettings, now: chrono::DateTime<chrono::Utc>) 
         }
     }
     Value::Object(m)
+}
+
+/// One row of the thread member list answer.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct WireThreadMember {
+    user_id: Option<Id>,
+    member: Option<Member>,
+}
+
+/// The people of a thread: rows without a user id (or with the id 0) are dropped.
+fn thread_people(rows: Vec<WireThreadMember>) -> Vec<ThreadPerson> {
+    rows.into_iter()
+        .filter_map(|r| {
+            let user = r.member.and_then(|m| m.user);
+            let user_id = r.user_id.or_else(|| user.as_ref().map(|u| u.id)).filter(|id| id.0 != 0)?;
+            Some(ThreadPerson { user_id, user })
+        })
+        .collect()
 }
 
 fn my_membership_url(thread_id: Id) -> Url {
@@ -296,6 +330,18 @@ mod tests {
     fn query(list: &ThreadList) -> String {
         let url = threads_url(Id(5), list);
         format!("{}?{}", url.path(), url.query().unwrap_or(""))
+    }
+
+    #[test]
+    fn thread_people_come_from_the_member_or_the_id() {
+        let rows: Vec<WireThreadMember> = serde_json::from_str(
+            r#"[{"id":"9","user_id":"5","flags":0,"member":{"user":{"id":"5","username":"cara"}}},{"user_id":"6"},{"member":{"user":{"id":"7","username":"dan"}}},{"id":"9"},{"user_id":"0"}]"#,
+        )
+        .unwrap();
+        let people = thread_people(rows);
+        assert_eq!(people.iter().map(|p| p.user_id.0).collect::<Vec<_>>(), [5, 6, 7]);
+        assert_eq!(people[0].user.as_ref().map(|u| u.username.as_str()), Some("cara"));
+        assert!(people[1].user.is_none(), "looked up in the cached users later");
     }
 
     #[test]

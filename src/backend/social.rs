@@ -10,6 +10,17 @@ use super::*;
 /// How a request the UI waits on ended: None while it runs, then the link or the error text.
 pub type LinkReply = Arc<std::sync::Mutex<Option<Result<String, String>>>>;
 
+/// A thread's member list on its way to the UI: None while it loads.
+pub type ThreadPeopleReply = Arc<std::sync::Mutex<Option<Result<Vec<ThreadPerson>, String>>>>;
+
+/// One person of a thread's member list; `user` comes with `with_member`, else it is looked up in
+/// the cached users.
+#[derive(Debug, Clone, Default)]
+pub struct ThreadPerson {
+    pub user_id: Id,
+    pub user: Option<User>,
+}
+
 /// Most message requests one batch ignore takes (`batch-reject`).
 pub const MAX_REJECT_BATCH: usize = 50;
 
@@ -40,6 +51,12 @@ pub enum SocialCommand {
     /// `PATCH /channels/{t}/thread-members//settings`: my notification level and mute of a
     /// joined thread. THREAD_MEMBER_UPDATE carries the result.
     SetThreadSettings { thread_id: Id, patch: ThreadSettings },
+    /// `GET /channels/{t}/thread-members?with_member=true`: who is in the thread, written into
+    /// `reply` for the member list (which wakes on it). Unverified for user tokens.
+    FetchThreadMembers { thread_id: Id, reply: ThreadPeopleReply },
+    /// `DELETE /channels/{t}/thread-members/{u}` (MANAGE_THREADS or the creator). Failures only;
+    /// the list drops the row at once.
+    RemoveThreadMember { thread_id: Id, user_id: Id },
     /// New forum/media post: cloud uploads against the forum (the `SendWithFiles` pipeline),
     /// then `POST /channels/{forum}/threads` with the first message. Needs SEND_MESSAGES on the
     /// forum; REQUIRE_TAG forums need ≥ 1 tag. -> `ChannelOpened` (the post is opened).
@@ -345,6 +362,20 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
             sink,
             move |api| async move { api.set_thread_settings(thread_id, &patch).await },
             failed("Could not change the thread's notifications"),
+        ),
+        C::FetchThreadMembers { thread_id, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.thread_members(thread_id).await }, move |r| {
+                *reply.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(r);
+                wake.wake();
+                None
+            });
+        }
+        C::RemoveThreadMember { thread_id, user_id } => rest(
+            session,
+            sink,
+            move |api| async move { api.remove_thread_member(thread_id, user_id).await },
+            failed("Could not remove the person from the thread"),
         ),
         C::CreateForumPost { channel_id, post } => rest(
             session,
