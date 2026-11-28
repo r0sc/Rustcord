@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) mod applications;
+
 /// A member object: from the member list, else from member search answers.
 pub(super) fn member_of(state: &AppState, guild_id: Id, user_id: Id) -> Option<&Member> {
     state.find_member(guild_id, user_id).or_else(|| {

@@ -32,6 +32,7 @@ mod extras;
 mod integrations;
 mod links;
 mod raw;
+pub mod requests;
 mod soundboard;
 
 use raw::{Failed, Payload};

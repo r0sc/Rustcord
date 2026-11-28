@@ -7,6 +7,7 @@ use super::raw::{FormFile, multipart};
 use super::integrations::{Integration, Webhook};
 use super::automod::Rule;
 use super::links::RoleLinks;
+use super::requests::{Application, JoinFilter};
 use super::{ApiClient, ApiError, json_of, local};
 use crate::model::Id;
 use reqwest::Method;
@@ -31,6 +32,8 @@ pub enum ExtraKind {
     Webhooks,
     /// AutoMod rules.
     AutoMod,
+    /// Join requests of this kind (Applications).
+    JoinRequests(JoinFilter),
     /// A role's connection requirements (Roles > Links).
     RoleLinks(Id),
 }
@@ -96,6 +99,7 @@ pub enum Extra {
     Integrations(Vec<Integration>),
     Webhooks(Vec<Webhook>),
     AutoMod(Vec<Rule>),
+    JoinRequests(JoinFilter, Vec<Application>),
     RoleLinks(RoleLinks),
 }
 
@@ -111,6 +115,8 @@ pub struct ServerExtras {
     pub integrations: Option<Result<Vec<Integration>, String>>,
     pub webhooks: Option<Result<Vec<Webhook>, String>>,
     pub automod: Option<Result<Vec<Rule>, String>>,
+    /// The applications of the kind last asked for.
+    pub join_requests: Option<(JoinFilter, Result<Vec<Application>, String>)>,
     /// The role asked about and its link settings.
     pub role_links: Option<(Id, Result<RoleLinks, String>)>,
 }
@@ -128,6 +134,7 @@ impl ServerExtras {
             (_, Ok(Extra::Integrations(v))) => self.integrations = Some(Ok(v)),
             (_, Ok(Extra::Webhooks(v))) => self.webhooks = Some(Ok(v)),
             (_, Ok(Extra::AutoMod(v))) => self.automod = Some(Ok(v)),
+            (_, Ok(Extra::JoinRequests(f, v))) => self.join_requests = Some((f, Ok(v))),
             (ExtraKind::RoleLinks(r), Ok(Extra::RoleLinks(v))) => self.role_links = Some((r, Ok(v))),
             (ExtraKind::RoleLinks(r), Err(e)) => self.role_links = Some((r, Err(e))),
             (_, Ok(Extra::RoleLinks(_))) => {}
@@ -139,6 +146,7 @@ impl ServerExtras {
             (ExtraKind::Integrations, Err(e)) => self.integrations = Some(Err(e)),
             (ExtraKind::Webhooks, Err(e)) => self.webhooks = Some(Err(e)),
             (ExtraKind::AutoMod, Err(e)) => self.automod = Some(Err(e)),
+            (ExtraKind::JoinRequests(f), Err(e)) => self.join_requests = Some((f, Err(e))),
         }
     }
 
@@ -154,6 +162,7 @@ impl ServerExtras {
             ExtraKind::Integrations => self.integrations = None,
             ExtraKind::Webhooks => self.webhooks = None,
             ExtraKind::AutoMod => self.automod = None,
+            ExtraKind::JoinRequests(_) => self.join_requests = None,
             ExtraKind::RoleLinks(_) => self.role_links = None,
         }
     }
@@ -237,6 +246,7 @@ impl ApiClient {
             ExtraKind::Integrations => Extra::Integrations(self.guild_json(guild_id, "integrations").await?),
             ExtraKind::Webhooks => Extra::Webhooks(self.guild_json(guild_id, "webhooks").await?),
             ExtraKind::AutoMod => Extra::AutoMod(self.automod_rules(guild_id).await?),
+            ExtraKind::JoinRequests(filter) => Extra::JoinRequests(filter, self.join_applications(guild_id, filter).await?),
             ExtraKind::RoleLinks(role_id) => Extra::RoleLinks(self.role_links(guild_id, role_id).await?),
         })
     }

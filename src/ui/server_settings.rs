@@ -6,7 +6,7 @@
 //! permissions: `UpdateRole`, `DeleteRole`), Emoji (`UploadEmoji` with an `rfd` picker,
 //! `DeleteEmoji`); User Management: Members (op 37 list + `ChatCommand::SearchMembers`; roles,
 //! nickname, kick, ban through server_menu.rs), Invites (`InvitesView` + `FetchGuildInvites`,
-//! `DeleteInvite`), Bans (`BansView` + `FetchBans` paging, `Unban`); Moderation: Safety Setup
+//! `DeleteInvite`), Applications (join requests: `ActionJoinRequest`), Bans (`BansView` + `FetchBans` paging, `Unban`); Moderation: Safety Setup
 //! (verification level, explicit media filter: `UpdateGuild`; 2FA requirement: `SetGuildMfa`), AutoMod
 //! (rules: `SaveAutoModRule`, `DeleteAutoModRule`);
 //! last, the owner's red Delete server row (its question is drawn here, over any page; the
@@ -54,6 +54,8 @@ pub enum Page {
     /// Webhooks and followed announcement channels.
     Webhooks,
     Members,
+    /// Join requests to approve or decline.
+    Applications,
     Invites,
     Bans,
     /// Safety Setup: verification level, explicit media filter, the 2FA requirement.
@@ -69,7 +71,7 @@ pub enum Page {
 impl Page {
     /// Nav groups: the server's own pages, then User Management.
     const SERVER: [Page; 7] = [Page::Overview, Page::Roles, Page::Emoji, Page::Stickers, Page::Soundboard, Page::Widget, Page::Template];
-    const PEOPLE: [Page; 3] = [Page::Members, Page::Invites, Page::Bans];
+    const PEOPLE: [Page; 4] = [Page::Members, Page::Applications, Page::Invites, Page::Bans];
     const MODERATION: [Page; 2] = [Page::Safety, Page::AutoMod];
     const APPS: [Page; 2] = [Page::Integrations, Page::Webhooks];
 
@@ -85,6 +87,7 @@ impl Page {
             Page::Integrations => "Integrations",
             Page::Webhooks => "Webhooks",
             Page::Members => "Members",
+            Page::Applications => "Applications",
             Page::Invites => "Invites",
             Page::Bans => "Bans",
             Page::Safety => "Safety setup",
@@ -105,6 +108,7 @@ impl Page {
             Page::Integrations => Icon::Desktop,
             Page::Webhooks => Icon::Code,
             Page::Members => Icon::Members,
+            Page::Applications => Icon::Inbox,
             Page::Invites => Icon::Link,
             Page::Bans => Icon::Ban,
             Page::Safety => Icon::Lock,
@@ -112,7 +116,7 @@ impl Page {
         }
     }
 
-    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, roles, emoji, stickers, soundboard, widget, template, integrations, webhooks, members, invites, bans, safety, automod,
+    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, roles, emoji, stickers, soundboard, widget, template, integrations, webhooks, members, applications, invites, bans, safety, automod,
     /// `role-<id>` (Edit Role), `channel-<id>` (Edit Channel).
     pub fn from_name(name: &str) -> Option<Page> {
         let id = |prefix: &str| name.strip_prefix(prefix)?.parse().ok().map(Id);
@@ -137,6 +141,7 @@ impl Page {
             Page::Webhooks => webhooks::allowed(state, guild_id).is_ok(),
             Page::AutoMod => automod::allowed(state, guild_id).is_ok(),
             Page::Members => state.guild_permissions(guild_id) & (perm::KICK_MEMBERS | perm::BAN_MEMBERS | perm::MANAGE_ROLES | perm::MANAGE_NICKNAMES) != 0,
+            Page::Applications => members::applications::allowed(state, guild_id).is_ok(),
             Page::Invites => ok(AccountCommand::FetchGuildInvites { guild_id }),
             Page::Bans => ok(AccountCommand::FetchBans { guild_id, after: None }),
             Page::Channel(channel_id) => ok(AccountCommand::UpdateChannel { channel_id, patch: ChannelPatch::default() }),
@@ -188,6 +193,8 @@ pub struct ServerSettingsUi {
     webhook: webhooks::Draft,
     /// AutoMod: the rule being made or changed.
     automod: automod::Draft,
+    /// Applications: the list's filter and the decline reason being typed.
+    applications: members::applications::State,
     /// Edit role > Links.
     links: roles::links::Draft,
     /// Roles: the role being dragged.
@@ -248,6 +255,13 @@ fn leave_page(cx: &mut UiCx<'_>) {
             cx.images.remove(&url);
         }
     }
+    if cx.view.server_settings_ui.page == Some(Page::Applications)
+        && let Some((_, Ok(list))) = &cx.state.account.extras.join_requests
+    {
+        for url in members::applications::avatar_urls(list) {
+            cx.images.remove(&url);
+        }
+    }
     if cx.view.server_settings_ui.page == Some(Page::Emoji)
         && let Some((g, _)) = cx.view.server_settings
         && let Some(guild) = cx.state.guild(g)
@@ -291,6 +305,7 @@ fn enter(cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
         Page::Integrations => integrations::fetch(cx, guild_id),
         Page::Webhooks => webhooks::fetch(cx, guild_id),
         Page::AutoMod => automod::fetch(cx, guild_id),
+        Page::Applications => members::applications::fetch(cx, guild_id),
         _ => {}
     }
 }
@@ -452,6 +467,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
             Page::Webhooks => webhooks::webhooks(ui, cx, guild_id),
             Page::AutoMod => automod::automod(ui, cx, guild_id),
             Page::Members => members(ui, cx, guild_id),
+            Page::Applications => members::applications::applications(ui, cx, guild_id),
             Page::Invites => invites(ui, cx, guild_id),
             Page::Bans => bans(ui, cx, guild_id),
             Page::Channel(c) if cx.view.server_settings_ui.perms_tab => channel_permissions(ui, cx, guild_id, c),
@@ -679,6 +695,7 @@ mod tests {
         assert_eq!(Page::from_name("integrations"), Some(Page::Integrations));
         assert_eq!(Page::from_name("webhooks"), Some(Page::Webhooks));
         assert_eq!(Page::from_name("automod"), Some(Page::AutoMod));
+        assert_eq!(Page::from_name("applications"), Some(Page::Applications));
         assert_eq!(Page::from_name("role-42"), Some(Page::Role(Id(42))));
         assert_eq!(Page::from_name("channel-7"), Some(Page::Channel(Id(7))));
         assert_eq!(Page::from_name(""), None);

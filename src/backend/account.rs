@@ -264,6 +264,10 @@ pub enum AccountCommand {
     SaveAutoModRule { guild_id: Id, rule_id: Option<Id>, body: serde_json::Value },
     /// `DELETE /guilds/{g}/auto-moderation/rules/{id}` (confirm first).
     DeleteAutoModRule { guild_id: Id, rule_id: Id },
+    /// `PATCH /guilds/{g}/requests/id/{r}`: approve one application, or decline it with a reason of
+    /// up to 160 characters the applicant sees. Kick Members; one click, one request. UNCONFIRMED
+    /// wire format. The page asks `FetchServerExtra` again.
+    ActionJoinRequest { guild_id: Id, request_id: Id, approve: bool, reason: Option<String> },
 }
 
 /// Fields of `AccountCommand::UpdateGuild`; None = unchanged.
@@ -495,6 +499,7 @@ pub enum OpKind {
     DeleteSound,
     SaveAutoModRule,
     DeleteAutoModRule,
+    ActionJoinRequest,
 }
 
 impl AccountCommand {
@@ -595,6 +600,7 @@ impl AccountCommand {
             C::DeleteSound { sound_id, .. } => (OpKind::DeleteSound, Some(*sound_id)),
             C::SaveAutoModRule { guild_id, rule_id, .. } => (OpKind::SaveAutoModRule, Some(rule_id.unwrap_or(*guild_id))),
             C::DeleteAutoModRule { rule_id, .. } => (OpKind::DeleteAutoModRule, Some(*rule_id)),
+            C::ActionJoinRequest { request_id, .. } => (OpKind::ActionJoinRequest, Some(*request_id)),
         };
         AccountOp { kind, target }
     }
@@ -656,6 +662,7 @@ impl AccountCommand {
                 | C::DeleteSound { .. }
                 | C::SaveAutoModRule { .. }
                 | C::DeleteAutoModRule { .. }
+                | C::ActionJoinRequest { .. }
                 | C::DeleteInvite { .. }
                 | C::SyncChannelPermissions { .. }
                 | C::SetPermissionOverwrite { .. }
@@ -1265,6 +1272,12 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
         C::DeleteAutoModRule { guild_id, rule_id } => {
             rest(session, sink, move |api| async move { api.delete_automod_rule(guild_id, rule_id).await }, done(op, "Could not delete the rule"));
         }
+        C::ActionJoinRequest { guild_id, request_id, approve, reason } => rest(
+            session,
+            sink,
+            move |api| async move { api.action_join_application(guild_id, request_id, approve, reason.as_deref()).await },
+            done(op, if approve { "Could not approve the application" } else { "Could not decline the application" }),
+        ),
         C::SubmitJoinRequest { guild_id, version, form_fields } => rest(
             session,
             sink,
@@ -1374,6 +1387,7 @@ mod tests {
             AccountCommand::DeleteSound { guild_id: g, sound_id: u },
             AccountCommand::SaveAutoModRule { guild_id: g, rule_id: None, body: serde_json::Value::Null },
             AccountCommand::DeleteAutoModRule { guild_id: g, rule_id: u },
+            AccountCommand::ActionJoinRequest { guild_id: g, request_id: u, approve: true, reason: None },
             AccountCommand::UpdateEmoji { guild_id: g, emoji_id: u, name: "a".into(), roles: Vec::new() },
             AccountCommand::DeleteInvite { code: "x".into() },
         ] {
