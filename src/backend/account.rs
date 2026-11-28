@@ -254,8 +254,8 @@ pub enum AccountCommand {
     /// first; `volume` 0.0-1.0; `emoji` a unicode emoji). Create Expressions. The gateway's
     /// GUILD_SOUNDBOARD_SOUND_CREATE updates the store the page reads.
     UploadSound { guild_id: Id, name: String, path: PathBuf, volume: f32, emoji: Option<String> },
-    /// `PATCH /guilds/{g}/soundboard-sounds/{id}` (Manage Expressions); `emoji` None clears it.
-    UpdateSound { guild_id: Id, sound_id: Id, name: String, volume: f32, emoji: Option<String> },
+    /// `PATCH /guilds/{g}/soundboard-sounds/{id}` (Manage Expressions); `emoji` None leaves it, Some(None) clears it.
+    UpdateSound { guild_id: Id, sound_id: Id, name: String, volume: f32, emoji: Option<Option<String>> },
     /// `DELETE /guilds/{g}/soundboard-sounds/{id}` (confirm first).
     DeleteSound { guild_id: Id, sound_id: Id },
 }
@@ -1241,7 +1241,7 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
         C::UpdateSound { guild_id, sound_id, name, volume, emoji } => rest(
             session,
             sink,
-            move |api| async move { api.update_sound(guild_id, sound_id, &name, volume, emoji.as_deref()).await },
+            move |api| async move { api.update_sound(guild_id, sound_id, &name, volume, emoji.as_ref().map(|e| e.as_deref())).await },
             done(op, "Could not save the sound"),
         ),
         C::DeleteSound { guild_id, sound_id } => {

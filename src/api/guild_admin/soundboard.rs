@@ -17,9 +17,9 @@ pub const MAX_SOUND_BYTES: u64 = 512 * 1024;
 /// Longest sound, in seconds (Discord says 5.2).
 pub const MAX_SOUND_SECS: f32 = 5.2;
 
-/// Sound slots by boost level (`MORE_SOUNDBOARD` gives the top amount).
+/// Sound slots by boost level; `MORE_SOUNDBOARD` gives 96 instead of the level's amount.
 pub fn soundboard_slots(premium_tier: u8, features: &[String]) -> usize {
-    if features.iter().any(|f| f == "MORE_SOUNDBOARD") { 48 } else { [8, 24, 36, 48][usize::from(premium_tier.min(3))] }
+    if features.iter().any(|f| f == "MORE_SOUNDBOARD") { 96 } else { [8, 24, 36, 48][usize::from(premium_tier.min(3))] }
 }
 
 /// Why a sound's name is not acceptable, if it is not: 2-32 characters.
@@ -75,6 +75,7 @@ pub fn read_sound(path: &Path) -> Result<(Vec<u8>, SoundFile), String> {
     Ok((bytes, info))
 }
 
+/// Sets both emoji fields: a unicode emoji, or nulls to clear it.
 fn emoji_field(body: &mut Map<String, Value>, emoji: Option<&str>) {
     body.insert("emoji_id".into(), Value::Null);
     body.insert("emoji_name".into(), emoji.map(str::trim).filter(|e| !e.is_empty()).map_or(Value::Null, |e| json!(e)));
@@ -97,13 +98,16 @@ impl ApiClient {
         self.send_admin(Method::POST, url, Some(Value::Object(body)), &[]).await.map(drop)
     }
 
-    /// `PATCH /guilds/{g}/soundboard-sounds/{id} {"name","volume","emoji_id","emoji_name"}`.
-    pub async fn update_sound(&self, guild_id: Id, sound_id: Id, name: &str, volume: f32, emoji: Option<&str>) -> Result<(), ApiError> {
+    /// `PATCH /guilds/{g}/soundboard-sounds/{id} {"name","volume"}`; the emoji fields go only when
+    /// `emoji` is `Some` (`Some(None)` clears it), so a custom emoji survives a rename.
+    pub async fn update_sound(&self, guild_id: Id, sound_id: Id, name: &str, volume: f32, emoji: Option<Option<&str>>) -> Result<(), ApiError> {
         if let Some(why) = sound_name_problem(name) {
             return Err(local(why));
         }
         let mut body = Map::from_iter([("name".to_owned(), json!(name.trim())), ("volume".to_owned(), json!(volume.clamp(0.0, 1.0)))]);
-        emoji_field(&mut body, emoji);
+        if let Some(e) = emoji {
+            emoji_field(&mut body, e);
+        }
         let url = Self::url(&["guilds", &guild_id.to_string(), "soundboard-sounds", &sound_id.to_string()]);
         self.send_admin(Method::PATCH, url, Some(Value::Object(body)), &[]).await.map(drop)
     }
@@ -122,7 +126,7 @@ mod tests {
     #[test]
     fn slots_follow_the_boost_level() {
         assert_eq!([0, 1, 2, 3, 9].map(|t| soundboard_slots(t, &[])), [8, 24, 36, 48, 48]);
-        assert_eq!(soundboard_slots(0, &["MORE_SOUNDBOARD".to_owned()]), 48);
+        assert_eq!(soundboard_slots(0, &["MORE_SOUNDBOARD".to_owned()]), 96);
         assert_eq!(soundboard_slots(1, &["COMMUNITY".to_owned()]), 24);
     }
 

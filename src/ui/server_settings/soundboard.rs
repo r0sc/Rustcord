@@ -21,6 +21,11 @@ pub(super) struct Draft {
     /// 0-100.
     volume: u32,
     emoji: String,
+    /// An edited sound's emoji as it was: a custom emoji has an id and no typed text.
+    emoji_id: Option<Id>,
+    emoji_was: String,
+    /// The custom emoji is to go.
+    clear_custom: bool,
 }
 
 impl Draft {
@@ -32,7 +37,8 @@ impl Draft {
 
     fn edit(s: &Sound) -> Draft {
         let emoji = s.emoji.as_ref().and_then(|e| e.name.clone()).unwrap_or_default();
-        Draft { open: true, id: Some(s.id), name: s.name.clone(), volume: (s.volume * 100.0).round() as u32, emoji, ..Draft::default() }
+        let emoji_id = s.emoji.as_ref().and_then(|e| e.id);
+        Draft { open: true, id: Some(s.id), name: s.name.clone(), volume: (s.volume * 100.0).round() as u32, emoji_was: emoji.clone(), emoji, emoji_id, ..Draft::default() }
     }
 
     fn problem(&self) -> Option<String> {
@@ -52,8 +58,10 @@ impl Draft {
     fn command(&self, guild_id: Id) -> Option<AccountCommand> {
         let (name, volume) = (self.name.trim().to_owned(), self.volume.min(100) as f32 / 100.0);
         let emoji = Some(self.emoji.trim().to_owned()).filter(|e| !e.is_empty());
+        // The emoji goes only when it was touched: a custom emoji has no text to send back.
+        let touched = self.clear_custom || self.emoji.trim() != self.emoji_was.trim();
         Some(match (self.id, &self.path) {
-            (Some(sound_id), _) => AccountCommand::UpdateSound { guild_id, sound_id, name, volume, emoji },
+            (Some(sound_id), _) => AccountCommand::UpdateSound { guild_id, sound_id, name, volume, emoji: touched.then_some(emoji) },
             (None, Some(path)) => AccountCommand::UploadSound { guild_id, name, path: path.clone(), volume, emoji },
             (None, None) => return None,
         })
@@ -126,6 +134,7 @@ pub(super) fn soundboard(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     let pal = Pal::new(cx.theme);
     let theme = &*cx.theme;
     let state = &*cx.state;
+    let images = &mut *cx.images;
     let Some(g) = state.guild(guild_id) else { return };
     let check = allowed(state, guild_id);
     let manage = can_manage(state, guild_id);
@@ -172,6 +181,12 @@ pub(super) fn soundboard(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                 ui.add(egui::Slider::new(&mut d.volume, 0..=100).suffix(" %"));
                 field_label(ui, theme, "Emoji (optional)");
                 ui.add(TextEdit::singleline(&mut d.emoji).char_limit(8).desired_width(120.0));
+                if d.emoji_id.is_some() && !d.clear_custom && d.emoji.trim().is_empty() {
+                    ui.horizontal(|ui| {
+                        hint(ui, theme, "This sound has a custom emoji. It stays unless you type another or remove it.");
+                        d.clear_custom = button(ui, &pal, Btn::Ghost, "Remove emoji", true).clicked();
+                    });
+                }
                 let problem = d.problem();
                 if let Some(why) = &problem
                     && (d.id.is_some() || d.file.is_some())
@@ -227,9 +242,11 @@ pub(super) fn soundboard(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                     |ui| {
                         let (icon, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
                         ui.painter().rect_filled(icon, pal.radius, pal.tk.hover);
-                        match sound.emoji.as_ref().and_then(|e| e.name.as_deref()) {
-                            Some(e) => drop(ui.painter().text(icon.center(), Align2::CENTER_CENTER, e, FontId::proportional(pal.heading()), pal.text)),
-                            None => icons::paint(ui.painter(), Icon::Soundboard, Rect::from_center_size(icon.center(), Vec2::splat(20.0)), pal.muted, Color32::TRANSPARENT),
+                        let custom = sound.emoji.as_ref().and_then(|e| e.id).and_then(|id| images.get(ui.ctx(), &cdn::emoji_url(id, false, 64), 64, false));
+                        match (custom, sound.emoji.as_ref().and_then(|e| e.name.as_deref())) {
+                            (Some(t), _) => egui::Image::from_texture(t).fit_to_exact_size(Vec2::splat(24.0)).paint_at(ui, Rect::from_center_size(icon.center(), Vec2::splat(24.0))),
+                            (None, Some(e)) => drop(ui.painter().text(icon.center(), Align2::CENTER_CENTER, e, FontId::proportional(pal.heading()), pal.text)),
+                            (None, None) => icons::paint(ui.painter(), Icon::Soundboard, Rect::from_center_size(icon.center(), Vec2::splat(20.0)), pal.muted, Color32::TRANSPARENT),
                         }
                         ui.allocate_ui_with_layout(vec2(ui.available_width(), 40.0), egui::Layout::top_down(egui::Align::Min).with_main_align(egui::Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.y = 2.0;
@@ -309,9 +326,24 @@ mod tests {
         let d = Draft { emoji: " 📣 ".into(), volume: 60, ..picked(1.0) };
         assert!(matches!(d.command(Id(1)), Some(AccountCommand::UploadSound { guild_id: Id(1), ref name, volume, emoji: Some(ref e), .. }) if name == "Quack" && (volume - 0.6).abs() < 1e-6 && e == "📣"));
         let edit = Draft::edit(&demo(Id(1))[1]);
-        assert!(matches!(edit.command(Id(1)), Some(AccountCommand::UpdateSound { sound_id: Id(2), ref emoji, .. }) if emoji.as_deref() == Some("👏")));
+        assert!(matches!(edit.command(Id(1)), Some(AccountCommand::UpdateSound { sound_id: Id(2), emoji: None, .. })), "an untouched emoji is not sent");
+        let mut changed = Draft::edit(&demo(Id(1))[1]);
+        changed.emoji = "🎉".into();
+        assert!(matches!(changed.command(Id(1)), Some(AccountCommand::UpdateSound { emoji: Some(Some(ref e)), .. }) if e == "🎉"));
+        changed.emoji.clear();
+        assert!(matches!(changed.command(Id(1)), Some(AccountCommand::UpdateSound { emoji: Some(None), .. })), "emptied clears");
         assert_eq!(edit.problem(), None, "an edit needs no file");
         assert!(Draft::default().command(Id(1)).is_none());
+    }
+
+    #[test]
+    fn renaming_a_sound_with_a_custom_emoji_keeps_the_emoji() {
+        let s = Sound { id: Id(9), name: "Cheer".into(), volume: 1.0, emoji: Some(SoundEmoji { id: Some(Id(5)), name: None }), guild_id: Some(Id(1)), available: true };
+        let mut d = Draft::edit(&s);
+        d.name = "Cheers".into();
+        assert!(matches!(d.command(Id(1)), Some(AccountCommand::UpdateSound { emoji: None, .. })));
+        d.clear_custom = true;
+        assert!(matches!(d.command(Id(1)), Some(AccountCommand::UpdateSound { emoji: Some(None), .. })));
     }
 
     #[test]
