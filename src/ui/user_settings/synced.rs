@@ -282,6 +282,9 @@ const NOTIFICATIONS: &[Group] = &[
             Row::on("Tell friends when I update my profile", "", &[w(7, &[24])], true),
         ],
     },
+    // 7.17 `enable_server_trending_notifications` (SETTINGS_NOTES: server trending); that it is
+    // the Community activity alerts switch is not confirmed against a live account.
+    Group { title: "Community activity alerts", rows: &[Row::on("Highlights and community alerts", "What is happening in your servers, as it reaches your inbox and phone.", &[w(7, &[17])], true)] },
     // "Push notifications when inactive for" left out: its field (P5.6?) is UNCONFIRMED.
 ];
 
