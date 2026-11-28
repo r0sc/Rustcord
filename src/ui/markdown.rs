@@ -450,6 +450,15 @@ impl Md<'_, '_> {
 pub(in crate::ui) fn code_job(theme: &crate::theme::Theme, bg: Color32, lang: &str, code: &str, font: FontId) -> LayoutJob {
     let colors = highlight::Colors::new(theme, bg);
     let mut job = LayoutJob::default();
+    if highlight::is_ansi(lang) {
+        // Discord's escape codes: colours, bold (the bold face), underline.
+        for (style, run) in highlight::ansi_runs(code) {
+            let (color, fill) = colors.ansi(style, bg);
+            let font_id = if style.bold { FontId::new(font.size, crate::theme::bold_family()) } else { font.clone() };
+            job.append(run, 0.0, TextFormat { font_id, color, background: fill.unwrap_or(Color32::TRANSPARENT), underline: if style.underline { Stroke::new(1.0, color) } else { Stroke::NONE }, ..Default::default() });
+        }
+        return job;
+    }
     for (kind, run) in highlight::tokenize(lang, code) {
         job.append(run, 0.0, TextFormat { font_id: font.clone(), color: colors.of(kind), ..Default::default() });
     }

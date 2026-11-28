@@ -24,6 +24,7 @@ signature, the speech corner.
 | amber | `attention` | idle, "Connecting…", warning callouts |
 | pink | `live` | streaming (dot with a play cut-out, streaming icon) |
 | red | `danger*` | destructive actions, count badges, "New", "Live" tag, Do not disturb, errors |
+| code | `live`, `positive_text`, `attention`, `danger`, `text_muted` on `code_background` | fenced code blocks and text-file previews, never `link` blue or `accent` purple: keywords, tags, selectors and `!important` pink (`live`); strings and added diff lines green; numbers, `#hex` colours and diff hunk lines amber; removed diff lines red; comments `text_muted`; everything else `text`. Each is moved toward black or white just far enough for 4.5:1 on the block (`readable_on`), so it keeps its hue; a test checks every built-in theme for contrast and for 30 degrees of hue from `link` and `accent`. Languages: Rust, C family, C#, Java and Kotlin, JS and TS, Go, Swift, Python, Ruby, shell, JSON, YAML and TOML, SQL, Lua, `html` / `xml`, `css`, `diff`. An `ansi` fence shows Discord's escape codes: 8 text colours (30-37: gray, red, green, yellow, blue, pink, cyan, white), 8 backgrounds (40-47: firefly dark blue, orange, marble blue, grey-turquoise, gray, indigo, light gray, white), bold (the bold face, so it is not mono width) and underline; the text is moved for 4.5:1 on its background too |
 
 Rules:
 1. **Discord's layout, our material.** No control in the main window moves or resizes, except

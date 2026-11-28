@@ -1,8 +1,10 @@
 //! Syntax colours for fenced code blocks: a small tokenizer for the languages people paste into
 //! chat (keywords, strings, comments, numbers). No grammar, no dependency: every language is a
-//! row of `LANGS`, and text it does not understand stays plain. A `diff` fence colours whole lines.
-//! The colours are existing theme tokens (never the accent: purple means you), each moved just far
-//! enough to reach 4.5:1 on the block's background (`Colors::new`).
+//! row of `LANGS`, and text it does not understand stays plain. A `diff` fence colours whole lines,
+//! `html` / `xml` and `css` have their own scanners, `ansi` reads Discord's escape codes
+//! (`ansi_runs`). The colours are existing theme tokens, none of them the link blue or the accent
+//! purple (docs/DESIGN.md, Code colours), each moved just far enough to reach 4.5:1 on the block's
+//! background (`Colors::new`).
 
 use crate::theme::{Theme, readable_on};
 use egui::Color32;
@@ -37,22 +39,31 @@ pub struct Colors {
 }
 
 impl Colors {
-    /// Link blue for keywords and hunk lines, green for strings and added lines, amber for
-    /// numbers, muted for comments, red for removed lines: the theme's own tokens, each readable
-    /// on `bg`.
+    /// Pink (`live`) for keywords, tags and selectors, green for strings and added lines, amber
+    /// (`attention`) for numbers and hunk lines, muted for comments, red for removed lines: the
+    /// theme's own tokens, none of them the link blue or the accent, each readable on `bg`.
     pub fn new(theme: &Theme, bg: Color32) -> Self {
         let tk = theme.tokens();
         let on = |c: Color32| readable_on(c, bg);
         Self {
             plain: theme.colors.text.to_color32(),
-            keyword: on(theme.colors.link.to_color32()),
+            keyword: on(tk.live),
             string: on(tk.positive_text),
             number: on(tk.attention),
             comment: on(theme.colors.text_muted.to_color32()),
             added: on(tk.positive_text),
             removed: on(theme.colors.danger.to_color32()),
-            hunk: on(theme.colors.link.to_color32()),
+            hunk: on(tk.attention),
         }
+    }
+
+    /// The text colour and the background (None: the block's own) of an ANSI run, the text moved
+    /// just far enough to read at 4.5:1 on whatever it sits on.
+    pub fn ansi(&self, style: Ansi, block_bg: Color32) -> (Color32, Option<Color32>) {
+        let rgb = |c: [u8; 3]| Color32::from_rgb(c[0], c[1], c[2]);
+        let bg = style.bg.map(|n| rgb(ANSI_BG[usize::from(n & 7)]));
+        let fg = style.fg.map_or(self.plain, |n| rgb(ANSI_FG[usize::from(n & 7)]));
+        (readable_on(fg, bg.unwrap_or(block_bg)), bg)
     }
 
     pub fn of(&self, kind: Kind) -> Color32 {
@@ -294,11 +305,200 @@ fn lang(name: &str) -> Option<&'static Lang> {
     LANGS.iter().find(|l| l.names.contains(&name.as_str()))
 }
 
+/// Whether a fence names the markup scanner.
+fn is_markup(name: &str) -> bool {
+    name.split_whitespace().next().is_some_and(|n| ["html", "htm", "xml", "svg", "xhtml"].iter().any(|m| n.eq_ignore_ascii_case(m)))
+}
+
+fn is_css(name: &str) -> bool {
+    name.split_whitespace().next().is_some_and(|n| n.eq_ignore_ascii_case("css"))
+}
+
+pub fn is_ansi(name: &str) -> bool {
+    name.split_whitespace().next().is_some_and(|n| n.eq_ignore_ascii_case("ansi"))
+}
+
+/// Appends `[a, z)` as `kind`, merged into the run before when it is the same kind.
+fn push_run(out: &mut Vec<(Kind, usize, usize)>, kind: Kind, a: usize, z: usize) {
+    if a >= z {
+        return;
+    }
+    match out.last_mut() {
+        Some((k, _, e)) if *k == kind && *e == a => *e = z,
+        _ => out.push((kind, a, z)),
+    }
+}
+
+/// HTML and XML: comments muted, tag names and brackets in the keyword colour, attribute values
+/// strings, the rest plain. Script and style bodies stay plain. An unclosed tag runs to the end.
+fn markup_runs(code: &str) -> Vec<(Kind, &str)> {
+    let mut out = Vec::new();
+    let b = code.as_bytes();
+    let mut i = 0;
+    while i < code.len() {
+        let rest = &code[i..];
+        if rest.starts_with("<!--") {
+            let end = rest.find("-->").map_or(rest.len(), |p| p + 3);
+            push_run(&mut out, Kind::Comment, i, i + end);
+            i += end;
+        } else if rest.starts_with('<') && rest[1..].starts_with(|c: char| c.is_alphabetic() || matches!(c, '/' | '!' | '?')) {
+            // `<`, an optional `/`, `!` or `?`, the name.
+            let name_end = 1 + rest[1..].find(|c: char| !(c.is_alphanumeric() || matches!(c, '/' | '!' | '?' | '-' | ':' | '_' | '.'))).unwrap_or(rest.len() - 1);
+            push_run(&mut out, Kind::Keyword, i, i + name_end);
+            i += name_end;
+            // Attributes up to the closing `>`.
+            while i < code.len() {
+                let c = b[i];
+                if c == b'>' {
+                    push_run(&mut out, Kind::Keyword, i, i + 1);
+                    i += 1;
+                    break;
+                } else if c == b'/' && b.get(i + 1) == Some(&b'>') {
+                    push_run(&mut out, Kind::Keyword, i, i + 2);
+                    i += 2;
+                    break;
+                } else if c == b'"' || c == b'\'' {
+                    let end = code[i + 1..].find(c as char).map_or(code.len() - i, |p| p + 2);
+                    push_run(&mut out, Kind::String, i, i + end);
+                    i += end;
+                } else {
+                    let step = code[i..].chars().next().map_or(1, char::len_utf8);
+                    push_run(&mut out, Kind::Plain, i, i + step);
+                    i += step;
+                }
+            }
+        } else {
+            let end = rest[1..].find('<').map_or(rest.len(), |p| p + 1);
+            push_run(&mut out, Kind::Plain, i, i + end);
+            i += end;
+        }
+    }
+    out.into_iter().map(|(k, a, z)| (k, &code[a..z])).collect()
+}
+
+/// CSS: selectors and at-rules in the keyword colour, property names plain, values with their
+/// numbers (units, `#hex` colours) and strings, `!important` as a keyword, comments muted.
+fn css_runs(code: &str) -> Vec<(Kind, &str)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < code.len() {
+        let rest = &code[i..];
+        let c = rest.chars().next().unwrap_or(' ');
+        if rest.starts_with("/*") {
+            let end = rest.find("*/").map_or(rest.len(), |p| p + 2);
+            push_run(&mut out, Kind::Comment, i, i + end);
+            i += end;
+        } else if c.is_whitespace() || matches!(c, '{' | '}' | ';') {
+            push_run(&mut out, Kind::Plain, i, i + c.len_utf8());
+            i += c.len_utf8();
+        } else {
+            // One statement: up to a `{` (a selector), or a `;` or `}` (a declaration).
+            let end = css_statement_end(rest);
+            let stmt = &rest[..end];
+            if rest[end..].starts_with('{') {
+                css_selector(&mut out, i, stmt);
+            } else {
+                match stmt.find(':') {
+                    Some(colon) => {
+                        push_run(&mut out, Kind::Plain, i, i + colon + 1);
+                        css_value(&mut out, i + colon + 1, &stmt[colon + 1..]);
+                    }
+                    None => push_run(&mut out, Kind::Plain, i, i + end),
+                }
+            }
+            i += end;
+        }
+    }
+    out.into_iter().map(|(k, a, z)| (k, &code[a..z])).collect()
+}
+
+/// Where the statement at the start of `s` ends: before a `{`, `;` or `}` outside strings,
+/// parentheses and comments (the end of `s` when none follows).
+fn css_statement_end(s: &str) -> usize {
+    let (mut depth, mut i) = (0u32, 0);
+    while i < s.len() {
+        let rest = &s[i..];
+        let c = rest.chars().next().unwrap_or(' ');
+        match c {
+            '"' | '\'' => i += rest[1..].find(c).map_or(rest.len(), |p| p + 2),
+            '(' => (depth, i) = (depth + 1, i + 1),
+            ')' => (depth, i) = (depth.saturating_sub(1), i + 1),
+            '{' | ';' | '}' if depth == 0 => return i,
+            '/' if rest.starts_with("/*") => i += rest.find("*/").map_or(rest.len(), |p| p + 2),
+            _ => i += c.len_utf8(),
+        }
+    }
+    s.len()
+}
+
+/// A selector or at-rule prelude, with its comments and strings still coloured as such.
+fn css_selector(out: &mut Vec<(Kind, usize, usize)>, at: usize, s: &str) {
+    let mut i = 0;
+    while i < s.len() {
+        let rest = &s[i..];
+        if rest.starts_with("/*") {
+            let end = rest.find("*/").map_or(rest.len(), |p| p + 2);
+            push_run(out, Kind::Comment, at + i, at + i + end);
+            i += end;
+        } else if rest.starts_with(['"', '\'']) {
+            let q = rest.chars().next().unwrap_or('"');
+            let end = rest[1..].find(q).map_or(rest.len(), |p| p + 2);
+            push_run(out, Kind::String, at + i, at + i + end);
+            i += end;
+        } else {
+            let end = rest[1..].find(['/', '"', '\'']).map_or(rest.len(), |p| p + 1);
+            push_run(out, Kind::Keyword, at + i, at + i + end);
+            i += end;
+        }
+    }
+}
+
+/// A declaration's value: strings, numbers with units, `#hex`, `!important`.
+fn css_value(out: &mut Vec<(Kind, usize, usize)>, at: usize, s: &str) {
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < s.len() {
+        let rest = &s[i..];
+        let c = rest.chars().next().unwrap_or(' ');
+        let word_before = i > 0 && (b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'-' | b'_'));
+        if rest.starts_with("/*") {
+            let end = rest.find("*/").map_or(rest.len(), |p| p + 2);
+            push_run(out, Kind::Comment, at + i, at + i + end);
+            i += end;
+        } else if c == '"' || c == '\'' {
+            let end = rest[1..].find(c).map_or(rest.len(), |p| p + 2);
+            push_run(out, Kind::String, at + i, at + i + end);
+            i += end;
+        } else if c == '#' && !word_before && rest[1..].starts_with(|h: char| h.is_ascii_hexdigit()) {
+            let end = 1 + rest[1..].find(|h: char| !h.is_ascii_hexdigit()).unwrap_or(rest.len() - 1);
+            push_run(out, Kind::Number, at + i, at + i + end);
+            i += end;
+        } else if rest.starts_with("!important") {
+            push_run(out, Kind::Keyword, at + i, at + i + 10);
+            i += 10;
+        } else if !word_before && (c.is_ascii_digit() || (matches!(c, '.' | '-' | '+') && rest[1..].starts_with(|d: char| d.is_ascii_digit() || d == '.'))) {
+            // 12, -1.5, .5, 12px, 50%, 1e3
+            let end = 1 + rest[1..].find(|d: char| !(d.is_ascii_alphanumeric() || d == '.' || d == '%')).unwrap_or(rest.len() - 1);
+            push_run(out, Kind::Number, at + i, at + i + end);
+            i += end;
+        } else {
+            push_run(out, Kind::Plain, at + i, at + i + c.len_utf8());
+            i += c.len_utf8();
+        }
+    }
+}
+
 /// `code` cut into runs that cover it end to end, adjacent runs of one kind merged. An unknown
 /// language, or code over `MAX_CHARS`, comes back as one plain run.
 pub fn tokenize<'a>(name: &str, code: &'a str) -> Vec<(Kind, &'a str)> {
     if is_diff(name) && code.len() <= MAX_CHARS {
         return diff_runs(code);
+    }
+    if code.len() <= MAX_CHARS && is_markup(name) {
+        return markup_runs(code);
+    }
+    if code.len() <= MAX_CHARS && is_css(name) {
+        return css_runs(code);
     }
     let Some(lang) = lang(name).filter(|_| code.len() <= MAX_CHARS) else {
         return vec![(Kind::Plain, code)];
@@ -440,6 +640,82 @@ fn number_end(rest: &str) -> usize {
         }
     }
     i
+}
+
+/// What an ANSI run looks like: Discord's escape codes (`ESC[...m`): 0 reset, 1 bold, 4 underline,
+/// 22 and 24 off, 30-37 text colour, 40-47 background, 39 and 49 default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ansi {
+    /// 0-7: gray, red, green, yellow, blue, pink, cyan, white.
+    pub fg: Option<u8>,
+    /// 0-7: firefly dark blue, orange, marble blue, grey-turquoise, gray, indigo, light gray, white.
+    pub bg: Option<u8>,
+    pub bold: bool,
+    pub underline: bool,
+}
+
+/// Discord's eight text and eight background colours (the Solarized palette).
+const ANSI_FG: [[u8; 3]; 8] = [[0x4f, 0x54, 0x5c], [0xdc, 0x32, 0x2f], [0x85, 0x99, 0x00], [0xb5, 0x89, 0x00], [0x26, 0x8b, 0xd2], [0xd3, 0x36, 0x82], [0x2a, 0xa1, 0x98], [0xff, 0xff, 0xff]];
+const ANSI_BG: [[u8; 3]; 8] = [[0x00, 0x2b, 0x36], [0xcb, 0x4b, 0x16], [0x58, 0x6e, 0x75], [0x65, 0x7b, 0x83], [0x83, 0x94, 0x96], [0x6c, 0x71, 0xc4], [0x93, 0xa1, 0xa1], [0xfd, 0xf6, 0xe3]];
+
+impl Ansi {
+    fn apply(&mut self, params: &str) {
+        // An empty list (`ESC[m`) is a reset, an empty item inside one is 0 too.
+        let mut codes = params.split(';').map(|c| c.trim().parse::<u8>().unwrap_or(0));
+        while let Some(code) = codes.next() {
+            match code {
+                0 => *self = Ansi::default(),
+                1 => self.bold = true,
+                4 => self.underline = true,
+                22 => self.bold = false,
+                24 => self.underline = false,
+                n @ 30..=37 => self.fg = Some(n - 30),
+                39 => self.fg = None,
+                n @ 40..=47 => self.bg = Some(n - 40),
+                49 => self.bg = None,
+                // 256-colour and true-colour selections are not Discord's: skip their arguments.
+                38 | 48 => {
+                    let skip = if codes.next() == Some(2) { 3 } else { 1 };
+                    codes.nth(skip - 1);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// `code` as styled text without its escape sequences, runs in order. Other control sequences
+/// (cursor moves ...) and a lone ESC are dropped; the style carries over lines like a terminal's.
+pub fn ansi_runs(code: &str) -> Vec<(Ansi, &str)> {
+    let (mut out, mut style, mut start, mut i) = (Vec::new(), Ansi::default(), 0, 0);
+    let b = code.as_bytes();
+    while i < b.len() {
+        if b[i] != 0x1b {
+            i += 1;
+            continue;
+        }
+        if start < i {
+            out.push((style, &code[start..i]));
+        }
+        i += 1;
+        if b.get(i) == Some(&b'[') {
+            let params = i + 1;
+            // Parameters and intermediates, then one final byte.
+            let mut j = params;
+            while j < b.len() && !(0x40..=0x7e).contains(&b[j]) {
+                j += 1;
+            }
+            if j < b.len() && b[j] == b'm' {
+                style.apply(&code[params..j]);
+            }
+            i = (j + 1).min(b.len());
+        }
+        start = i;
+    }
+    if start < b.len() {
+        out.push((style, &code[start..]));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -584,5 +860,101 @@ mod tests {
         let joined: String = tokenize("rust", code).iter().map(|(_, s)| *s).collect();
         assert_eq!(joined, code);
         assert_eq!(kinds("rust", code)[1], (Kind::String, "\"héllo wörld ✓\""));
+    }
+
+    /// Hue in degrees of a colour, None when it is nearly grey.
+    fn hue(c: egui::Color32) -> Option<f32> {
+        let [r, g, b] = [c.r(), c.g(), c.b()].map(|v| f32::from(v) / 255.0);
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        if max - min < 0.15 * max.max(0.01) {
+            return None;
+        }
+        let d = max - min;
+        let h = if max == r { ((g - b) / d).rem_euclid(6.0) } else if max == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+        Some(h * 60.0)
+    }
+
+    #[test]
+    fn no_token_looks_like_a_link_or_the_accent() {
+        for theme in Theme::builtins() {
+            let bg = theme.colors.code_background.to_color32();
+            let colors = Colors::new(&theme, bg);
+            let (link, accent) = (theme.colors.link.to_color32(), theme.colors.accent.to_color32());
+            for (name, c) in [("keyword", colors.keyword), ("string", colors.string), ("number", colors.number), ("added", colors.added), ("removed", colors.removed), ("hunk", colors.hunk)] {
+                for (what, other) in [("link", link), ("accent", accent)] {
+                    if let (Some(a), Some(b)) = (hue(c), hue(other)) {
+                        let d = (a - b).abs().min(360.0 - (a - b).abs());
+                        assert!(d >= 30.0, "{}: {name} {c:?} is {d:.0} degrees from the {what} {other:?}", theme.name);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn html_tags_attributes_and_comments() {
+        let code = "<!-- hi --><a href=\"x>y\" class='b'>text</a><br/>";
+        assert_eq!(
+            kinds("html", code),
+            [(Kind::Comment, "<!-- hi -->"), (Kind::Keyword, "<a"), (Kind::String, "\"x>y\""), (Kind::String, "'b'"), (Kind::Keyword, ">"), (Kind::Keyword, "</a><br/>")]
+        );
+        assert_eq!(tokenize("HTML", code).iter().map(|(_, s)| *s).collect::<String>(), code, "runs cover the code");
+        // A lone `<` in text and an unclosed tag do not hang or panic.
+        assert!(kinds("html", "1 < 2 and <b").iter().all(|(k, _)| *k == Kind::Keyword));
+        assert_eq!(kinds("xml", "<?xml version=\"1.0\"?>")[0], (Kind::Keyword, "<?xml"));
+    }
+
+    #[test]
+    fn css_selectors_values_and_comments() {
+        let code = "a:hover > .x { color: #fff; margin: 0 -4px; content: \"q\" !important; } /* done */\n@media (min-width: 600px) { p { top: 1.5em } }";
+        let k = kinds("css", code);
+        assert_eq!(k[0], (Kind::Keyword, "a:hover > .x "));
+        assert!(k.contains(&(Kind::Number, "#fff")) && k.contains(&(Kind::Number, "-4px")) && k.contains(&(Kind::Number, "0")));
+        assert!(k.contains(&(Kind::String, "\"q\"")) && k.contains(&(Kind::Keyword, "!important")));
+        assert!(k.contains(&(Kind::Comment, "/* done */")));
+        assert!(k.contains(&(Kind::Keyword, "@media (min-width: 600px) ")), "at-rule with its parentheses");
+        assert!(k.contains(&(Kind::Number, "1.5em")));
+        assert_eq!(tokenize("css", code).iter().map(|(_, s)| *s).collect::<String>(), code);
+        // A property name is not a keyword, an unfinished rule does not hang.
+        assert!(!kinds("css", "color: red;").iter().any(|(_, s)| s.contains("color")));
+        assert_eq!(tokenize("css", "p { color").iter().map(|(_, s)| *s).collect::<String>(), "p { color");
+    }
+
+    #[test]
+    fn ansi_codes_become_styles() {
+        let code = "plain \x1b[1;31mbold red\x1b[0m \x1b[4;42mline on green\x1b[24m\x1b[49m \x1b[33;47mx\x1b[m";
+        let runs = ansi_runs(code);
+        let st = |fg, bg, bold, underline| Ansi { fg, bg, bold, underline };
+        assert_eq!(runs[0], (Ansi::default(), "plain "));
+        assert_eq!(runs[1], (st(Some(1), None, true, false), "bold red"));
+        assert_eq!(runs[2], (Ansi::default(), " "));
+        assert_eq!(runs[3], (st(None, Some(2), false, true), "line on green"));
+        assert_eq!(runs[4], (Ansi::default(), " "));
+        assert_eq!(runs.last(), Some(&(st(Some(3), Some(7), false, false), "x")));
+        assert!(runs.iter().all(|(_, t)| !t.contains('\x1b')), "no escape reaches the screen");
+    }
+
+    #[test]
+    fn ansi_odd_input_is_dropped_quietly() {
+        assert_eq!(ansi_runs("no codes"), [(Ansi::default(), "no codes")]);
+        assert_eq!(ansi_runs("a\x1b[2Jb\x1b[1;5Hc"), [(Ansi::default(), "a"), (Ansi::default(), "b"), (Ansi::default(), "c")], "cursor codes are dropped");
+        assert_eq!(ansi_runs("x\x1b[31"), [(Ansi::default(), "x")], "an unfinished code at the end");
+        assert_eq!(ansi_runs("\x1bQ text"), [(Ansi::default(), "Q text")], "a lone ESC");
+        assert_eq!(ansi_runs("\x1b[9;38;5;1mq")[0].0, Ansi::default(), "unknown codes change nothing");
+        assert!(ansi_runs("").is_empty());
+    }
+
+    #[test]
+    fn ansi_text_stays_readable_on_every_background() {
+        for theme in Theme::builtins() {
+            let block = theme.colors.code_background.to_color32();
+            let colors = Colors::new(&theme, block);
+            for fg in [None, Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7)] {
+                for bg in [None, Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7)] {
+                    let (c, fill) = colors.ansi(Ansi { fg, bg, ..Default::default() }, block);
+                    assert!(contrast(c, fill.unwrap_or(block)) >= 4.4, "{}: fg {fg:?} on bg {bg:?} is {:.2}", theme.name, contrast(c, fill.unwrap_or(block)));
+                }
+            }
+        }
     }
 }
