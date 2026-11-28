@@ -61,11 +61,13 @@ pub struct Ducker {
     sent: Option<u8>,
     /// Ducked until then (the hold after the last voice).
     until: Option<Instant>,
+    /// The COM thread: dropping waits for it, so quitting puts the volumes back before the process ends.
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Ducker {
     pub fn new() -> Ducker {
-        Ducker { tx: None, sent: None, until: None }
+        Ducker { tx: None, sent: None, until: None, thread: None }
     }
 
     /// Once per audio tick: `want` from `wanted`. The thread starts with the first request.
@@ -83,7 +85,7 @@ impl Ducker {
         }
         self.sent = level;
         if level.is_some() && self.tx.is_none() {
-            self.tx = spawn();
+            (self.tx, self.thread) = spawn().unzip();
         }
         if let Some(tx) = &self.tx {
             let _ = tx.send(level);
@@ -95,12 +97,15 @@ impl Drop for Ducker {
     /// Dropping the sender makes the thread put every volume back.
     fn drop(&mut self) {
         self.tx = None;
+        if let Some(t) = self.thread.take() {
+            let _ = t.join(); // puts every volume back first (a few COM calls)
+        }
     }
 }
 
 /// No thread off Windows, and none in unit tests (they must not touch the machine's volumes).
 #[cfg(any(not(windows), test))]
-fn spawn() -> Option<mpsc::Sender<Option<u8>>> {
+fn spawn() -> Option<(mpsc::Sender<Option<u8>>, std::thread::JoinHandle<()>)> {
     None
 }
 
@@ -110,11 +115,17 @@ pub fn recover() {}
 
 #[cfg(windows)]
 pub fn recover() {
-    let Ok(text) = std::fs::read_to_string(restore_file()) else { return };
-    win::init();
-    let mut saved = decode(&text);
-    win::put_back(&mut saved);
-    save_file(&saved);
+    if !restore_file().exists() {
+        return;
+    }
+    // COM starts on the thread that uses it: not on the UI thread, which owns its own apartment.
+    let _ = std::thread::Builder::new().name("rustcord-duck-recover".into()).spawn(|| {
+        let Ok(text) = std::fs::read_to_string(restore_file()) else { return };
+        win::init();
+        let mut saved = decode(&text);
+        win::put_back(&mut saved);
+        save_file(&saved);
+    });
 }
 
 /// The recovery file holds what is still lowered or not yet seen again (none: no file).
@@ -129,10 +140,10 @@ fn save_file(saved: &[(String, f32)]) {
 }
 
 #[cfg(all(windows, not(test)))]
-fn spawn() -> Option<mpsc::Sender<Option<u8>>> {
+fn spawn() -> Option<(mpsc::Sender<Option<u8>>, std::thread::JoinHandle<()>)> {
     let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new().name("rustcord-duck".into()).spawn(move || run(&rx)).ok()?;
-    Some(tx)
+    let thread = std::thread::Builder::new().name("rustcord-duck".into()).spawn(move || run(&rx)).ok()?;
+    Some((tx, thread))
 }
 
 #[cfg(windows)]
