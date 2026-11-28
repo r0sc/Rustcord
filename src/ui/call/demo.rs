@@ -24,14 +24,17 @@ use std::time::Instant;
 /// full), `denied` (the connected channel takes Speak, Video and Use Voice Activity from everyone).
 /// `RUSTCORD_CALL_DEMO` lists `flag` (offline demos only).
 pub(in crate::ui) fn demo_wants(flag: &str) -> bool {
+    flags().split(',').any(|x| x.trim() == flag)
+}
+
+/// `RUSTCORD_CALL_DEMO`, read once; empty unless `RUSTCORD_OFFLINE` is set too.
+fn flags() -> &'static str {
     static FLAGS: OnceLock<String> = OnceLock::new();
-    let flags = FLAGS.get_or_init(|| if std::env::var_os("RUSTCORD_OFFLINE").is_some() { std::env::var("RUSTCORD_CALL_DEMO").unwrap_or_default() } else { String::new() });
-    flags.split(',').any(|x| x.trim() == flag)
+    FLAGS.get_or_init(|| if std::env::var_os("RUSTCORD_OFFLINE").is_some() { std::env::var("RUSTCORD_CALL_DEMO").unwrap_or_default() } else { String::new() })
 }
 
 pub(in crate::ui) fn demo(cx: &mut UiCx<'_>) {
-    static FLAGS: OnceLock<String> = OnceLock::new();
-    let flags = FLAGS.get_or_init(|| std::env::var("RUSTCORD_CALL_DEMO").unwrap_or_default());
+    let flags = flags();
     if cx.state.voice.channel_id.is_some() && flags.split(',').any(|f| f.trim() == "connect") {
         static START: OnceLock<Instant> = OnceLock::new();
         cx.state.voice.connected = START.get_or_init(Instant::now).elapsed().as_secs_f32() > 2.0;
@@ -193,9 +196,8 @@ pub(in crate::ui) fn demo(cx: &mut UiCx<'_>) {
 /// Test hook `RUSTCORD_CALL_DEMO=people,speak` (run by the stage): the first person speaks from 2 s to 4 s
 /// after the stage first drew; local state only.
 pub(super) fn demo_speak(ctx: &egui::Context, cx: &mut UiCx<'_>) {
-    static ON: OnceLock<bool> = OnceLock::new();
     static START: OnceLock<Instant> = OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var("RUSTCORD_CALL_DEMO").is_ok_and(|v| v.split(',').any(|f| f.trim() == "speak"))) || !cx.view.call_ui.demo_done {
+    if !demo_wants("speak") || !cx.view.call_ui.demo_done {
         return;
     }
     let (t, me) = (START.get_or_init(Instant::now).elapsed().as_secs_f32(), cx.state.me.as_ref().map(|u| u.id));
