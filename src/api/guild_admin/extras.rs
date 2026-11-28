@@ -4,7 +4,7 @@
 //! None of these has a gateway event this client reads, so the page asks again after each write.
 
 use super::raw::{FormFile, multipart};
-use super::integrations::Integration;
+use super::integrations::{Integration, Webhook};
 use super::{ApiClient, ApiError, json_of, local};
 use crate::model::Id;
 use reqwest::Method;
@@ -26,6 +26,7 @@ pub enum ExtraKind {
     Widget,
     Template,
     Integrations,
+    Webhooks,
 }
 
 /// One emoji with the roles that may use it (empty = everyone).
@@ -87,6 +88,7 @@ pub enum Extra {
     Widget(Widget),
     Template(Option<Template>),
     Integrations(Vec<Integration>),
+    Webhooks(Vec<Webhook>),
 }
 
 /// The answers of the open server's small pages (None = not asked yet or loading).
@@ -99,6 +101,7 @@ pub struct ServerExtras {
     pub widget: Option<Result<Widget, String>>,
     pub template: Option<Result<Option<Template>, String>>,
     pub integrations: Option<Result<Vec<Integration>, String>>,
+    pub webhooks: Option<Result<Vec<Webhook>, String>>,
 }
 
 impl ServerExtras {
@@ -112,12 +115,14 @@ impl ServerExtras {
             (_, Ok(Extra::Widget(v))) => self.widget = Some(Ok(v)),
             (_, Ok(Extra::Template(v))) => self.template = Some(Ok(v)),
             (_, Ok(Extra::Integrations(v))) => self.integrations = Some(Ok(v)),
+            (_, Ok(Extra::Webhooks(v))) => self.webhooks = Some(Ok(v)),
             (ExtraKind::Stickers, Err(e)) => self.stickers = Some(Err(e)),
             (ExtraKind::Emojis, Err(e)) => self.emojis = Some(Err(e)),
             (ExtraKind::Vanity, Err(e)) => self.vanity = Some(Err(e)),
             (ExtraKind::Widget, Err(e)) => self.widget = Some(Err(e)),
             (ExtraKind::Template, Err(e)) => self.template = Some(Err(e)),
             (ExtraKind::Integrations, Err(e)) => self.integrations = Some(Err(e)),
+            (ExtraKind::Webhooks, Err(e)) => self.webhooks = Some(Err(e)),
         }
     }
 
@@ -131,6 +136,7 @@ impl ServerExtras {
             ExtraKind::Widget => self.widget = None,
             ExtraKind::Template => self.template = None,
             ExtraKind::Integrations => self.integrations = None,
+            ExtraKind::Webhooks => self.webhooks = None,
         }
     }
 
@@ -211,6 +217,7 @@ impl ApiClient {
             ExtraKind::Widget => Extra::Widget(self.guild_json(guild_id, "widget").await?),
             ExtraKind::Template => Extra::Template(self.guild_json::<Vec<Template>>(guild_id, "templates").await?.into_iter().next()),
             ExtraKind::Integrations => Extra::Integrations(self.guild_json(guild_id, "integrations").await?),
+            ExtraKind::Webhooks => Extra::Webhooks(self.guild_json(guild_id, "webhooks").await?),
         })
     }
 

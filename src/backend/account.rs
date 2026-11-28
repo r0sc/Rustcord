@@ -239,6 +239,14 @@ pub enum AccountCommand {
     /// `DELETE /guilds/{g}/integrations/{id}` (confirm first; an app's bot leaves with it). Manage
     /// Server; the page asks `FetchServerExtra` again.
     DeleteIntegration { guild_id: Id, integration_id: Id },
+    /// `POST /channels/{c}/webhooks {"name","avatar"}` (name 1-80; Manage Webhooks); the page
+    /// asks `FetchServerExtra` again.
+    CreateWebhook { channel_id: Id, name: String, avatar: Option<PathBuf> },
+    /// `PATCH /webhooks/{id}`: name, target channel and, when `Some`, the avatar (`Some(None)`
+    /// removes it).
+    UpdateWebhook { webhook_id: Id, name: String, channel_id: Id, avatar: Option<Option<PathBuf>> },
+    /// `DELETE /webhooks/{id}` (confirm first).
+    DeleteWebhook { webhook_id: Id },
 }
 
 /// Fields of `AccountCommand::UpdateGuild`; None = unchanged.
@@ -461,6 +469,9 @@ pub enum OpKind {
     SyncTemplate,
     DeleteTemplate,
     DeleteIntegration,
+    CreateWebhook,
+    UpdateWebhook,
+    DeleteWebhook,
 }
 
 impl AccountCommand {
@@ -552,6 +563,9 @@ impl AccountCommand {
             C::SyncTemplate { guild_id, .. } => (OpKind::SyncTemplate, Some(*guild_id)),
             C::DeleteTemplate { guild_id, .. } => (OpKind::DeleteTemplate, Some(*guild_id)),
             C::DeleteIntegration { integration_id, .. } => (OpKind::DeleteIntegration, Some(*integration_id)),
+            C::CreateWebhook { channel_id, .. } => (OpKind::CreateWebhook, Some(*channel_id)),
+            C::UpdateWebhook { webhook_id, .. } => (OpKind::UpdateWebhook, Some(*webhook_id)),
+            C::DeleteWebhook { webhook_id } => (OpKind::DeleteWebhook, Some(*webhook_id)),
         };
         AccountOp { kind, target }
     }
@@ -604,6 +618,9 @@ impl AccountCommand {
                 | C::SyncTemplate { .. }
                 | C::DeleteTemplate { .. }
                 | C::DeleteIntegration { .. }
+                | C::CreateWebhook { .. }
+                | C::UpdateWebhook { .. }
+                | C::DeleteWebhook { .. }
                 | C::DeleteInvite { .. }
                 | C::SyncChannelPermissions { .. }
                 | C::SetPermissionOverwrite { .. }
@@ -1171,6 +1188,21 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
             move |api| async move { api.delete_integration(guild_id, integration_id).await },
             done(op, "Could not remove the integration"),
         ),
+        C::CreateWebhook { channel_id, name, avatar } => rest(
+            session,
+            sink,
+            move |api| async move { api.create_webhook(channel_id, &name, avatar).await },
+            done(op, "Could not create the webhook"),
+        ),
+        C::UpdateWebhook { webhook_id, name, channel_id, avatar } => rest(
+            session,
+            sink,
+            move |api| async move { api.update_webhook(webhook_id, &name, channel_id, avatar).await },
+            done(op, "Could not save the webhook"),
+        ),
+        C::DeleteWebhook { webhook_id } => {
+            rest(session, sink, move |api| async move { api.delete_webhook(webhook_id).await }, done(op, "Could not delete the webhook"));
+        }
         C::SubmitJoinRequest { guild_id, version, form_fields } => rest(
             session,
             sink,
@@ -1271,6 +1303,9 @@ mod tests {
             AccountCommand::SyncTemplate { guild_id: g, code: "a".into() },
             AccountCommand::DeleteTemplate { guild_id: g, code: "a".into() },
             AccountCommand::DeleteIntegration { guild_id: g, integration_id: u },
+            AccountCommand::CreateWebhook { channel_id: u, name: "a".into(), avatar: None },
+            AccountCommand::UpdateWebhook { webhook_id: u, name: "a".into(), channel_id: g, avatar: None },
+            AccountCommand::DeleteWebhook { webhook_id: u },
             AccountCommand::UpdateEmoji { guild_id: g, emoji_id: u, name: "a".into(), roles: Vec::new() },
             AccountCommand::DeleteInvite { code: "x".into() },
         ] {

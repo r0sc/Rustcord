@@ -48,6 +48,8 @@ pub enum Page {
     Template,
     /// Apps added to the server and Twitch or YouTube links.
     Integrations,
+    /// Webhooks and followed announcement channels.
+    Webhooks,
     Members,
     Invites,
     Bans,
@@ -64,7 +66,7 @@ impl Page {
     const SERVER: [Page; 6] = [Page::Overview, Page::Roles, Page::Emoji, Page::Stickers, Page::Widget, Page::Template];
     const PEOPLE: [Page; 3] = [Page::Members, Page::Invites, Page::Bans];
     const MODERATION: [Page; 1] = [Page::Safety];
-    const APPS: [Page; 1] = [Page::Integrations];
+    const APPS: [Page; 2] = [Page::Integrations, Page::Webhooks];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -75,6 +77,7 @@ impl Page {
             Page::Widget => "Widget",
             Page::Template => "Server template",
             Page::Integrations => "Integrations",
+            Page::Webhooks => "Webhooks",
             Page::Members => "Members",
             Page::Invites => "Invites",
             Page::Bans => "Bans",
@@ -92,6 +95,7 @@ impl Page {
             Page::Widget => Icon::Puzzle,
             Page::Template => Icon::Copy,
             Page::Integrations => Icon::Desktop,
+            Page::Webhooks => Icon::Code,
             Page::Members => Icon::Members,
             Page::Invites => Icon::Link,
             Page::Bans => Icon::Ban,
@@ -99,7 +103,7 @@ impl Page {
         }
     }
 
-    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, roles, emoji, stickers, widget, template, integrations, members, invites, bans, safety,
+    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, roles, emoji, stickers, widget, template, integrations, webhooks, members, invites, bans, safety,
     /// `role-<id>` (Edit Role), `channel-<id>` (Edit Channel).
     pub fn from_name(name: &str) -> Option<Page> {
         let id = |prefix: &str| name.strip_prefix(prefix)?.parse().ok().map(Id);
@@ -120,6 +124,7 @@ impl Page {
             Page::Widget => ok(AccountCommand::SetWidget { guild_id, enabled: false, channel_id: None }),
             Page::Template => ok(AccountCommand::CreateTemplate { guild_id, name: String::new(), description: String::new() }),
             Page::Integrations => integrations::allowed(state, guild_id).is_ok(),
+            Page::Webhooks => webhooks::allowed(state, guild_id).is_ok(),
             Page::Members => state.guild_permissions(guild_id) & (perm::KICK_MEMBERS | perm::BAN_MEMBERS | perm::MANAGE_ROLES | perm::MANAGE_NICKNAMES) != 0,
             Page::Invites => ok(AccountCommand::FetchGuildInvites { guild_id }),
             Page::Bans => ok(AccountCommand::FetchBans { guild_id, after: None }),
@@ -166,6 +171,8 @@ pub struct ServerSettingsUi {
     widget: widget::Draft,
     /// Server template: the form of a new one.
     template: template::Draft,
+    /// Webhooks: the form of a new webhook or the one being edited.
+    webhook: webhooks::Draft,
     /// Roles: the role being dragged.
     drag: Option<Id>,
     /// The write this page waits on (save bar, emoji upload, revoke).
@@ -217,6 +224,13 @@ fn leave_page(cx: &mut UiCx<'_>) {
             cx.images.remove(&url);
         }
     }
+    if cx.view.server_settings_ui.page == Some(Page::Webhooks)
+        && let Some(Ok(list)) = &cx.state.account.extras.webhooks
+    {
+        for url in webhooks::avatar_urls(list) {
+            cx.images.remove(&url);
+        }
+    }
     if cx.view.server_settings_ui.page == Some(Page::Emoji)
         && let Some((g, _)) = cx.view.server_settings
         && let Some(guild) = cx.state.guild(g)
@@ -257,6 +271,7 @@ fn enter(cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
         Page::Widget => widget::fetch(cx, guild_id),
         Page::Template => template::fetch(cx, guild_id),
         Page::Integrations => integrations::fetch(cx, guild_id),
+        Page::Webhooks => webhooks::fetch(cx, guild_id),
         _ => {}
     }
 }
@@ -414,6 +429,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
             Page::Widget => widget::widget(ui, cx, guild_id),
             Page::Template => template::template(ui, cx, guild_id),
             Page::Integrations => integrations::integrations(ui, cx, guild_id),
+            Page::Webhooks => webhooks::webhooks(ui, cx, guild_id),
             Page::Members => members(ui, cx, guild_id),
             Page::Invites => invites(ui, cx, guild_id),
             Page::Bans => bans(ui, cx, guild_id),
@@ -614,6 +630,7 @@ mod overview;
 mod roles;
 mod stickers;
 mod template;
+mod webhooks;
 mod widget;
 
 pub(in crate::ui) use channel::SLOWMODE;
