@@ -146,10 +146,10 @@ pub(super) fn dialog(ctx: &egui::Context, cx: &mut UiCx<'_>, lc: &Lcx) {
     match resp.inner {
         Some(Action::Remove(user)) => {
             let me = lc.me == Some(user);
-            let cmd = if me {
+            let cmd = if me && !burst {
                 Command::RemoveReaction { channel_id: ch, message_id: mid, emoji: sel.clone() }
             } else {
-                Command::Chat(ChatCommand::RemoveUserReaction { channel_id: ch, message_id: mid, emoji: sel.clone(), burst, user_id: user })
+                Command::Chat(ChatCommand::RemoveUserReaction { channel_id: ch, message_id: mid, emoji: sel.clone(), burst, user_id: (!me).then_some(user) })
             };
             cx.cmd.send(cmd);
             // The gateway's REACTION_REMOVE fixes the count; the row goes at once.

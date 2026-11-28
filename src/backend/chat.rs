@@ -54,14 +54,13 @@ pub enum ChatCommand {
     /// message's current flags. Failures: `ActionFailed`.
     SuppressEmbeds { channel_id: Id, message_id: Id, flags: u64 },
     /// Who reacted (§1.9): `GET …/reactions/{emoji}?type=0|1&limit=100&after=` -> `ReactionUsers`.
-    #[allow(dead_code, reason = "sent by the who-reacted popout, which is not built yet")]
     FetchReactionUsers { channel_id: Id, message_id: Id, emoji: Emoji, burst: bool, after: Option<Id> },
     /// Publish a post of an announcement channel: `POST …/messages/{m}/crosspost`. The
     /// MESSAGE_UPDATE sets the CROSSPOSTED flag. Failures: `ActionFailed`.
     Publish { channel_id: Id, message_id: Id },
     /// Manage Messages: remove one person's reaction (`burst` = a Super Reaction):
     /// `DELETE …/reactions/{emoji}/{type}/{user}`. Failures: `ActionFailed`.
-    RemoveUserReaction { channel_id: Id, message_id: Id, emoji: Emoji, burst: bool, user_id: Id },
+    RemoveUserReaction { channel_id: Id, message_id: Id, emoji: Emoji, burst: bool, user_id: Option<Id> },
     /// Manage Messages: `DELETE …/reactions/{emoji}`, everyone's. Failures: `ActionFailed`.
     RemoveEmojiReactions { channel_id: Id, message_id: Id, emoji: Emoji },
     /// Manage Messages: `DELETE …/reactions`. Failures: `ActionFailed`.

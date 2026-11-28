@@ -124,8 +124,10 @@ impl ApiClient {
     /// Manage Messages: `DELETE /channels/{c}/messages/{m}/reactions/{emoji}/{type}/{user}`
     /// removes one person's reaction (type 1 = Super Reaction). The gateway's REACTION_REMOVE
     /// carries the change.
-    pub async fn remove_user_reaction(&self, channel_id: Id, message_id: Id, emoji: &Emoji, burst: bool, user_id: Id) -> Result<(), ApiError> {
-        let url = reaction_removal_url(channel_id, message_id, &[&reaction_path_emoji(emoji)?, if burst { "1" } else { "0" }, &user_id.to_string()]);
+    pub async fn remove_user_reaction(&self, channel_id: Id, message_id: Id, emoji: &Emoji, burst: bool, user_id: Option<Id>) -> Result<(), ApiError> {
+        // `None` = my own reaction (`@me`), which needs no Manage Messages.
+        let user = user_id.map_or_else(|| "@me".to_owned(), |u| u.to_string());
+        let url = reaction_removal_url(channel_id, message_id, &[&reaction_path_emoji(emoji)?, if burst { "1" } else { "0" }, &user]);
         self.send(Method::DELETE, url, None).await.map(drop)
     }
 
@@ -435,6 +437,7 @@ mod tests {
         assert_eq!(p(&[]), "/api/v9/channels/1/messages/2/reactions");
         assert_eq!(p(&["👍"]), "/api/v9/channels/1/messages/2/reactions/%F0%9F%91%8D");
         assert_eq!(p(&["blob:9", "1", "77"]), "/api/v9/channels/1/messages/2/reactions/blob:9/1/77");
+        assert_eq!(p(&["blob:9", "1", "@me"]), "/api/v9/channels/1/messages/2/reactions/blob:9/1/@me");
     }
 
     #[test]
