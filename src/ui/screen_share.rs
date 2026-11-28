@@ -1,8 +1,8 @@
 //! Screen share picker (`Modal::ScreenShare`, opened by a screen-share button while I don't
 //! share): Screens / Windows tabs filled by the `ListScreenSources` its opening sends (⟳ lists
 //! again), the sources by name (no thumbnails), quality (720p / 1080p / Source, 15 / 30 / 60 fps;
-//! what the account's Nitro and the server's boost level do not allow is shown greyed out with
-//! the reason, `go_live_caps`) and Go Live → `StartScreenShare` (no application audio). The user picks the source; nothing is
+//! what the account's Nitro and the server's boost level do not allow is dimmed with a lock and
+//! the plan that unlocks it as its tooltip, still focusable, `go_live_caps`) and Go Live → `StartScreenShare` (no application audio). The user picks the source; nothing is
 //! preselected.
 //! OWNERSHIP: video-ui engineer.
 
@@ -37,14 +37,38 @@ fn caps_of(state: &crate::state::AppState) -> GoLiveCaps {
     go_live_caps(state.me.as_ref().map_or(0, |u| u.premium_type), tier)
 }
 
-/// One quality chip; one the account may not use is disabled and says what unlocks it.
-fn chip<T: PartialEq + Copy>(ui: &mut egui::Ui, cur: &mut T, value: T, label: &str, allowed: bool, needs: &str) {
-    let r = ui.add_enabled(allowed, egui::Button::selectable(*cur == value, label));
-    if r.clicked() {
-        *cur = value;
+/// One quality chip. One the account may not use is dimmed with the house lock, does nothing when
+/// clicked, and says what unlocks it in its tooltip (and to a screen reader); it is still
+/// reachable with Tab, so the reason is too.
+fn chip<T: PartialEq + Copy>(ui: &mut egui::Ui, pal: &Pal, cur: &mut T, value: T, label: &str, allowed: bool, needs: &str) {
+    const LOCK: f32 = 14.0;
+    let selected = *cur == value && allowed;
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text_w = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), Color32::WHITE).size().x;
+    let pad = ui.spacing().button_padding;
+    let lock_w = if allowed { 0.0 } else { LOCK + 4.0 };
+    let size = vec2(text_w + 2.0 * pad.x + lock_w, ui.spacing().interact_size.y);
+    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+    let v = ui.style().interact_selectable(&r, selected);
+    let sel = ui.visuals().selection;
+    let (fill, stroke, ink) = if selected { (sel.bg_fill, sel.stroke, sel.stroke.color) } else { (v.weak_bg_fill, v.bg_stroke, v.fg_stroke.color) };
+    let alpha = if allowed { 1.0 } else { 0.55 };
+    let p = ui.painter();
+    p.rect(rect.expand(v.expansion), v.corner_radius, fill, stroke, StrokeKind::Inside);
+    if r.has_focus() {
+        p.rect_stroke(rect, v.corner_radius, Stroke::new(2.0, pal.tk.focus), StrokeKind::Outside);
     }
+    let x = rect.left() + pad.x;
+    p.text(pos2(x, rect.center().y), egui::Align2::LEFT_CENTER, label, font, ink.gamma_multiply(alpha));
     if !allowed {
-        r.on_disabled_hover_text(needs);
+        icons::paint(p, Icon::Lock, Rect::from_center_size(pos2(rect.right() - pad.x - LOCK / 2.0, rect.center().y), Vec2::splat(LOCK)), pal.muted, fill);
+    }
+    r.widget_info(|| WidgetInfo::selected(Role::RadioButton, allowed, selected, if allowed { label.to_owned() } else { format!("{label}, locked. {needs}") }));
+    if !allowed {
+        r.clone().on_hover_text(needs);
+    }
+    if r.clicked() && allowed {
+        *cur = value;
     }
 }
 
@@ -107,12 +131,12 @@ pub fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             ui.set_min_height(ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y);
             ui.label(egui::RichText::new("Resolution").color(pal.muted));
             for (h, label, needs) in [(720, "720p", ""), (1080, "1080p", "1080p needs Nitro or a server at boost level 2."), (SOURCE_HEIGHT, "Source", "Source resolution needs Nitro.")] {
-                chip(ui, &mut f.height, h, label, h <= caps.max_height, needs);
+                chip(ui, &pal, &mut f.height, h, label, h <= caps.max_height, needs);
             }
             ui.add_space(24.0);
             ui.label(egui::RichText::new("Frame rate").color(pal.muted));
             for (fps, label, needs) in [(15, "15 FPS", ""), (30, "30 FPS", ""), (60, "60 FPS", "60 FPS needs Nitro or a server at boost level 1.")] {
-                chip(ui, &mut f.fps, fps, label, fps <= caps.fps, needs);
+                chip(ui, &pal, &mut f.fps, fps, label, fps <= caps.fps, needs);
             }
         });
         // A picked source must still be listed (⟳ may have dropped it).
@@ -171,6 +195,39 @@ mod tests {
     use super::*;
     use crate::model::{Channel, Guild, Id, User};
     use crate::state::AppState;
+
+    /// One pass drawing two chips (720p allowed, 1080p locked) with `events` as the input.
+    fn pass(ctx: &egui::Context, height: &mut u32, events: Vec<egui::Event>) {
+        let pal = Pal::new(&crate::theme::Theme::find("Nightshade"));
+        let raw = egui::RawInput { events, ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            chip(ui, &pal, height, 720, "720p", true, "");
+            chip(ui, &pal, height, 1080, "1080p", false, "1080p needs Nitro or a server at boost level 2.");
+        });
+        out.textures_delta.clear();
+    }
+
+    fn key(key: egui::Key, pressed: bool) -> egui::Event {
+        egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers: egui::Modifiers::NONE }
+    }
+
+    #[test]
+    fn a_locked_chip_can_be_focused_with_the_keyboard_but_never_picked() {
+        let ctx = egui::Context::default();
+        let mut height = 720;
+        pass(&ctx, &mut height, vec![]);
+        // Tab twice: the allowed chip, then the locked one holds the focus.
+        let mut focus = Vec::new();
+        for _ in 0..2 {
+            pass(&ctx, &mut height, vec![key(egui::Key::Tab, true)]);
+            pass(&ctx, &mut height, vec![key(egui::Key::Tab, false)]);
+            focus.push(ctx.memory(|m| m.focused()));
+        }
+        assert!(focus[0].is_some() && focus[1].is_some() && focus[0] != focus[1], "the locked chip is the second stop: {focus:?}");
+        pass(&ctx, &mut height, vec![key(egui::Key::Enter, true)]);
+        pass(&ctx, &mut height, vec![key(egui::Key::Enter, false)]);
+        assert_eq!(height, 720, "Enter on a locked chip picks nothing");
+    }
 
     #[test]
     fn caps_follow_my_nitro_and_the_calls_server() {
