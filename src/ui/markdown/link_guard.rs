@@ -59,6 +59,11 @@ fn drawn_id() -> egui::Id {
     egui::Id::unique("rc_link_guard_drawn")
 }
 
+/// A question asked or drawn in pass `last` is still wanted in pass `pass` when no pass went by in between.
+fn still_pending(last: Option<u64>, pass: u64) -> bool {
+    last.is_some_and(|l| l + 1 >= pass)
+}
+
 /// The question that is pending: the address and whether "Trust" is ticked.
 fn set(ctx: &egui::Context, q: Option<(String, bool)>) {
     ctx.data_mut(|d| d.insert_temp::<Option<(String, bool)>>(pending_id(), q));
@@ -67,6 +72,7 @@ fn set(ctx: &egui::Context, q: Option<(String, bool)>) {
 /// A masked link was clicked: ask about it.
 pub(super) fn ask(ctx: &egui::Context, url: &str) {
     set(ctx, Some((url.to_owned(), false)));
+    ctx.data_mut(|d| d.insert_temp(drawn_id(), ctx.cumulative_pass_nr()));
     ctx.request_repaint();
 }
 
@@ -74,7 +80,13 @@ pub(super) fn ask(ctx: &egui::Context, url: &str) {
 pub(super) fn dialog(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let Some((url, mut trust_it)) = ctx.data(|d| d.get_temp::<Option<(String, bool)>>(pending_id())).flatten() else { return };
     let pass = ctx.cumulative_pass_nr();
-    if ctx.data(|d| d.get_temp::<u64>(drawn_id())) == Some(pass) {
+    let last = ctx.data(|d| d.get_temp::<u64>(drawn_id()));
+    if last == Some(pass) {
+        return;
+    }
+    // Only links draw the question: a pass without one (another channel, a closed page) drops it.
+    if !still_pending(last, pass) {
+        set(ctx, None);
         return;
     }
     ctx.data_mut(|d| d.insert_temp(drawn_id(), pass));
@@ -92,7 +104,7 @@ pub(super) fn dialog(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             ui.label(RichText::new(w).color(theme.colors.danger.to_color32()).size(pal.meta()));
         }
         ui.add_space(4.0);
-        ui.checkbox(&mut trust_it, format!("Trust {domain}")).on_hover_text("Links to this domain open without asking");
+        crate::ui::server_menu::check_row(ui, &pal, &format!("Trust {domain}"), &mut trust_it, true);
         crate::ui::dialog_buttons(ui, &theme, "Open link", false, !domain.is_empty())
     });
     match resp.inner {
@@ -157,6 +169,14 @@ mod tests {
         }
         assert_eq!(list.len(), MAX_TRUSTED_DOMAINS);
         assert!(!list.contains(&"a.org".to_owned()), "the oldest went first");
+    }
+
+    #[test]
+    fn a_question_nobody_drew_is_dropped() {
+        assert!(still_pending(Some(5), 5));
+        assert!(still_pending(Some(5), 6));
+        assert!(!still_pending(Some(5), 7), "a pass without a link went by");
+        assert!(!still_pending(None, 7));
     }
 
     #[test]
