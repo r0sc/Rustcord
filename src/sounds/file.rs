@@ -4,6 +4,7 @@
 //! is refused, and only its first 10 s play (the last 10 ms fade out). Read and decoded locally.
 //! The soundboard (`voice::soundboard`) decodes the sounds it fetches with `decode`.
 
+use crate::plugins::voice_messages::files::{le16, le32};
 use std::path::Path;
 
 pub(crate) struct Pcm {
@@ -43,14 +44,6 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Pcm, Fail> {
     let mut pcm = pcm.ok_or(Fail::Unreadable)?;
     cut(&mut pcm);
     Ok(pcm)
-}
-
-fn le16(b: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
-}
-
-fn le32(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
 
 /// RIFF chunks: `fmt ` (format 1 PCM, 3 float, 0xFFFE extensible with one of those) and `data`.
