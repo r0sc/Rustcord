@@ -212,13 +212,14 @@ pub(super) fn emoji(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
             }
             if can_edit && resp.hovered() {
                 let x = Rect::from_center_size(pos2(row.right() - if can_delete { 48.0 } else { 20.0 }, row.center().y), Vec2::splat(24.0));
-                if ui.scope_builder(UiBuilder::new().max_rect(x), |ui| vector_button(ui, &pal, Icon::Edit, "Edit emoji", 24.0, false, pal.text)).inner.clicked() {
+                let edit = { let ui = &mut ui.new_child(UiBuilder::new().max_rect(x)); vector_button(ui, &pal, Icon::Edit, "Edit emoji", 24.0, false, pal.text) }.clicked();
+                if edit {
                     s.emoji_edit = Some(EmojiEdit::new(e.id, &e.name));
                 }
             }
             if can_delete && resp.hovered() {
                 let x = Rect::from_center_size(pos2(row.right() - 20.0, row.center().y), Vec2::splat(24.0));
-                let clicked = ui.scope_builder(UiBuilder::new().max_rect(x), |ui| vector_button(ui, &pal, Icon::Trash, "Delete emoji", 24.0, false, pal.danger)).inner.clicked();
+                let clicked = { let ui = &mut ui.new_child(UiBuilder::new().max_rect(x)); vector_button(ui, &pal, Icon::Trash, "Delete emoji", 24.0, false, pal.danger) }.clicked();
                 if clicked {
                     let then = AccountCommand::DeleteEmoji { guild_id, emoji_id: e.id };
                     let body = "It disappears from every message that uses it. You can't undo this.".to_owned();

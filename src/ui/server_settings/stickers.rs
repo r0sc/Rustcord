@@ -186,8 +186,8 @@ pub(super) fn stickers(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                 ui.painter().galley(pos2(x, row.center().y + 2.0), sub, pal.muted);
                 if manage && resp.hovered() {
                     let at = |dx: f32| Rect::from_center_size(pos2(row.right() - dx, row.center().y), Vec2::splat(24.0));
-                    let edit = ui.scope_builder(UiBuilder::new().max_rect(at(48.0)), |ui| vector_button(ui, &pal, Icon::Edit, "Edit sticker", 24.0, false, pal.text)).inner.clicked();
-                    let del = ui.scope_builder(UiBuilder::new().max_rect(at(20.0)), |ui| vector_button(ui, &pal, Icon::Trash, "Delete sticker", 24.0, false, pal.danger)).inner.clicked();
+                    let edit = { let ui = &mut ui.new_child(UiBuilder::new().max_rect(at(48.0))); vector_button(ui, &pal, Icon::Edit, "Edit sticker", 24.0, false, pal.text) }.clicked();
+                    let del = { let ui = &mut ui.new_child(UiBuilder::new().max_rect(at(20.0))); vector_button(ui, &pal, Icon::Trash, "Delete sticker", 24.0, false, pal.danger) }.clicked();
                     if edit {
                         s.sticker = Draft { id: Some(st.id), path: None, name: st.name.clone(), description: st.description.clone().unwrap_or_default(), tags: st.tags.clone().unwrap_or_default() };
                     }
