@@ -35,11 +35,14 @@ pub(in crate::ui) fn device_row(ui: &mut egui::Ui, icon: Icon, name: &str, selec
     p.rect_filled(rect, radius, fill);
     icons::paint(p, icon, Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), Vec2::splat(16.0)), if hot { text } else { muted }, ui.visuals().window_fill.blend(fill));
     let g = crate::ui::one_line(ui, name, egui::FontId::new(ui.style().text_styles[&egui::TextStyle::Button].size, crate::theme::medium_family()), text, rect.width() - 32.0 - 36.0);
+    let cut = g.elided;
     ui.painter().galley(pos2(rect.left() + 32.0, rect.center().y - g.size().y / 2.0), g, text);
     if selected {
         icons::paint(ui.painter(), Icon::Check, Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), Vec2::splat(16.0)), text, ui.visuals().window_fill.blend(fill));
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItem, true, selected, name));
+    // A cut name can be read in full: two endpoints of one dock begin alike.
+    let resp = if cut { resp.on_hover_text(name) } else { resp };
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
