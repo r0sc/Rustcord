@@ -86,6 +86,77 @@ pub fn clear_token() -> Result<(), String> {
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// The call device key (Settings > My Account > Call encryption)
+// ---------------------------------------------------------------------------
+
+/// The signing key pair of a call's end-to-end encryption that stays across calls (the opt-in
+/// device key). Only ever in the credential store: never in files, logs, the cache or snapshots.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DeviceKey {
+    pub private: zeroize::Zeroizing<Vec<u8>>,
+    pub public: Vec<u8>,
+}
+
+impl fmt::Debug for DeviceKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("DeviceKey(<redacted>)")
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    (s.len().is_multiple_of(2) && s.is_ascii()).then(|| (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect::<Option<Vec<u8>>>())?
+}
+
+impl DeviceKey {
+    /// `<private hex>:<public hex>`, the credential's value.
+    fn encode(&self) -> zeroize::Zeroizing<String> {
+        zeroize::Zeroizing::new(format!("{}:{}", hex(&self.private), hex(&self.public)))
+    }
+
+    fn decode(s: &str) -> Option<DeviceKey> {
+        let (private, public) = s.split_once(':')?;
+        let (private, public) = (unhex(private)?, unhex(public)?);
+        (!private.is_empty() && !public.is_empty()).then(|| DeviceKey { private: zeroize::Zeroizing::new(private), public })
+    }
+}
+
+fn device_entry(user: u64) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(SERVICE, &format!("call-device-key-{user}")).map_err(|e| format!("credential store unavailable: {e}"))
+}
+
+/// The stored key of this account on this device; None when there is none or the store is
+/// unavailable. Offline demo and test runs never read the real store.
+pub fn load_device_key(user: u64) -> Option<DeviceKey> {
+    if crate::config::offline_mode() {
+        return None;
+    }
+    DeviceKey::decode(&device_entry(user).ok()?.get_password().ok()?)
+}
+
+pub fn save_device_key(user: u64, key: &DeviceKey) -> Result<(), String> {
+    if crate::config::offline_mode() {
+        return Err("offline".into());
+    }
+    device_entry(user)?.set_password(&key.encode()).map_err(|e| format!("could not store the device key: {e}"))
+}
+
+/// Forgets the stored key (the next call with the option on makes a new one).
+pub fn clear_device_key(user: u64) -> Result<(), String> {
+    if crate::config::offline_mode() {
+        return Ok(());
+    }
+    match device_entry(user)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(format!("could not remove the device key: {e}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,5 +169,16 @@ mod tests {
         assert!(Token::parse("Bot abcdefghijklmnopqrstuvwxyz").is_none());
         assert!(Token::parse("abc def ghijklmnopqrstuvwxyz").is_none());
         assert_eq!(format!("{t:?}"), "Token(<redacted>)");
+    }
+
+    #[test]
+    fn the_device_key_round_trips_and_stays_redacted() {
+        let key = DeviceKey { private: zeroize::Zeroizing::new(vec![0, 1, 254, 255]), public: vec![4, 16, 32] };
+        assert_eq!(&**key.encode(), "0001feff:041020");
+        assert_eq!(DeviceKey::decode(&key.encode()), Some(key.clone()));
+        assert_eq!(format!("{key:?}"), "DeviceKey(<redacted>)");
+        for bad in ["", "nocolon", ":", "00:", ":00", "0:00", "zz:00", "00:0g", "é0:00"] {
+            assert!(DeviceKey::decode(bad).is_none(), "{bad:?}");
+        }
     }
 }

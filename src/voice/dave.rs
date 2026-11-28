@@ -16,7 +16,7 @@
 //! (op 31 + a fresh key package).
 
 use crate::model::Id;
-use davey::{Codec, DaveSession, MediaType, OPUS_SILENCE_PACKET, ProposalsOperationType};
+use davey::{Codec, DaveSession, MediaType, OPUS_SILENCE_PACKET, ProposalsOperationType, SigningKeyPair};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -57,6 +57,9 @@ pub struct Dave {
     /// Sent op 31 + a fresh key package. Commits/welcomes that fail before the next good one are
     /// stale (made for the old key package) and are ignored, or each would re-key again forever.
     recovering: bool,
+    /// This call signs with the device key (`set_device_key` was on when it started), loaded on first use.
+    persistent: bool,
+    key: Option<SigningKeyPair>,
 }
 
 impl Dave {
@@ -71,6 +74,8 @@ impl Dave {
             recognized: vec![user_id.0],
             pending: HashMap::new(),
             recovering: false,
+            persistent: DEVICE_KEY.load(std::sync::atomic::Ordering::Relaxed),
+            key: None,
         }
     }
 
@@ -209,14 +214,18 @@ impl Dave {
     fn try_reinit(&mut self, pv: u16) -> Result<Vec<u8>, Box<dyn Error>> {
         let pv = NonZeroU16::new(pv).ok_or("protocol version 0")?;
         let (me, group) = (self.user_id.0, self.group_id.0);
+        if self.persistent && self.key.is_none() {
+            self.key = device_key_pair(self.user_id);
+        }
+        let key = self.key.clone();
         let mut s = match self.session.take() {
             // Keeps the current keys until the next transition, so media continues meanwhile.
             Some(mut s) => {
-                s.reinit(pv, me, group, None)?;
+                s.reinit(pv, me, group, key.as_ref())?;
                 s
             }
             None => {
-                let mut s = DaveSession::new(pv, me, group, None)?;
+                let mut s = DaveSession::new(pv, me, group, key.as_ref())?;
                 if let Some(es) = &self.external_sender
                     && let Err(e) = s.set_external_sender(es)
                 {
@@ -469,6 +478,36 @@ pub fn demo_peers(me: Id, users: &[Id]) {
     *lock(&PEERS) = Some(Peers { group: Id(0), pairs });
 }
 
+// ---------------------------------------------------------------------------
+// The opt-in device key
+// ---------------------------------------------------------------------------
+
+/// Settings > My Account > Call encryption: new calls sign with a key that stays across calls, so
+/// the verification code of a person who does the same stays the same (both need it on). Off by default.
+static DEVICE_KEY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_device_key(on: bool) {
+    DEVICE_KEY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The key pair this account signs calls with: the stored one, or a new one stored now. None
+/// (a fresh key for this call only) when the credential store does not take it.
+fn device_key_pair(user: Id) -> Option<SigningKeyPair> {
+    let key = match crate::auth::load_device_key(user.0) {
+        Some(k) => k,
+        None => {
+            let made = SigningKeyPair::generate();
+            let key = crate::auth::DeviceKey { private: zeroize::Zeroizing::new(made.private.clone()), public: made.public.clone() };
+            if let Err(e) = crate::auth::save_device_key(user.0, &key) {
+                eprintln!("voice: the device key was not kept ({e}); this call uses a fresh key");
+                return None;
+            }
+            key
+        }
+    };
+    Some(SigningKeyPair { private: key.private.to_vec(), public: key.public })
+}
+
 impl Dave {
     /// After a transition: who is in the group now, for `verification_code`.
     fn publish_peers(&self) {
@@ -554,6 +593,20 @@ mod tests {
         let silence = OPUS_SILENCE_PACKET;
         assert_eq!(d.encrypt_opus(&silence).as_deref(), Some(&silence[..]));
         assert_eq!(d.decrypt(Id(3), &silence).as_deref(), Some(&silence[..]));
+    }
+
+    #[test]
+    fn a_device_key_is_the_one_the_key_package_carries_and_a_fresh_key_is_not() {
+        let key = SigningKeyPair::generate();
+        let carries = |d: &mut Dave| match &d.on_session_description(1)[0] {
+            Reply::Binary(b) => b.windows(key.public.len()).any(|w| w == key.public),
+            Reply::Json(_) => false,
+        };
+        let mut kept = Dave::new(ME, Id(2));
+        (kept.persistent, kept.key) = (true, Some(key.clone()));
+        assert!(carries(&mut kept), "signed with the stored key");
+        assert!(carries(&mut kept), "and again after a re-key");
+        assert!(!carries(&mut Dave::new(ME, Id(2))), "the default is a new key every call");
     }
 
     #[test]

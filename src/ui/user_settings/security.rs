@@ -123,6 +123,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, me: &User) {
     if totp && row(ui, pal, "Backup codes", "One-time codes for when you can't use the app.", "View backup codes", Ok(())).clicked() {
         open = Some(Dialog::CodesPassword { password: buf() });
     }
+    call_encryption(ui, cx, pal, me);
     standing(ui, cx, pal, ok, warn);
     open = removal(ui, cx, pal).or(open);
 
@@ -138,6 +139,31 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, me: &User) {
         cx.view.user_settings_ui.account.sec.dialog = d;
     }
     dialogs(ui, cx, me);
+}
+
+/// Call encryption: the opt-in device key that keeps verification codes the same from call to
+/// call (`voice::dave`). The private key is only in the system's credential store.
+fn call_encryption(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, me: &User) {
+    crate::ui::section(ui, cx.theme, "Call encryption");
+    ui.add_space(8.0);
+    let mut on = cx.settings.call_device_key;
+    let hint = "Calls are encrypted end to end. With a device key the verification code of a person who also keeps one stays the same from call to call, so you only compare it once. Both of you need it on. Takes effect in your next call.";
+    if super::super::switch_row(ui, cx.theme, "Keep a device key for calls", Some(hint), &mut on) {
+        cx.settings.call_device_key = on;
+        cx.settings.publish();
+        if let Err(e) = cx.settings.save() {
+            cx.view.toast(format!("Could not save settings: {e}"), true);
+        }
+    }
+    if cx.settings.call_device_key {
+        let text = "Its private half stays in this computer's credential store, never in a file. Forgetting it makes your next call start a new key, and people you verified are asked again.";
+        if row(ui, pal, "Device key", text, "Forget key", Ok(())).clicked() {
+            match crate::auth::clear_device_key(me.id.0) {
+                Ok(()) => cx.view.toast("Device key forgotten", false),
+                Err(e) => cx.view.toast(e, true),
+            }
+        }
+    }
 }
 
 /// Forget finished answers of these dialogs (pending ones stay until their answer).

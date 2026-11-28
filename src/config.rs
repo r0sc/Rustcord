@@ -242,6 +242,8 @@ pub struct Settings {
     pub verified_codes: Vec<crate::voice::dave::Verified>,
     /// Call view > More options > Show new message previews: a message in the call's channel pops up in the corner while its chat is closed.
     pub call_message_previews: bool,
+    /// My Account > Call encryption: a long-term key for call verification codes (crate::voice::dave); its private half is only in the OS credential store. Off by default.
+    pub call_device_key: bool,
 }
 
 /// Notifications > Sounds (`src/sounds.rs`): Rustcord's own sounds.
@@ -470,6 +472,7 @@ impl Default for Settings {
             user_audio: Vec::new(),
             verified_codes: Vec::new(),
             call_message_previews: true,
+            call_device_key: false,
         }
     }
 }
@@ -540,6 +543,7 @@ impl Settings {
         crate::theme::set_saturation(self.saturation);
         crate::names::publish(&self.custom_names);
         crate::voice::levels::publish(&self.user_audio);
+        crate::voice::dave::set_device_key(self.call_device_key);
     }
 
     pub fn save(&self) -> Result<(), String> {
