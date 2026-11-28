@@ -31,9 +31,10 @@ directly as a **user** client. Not a port of the official client.
 - **Login secrets** (password, 2FA code, MFA/QR tickets): `auth::Secret` only (zeroized,
   redacted Debug); never logged, persisted or put into error text. Login calls go through
   `api::auth::AuthClient` (no `Authorization`, no `RateLimiter`, one request per user action,
-  429 is reported, never retried). A captcha response is shown to the user inside the login card
-  (`src/captcha.rs`, Windows and macOS) and the request is sent again with the answer the *user*
-  solved; elsewhere the attempt stops with a message. Never solve, bypass or automate one. Any
+  429 is reported, never retried). A captcha response is shown to the user inside the login card, or for a server join in a
+  card over the current screen (`src/captcha.rs`, `ui/guild_card/captcha.rs`; Windows and macOS),
+  and the request is sent again with the answer the *user* solved; elsewhere the attempt stops
+  with a message. Never solve, bypass or automate one. Any
   token a login produces re-enters via `Command::Login`.
 - **Normal user client behaviour**: no automation, no background sending, no mass actions.
   Every request is user-triggered, except the gateway heartbeat/identify/resume, read acks while
@@ -59,7 +60,8 @@ directly as a **user** client. Not a port of the official client.
   windows-capture 2.0.1, `windows` 0.62.2 (Media Foundation features). Media playback (pinned,
   approved, pure Rust): re_mp4 =0.5.1 (MP4/MOV demux), symphonia-core + symphonia-codec-aac
   =0.6.1 (AAC-LC; MPL-2.0, unmodified), symphonia-bundle-mp3 + symphonia-bundle-flac =0.6.1 (MP3 and FLAC
-  audio attachments, `plugins/voice_messages/files.rs`). Emoji data (approved): emojis 0.9.1. Build-only: embed-resource 3 (Windows build-dependency, icon resource),
+  audio attachments, `plugins/voice_messages/files.rs`), symphonia-format-ogg +
+  symphonia-codec-vorbis =0.6.1 (Ogg Vorbis sound files and soundboard sounds, `sounds/file.rs`). Emoji data (approved): emojis 0.9.1. Build-only: embed-resource 3 (Windows build-dependency, icon resource),
   resvg 0.49 (dev-dependency, `examples/export_icons.rs`). Linux / macOS (target-gated, approved):
   libc 0.2 (`cfg(unix)`: font mmap, `malloc_trim`, `/proc`, libproc), Linux ksni =0.3.7
   (`async-io` + `blocking`, never its `tokio` default), zbus 5.19 (`async-io` + `blocking-api`,
@@ -102,6 +104,8 @@ cargo check
 - `gateway/` normalizes wire payloads into `model::GatewayEvent`; READY guild shape differences,
   DM recipients, member list ops are handled there.
 - `cache/` persists `cache::Snapshot` (JSON) and image bytes; `AppState::{from,to}_snapshot`.
+  `cache/drafts.rs`: unsent composer text per channel in `<cache>/drafts.json` (text only, at most
+  100 drafts, written at most once a second and on exit, deleted with the cache on logout).
 - `ui/` renders through `UiCx` (borrows of state, view state, image cache, theme, settings,
   command sender, local profile `overrides`).
 - Login (`ui/login.rs`, tabs QR code / Email / Token; progress via `BackendEvent::LoginStep`):
@@ -136,9 +140,9 @@ cargo check
 | state | `src/state.rs` |
 | cache | `src/cache/*`, `src/ui/images.rs` |
 | theme+notify | `src/theme/*`, `src/notify.rs` |
-| ui-shell | `src/ui/mod.rs`, `login.rs`, `members.rs`, `chrome.rs` (frameless window: title bar buttons, drag, edge resize), `motion.rs` (DESIGN §7 tokens and helpers) |
+| ui-shell | `src/ui/mod.rs`, `login.rs`, `members.rs`, `chrome.rs` (frameless window: title bar buttons, drag, edge resize), `motion.rs` (DESIGN §7 tokens and helpers), `streamer_bar.rs` (the Streamer mode bar under the title bar), `regions.rs` (F6 / Shift+F6 between server list, channels, chat, members and search) |
 | cosmetics | `src/ui/cosmetics.rs` (shared renderers; `cosmetics/name_fonts.rs`: the display-name fonts, fetched at runtime and cached, never bundled), `src/api/{cosmetics,collectibles}.rs`, `src/ui/user_settings/{cosmetics,connections}.rs`, `src/theme/gradient.rs`: see `docs/COSMETICS_NOTES.md` |
-| ui-messages | `src/ui/messages.rs` (+ `messages/{header,keys,media,media/{audio,mosaic,spoiler,textfile},menu,menu/reactions,rows}.rs`: keyboard mode, row kinds, audio and text file cards, grids, spoilers, the View reactions dialog), `composer.rs` (+ `composer/{handoff,keys,text_menu,tools,typing}.rs`), `polls.rs`, `forward.rs` |
+| ui-messages | `src/ui/messages.rs` (+ `messages/{header,keys,media,media/{audio,filter,mosaic,spoiler,textfile},menu,menu/{reactions,targets},rows,gate,automod,linked}.rs`: keyboard mode, row kinds, audio and text file cards, grids, spoilers, the media filter's covers, the View reactions dialog, image and link right-click entries, the age / spoiler channel gate, AutoMod cards and notices, the linked-role tag), `composer.rs` (+ `composer/{handoff,keys,text_menu,tools,typing,tray}.rs`; `composer/commands.rs`: the slash command picker and the picked-command chip; `composer/style.rs`: markdown styled while typing), `polls.rs`, `forward.rs` |
 | sounds | `src/sounds.rs` (gates, cues, player threads), `src/sounds/synth.rs` (recipes), `src/ui/user_settings/sounds.rs`; hooks in `ui/mod.rs` (`sound_cues`, the ping in `drain_events`) |
 | navigation | `src/ui/switcher.rs` (quick switcher, navigation keys; called from `user_settings/app.rs` `global_keys`), helpers in `sidebar.rs` / `server_menu.rs` |
 | alerts | `src/alerts.rs`, `src/ui/user_settings/alerts.rs`, the Keywords tab in `ui/inbox.rs`; hooks: `ui/mod.rs` `drain_events`, `messages.rs` `for_me`, tray items in `notify.rs` |
@@ -147,10 +151,12 @@ cargo check
 | social / server / settings UI | `src/ui/{sidebar,friends,inbox,profile,profile_modal,threads,forum,server_menu,server_settings,user_settings}.rs`, `src/ui/{sidebar,server_menu,server_settings,threads,user_settings}/*`: split in `docs/SOCIAL_UI_DESIGN.md` |
 | profile | `src/ui/guild_card.rs` (server tag card: join / apply on click; `guild_card/invite.rs`: invite cards under messages and the invite link popup), badge popover and `tag_button` in `cosmetics.rs`, server marks (`icons::guild_mark`): see `docs/GUILD_CARD_NOTES.md` |
 | integrator | `src/model/*` (`mod.rs` Id, ReadyData, GatewayEvent; `perm.rs`, `user.rs`, `guild.rs`, `channel.rs`, `message.rs`), the enums and structs in `src/backend/*` (`Command` in `mod.rs`; chat, social and account requests and events in their own files), `src/main.rs`, `src/config.rs`, `src/auth.rs`, `Cargo.toml` |
-| voice | `src/voice/*`, split per file in `docs/VOICE_DESIGN.md` (audio) and `docs/VIDEO_DESIGN.md` (video, Go Live); the call UI `src/ui/{call,dm_call}.rs` (+ `call/menus.rs`: device, input mode and volume menus shared by the call bar and the voice panel; `call/preview.rs`: the camera preview dialog and Test video) |
+| voice | `src/voice/*`, split per file in `docs/VOICE_DESIGN.md` (audio) and `docs/VIDEO_DESIGN.md` (video, Go Live; `voice/soundboard.rs`: sounds others play, fetched from the CDN and mixed through `voice/audio/oneshot.rs`); the call UI `src/ui/{call,dm_call}.rs` (+ `call/menus.rs`: device, input mode and volume menus shared by the call bar and the voice panel; `call/preview.rs`: the camera preview dialog and Test video; `call/soundboard.rs`: the soundboard picker; `call/demo.rs`: the `RUSTCORD_CALL_DEMO` hooks) |
 | chat essentials | `src/api/chat.rs`, `src/api/upload.rs`, `src/state/chat.rs`, `src/emoji.rs`, gateway typing/presence/op 3/op 8: split in `docs/CHAT_ESSENTIALS_DESIGN.md` |
 | social | `src/api/social.rs`, `src/state/social.rs`, gateway thread/recipient/note dispatches: split in `docs/SOCIAL_DESIGN.md` |
 | account & server | `src/api/account.rs`, `src/api/settings_proto.rs`, `src/api/guild_admin.rs`, `src/state/account.rs`, gateway settings-proto/ban dispatches: split in `docs/ACCOUNT_SERVER_DESIGN.md` |
+| apps | `src/api/apps/commands.rs` (the application command index), `src/state/chat/commands.rs` (index cache per server / DM / my apps, the picked command per channel) |
+| events | scheduled events: `src/model/event.rs`, `src/gateway/normalize/events.rs`, `src/state/events.rs`, `src/api/community/events.rs`, `src/backend/community/events.rs`, `src/ui/sidebar/channels/events.rs` (+ `events/editor.rs`: create and edit) |
 | activities | `src/activity/*` (game detection thread, detectable-games table, my game in op 3, app icons), `src/api/apps.rs`, `src/ui/user_settings/games.rs`; activity art and cards in `ui/members.rs` (`art_slot`) and `ui/profile.rs` (`activity_section`) |
 | quests | `src/quests.rs`, `src/api/quests.rs`, `src/gateway/quests.rs`, `src/ui/quests.rs`; the Quests row in `ui/sidebar.rs`: see `docs/QUESTS_NOTES.md` |
 | media | `src/media/*` (player worker, Range reads, MP4/H.264/AAC, shared speaker output), `src/ui/viewer.rs` (inline video and gifv, the lightbox `Modal::Media`): see `docs/MEDIA_DESIGN.md` |
@@ -377,6 +383,33 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   connections or widgets above it), `namefonts` (ui/cosmetics/name_fonts.rs: stock Windows fonts
   stand in for five name-style faces; nothing is fetched or cached). The `friends` demo's first
   incoming request carries a 110-character note (Pending wraps it to two lines).
+- Wave 4 hooks (offline only; nothing is sent). `RUSTCORD_MSG_DEMO`: `sensitive` / `sensitive-blur` /
+  `sensitive-teen` (ui/messages/media/filter.rs: flagged and plain pictures in a DM from a stranger,
+  from a friend and in a server channel, under the account's filter / everything blurred / as a teen
+  account), `age` / `age-teen` / `spoiler` (ui/messages/gate.rs: the open channel age-restricted, also
+  for an account that may not see it / a spoiler channel: the gate), `automod` (an AutoMod alert card,
+  a thin one, the blocked and undeliverable notices), `topic` (a long topic with links; its dialog
+  opens), `linked` (a linked role in the open server: the link tag after names), `rolegradient` (role
+  mentions of gradient, rainbow and plain roles), `style` (ui/composer/style.rs: a draft with every
+  styled construct), `slash` / `slash-chosen` / `slash-fuzzy` / `slash-none` / `slash-loading` /
+  `slash-failed` (ui/composer/commands.rs: a fixture command index, the roles allowed to use app
+  commands; the picker on `/`, a picked `/role add` with its chip, `/r a`, an unmatched `/zzz`, the
+  loading and failed states). `RUSTCORD_NAV_DEMO`: `events` / `events-empty` / `event-editor` /
+  `event-edit` (ui/sidebar/channels/events.rs: I own the open server; the Events dialog with three
+  fixture events, empty, Create event, Edit event), `game-widgets` with `profile` and
+  `RUSTCORD_OPEN=settings:cosmetics` (the Game widgets tab with suggested games),
+  `role-members` with `channel-drag-owner` and `RUSTCORD_OPEN=members,server-settings:role-<id>`
+  (the role's Manage members tab). Server settings pages `RUSTCORD_OPEN=server-settings:emoji|stickers|widget|template`
+  need Manage Server / Expressions: add `RUSTCORD_NAV_DEMO=channel-drag-owner`. Then
+  `RUSTCORD_STICKER_DEMO=edit` (a sticker's edit form), `RUSTCORD_EMOJI_DEMO=1|edit` (three sample
+  emoji in a server without any / Edit emoji open), `RUSTCORD_VANITY_DEMO=1|edit` (with `:overview`: a
+  server that may set a custom invite link / its dialog), `RUSTCORD_TEMPLATE_DEMO=none` (no template
+  yet: the form), `RUSTCORD_TRANSFER_DEMO=1` (with `:overview`: Transfer ownership open as the member
+  menu opens it). `RUSTCORD_JOIN_CAPTCHA_DEMO=1`: once, a join asks for a captcha (hCaptcha's test
+  sitekey): the card over the screen (its webview is a native window, empty in screenshots).
+  `RUSTCORD_OS_HIGH_CONTRAST=1`: as if Windows' High Contrast mode were on. `RUSTCORD_IMAGE_LATE=1`:
+  every picture counts as arriving late (its fade-in). `RUSTCORD_TEST_VORBIS=<file.ogg>` (cargo test
+  only): the Ogg Vorbis decode test reads that file, else it checks nothing.
 - `RUSTCORD_MOD_DEMO=1` with `RUSTCORD_OPEN=modal:kick` (ui/server_menu/mod_view.rs): the Mod View with a sample member, timeout and messages instead of its fetch. `RUSTCORD_VOICE_DEMO=reset` (offline only, with `RUSTCORD_OPEN=settings:voice`): the Reset voice settings question open. `RUSTCORD_VOICE_DEMO=mictest` (same page): the mic test shown running, no device opened. In `RUSTCORD_CALL_DEMO`: `camtest` (the Voice page's Test video with a synthetic picture), `campreview` (the Always preview video dialog, no camera opened), `videooff` (the fourth person's video disabled for me). `soundboard` / `soundboard-nitro` / `soundboard-search:<text>` (the soundboard picker open with fixture sounds, the roles allowed to use the soundboard; as a Nitro account; with a search typed), `soundboard-failed` (the picker open with an empty store: its lists fail with "Not connected"). `RUSTCORD_VOICE_DEMO=devices` (with `settings:voice`): the device combos with sample names.
 - `RUSTCORD_FAKE_GAME=<name>` (activity/scan.rs): game detection reports that game, started 47
   minutes ago (its icon from the saved games list `cache/detectable.tsv` when the name is in it):
