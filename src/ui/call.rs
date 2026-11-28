@@ -32,10 +32,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-/// Remote videos decoded at once (the backend refuses more).
 /// How long a clicked Ring button waits for the gateway's CALL_UPDATE before it can be clicked again.
 const RING_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// Remote videos decoded at once (the backend refuses more).
 const MAX_REMOTE_VIDEOS: usize = 4;
 /// Same height as the chat header.
 const HEADER_H: f32 = 49.0;
@@ -409,7 +409,15 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, chat_w: f32) {
     }
     let narrow_chat = chat && chat_w == 0.0;
     egui::CentralPanel::default().frame(if narrow_chat { page } else { egui::Frame::new().fill(STAGE) }).show(ui, |ui| {
-        if narrow_chat { messages::show(ui, cx) } else { stage(ui, cx, ch) }
+        if narrow_chat {
+            messages::show(ui, cx);
+            // The stage draws the dialog otherwise; the camera must never run with no dialog up.
+            if cx.view.call_ui.cam_preview {
+                preview::dialog(ui, cx);
+            }
+        } else {
+            stage(ui, cx, ch)
+        }
     });
 }
 
@@ -751,7 +759,8 @@ fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: &Tile, rect: Rect, (glow, arriv
             ui.painter().rect_filled(r, 4, if enabled { fill } else { fill.gamma_multiply(0.5) });
             ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "Ring", FontId::proportional(13.0), c.accent_text.to_color32());
             resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, format!("Ring {}", t.name)));
-            let resp = resp.on_hover_text(format!("Ring {}", t.name)).on_hover_cursor(CursorIcon::PointingHand);
+            let resp = resp.on_hover_text(format!("Ring {}", t.name));
+            let resp = if enabled { resp.on_hover_cursor(CursorIcon::PointingHand) } else { resp };
             // One click, one ring: the gateway's CALL_UPDATE then shows them as ringing.
             if resp.clicked() {
                 cx.view.call_ui.rung.insert(t.user, Instant::now());
@@ -766,7 +775,9 @@ fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: &Tile, rect: Rect, (glow, arriv
         let x = Rect::from_min_size(pos2(rect.right() - 40.0, rect.top() + 8.0), Vec2::splat(32.0));
         let id = ui.make_persistent_id(("call_video_off", t.user));
         // Always there while off (it is the way back); otherwise on hover or while the tile has focus.
-        let resp = ui.interact(x, id, if hot || off { Sense::click() } else { Sense::focusable_noninteractive() });
+        // A focused button must take Enter and Space, which egui turns into clicks only for a clickable sense.
+        let focused = ui.memory(|m| m.has_focus(id));
+        let resp = ui.interact(x, id, if hot || off || focused { Sense::click() } else { Sense::focusable_noninteractive() });
         if hot || off || resp.has_focus() {
             let alpha = if resp.hovered() || resp.has_focus() { 230 } else { 170 };
             ui.painter().circle_filled(x.center(), 16.0, Color32::from_black_alpha(alpha));
