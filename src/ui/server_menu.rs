@@ -31,7 +31,7 @@ use super::sidebar::{mark_read, row_fills};
 use super::{Modal, UiCx, ViewState, bold, dialog, dialog_buttons, dialog_text, one_line};
 use crate::backend::{AccountCommand, AccountOp, Command, NotificationPatch};
 use crate::backend::CommunityCommand;
-use crate::model::{Id, MuteConfig, Overwrite, Perms, channel_type as ct, perm};
+use crate::model::{Id, Overwrite, Perms, channel_type as ct, perm};
 use crate::state::account::{CreatedInvite, OpState};
 use crate::state::{AppState, SidebarItem};
 use egui::containers::menu::{MenuConfig, SubMenuButton};
@@ -769,15 +769,9 @@ fn notify_state(state: &AppState, guild_id: Option<Id>, channel: Option<Id>) -> 
         None => (guild_id.is_some_and(|g| state.is_guild_muted(g)), s.map_or(3, |s| s.message_notifications), s.is_some_and(|s| s.suppress_everyone), s.is_some_and(|s| s.suppress_roles)),
         Some(c) => {
             let o = s.and_then(|s| s.channel_overrides.iter().find(|o| o.channel_id == c));
-            (o.is_some_and(|o| mute_active(o.muted, &o.mute_config)), o.map_or(3, |o| o.message_notifications), false, false)
+            (o.is_some_and(|o| crate::state::mute_active(o.muted, &o.mute_config)), o.map_or(3, |o| o.message_notifications), false, false)
         }
     }
-}
-
-/// Muted and the mute has not ended (state.rs keeps its own copy private).
-fn mute_active(muted: bool, cfg: &Option<MuteConfig>) -> bool {
-    let end = cfg.as_ref().and_then(|c| c.end_time.as_deref());
-    muted && end.is_none_or(|t| chrono::DateTime::parse_from_rfc3339(t).map_or(true, |end| end > chrono::Utc::now()))
 }
 
 /// One click, one request (menus close on the click, so there is nothing to coalesce).
@@ -1247,7 +1241,7 @@ mod tests {
         use crate::model::{ChannelOverride, GuildSettings};
         let mut s = AppState::default();
         assert!(!notify_state(&s, None, Some(Id(5))).0);
-        let over = |muted, end: Option<&str>| ChannelOverride { channel_id: Id(5), muted, mute_config: end.map(|e| MuteConfig { end_time: Some(e.into()) }), message_notifications: 3 };
+        let over = |muted, end: Option<&str>| ChannelOverride { channel_id: Id(5), muted, mute_config: end.map(|e| crate::model::MuteConfig { end_time: Some(e.into()) }), message_notifications: 3 };
         s.guild_settings.insert(None, GuildSettings { channel_overrides: vec![over(true, None)], ..Default::default() });
         assert!(notify_state(&s, None, Some(Id(5))).0, "muted for good");
         assert!(!notify_state(&s, None, Some(Id(6))).0, "another DM");
@@ -1300,14 +1294,6 @@ mod tests {
         assert_eq!(names, ["Helpers"]);
     }
 
-    #[test]
-    fn timed_mutes_end() {
-        let at = |t: &str| Some(MuteConfig { end_time: Some(t.into()) });
-        assert!(mute_active(true, &None), "until unmuted");
-        assert!(mute_active(true, &at("2999-01-01T00:00:00+00:00")));
-        assert!(!mute_active(true, &at("2001-01-01T00:00:00+00:00")));
-        assert!(!mute_active(false, &None));
-    }
     #[test]
     fn stage_and_media_only_in_community_servers() {
         let mut state = AppState::default();

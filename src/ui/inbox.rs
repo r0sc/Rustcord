@@ -363,10 +363,10 @@ fn mute_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, channel
 /// click here can undo; a muted parent or category does not count.
 fn own_muted(state: &crate::state::AppState, guild_id: Option<Id>, channel: Id) -> bool {
     if let Some(m) = state.channels.get(&channel).and_then(|c| c.member.as_ref()) {
-        return super::threads::mute_on(m.muted, m.mute_config.as_ref());
+        return crate::state::mute_active(m.muted, &m.mute_config);
     }
     let o = state.guild_settings.get(&guild_id).and_then(|s| s.channel_overrides.iter().find(|o| o.channel_id == channel));
-    o.is_some_and(|o| super::threads::mute_on(o.muted, o.mute_config.as_ref()))
+    o.is_some_and(|o| crate::state::mute_active(o.muted, &o.mute_config))
 }
 
 /// "Mute X ▸" with the durations, or "Unmute X" while muted: what the click asks for.

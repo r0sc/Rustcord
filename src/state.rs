@@ -1666,7 +1666,7 @@ fn apply_overwrites(base: u64, ows: &[Overwrite], everyone: Id, my_roles: &[Id],
 }
 
 /// Effective mute: muted and the mute has no end time or ends in the future.
-fn mute_active(muted: bool, cfg: &Option<MuteConfig>) -> bool {
+pub(crate) fn mute_active(muted: bool, cfg: &Option<MuteConfig>) -> bool {
     let end = cfg.as_ref().and_then(|c| c.end_time.as_deref());
     muted
         && end.is_none_or(|t| {

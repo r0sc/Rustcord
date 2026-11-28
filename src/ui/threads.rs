@@ -221,17 +221,11 @@ fn with_level(flags: u32, bit: u32) -> u32 {
     (flags & !0b1110) | bit
 }
 
-/// A mute that is on and has not run out (`muted` with its `mute_config.end_time`).
-pub(super) fn mute_on(muted: bool, cfg: Option<&crate::model::MuteConfig>) -> bool {
-    let end = cfg.and_then(|c| c.end_time.as_deref());
-    muted && end.is_none_or(|t| chrono::DateTime::parse_from_rfc3339(t).map_or(true, |end| end > chrono::Utc::now()))
-}
-
 /// Mute thread ▸ (the durations) / Unmute thread, and Notifications ▸ (All messages, Only
 /// @mentions, Nothing) of a joined thread (thread menu, the panel's bell). One click, one request.
 fn notify_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: Id) {
     let text = cx.theme.colors.text.to_color32();
-    let Some((flags, muted)) = cx.state.channels.get(&t).and_then(|c| c.member.as_ref()).map(|m| (m.flags, mute_on(m.muted, m.mute_config.as_ref()))) else { return };
+    let Some((flags, muted)) = cx.state.channels.get(&t).and_then(|c| c.member.as_ref()).map(|m| (m.flags, crate::state::mute_active(m.muted, &m.mute_config))) else { return };
     let send = |cx: &mut UiCx<'_>, patch: ThreadSettings| cx.cmd.send(Command::Social(SocialCommand::SetThreadSettings { thread_id: t, patch }));
     // My own mute only: the parent's or the category's is not undone from here.
     if muted {
@@ -834,7 +828,6 @@ mod tests {
     fn a_level_keeps_the_other_flag_bits() {
         assert_eq!(with_level(0b0011, 4), 0b0101, "HAS_INTERACTED stays, ALL_MESSAGES goes");
         assert_eq!(with_level(1, 8), 9);
-        assert!(!mute_on(false, None) && mute_on(true, None));
     }
 
     #[test]
