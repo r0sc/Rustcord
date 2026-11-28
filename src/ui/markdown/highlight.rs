@@ -368,7 +368,8 @@ fn markup_runs(code: &str) -> Vec<(Kind, &str)> {
                 }
             }
         } else {
-            let end = rest[1..].find('<').map_or(rest.len(), |p| p + 1);
+            let s = rest.chars().next().map_or(1, char::len_utf8);
+            let end = rest[s..].find('<').map_or(rest.len(), |p| p + s);
             push_run(&mut out, Kind::Plain, i, i + end);
             i += end;
         }
@@ -446,7 +447,8 @@ fn css_selector(out: &mut Vec<(Kind, usize, usize)>, at: usize, s: &str) {
             push_run(out, Kind::String, at + i, at + i + end);
             i += end;
         } else {
-            let end = rest[1..].find(['/', '"', '\'']).map_or(rest.len(), |p| p + 1);
+            let s = rest.chars().next().map_or(1, char::len_utf8);
+            let end = rest[s..].find(['/', '"', '\'']).map_or(rest.len(), |p| p + s);
             push_run(out, Kind::Keyword, at + i, at + i + end);
             i += end;
         }
@@ -918,6 +920,13 @@ mod tests {
         // A property name is not a keyword, an unfinished rule does not hang.
         assert!(!kinds("css", "color: red;").iter().any(|(_, s)| s.contains("color")));
         assert_eq!(tokenize("css", "p { color").iter().map(|(_, s)| *s).collect::<String>(), "p { color");
+    }
+
+    #[test]
+    fn non_ascii_after_markup_and_css_does_not_panic() {
+        for (lang, code) in [("html", "<p>Über uns</p>"), ("html", "ä <b>x</b>"), ("css", "ä { color: red }"), ("css", "/* x */ä {}")] {
+            assert_eq!(tokenize(lang, code).iter().map(|(_, s)| *s).collect::<String>(), code);
+        }
     }
 
     #[test]
