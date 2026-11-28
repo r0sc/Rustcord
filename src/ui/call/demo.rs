@@ -18,7 +18,8 @@ use std::time::Instant;
 /// JPEG instead of `video`'s test desktop; README screenshots), `connect` (joining for the first
 /// 2 s after start, then connected: the island's dot and width; local state only), `speak` (with
 /// `people`: the first person speaks from 2 s to 4 s, `demo_speak`), `verify` (everyone has keys:
-/// View verification code in their menus; `verify-open` also opens the first person's dialog).
+/// View verification code in their menus; `verify-open` also opens the first person's dialog), `preview` (half a second
+/// in, two messages arrive in the call's channel: the new message previews).
 /// `RUSTCORD_CALL_DEMO` lists `flag` (offline demos only).
 pub(in crate::ui) fn demo_wants(flag: &str) -> bool {
     std::env::var_os("RUSTCORD_OFFLINE").is_some() && std::env::var("RUSTCORD_CALL_DEMO").is_ok_and(|f| f.split(',').any(|x| x.trim() == flag))
@@ -179,4 +180,31 @@ fn demo_frame(frames: &VideoFrames, key: VideoKey, (w, h): (u32, u32), desktop: 
             *p = [rgb[0], rgb[1], rgb[2], 255];
         }
     });
+}
+
+/// Test hook (`RUSTCORD_CALL_DEMO=preview`, offline only): a moment after the call opens two
+/// messages arrive in its channel (the first two other people), for the new message previews.
+pub(in crate::ui) fn demo_previews(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id) {
+    static START: OnceLock<Instant> = OnceLock::new();
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !demo_wants("preview") || DONE.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    if START.get_or_init(Instant::now).elapsed().as_secs_f32() < 0.5 {
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        return;
+    }
+    DONE.store(true, std::sync::atomic::Ordering::Relaxed);
+    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let me = cx.state.me.as_ref().map(|u| u.id);
+    let mut others: Vec<_> = cx.state.users.values().filter(|u| Some(u.id) != me).cloned().collect();
+    others.sort_by_key(|u| u.id);
+    let talk = [("Has anyone seen the build that went red this morning? It only fails on Linux.", 0), ("", 1)];
+    for (i, (text, attachments)) in talk.into_iter().enumerate() {
+        let Some(author) = others.get(i).cloned() else { continue };
+        let id = Id(((now_ms - 1_420_070_400_000) << 22) | (i as u64 + 1));
+        let mut m = crate::model::Message { id, channel_id: ch, author, content: text.into(), ..Default::default() };
+        m.attachments = (0..attachments).map(|_| crate::model::Attachment::default()).collect();
+        cx.state.messages.entry(ch).or_default().msgs.push(m);
+    }
 }

@@ -17,6 +17,7 @@
 pub(in crate::ui) mod menus;
 mod demo;
 mod preview;
+mod previews;
 pub(in crate::ui) mod soundboard;
 pub(in crate::ui) use demo::{demo, demo_wants};
 use demo::demo_speak;
@@ -100,6 +101,8 @@ pub struct CallUi {
     /// How many tiles the last pass left out, for the menu's label.
     hidden: usize,
     demo_done: bool,
+    /// New message previews in the corner (`previews.rs`).
+    previews: previews::State,
 }
 
 /// The connected (or joining) voice channel is the open channel: `main_layout` shows the call.
@@ -399,6 +402,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, chat_w: f32) {
         .frame(egui::Frame::new().fill(STAGE))
         .show(ui, |ui| header(ui, cx, ch));
     let chat = cx.view.call_ui.chat;
+    let now = ui.ctx().input(|i| i.time);
+    demo::demo_previews(ui.ctx(), cx, ch);
+    previews::sync(cx, ch, now, cx.settings.call_message_previews && !chat);
     let page = egui::Frame::new().fill(cx.theme.colors.background.to_color32());
     if chat && chat_w > 0.0 {
         let r = egui::Panel::right("call_chat")
@@ -422,7 +428,8 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, chat_w: f32) {
                 preview::dialog(ui, cx);
             }
         } else {
-            stage(ui, cx, ch)
+            stage(ui, cx, ch);
+            previews::show(ui, cx, ui.max_rect());
         }
     });
 }
@@ -459,6 +466,8 @@ fn view_menu(cx: &mut UiCx<'_>, more: &egui::Response) {
         if ui_state.hidden > 0 { format!("Show non-video participants ({} hidden)", ui_state.hidden) } else { "Show non-video participants".to_owned() },
         ui_state.focus.is_some(),
     );
+    let previews = &mut cx.settings.call_message_previews;
+    let mut toggled = false;
     egui::Popup::menu(more).align(egui::RectAlign::BOTTOM_END).gap(4.0).show(|ui| {
         messages::menu_setup(ui);
         if messages::menu_item(ui, &label, messages::MenuIcon::Check(!ui_state.hide_voice_only), text) {
@@ -468,7 +477,14 @@ fn view_menu(cx: &mut UiCx<'_>, more: &egui::Response) {
         if focused && messages::menu_item(ui, "Show members", messages::MenuIcon::Check(!ui_state.hide_strip), text) {
             ui_state.hide_strip = !ui_state.hide_strip;
         }
+        if messages::menu_item(ui, "Show new message previews", messages::MenuIcon::Check(*previews), text) {
+            *previews = !*previews;
+            toggled = true;
+        }
     });
+    if toggled && let Err(e) = cx.settings.save() {
+        cx.view.toast(format!("Could not save settings: {e}"), true);
+    }
 }
 
 /// The "Live" tag (badge role on `red`, the `danger_fill`; chip radius) whose left edge is

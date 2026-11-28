@@ -240,6 +240,8 @@ pub struct Settings {
     pub user_audio: Vec<crate::voice::levels::Entry>,
     /// Calls > View verification code > Mark as verified (crate::voice::dave): the code compared with that person, this device only.
     pub verified_codes: Vec<crate::voice::dave::Verified>,
+    /// Call view > More options > Show new message previews: a message in the call's channel pops up in the corner while its chat is closed.
+    pub call_message_previews: bool,
 }
 
 /// Notifications > Sounds (`src/sounds.rs`): Rustcord's own sounds.
@@ -467,6 +469,7 @@ impl Default for Settings {
             custom_names: Vec::new(),
             user_audio: Vec::new(),
             verified_codes: Vec::new(),
+            call_message_previews: true,
         }
     }
 }
