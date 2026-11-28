@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// `flags` bit of an attachment or embed that holds explicit or graphic media.
+pub const CONTAINS_EXPLICIT_MEDIA: u64 = 1 << 4;
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Attachment {
@@ -39,6 +42,12 @@ impl Attachment {
     }
     pub fn is_spoiler(&self) -> bool {
         self.filename.starts_with("SPOILER_") || self.flags & (1 << 3) != 0
+    }
+    /// Discord marked the file as explicit or graphic media (`CONTAINS_EXPLICIT_MEDIA`, 1 << 4).
+    /// UNVERIFIED: the bit follows the developer docs; no real payload was captured, so check one
+    /// with a flagged upload before relying on it. The media filter reads it (`ui/messages/media/filter.rs`).
+    pub fn explicit(&self) -> bool {
+        self.flags & CONTAINS_EXPLICIT_MEDIA != 0
     }
     /// A video upload (media: plays inline when MP4/MOV, else the can't-play card).
     pub fn is_video(&self) -> bool {
@@ -120,6 +129,20 @@ pub struct Embed {
     pub image: Option<EmbedMedia>,
     pub video: Option<EmbedMedia>,
     pub provider: Option<EmbedProvider>,
+    /// `CONTAINS_EXPLICIT_MEDIA` (1 << 4) marks an embed with explicit media; UNVERIFIED like the attachment bit.
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "is_zero_flags")]
+    pub flags: u64,
+}
+
+fn is_zero_flags(f: &u64) -> bool {
+    *f == 0
+}
+
+impl Embed {
+    /// Whether Discord marked this embed as explicit or graphic media.
+    pub fn explicit(&self) -> bool {
+        self.flags & CONTAINS_EXPLICIT_MEDIA != 0
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

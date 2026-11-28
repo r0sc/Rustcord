@@ -3294,6 +3294,7 @@ pub use header::chat_header;
 use media::media_parts;
 use menu::{delete_modal, hover_toolbar, message_menu, reaction_picker, toolbar_in_id};
 pub(in crate::ui) use menu::targets;
+pub(in crate::ui) use media::filter;
 #[cfg(test)]
 use media::{fit_size, natural_size};
 #[cfg(test)]

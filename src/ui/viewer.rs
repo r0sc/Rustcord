@@ -223,7 +223,15 @@ pub fn open(ctx: &egui::Context, cx: &mut UiCx<'_>, msg: &Message, author: Optio
     let shows = &cx.state.account.settings;
     let (uploads, links) = (shows.chat_shows(9), shows.chat_shows(10));
     let all = cx.state.spoilers_open();
-    let items = media_items(msg, uploads, links, |i| all || cx.view.revealed_spoilers.contains(&(msg.id, 1000 + i)));
+    let mut items = media_items(msg, uploads, links, |i| all || cx.view.revealed_spoilers.contains(&(msg.id, 1000 + i)));
+    // The media filter's covered files stay out of the lightbox (a Blur only once clicked open).
+    let seen = |keys: Vec<usize>| keys.into_iter().any(|k| cx.view.revealed_spoilers.contains(&(msg.id, k)));
+    let hidden: Vec<String> = (msg.attachments.iter().enumerate())
+        .filter(|(i, a)| messages::filter::hides(cx.state, seen(vec![1000 + i]), msg, a.explicit()))
+        .map(|(_, a)| a.url.clone())
+        .chain(msg.embeds.iter().enumerate().filter(|(i, e)| messages::filter::hides(cx.state, seen([4000 + i, 4000].into_iter().chain(2000..2010).collect()), msg, e.explicit())).filter_map(|(_, e)| embed_item(e)).map(|it| it.file_url))
+        .collect();
+    items.retain(|it| !hidden.contains(&it.file_url));
     let index = items.iter().position(|i| i.file_url == clicked.file_url);
     let items = if index.is_some() { items } else { vec![clicked.clone()] };
     open_items(ctx, cx, items, index.unwrap_or(0), author);

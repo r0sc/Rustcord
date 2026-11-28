@@ -1,6 +1,7 @@
 use super::*;
 
 mod audio;
+pub(in crate::ui) mod filter;
 mod mosaic;
 mod spoiler;
 mod textfile;
@@ -15,6 +16,7 @@ pub(super) fn media_parts(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &
     demo_files(ui, cx, lc, msg);
     demo_audio(ui, cx, lc, msg);
     demo_code(ui, cx, lc, msg);
+    filter::demo(ui, cx, lc, msg);
     for code in crate::ui::guild_card::invite::codes(&msg.content) {
         crate::ui::guild_card::invite::card(ui, cx, &lc.pal, &code, lc.me == Some(msg.author.id));
         ui.add_space(4.0);
@@ -198,7 +200,7 @@ fn attachments(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
             .iter()
             .map(|&i| {
                 let a = &msg.attachments[i];
-                mosaic::Tile { url: Box::new(move |w, h| Some(cdn::attachment_preview_url(a, w, h))), natural: natural_size(a.width, a.height), gif: is_gif(a), video: a.is_video(), spoiler: a.is_spoiler(), alt: a.alt(), chip, key: (msg.id, 1000 + i), item: Box::new(move || Some(super::super::viewer::attachment_item(a))) }
+                mosaic::Tile { url: Box::new(move |w, h| Some(cdn::attachment_preview_url(a, w, h))), natural: natural_size(a.width, a.height), gif: is_gif(a), video: a.is_video(), spoiler: a.is_spoiler(), veil: filter::veil(cx.state, msg, a.explicit()), alt: a.alt(), chip, key: (msg.id, 1000 + i), item: Box::new(move || Some(super::super::viewer::attachment_item(a))) }
             })
             .collect();
         let width = ui.available_width().min(MOSAIC_WIDTH);
@@ -224,6 +226,9 @@ fn attachments(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
         let shown = fit_size(natural, max);
         let key = (msg.id, 1000 + i);
         let hidden = hidden_word(cx, msg);
+        if filter::veiled(ui, cx, &pal, key, shown, filter::veil(cx.state, msg, a.explicit())) {
+            continue;
+        }
         if covered(a.is_spoiler(), cx.state.spoilers_open(), hidden, cx.view.revealed_spoilers.contains(&key)) {
             if cover(ui, &pal, shown, if a.is_spoiler() { "Spoiler" } else { "Hidden" }) {
                 cx.view.revealed_spoilers.insert(key);
@@ -355,6 +360,9 @@ fn embed(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e: &Embe
     if item.is_some() || matches!(kind, "image" | "gifv") {
         let max = media_box(ui, MAX_MEDIA);
         let size = e.thumbnail.as_ref().or(e.image.as_ref()).or(e.video.as_ref()).map_or(max, |m| fit_size(natural_size(m.width, m.height), max));
+        if filter::veiled(ui, cx, &lc.pal, (msg.id, 4000 + idx), size, filter::veil(cx.state, msg, e.explicit())) {
+            return;
+        }
         if embed_covered(ui, cx, lc, msg, size) {
             return;
         }
@@ -495,6 +503,9 @@ fn embed_media(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e:
     let px = fit_size(natural, max) * ui.ctx().pixels_per_point();
     // Only proxied media is shown; third-party hosts are never contacted directly.
     let Some(url) = cdn::embed_media_url(m, px.x.round() as u32, px.y.round() as u32) else { return };
+    if filter::veiled(ui, cx, &lc.pal, (msg.id, 4000), fit_size(natural, max), filter::veil(cx.state, msg, e.explicit())) {
+        return;
+    }
     if embed_covered(ui, cx, lc, msg, fit_size(natural, max)) {
         return;
     }
@@ -523,7 +534,7 @@ fn embed_mosaic(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e
     let tiles: Vec<mosaic::Tile> = all
         .iter()
         .enumerate()
-        .map(|(k, m)| mosaic::Tile { url: Box::new(move |w, h| cdn::embed_media_url(m, w, h)), natural: natural_size(m.width, m.height), gif: false, video: false, spoiler: false, alt: None, chip: false, key: (msg.id, 2000 + k), item: Box::new(move || super::super::viewer::embed_image_item(e, m)) })
+        .map(|(k, m)| mosaic::Tile { url: Box::new(move |w, h| cdn::embed_media_url(m, w, h)), natural: natural_size(m.width, m.height), gif: false, video: false, spoiler: false, veil: filter::veil(cx.state, msg, e.explicit()), alt: None, chip: false, key: (msg.id, 2000 + k), item: Box::new(move || super::super::viewer::embed_image_item(e, m)) })
         .collect();
     if let Some(k) = mosaic::draw(ui, cx, lc, msg, &tiles, width.min(MOSAIC_WIDTH))
         && let Some(item) = super::super::viewer::embed_image_item(e, all[k])

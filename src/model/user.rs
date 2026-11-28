@@ -34,6 +34,10 @@ pub struct User {
     /// until Discord sends one of them nothing shows. Personal data: never written to the cache.
     #[serde(alias = "age_verification_status", deserialize_with = "age_from_wire", skip_serializing)]
     pub age_group: u8,
+    /// Whether my account may open age-restricted channels and servers (READY `user.nsfw_allowed`;
+    /// false for teens, null when unknown). Personal data: never written to the cache.
+    #[serde(skip_serializing)]
+    pub nsfw_allowed: Option<bool>,
     /// Private flags (only sent for me): 1 << 4 = SMS 2FA on (My Account > SMS Backup).
     #[serde(deserialize_with = "null_default", skip_serializing_if = "is_zero")]
     pub flags: u64,
@@ -147,6 +151,12 @@ fn age_from_wire<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error>
 }
 
 impl User {
+    /// Discord does not let this account see adult content: a teen, or `nsfw_allowed` false. It cannot
+    /// open age-restricted channels or unblur flagged media.
+    pub fn age_blocked(&self) -> bool {
+        self.age_group == 2 || self.nsfw_allowed == Some(false)
+    }
+
     /// "Adult", "Teen" or "Unconfirmed"; None while the account does not tell.
     pub fn age_group_label(&self) -> Option<&'static str> {
         [None, Some("Adult"), Some("Teen"), Some("Unconfirmed")].get(usize::from(self.age_group)).copied().flatten()

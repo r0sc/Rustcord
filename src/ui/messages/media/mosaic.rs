@@ -17,6 +17,8 @@ pub(in crate::ui::messages) struct Tile<'a> {
     /// A video: its first frame with a play disc; a click opens the lightbox, which plays it.
     pub video: bool,
     pub spoiler: bool,
+    /// What the media filter does with it (`filter.rs`).
+    pub veil: super::filter::Level,
     pub alt: Option<&'a str>,
     /// Whether the ALT chip shows ("With image descriptions").
     pub chip: bool,
@@ -93,6 +95,9 @@ pub(in crate::ui::messages) fn draw(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &L
     for (i, (tile, cell)) in tiles.iter().zip(&rects).enumerate() {
         let rect = cell.translate(area.min.to_vec2());
         if !ui.is_rect_visible(rect) {
+            continue;
+        }
+        if ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| super::filter::veiled(ui, cx, &pal, tile.key, rect.size(), tile.veil)).inner {
             continue;
         }
         if covered(tile.spoiler, cx.state.spoilers_open(), hidden, cx.view.revealed_spoilers.contains(&tile.key)) {
