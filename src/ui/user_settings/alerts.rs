@@ -12,7 +12,23 @@ use egui::{ComboBox, Key, RichText, TextEdit, WidgetInfo, vec2};
 
 /// True when `cx.settings` changed (the caller saves).
 pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
+    text_to_speech(ui, cx);
     quiet_hours(ui, cx) | keyword_alerts(ui, cx)
+}
+
+/// Text-to-speech notifications: read every message aloud (all channels, the open channel, never).
+/// This device only; kept by `plugins::voice::tts` in a file of its own, so nothing here saves settings.
+fn text_to_speech(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    use crate::config::TtsScope as T;
+    use crate::plugins::voice::tts;
+    section(ui, cx.theme, "Text-to-speech notifications");
+    let mut scope = tts::notify_scope();
+    let hint_text = "Reads new messages aloud. Never while Streamer Mode is on, for blocked or ignored people, in muted channels and servers or in quiet hours. Your own messages are not read.";
+    if super::choice_row(ui, cx.theme, "tts_notifications", "Read messages aloud from", Some(hint_text), &mut scope, &[(T::All, "All channels"), (T::Current, "The open channel"), (T::Never, "Never")])
+        && let Err(e) = tts::set_notify_scope(scope)
+    {
+        cx.view.toast(format!("Could not save this setting: {e}"), true);
+    }
 }
 
 fn quiet_hours(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {

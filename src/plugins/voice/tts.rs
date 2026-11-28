@@ -1,7 +1,9 @@
 //! Text-to-speech for `/tts` (chat-005, app-014): which of my messages go out with `tts: true`,
 //! and which incoming ones are read aloud on the narrator's speech thread (`super::say`).
 //! Settings: Accessibility > "Allow the /tts command" (synced, 6.16, on unless set off) and the
-//! device's "Read /tts messages from" (`Settings::tts_scope`) and rate.
+//! device's "Read /tts messages from" (`Settings::tts_scope`) and rate. Notifications >
+//! "Text-to-speech notifications" reads every message aloud (all channels, the open channel, never;
+//! never by default), kept in a small file of its own next to settings.toml.
 
 use crate::config::{Settings, TtsScope};
 use crate::model::{GatewayEvent, Id, Message};
@@ -48,6 +50,69 @@ fn wanted(allowed: bool, scope: TtsScope, open_channel: bool, streamer: bool, hi
     }
 }
 
+/// Notifications > Text-to-speech notifications: whose messages (not only `/tts` ones) are read
+/// aloud on this device. Never until set. Its own file (`tts-notifications`, one word), so it needs
+/// no field in `Settings`.
+pub fn notify_scope() -> TtsScope {
+    let mut s = NOTIFY.lock().unwrap_or_else(|e| e.into_inner());
+    *s.get_or_insert_with(|| std::fs::read_to_string(notify_file()).ok().and_then(|t| parse_scope(&t)).unwrap_or(TtsScope::Never))
+}
+
+/// The scope in use: read from the file once per run, then what `set_notify_scope` set.
+static NOTIFY: Mutex<Option<TtsScope>> = Mutex::new(None);
+
+/// Sets the scope for this run and saves it.
+pub fn set_notify_scope(scope: TtsScope) -> Result<(), String> {
+    *NOTIFY.lock().unwrap_or_else(|e| e.into_inner()) = Some(scope);
+    crate::config::write_atomic(&notify_file(), scope_name(scope).as_bytes())
+}
+
+fn notify_file() -> std::path::PathBuf {
+    crate::config::paths().config_dir.join("tts-notifications")
+}
+
+fn scope_name(s: TtsScope) -> &'static str {
+    match s {
+        TtsScope::All => "all",
+        TtsScope::Current => "current",
+        TtsScope::Never => "never",
+    }
+}
+
+fn parse_scope(t: &str) -> Option<TtsScope> {
+    [TtsScope::All, TtsScope::Current, TtsScope::Never].into_iter().find(|s| scope_name(*s) == t.trim())
+}
+
+/// Whether an ordinary message is read aloud: the scope fits, and it is not mine, not from a blocked
+/// or ignored person, not in a muted channel or server, not in Streamer Mode or quiet hours.
+fn every_message_wanted(scope: TtsScope, open_channel: bool, mine: bool, hidden: bool, muted: bool, streamer: bool, quiet: bool) -> bool {
+    !mine && !hidden && !muted && !streamer && !quiet && match scope {
+        TtsScope::All => true,
+        TtsScope::Current => open_channel,
+        TtsScope::Never => false,
+    }
+}
+
+/// What to say for any message created now when Text-to-speech notifications are on; None to stay
+/// quiet. In another channel than the open one it names the channel. Called like `read_aloud`.
+pub fn read_every_message(state: &AppState, settings: &Settings, ev: &GatewayEvent, open: Option<Id>) -> Option<String> {
+    let GatewayEvent::MessageCreate(msg) = ev else { return None };
+    let scope = notify_scope();
+    if scope == TtsScope::Never || !state.can_view(msg.channel_id) {
+        return None;
+    }
+    let guild = state.channels.get(&msg.channel_id).and_then(|c| c.guild_id);
+    let muted = state.is_channel_muted(msg.channel_id) || guild.is_some_and(|g| state.is_guild_muted(g));
+    let (mine, hidden) = (state.is_me(msg.author.id), state.is_hidden_author(msg.author.id));
+    let quiet = settings.quiet_hours.quiet_now();
+    let here = open == Some(msg.channel_id);
+    if !every_message_wanted(scope, here, mine, hidden, muted, settings.streamer.enabled, quiet) {
+        return None;
+    }
+    let text = spoken(state, msg);
+    Some(if here || guild.is_none() { text } else { text.replacen(" says ", &format!(" in {} says ", state.channel_name(msg.channel_id)), 1) })
+}
+
 /// What to say for a message created now: "<name> says <text>", or None to stay quiet. Called
 /// before the state takes the event (the author is checked against the hidden list).
 pub fn read_aloud(state: &AppState, settings: &Settings, ev: &GatewayEvent, open: Option<Id>) -> Option<String> {
@@ -88,6 +153,30 @@ mod tests {
         mark("tts-nonce-1");
         assert!(is_tts("tts-nonce-1"));
         assert!(!is_tts("tts-nonce-2"));
+    }
+
+    #[test]
+    fn the_notification_scope_is_a_word_in_a_file() {
+        for s in [TtsScope::All, TtsScope::Current, TtsScope::Never] {
+            assert_eq!(parse_scope(scope_name(s)), Some(s));
+        }
+        assert_eq!(parse_scope(" all
+"), Some(TtsScope::All));
+        assert_eq!(parse_scope("everything"), None);
+    }
+
+    #[test]
+    fn every_message_is_read_only_where_it_may_be() {
+        use TtsScope::*;
+        let w = |scope, open, mine, hidden, muted, streamer, quiet| every_message_wanted(scope, open, mine, hidden, muted, streamer, quiet);
+        assert!(w(All, false, false, false, false, false, false));
+        assert!(!w(Current, false, false, false, false, false, false) && w(Current, true, false, false, false, false, false));
+        assert!(!w(Never, true, false, false, false, false, false), "the default");
+        assert!(!w(All, true, true, false, false, false, false), "not my own messages");
+        assert!(!w(All, true, false, true, false, false, false), "blocked or ignored");
+        assert!(!w(All, true, false, false, true, false, false), "muted channel or server");
+        assert!(!w(All, true, false, false, false, true, false), "Streamer Mode");
+        assert!(!w(All, true, false, false, false, false, true), "quiet hours");
     }
 
     #[test]
