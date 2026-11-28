@@ -547,6 +547,11 @@ pub(super) fn stage(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
     }
     lights.set(slot, Shape::Vec(glow));
     controls(ui, cx, bar);
+    // The call area above a DM has no header, so the view options (Show non-video participants) get their own button at the bar's right end.
+    if !lit && bar.width() >= 560.0 {
+        let more = stage_button(ui, Rect::from_center_size(pos2(bar.right() - 32.0, bar.center().y), Vec2::splat(32.0)), "call_more_dm", Icon::More, "More options", false);
+        view_menu(cx, &more);
+    }
 }
 
 fn grid_view(ui: &mut egui::Ui, cx: &mut UiCx<'_>, tiles: &[Tile], area: Rect, glow: &mut Vec<Shape>) {
