@@ -71,7 +71,7 @@ pub(in crate::ui) fn current(ctx: &egui::Context, state: &AppState, ch: Id) -> O
 }
 
 /// Draws the gate; "Continue" remembers the answer for this channel until Rustcord closes.
-pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, gate: Gate) {
+pub(in crate::ui) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, gate: Gate) {
     let src_channel = cx.state.channels.get(&ch).map(|c| source(cx.state, c));
     let src = src_channel.map_or(ch, |c| c.id);
     let server = src_channel.is_some_and(|c| server_restricted(cx.state, c));

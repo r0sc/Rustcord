@@ -92,6 +92,10 @@ fn same_query(a: &ThreadQuery, b: &ThreadQuery) -> bool {
 /// The forum page: top bar, filters, then the post cards.
 pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, forum: Id) {
     let pal = Pal::new(cx.theme);
+    // An age-restricted forum or 18+ server asks first, like a chat; no posts are listed before.
+    if let Some(g) = super::messages::gate::current(ui.ctx(), cx.state, forum) {
+        return super::messages::gate::show(ui, cx, &pal, forum, g);
+    }
     let Some(f) = cx.state.channels.get(&forum) else { return };
     let default_sort = if f.default_sort_order == Some(1) { ThreadSort::Created } else { ThreadSort::LastActivity };
     let default_gallery = f.kind == channel_type::GUILD_MEDIA || f.default_forum_layout == Some(2);
