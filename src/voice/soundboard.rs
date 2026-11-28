@@ -178,7 +178,7 @@ pub enum Source {
 pub struct Store {
     pub defaults: Vec<Sound>,
     pub guilds: HashMap<Id, Vec<Sound>>,
-    /// Asked for (or answered); a failed one is taken out again so the next opening retries.
+    /// Asked for (or answered); a failed one stays in until Try again clears the set.
     pub requested: HashSet<Source>,
     /// The last failure, for the picker's empty state.
     pub error: Option<String>,
@@ -234,10 +234,8 @@ impl Store {
                 self.set_guild(g, list);
                 self.error = None;
             }
-            (src, Err(e)) => {
-                self.requested.remove(&src);
-                self.error = Some(e);
-            }
+            // Stays "asked": only the user's Try again (`requested.clear()`) sends it once more.
+            (_, Err(e)) => self.error = Some(e),
         }
     }
 }
@@ -430,7 +428,9 @@ mod tests {
         assert!(!store(|s| s.want(Source::Guild(Id(88)))), "known: no request");
         assert!(store(|s| s.want(Source::Guild(Id(90)))) && !store(|s| s.want(Source::Guild(Id(90)))), "asked once");
         store(|s| s.answered(Source::Guild(Id(90)), Err("x".into())));
-        assert!(store(|s| s.want(Source::Guild(Id(90)))), "a failed request can be sent again");
+        assert!(!store(|s| s.want(Source::Guild(Id(90)))), "a failed request is not sent on its own");
+        store(|s| s.requested.clear());
+        assert!(store(|s| s.want(Source::Guild(Id(90)))), "Try again sends it once more");
         forget();
     }
 
