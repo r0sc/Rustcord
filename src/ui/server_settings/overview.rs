@@ -4,6 +4,7 @@ mod danger;
 mod safety;
 mod system;
 
+pub(super) use danger::{delete_dialog, delete_open, open_delete};
 pub(super) use safety::safety;
 pub(super) use system::demo_config;
 

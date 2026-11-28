@@ -1,6 +1,8 @@
 //! The owner's part of Server overview: "Server ownership" (hand the server to a member, behind
 //! an acknowledgement and the 2FA prompt) and the danger zone. The drafts live in egui memory
-//! under the guild's id; nothing is sent until the dialog's own button is clicked.
+//! under the guild's id; nothing is sent until the dialog's own button is clicked. The Delete
+//! server question belongs to the whole Server Settings layer (the red nav row opens it from
+//! any page), so the shell draws it: `open_delete`, `delete_dialog`.
 
 use super::*;
 use crate::ui::{dialog_closable, dialog_text};
@@ -8,8 +10,6 @@ use crate::ui::{dialog_closable, dialog_text};
 #[derive(Clone, Default)]
 struct Form {
     transfer: Option<Transfer>,
-    /// Delete server: what has been typed of the name.
-    delete: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -21,6 +21,16 @@ struct Transfer {
 
 fn form_id(guild_id: Id) -> egui::Id {
     egui::Id::unique(("rc_server_danger", guild_id.0))
+}
+
+/// Where the Delete server question keeps what has been typed of the name (None = closed).
+fn delete_id(guild_id: Id) -> egui::Id {
+    egui::Id::unique(("rc_server_delete", guild_id.0))
+}
+
+/// Opens the Delete server question (the Overview button, the red nav row).
+pub(in crate::ui::server_settings) fn open_delete(ctx: &egui::Context, guild_id: Id) {
+    ctx.data_mut(|d| d.insert_temp(delete_id(guild_id), Some(String::new())));
 }
 
 /// Members I could hand the server to: not me, not a bot, matching `q` by name, nick or id.
@@ -62,9 +72,8 @@ pub(super) fn ownership(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     hint(ui, cx.theme, "Deletes the server, its channels and messages for everyone. This can't be undone.");
     ui.add_space(8.0);
     if danger_button(ui, &pal, "Delete server", true).clicked() {
-        form.delete = Some(String::new());
+        open_delete(ui.ctx(), guild_id);
     }
-    delete_dialog(ui.ctx(), cx, guild_id, &mut form);
     ui.data_mut(|d| d.insert_temp(fid, form));
 }
 
@@ -73,17 +82,29 @@ fn name_matches(typed: &str, name: &str) -> bool {
     !name.is_empty() && typed.trim() == name
 }
 
-fn delete_dialog(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, form: &mut Form) {
-    let Some(typed) = form.delete.as_mut() else { return };
+/// Whether the Delete server question is open (Esc then answers it, not the layer).
+pub(in crate::ui::server_settings) fn delete_open(ctx: &egui::Context, guild_id: Id) -> bool {
+    matches!(ctx.data(|d| d.get_temp::<Option<String>>(delete_id(guild_id))), Some(Some(_)))
+}
+
+/// The Delete server question while it is open (drawn by the shell on every page).
+pub(in crate::ui::server_settings) fn delete_dialog(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
+    let id = delete_id(guild_id);
+    let Some(Some(mut typed)) = ctx.data(|d| d.get_temp::<Option<String>>(id)) else { return };
+    let kept = run_delete_dialog(ctx, cx, guild_id, &mut typed);
+    ctx.data_mut(|d| d.insert_temp(id, kept.then_some(typed)));
+}
+
+/// One frame of the question: false once it is answered or gone.
+fn run_delete_dialog(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, typed: &mut String) -> bool {
     let theme = cx.theme.clone();
     let op = AccountCommand::DeleteGuild { guild_id }.op();
     let status = cx.state.account.ops.get(&op).cloned();
     // Gone: the gateway's GUILD_DELETE removed it; leave its settings.
     if matches!(status, Some(OpState::Done(_))) {
         cx.state.account.ops.remove(&op);
-        form.delete = None;
         cx.view.server_settings = None;
-        return;
+        return false;
     }
     let busy = status == Some(OpState::Pending);
     let name = cx.state.guild(guild_id).map(|g| g.name.clone()).unwrap_or_default();
@@ -108,8 +129,9 @@ fn delete_dialog(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, form: &mu
         cx.cmd.send(Command::Account(AccountCommand::DeleteGuild { guild_id }));
     } else if !busy && (esc || resp.inner == Some(false) || resp.should_close()) {
         cx.state.account.ops.remove(&op);
-        form.delete = None;
+        return false;
     }
+    true
 }
 
 fn transfer_dialog(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, form: &mut Form, op: AccountOp) {

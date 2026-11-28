@@ -6,7 +6,10 @@
 //! permissions: `UpdateRole`, `DeleteRole`), Emoji (`UploadEmoji` with an `rfd` picker,
 //! `DeleteEmoji`); User Management: Members (op 37 list + `ChatCommand::SearchMembers`; roles,
 //! nickname, kick, ban through server_menu.rs), Invites (`InvitesView` + `FetchGuildInvites`,
-//! `DeleteInvite`), Bans (`BansView` + `FetchBans` paging, `Unban`). `Page::Channel` is Edit
+//! `DeleteInvite`), Bans (`BansView` + `FetchBans` paging, `Unban`); Moderation: Safety Setup
+//! (verification level, explicit media filter: `UpdateGuild`; 2FA requirement: `SetGuildMfa`);
+//! last, the owner's red Delete server row (its question is drawn here, over any page; the
+//! guild's own settings come from `fetch_config`). `Page::Channel` is Edit
 //! Channel / Edit Category with its own nav: Overview (name, topic, slowmode, age-restricted,
 //! category: `UpdateChannel`), Permissions (overwrites: `SetPermissionOverwrite` /
 //! `DeletePermissionOverwrite`), Delete Channel.
@@ -291,7 +294,8 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
     };
     cx.view.server_settings = Some((guild_id, page));
     enter(cx, guild_id, page);
-    let (mut pick, mut tab, mut delete) = (None, None, false);
+    let (mut pick, mut tab, mut delete, mut delete_server) = (None, None, false, false);
+    let asking = delete_open(ui.ctx(), guild_id);
     let close_now = settings_layer(
         ui,
         cx,
@@ -331,6 +335,11 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
                         }
                     }
                 }
+                // Last row, as in Discord: the owner's red Delete Server, asking first.
+                if cx.state.account_check(&AccountCommand::DeleteGuild { guild_id }).is_ok() {
+                    ui.add_space(8.0);
+                    delete_server = nav_item(ui, cx.theme, Icon::Trash, "Delete server", false, true);
+                }
             }
         },
         |ui, cx| match page {
@@ -353,10 +362,15 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
         let s = &mut cx.view.server_settings_ui;
         (s.perms_tab, s.channel, s.target, s.overwrite) = (perms, ChannelPatch::default(), None, None);
     }
+    if delete_server {
+        open_delete(ui.ctx(), guild_id);
+    }
+    // The question belongs to the layer, not to Overview: the nav row opens it from any page.
+    delete_dialog(ui.ctx(), cx, guild_id);
     if delete && let Page::Channel(c) = page {
         server_menu::ask_delete_channel(cx.view, cx.state, c);
     }
-    if close_now {
+    if close_now && !asking {
         close(cx);
     }
 }
@@ -535,7 +549,7 @@ mod roles;
 pub(in crate::ui) use channel::SLOWMODE;
 use channel::{channel_overview, channel_permissions};
 use members::{bans, invites, members};
-use overview::{EMOJI_PX, emoji, overview, reset, safety};
+use overview::{EMOJI_PX, delete_dialog, delete_open, emoji, open_delete, overview, reset, safety};
 use roles::{PERMS, PermRow, T, V, role_editor, roles};
 
 #[cfg(test)]
