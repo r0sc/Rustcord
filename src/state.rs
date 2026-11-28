@@ -517,8 +517,7 @@ impl AppState {
                 } else {
                     self.hidden_authors.remove(&r.id);
                 }
-                self.on_relationship(r);
-                return None;
+                return self.on_relationship(r);
             }
             GatewayEvent::RelationshipRemove { id } => {
                 self.hidden_authors.remove(&id);

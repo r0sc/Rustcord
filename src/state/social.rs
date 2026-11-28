@@ -575,10 +575,11 @@ impl AppState {
 
     /// RELATIONSHIP_ADD (full; every type change arrives as one) / RELATIONSHIP_UPDATE (partial:
     /// nickname, user_ignored, since).
-    pub(super) fn on_relationship(&mut self, mut r: Relationship) {
+    pub(super) fn on_relationship(&mut self, mut r: Relationship) -> Option<super::Notification> {
         if let Some(u) = r.user.take() {
             self.users.insert(u.id, u);
         }
+        let (id, was) = (r.id, self.social.relationships.get(&r.id).map(|o| o.kind));
         let map = &mut self.social.relationships;
         if let Some(old) = map.get_mut(&r.id) {
             if r.kind == 0 || r.kind == old.kind {
@@ -596,6 +597,10 @@ impl AppState {
         } else if map.len() < MAX_RELATIONSHIPS {
             map.insert(r.id, r);
         }
+        let now = self.social.relationships.get(&id)?;
+        let (title, what) = friend_news(was, now.kind, now.is_spam_request || now.user_ignored)?;
+        let body = format!("{} {what}", self.friend_name(id));
+        Some(super::Notification { channel_id: Id(0), message_id: None, title: title.into(), body, author_id: Some(id), mentioned: false })
     }
 
     /// The social `GatewayEvent`s (threads, recipients, mentions, notes).
@@ -777,6 +782,16 @@ fn push_profile(p: &mut VecDeque<ProfileEntry>, e: ProfileEntry) {
     p.push_back(e);
     while p.len() > PROFILE_CACHE {
         p.pop_front();
+    }
+}
+
+/// A relationship change worth a notification (extra-029): a new request to me (not a spam
+/// request, not from someone I ignore) or my request answered. (`was` None: not known before.)
+fn friend_news(was: Option<u8>, now: u8, quiet: bool) -> Option<(&'static str, &'static str)> {
+    match (was, now) {
+        (w, relationship_type::INCOMING) if w != Some(relationship_type::INCOMING) && !quiet => Some(("Friend request", "sent you a friend request")),
+        (Some(relationship_type::OUTGOING), relationship_type::FRIEND) => Some(("Friend request accepted", "accepted your friend request")),
+        _ => None,
     }
 }
 
@@ -1296,4 +1311,20 @@ mod tests {
         assert_eq!(s.unread_channels(), [Id(300)]);
         assert!(s.mark_all_read(&[TEXT]).is_empty(), "already read");
     }
+    #[test]
+    fn requests_to_me_and_answers_to_mine_notify() {
+        let mut s = AppState::default();
+        let up = |s: &mut AppState, r: Relationship| s.apply_gateway(GatewayEvent::RelationshipUpsert(r), None);
+        let n = up(&mut s, Relationship { user: Some(User { id: OTHER, username: "olive".into(), ..Default::default() }), ..rel(OTHER, 3) }).expect("incoming request");
+        assert_eq!((n.title.as_str(), n.body.as_str(), n.author_id), ("Friend request", "olive sent you a friend request", Some(OTHER)));
+        assert!(up(&mut s, rel(OTHER, 3)).is_none(), "the same request again");
+        assert!(up(&mut s, rel(Id(5), 4)).is_none(), "my own request going out");
+        let n = up(&mut s, rel(Id(5), 1)).expect("accepted");
+        assert_eq!(n.title, "Friend request accepted");
+        assert!(up(&mut s, rel(OTHER, 1)).is_none(), "accepting a request myself");
+        assert!(up(&mut s, Relationship { is_spam_request: true, ..rel(Id(6), 3) }).is_none(), "spam requests stay quiet");
+        assert!(up(&mut s, Relationship { user_ignored: true, ..rel(Id(7), 3) }).is_none(), "ignored people too");
+        assert!(friend_news(None, relationship_type::FRIEND, false).is_none(), "a friend appearing (READY-like)");
+    }
+
 }
