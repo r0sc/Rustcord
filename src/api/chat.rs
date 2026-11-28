@@ -661,4 +661,30 @@ mod tests {
         assert_eq!(k.route, "GET /channels/{channel_id}/messages/{id}/reactions/{emoji}");
         assert_ne!(k, route_key("PUT", "/api/v9/channels/1/messages/2/reactions/blob:9/@me"));
     }
+
+    #[test]
+    fn a_component_click_is_an_interaction_of_type_3() {
+        let click = |kind, values| crate::backend::ComponentClick {
+            guild_id: Some(Id(1)),
+            channel_id: Id(2),
+            message_id: Id(3),
+            message_flags: 64,
+            application_id: Id(4),
+            session_id: "sess".into(),
+            nonce: "n".into(),
+            custom_id: "ok".into(),
+            component_type: kind,
+            values,
+        };
+        let b = click(2, None).body();
+        assert_eq!((b["type"].as_u64(), b["nonce"].as_str(), b["session_id"].as_str(), b["message_flags"].as_u64()), (Some(3), Some("n"), Some("sess"), Some(64)));
+        assert_eq!((&b["message_id"], &b["channel_id"], &b["guild_id"], &b["application_id"]), (&json!(Id(3)), &json!(Id(2)), &json!(Id(1)), &json!(Id(4))));
+        assert_eq!((b["data"]["component_type"].as_u64(), b["data"]["custom_id"].as_str()), (Some(2), Some("ok")));
+        assert!(b["data"].get("values").is_none(), "a button has no values");
+        let b = click(3, Some(vec!["a".into(), "b".into()])).body();
+        assert_eq!((b["data"]["component_type"].as_u64(), &b["data"]["values"]), (Some(3), &json!(["a", "b"])));
+        let mut dm = click(2, None);
+        dm.guild_id = None;
+        assert!(dm.body().get("guild_id").is_none(), "no server in a DM");
+    }
 }
