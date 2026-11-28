@@ -48,7 +48,7 @@ const SPINE_X: f32 = 26.0;
 /// Rows of the Threads popout.
 const LIST_ROW_H: f32 = 52.0;
 /// Auto-archive choices (minutes).
-pub(super) const ARCHIVE_AFTER: [(u32, &str); 4] = [(60, "1 Hour"), (1440, "24 Hours"), (4320, "3 Days"), (10080, "1 Week")];
+pub(super) const ARCHIVE_AFTER: [(u32, &str); 4] = [(60, "1 hour"), (1440, "24 hours"), (4320, "3 days"), (10080, "1 week")];
 /// A created thread / post not opened by then failed (its error was toasted).
 const PENDING_MS: u64 = 30_000;
 
@@ -638,7 +638,7 @@ pub(super) fn field_label(ui: &mut egui::Ui, pal: &Pal, text: &str) {
 
 /// Auto-archive picker (`ARCHIVE_AFTER`).
 pub(super) fn archive_combo(ui: &mut egui::Ui, salt: &str, minutes: &mut u32) {
-    let current = ARCHIVE_AFTER.iter().find(|(m, _)| m == minutes).map_or("3 Days", |(_, l)| l);
+    let current = ARCHIVE_AFTER.iter().find(|(m, _)| m == minutes).map_or("3 days", |(_, l)| l);
     egui::ComboBox::from_id_salt(salt).selected_text(current).width(160.0).show_ui(ui, |ui| {
         for (m, label) in ARCHIVE_AFTER {
             ui.selectable_value(minutes, m, label);

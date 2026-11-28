@@ -56,7 +56,7 @@ impl EditThread {
         tags.truncate(MAX_TAGS);
         ChannelPatch {
             name: (name != ch.name.as_deref().unwrap_or_default()).then(|| name.to_owned()),
-            auto_archive_duration: (self.archive != meta.map_or(0, |m| m.auto_archive_duration)).then_some(self.archive),
+            auto_archive_duration: (self.archive != valid_archive(meta.map_or(0, |m| m.auto_archive_duration), 4320)).then_some(self.archive),
             slowmode: (manage && self.slowmode != ch.rate_limit_per_user).then_some(self.slowmode),
             invitable: (ch.kind == channel_type::PRIVATE_THREAD && self.invitable != meta.and_then(|m| m.invitable).unwrap_or(INVITABLE_DEFAULT)).then_some(self.invitable),
             locked: (manage && self.locked != meta.is_some_and(|m| m.locked)).then_some(self.locked),
@@ -112,6 +112,14 @@ pub(in crate::ui) fn menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: Id) {
     ui.separator();
     if rights.edit && menu_item(ui, &format!("Edit {noun}"), MenuIcon::Icon(Icon::Edit), pal.text) {
         cx.view.threads_ui.edit = Some(EditThread::new(ui.ctx().clone(), &ch));
+    }
+    if rights.manage {
+        let locked = ch.thread_metadata.as_ref().is_some_and(|m| m.locked);
+        let label = format!("{} {noun}", if locked { "Unlock" } else { "Lock" });
+        if menu_item(ui, &label, MenuIcon::Icon(if locked { Icon::Unlock } else { Icon::Lock }), pal.text) {
+            let patch = ChannelPatch { locked: Some(!locked), ..ChannelPatch::default() };
+            cx.cmd.send(Command::Account(AccountCommand::UpdateChannel { channel_id: t, patch }));
+        }
     }
     if is_post && rights.manage {
         let pinned = ch.flags & PINNED != 0;
@@ -180,7 +188,7 @@ pub(in crate::ui) fn show(cx: &mut UiCx<'_>) {
             }
             enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             field_label(ui, &pal, "Hide after inactivity");
-            archive_combo(ui, "rc_edit_thread_archive", &mut e.archive);
+            super::super::server_menu::choice(ui, "rc_edit_thread_archive", &mut e.archive, &ARCHIVE_AFTER);
             field_label(ui, &pal, "Slowmode");
             ui.add_enabled_ui(rights.manage, |ui| super::super::server_menu::choice(ui, "rc_edit_thread_slowmode", &mut e.slowmode, &super::super::server_settings::SLOWMODE))
                 .response
@@ -188,7 +196,7 @@ pub(in crate::ui) fn show(cx: &mut UiCx<'_>) {
             if ch.kind == channel_type::PRIVATE_THREAD {
                 toggle_row(ui, &pal, "Allow members to invite others", "Otherwise only moderators can add people.", &mut e.invitable, true);
             }
-            toggle_row(ui, &pal, "Lock thread", "Only moderators can unarchive a locked thread.", &mut e.locked, rights.manage);
+            toggle_row(ui, &pal, if is_post { "Lock post" } else { "Lock thread" }, if is_post { "Only moderators can unarchive a locked post." } else { "Only moderators can unarchive a locked thread." }, &mut e.locked, rights.manage);
             if is_post && !tags.is_empty() {
                 field_label(ui, &pal, "Tags");
                 ui.horizontal_wrapped(|ui| {
@@ -246,6 +254,13 @@ mod tests {
         let e = EditThread::new(egui::Context::default(), &ch);
         assert_eq!(e.patch(&ch, true), ChannelPatch::default());
         assert_eq!(e.patch(&ch, false), ChannelPatch::default());
+    }
+
+    #[test]
+    fn a_thread_without_metadata_is_untouched_too() {
+        let ch = Channel { thread_metadata: None, ..thread(channel_type::PUBLIC_THREAD) };
+        let e = EditThread::new(egui::Context::default(), &ch);
+        assert_eq!(e.patch(&ch, true).auto_archive_duration, None);
     }
 
     #[test]

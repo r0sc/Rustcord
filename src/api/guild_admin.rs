@@ -30,9 +30,9 @@ const MAX_BAN_DELETE_SECS: u32 = 604_800;
 const MAX_INVITE_AGE: u32 = 5_184_000;
 const MAX_INVITE_USES: u32 = 100;
 const MAX_SLOWMODE: u32 = 21_600;
-/// `auto_archive_duration` values (minutes): 1 hour, 24 hours, 3 days, 1 week.
 const MAX_FORUM_TAGS: usize = 20;
 const MAX_POST_TAGS: usize = 5;
+/// `auto_archive_duration` values (minutes): 1 hour, 24 hours, 3 days, 1 week.
 const ARCHIVE_MINUTES: [u32; 4] = [60, 1440, 4320, 10_080];
 /// Channel types `POST /guilds/{g}/channels` takes: text, voice, category, announcement, stage, forum.
 const CHANNEL_KINDS: [u8; 6] = [0, 2, 4, 5, 13, 15];
