@@ -8,6 +8,7 @@
 use super::{field_label, switch_row};
 use crate::backend::{Command, CommandSender};
 use crate::config::{InputProfile, Settings};
+use crate::ui::call::menus::{device_icon, device_row};
 use crate::ui::messages::Pal;
 use crate::ui::{hint, section};
 use crate::voice::InputMode;
@@ -39,7 +40,8 @@ impl VoiceForm {
     }
 }
 
-/// Test hook (offline only): `RUSTCORD_VOICE_DEMO=reset` opens the reset question with the page.
+/// Test hook (offline only): `RUSTCORD_VOICE_DEMO=reset` opens the reset question with the page,
+/// `devices` lists sample devices (a headset, speakers, a microphone) instead of the real ones.
 fn demo(what: &str) -> bool {
     std::env::var_os("RUSTCORD_OFFLINE").is_some() && std::env::var("RUSTCORD_VOICE_DEMO").is_ok_and(|v| v.split(',').any(|w| w == what))
 }
@@ -171,6 +173,11 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
         }
     }
 
+    if demo("devices") {
+        let names = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect();
+        cx.state.voice.inputs = names(&["Headset Microphone (USB Audio)", "Microphone Array (Realtek Audio)"]);
+        cx.state.voice.outputs = names(&["Headphones (USB Audio)", "Speakers (Realtek Audio)", "Monitor (HDMI)"]);
+    }
     // Devices: two columns when there is room.
     let v = &cx.state.voice;
     let s = &mut *cx.settings;
@@ -181,18 +188,26 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
     let row = |ui: &mut egui::Ui| {
         ui.spacing_mut().item_spacing = vec2(12.0, 6.0);
         for (label, list, pick) in [("Input device", &v.inputs, &mut s.voice_input), ("Output device", &v.outputs, &mut s.voice_output)] {
+            let output = label.starts_with("Output");
             ui.vertical(|ui| {
                 ui.set_width(col);
                 field_label(ui, &pal, label);
-                egui::ComboBox::from_id_salt(("rc_voice_dev", label)).width(col).selected_text(pick.as_deref().unwrap_or("Default")).icon(super::combo_icon).show_ui(ui, |ui| {
-                    devices |= ui.selectable_value(pick, None, "Default").changed();
-                    for name in list {
-                        if ui.selectable_label(pick.as_deref() == Some(name), name).clicked() {
-                            *pick = Some(name.clone());
-                            devices = true;
+                // The closed box has the icon too: painted into the room the em spaces leave in front of the name.
+                let shown = format!("\u{2003}\u{2002}{}", pick.as_deref().unwrap_or("Default"));
+                let boxed = egui::ComboBox::from_id_salt(("rc_voice_dev", label)).width(col).selected_text(shown).icon(super::combo_icon).show_ui(ui, |ui| {
+                    for name in std::iter::once(None).chain(list.iter().map(Some)) {
+                        let text = name.map(String::as_str);
+                        if device_row(ui, device_icon(text, output), text.unwrap_or("Default"), pick.as_deref() == text, pal.text) {
+                            let changed = pick.as_deref() != text;
+                            *pick = text.map(str::to_owned);
+                            devices |= changed;
+                            ui.close();
                         }
                     }
                 });
+                let r = boxed.response.rect;
+                let icon = device_icon(pick.as_deref(), output);
+                crate::ui::icons::paint(ui.painter(), icon, egui::Rect::from_center_size(egui::pos2(r.left() + 8.0 + 8.0, r.center().y), vec2(16.0, 16.0)), pal.muted, pal.tk.raised);
             });
         }
         if crate::ui::messages::vector_button(ui, &pal, crate::ui::icons::Icon::Refresh, "Refresh devices", 28.0, false, pal.text).clicked() {

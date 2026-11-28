@@ -4,9 +4,44 @@
 
 use crate::backend::Command;
 use crate::ui::UiCx;
+use crate::ui::icons::{self, Icon};
 use crate::ui::messages::{MenuIcon, menu_item, menu_setup};
 use crate::voice::video::VideoCommand;
-use egui::RectAlign;
+use egui::{Color32, Rect, RectAlign, Sense, Vec2, pos2, vec2};
+
+/// The icon of a device in a list (app-028): a headset for names that say headset, headphones,
+/// earbuds or AirPods, else a microphone (`output` false) or a speaker.
+pub(in crate::ui) fn device_icon(name: Option<&str>, output: bool) -> Icon {
+    let n = name.unwrap_or_default().to_lowercase();
+    if ["headset", "headphone", "earphone", "earbud", "airpods", "hands-free", "handsfree"].iter().any(|k| n.contains(k)) {
+        Icon::Headphones
+    } else if output {
+        Icon::Voice
+    } else {
+        Icon::Mic
+    }
+}
+
+/// One device in a list: its icon, its name (cut to fit) and a tick on the picked one. True when
+/// clicked or activated from the keyboard.
+pub(in crate::ui) fn device_row(ui: &mut egui::Ui, icon: Icon, name: &str, selected: bool, text: Color32) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+    let tk = crate::theme::applied_tokens(ui.ctx());
+    let hot = resp.hovered() || resp.has_focus();
+    let muted = ui.visuals().weak_text_color();
+    let fill = if hot { tk.hover } else { Color32::TRANSPARENT };
+    let radius = ui.visuals().widgets.inactive.corner_radius;
+    let p = ui.painter();
+    p.rect_filled(rect, radius, fill);
+    icons::paint(p, icon, Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), Vec2::splat(16.0)), if hot { text } else { muted }, ui.visuals().window_fill.blend(fill));
+    let g = crate::ui::one_line(ui, name, egui::FontId::new(ui.style().text_styles[&egui::TextStyle::Button].size, crate::theme::medium_family()), text, rect.width() - 32.0 - 36.0);
+    ui.painter().galley(pos2(rect.left() + 32.0, rect.center().y - g.size().y / 2.0), g, text);
+    if selected {
+        icons::paint(ui.painter(), Icon::Check, Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), Vec2::splat(16.0)), text, ui.visuals().window_fill.blend(fill));
+    }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItem, true, selected, name));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
 
 fn save(cx: &mut UiCx<'_>) {
     if let Err(e) = cx.settings.save() {
@@ -17,6 +52,22 @@ fn save(cx: &mut UiCx<'_>) {
 fn open_page(cx: &mut UiCx<'_>) {
     cx.view.settings_page = crate::ui::user_settings::Page::VoiceVideo;
     cx.view.settings_open = true;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn devices_get_a_headset_a_speaker_or_a_microphone() {
+        assert_eq!(device_icon(Some("Headset Microphone (Logitech G435)"), false), Icon::Headphones);
+        assert_eq!(device_icon(Some("Headphones (USB Audio)"), true), Icon::Headphones);
+        assert_eq!(device_icon(Some("Speakers (Realtek Audio)"), true), Icon::Voice);
+        assert_eq!(device_icon(Some("Microphone Array (Realtek Audio)"), false), Icon::Mic);
+        assert_eq!(device_icon(None, true), Icon::Voice, "Default output");
+        assert_eq!(device_icon(None, false), Icon::Mic, "Default input");
+        assert_eq!(device_icon(Some("AirPods Pro"), true), Icon::Headphones);
+    }
 }
 
 /// The menu of the microphone / headphones (`output`) arrow: the devices of the last `ListVoiceDevices`,
@@ -35,8 +86,8 @@ pub(in crate::ui) fn device_menu(cx: &mut UiCx<'_>, chevron: &egui::Response, ou
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
         ui.label(egui::RichText::new(if output { "Output device" } else { "Input device" }).size(12.0).color(muted));
         for name in std::iter::once(None).chain(list.iter().map(Some)) {
-            let glyph = if current.as_ref() == name { "✔" } else { "" };
-            if menu_item(ui, name.map_or("Default", String::as_str), MenuIcon::Glyph(glyph), text) {
+            let shown = name.map(String::as_str);
+            if device_row(ui, device_icon(shown, output), shown.unwrap_or("Default"), current.as_ref() == name, text) {
                 pick = Some(name.cloned());
                 ui.close();
             }
