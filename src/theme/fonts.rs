@@ -163,12 +163,13 @@ fn dir() -> PathBuf {
     crate::config::paths().cache_dir.join("fonts").join("gg-sans")
 }
 
-fn file(hash: &str) -> String {
+/// The cache file of an asset hash (shared with `ui::cosmetics::name_fonts`).
+pub(crate) fn file(hash: &str) -> String {
     format!("{hash}.woff2")
 }
 
 /// An asset hash fit for a URL and a file name.
-fn plain_hash(h: &str) -> bool {
+pub(crate) fn plain_hash(h: &str) -> bool {
     (8..=64).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
@@ -184,13 +185,20 @@ fn manifest() -> Vec<(u16, String)> {
 /// font it cannot parse).
 fn decode(woff2: &[u8]) -> Option<FontData> {
     use skrifa::MetadataProvider;
-    if !woff2.starts_with(b"wOF2") {
-        return None;
-    }
-    let ttf = wuff::decompress_woff2(woff2).ok()?;
+    let ttf = to_sfnt(woff2, false)?;
     let font = skrifa::FontRef::new(&ttf).ok()?;
     let family = font.localized_strings(skrifa::string::StringId::FAMILY_NAME).english_or_first()?.chars().collect::<String>();
     (family.starts_with("gg sans") && super::apply::looks_like_font(&ttf)).then(|| FontData::from_owned(ttf))
+}
+
+/// WOFF2 (with `plain_ok` also a bare sfnt) to the font bytes epaint parses; None for anything else.
+/// The caller checks what is in the font (epaint panics on a font it cannot parse).
+pub(crate) fn to_sfnt(bytes: &[u8], plain_ok: bool) -> Option<Vec<u8>> {
+    if bytes.starts_with(b"wOF2") {
+        wuff::decompress_woff2(bytes).ok()
+    } else {
+        plain_ok.then(|| bytes.to_vec())
+    }
 }
 
 /// Fetches the missing faces on a thread of its own, then installs them. False if it could not start.
@@ -271,18 +279,34 @@ async fn rediscover(http: &reqwest::Client) -> Option<Vec<(u16, String)>> {
     None
 }
 
+/// One `@font-face` rule of Discord's web stylesheets: the values as written, and the hash of its
+/// `/assets/<hash>.woff2` file (rules without a safe one are left out).
+pub(crate) struct CssFace<'a> {
+    pub family: &'a str,
+    pub style: Option<&'a str>,
+    pub weight: Option<&'a str>,
+    pub range: Option<&'a str>,
+    pub hash: &'a str,
+}
+
+/// The `@font-face` rules of `css` that name a family and a safe asset file (shared with
+/// `ui::cosmetics::name_fonts`, which picks the faces of the display-name fonts).
+pub(crate) fn css_faces(css: &str) -> impl Iterator<Item = CssFace<'_>> {
+    css.split("@font-face{").skip(1).filter_map(|rule| {
+        let rule = rule.split('}').next()?;
+        let val = |k: &str| rule.split(k).nth(1).and_then(|v| v.split([';', '}']).next());
+        let hash = rule.split("/assets/").nth(1)?.split(".woff2").next().filter(|h| plain_hash(h))?;
+        Some(CssFace { family: val("font-family:")?, style: val("font-style:"), weight: val("font-weight:"), range: val("unicode-range:"), hash })
+    })
+}
+
 /// (weight, hash) of the upright gg sans `@font-face` rules we use.
 fn faces_in_css(css: &str) -> Vec<(u16, String)> {
-    let mut out: Vec<(u16, String)> = css
-        .split("@font-face{")
-        .skip(1)
-        .filter_map(|r| {
-            let r = r.split('}').next()?;
-            let val = |k: &str| r.split(k).nth(1)?.split([';', '}']).next();
-            (val("font-family:")? == "gg sans" && val("font-style:")? == "normal").then_some(())?;
-            let weight: u16 = val("font-weight:")?.parse().ok()?;
-            let hash = r.split("url(\"/assets/").nth(1)?.split(".woff2").next()?;
-            (SEED.iter().any(|&(w, _)| w == weight) && plain_hash(hash)).then(|| (weight, hash.to_owned()))
+    let mut out: Vec<(u16, String)> = css_faces(css)
+        .filter(|f| f.family == "gg sans" && f.style == Some("normal"))
+        .filter_map(|f| {
+            let weight: u16 = f.weight?.parse().ok()?;
+            SEED.iter().any(|&(w, _)| w == weight).then(|| (weight, f.hash.to_owned()))
         })
         .collect();
     out.sort();

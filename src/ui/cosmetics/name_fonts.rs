@@ -15,6 +15,7 @@
 //! need no change in the theme code: `FontFamily::Name("dn<id>")` is only handed out once the
 //! face is decoded and valid (epaint panics on a font it cannot parse).
 
+use crate::theme::fonts::{css_faces, file, plain_hash};
 use egui::{FontData, FontFamily, FontInsert};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -183,19 +184,10 @@ fn load_cache(dir: &Path) -> (HashMap<u32, FontData>, Option<u64>) {
     (faces, Some(m.checked))
 }
 
-fn file(hash: &str) -> String {
-    format!("{hash}.woff2")
-}
-
-/// An asset hash fit for a URL and a file name.
-fn plain_hash(h: &str) -> bool {
-    (8..=64).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_alphanumeric())
-}
-
 /// WOFF2 (or a plain sfnt) to a font epaint can parse, with a Latin `A`: nothing else may reach it.
 fn decode(bytes: &[u8]) -> Option<FontData> {
     use skrifa::MetadataProvider;
-    let ttf = if bytes.starts_with(b"wOF2") { wuff::decompress_woff2(bytes).ok()? } else { bytes.to_vec() };
+    let ttf = crate::theme::fonts::to_sfnt(bytes, true)?;
     let font = skrifa::FontRef::new(&ttf).ok()?;
     font.charmap().map('A').is_some_and(|g| g.to_u32() != 0).then(|| FontData::from_owned(ttf))
 }
@@ -334,20 +326,16 @@ fn covers(range: Option<&str>, c: u32) -> bool {
 /// is the nearest to the one the font is shown in.
 fn faces_in_css(css: &str) -> Vec<(u32, String)> {
     let mut best: HashMap<u32, (u16, String)> = HashMap::new();
-    for rule in css.split("@font-face{").skip(1) {
-        let Some(rule) = rule.split('}').next() else { continue };
-        let val = |k: &str| rule.split(k).nth(1).and_then(|v| v.split([';', '}']).next());
-        let (Some(family), style) = (val("font-family:"), val("font-style:")) else { continue };
-        if style.is_some_and(|s| s.trim() != "normal") || !covers(val("unicode-range:"), 'A' as u32) {
+    for face in css_faces(css) {
+        if face.style.is_some_and(|s| s.trim() != "normal") || !covers(face.range, 'A' as u32) {
             continue;
         }
-        let Some(hash) = rule.split("/assets/").nth(1).and_then(|r| r.split(".woff2").next()).filter(|h| plain_hash(h)) else { continue };
-        let family = normalized(family);
-        let weight: u16 = val("font-weight:").and_then(|w| w.split_whitespace().next()?.parse().ok()).unwrap_or(400);
+        let family = normalized(face.family);
+        let weight: u16 = face.weight.and_then(|w| w.split_whitespace().next()?.parse().ok()).unwrap_or(400);
         for f in FONTS.iter().filter(|f| family.contains(f.key)) {
             let gap = weight.abs_diff(f.weight);
             if best.get(&f.id).is_none_or(|(g, _)| gap < *g) {
-                best.insert(f.id, (gap, hash.to_owned()));
+                best.insert(f.id, (gap, face.hash.to_owned()));
             }
         }
     }

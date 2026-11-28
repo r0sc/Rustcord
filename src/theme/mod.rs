@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::path::{Path, PathBuf};
 
 mod apply;
-mod fonts;
+pub(crate) mod fonts;
 mod gradient;
 mod tokens;
 pub(crate) use apply::{append_boxed, icon_family, is_high_contrast, medium_family, os_high_contrast, semibold_family, visuals};
