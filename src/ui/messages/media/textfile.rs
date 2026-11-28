@@ -147,7 +147,7 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message
                 ui.horizontal_top(|ui| {
                     let count = shown.lines().count().max(1);
                     let gutter: String = (1..=count).map(|n| n.to_string()).collect::<Vec<_>>().join("\n");
-                    ui.add(Label::new(RichText::new(gutter).font(font.clone()).color(pal.muted.gamma_multiply(0.7))).selectable(false));
+                    ui.add(Label::new(RichText::new(gutter).font(font.clone()).color(crate::theme::readable_on(pal.muted, code_bg))).selectable(false));
                     ui.add_space(8.0);
                     ui.add(Label::new(markdown::code_job(cx.theme, code_bg, &ext, shown, font.clone())).extend());
                 });
