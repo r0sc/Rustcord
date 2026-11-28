@@ -389,11 +389,14 @@ impl AppState {
             GatewayEvent::MessageUpdate(u) => self.on_message_update(*u),
             GatewayEvent::MessageDelete { id, channel_id } => self.remove_messages(channel_id, &[id]),
             GatewayEvent::MessageDeleteBulk { ids, channel_id } => self.remove_messages(channel_id, &ids),
-            GatewayEvent::ReactionAdd { channel_id, message_id, user_id, emoji, burst } => {
+            GatewayEvent::ReactionAdd { channel_id, message_id, user_id, emoji, burst, message_author_id } => {
+                let note = self.reaction_notification(channel_id, message_id, user_id, &emoji, message_author_id, focused_channel);
                 let me = self.is_me(user_id);
                 if let Some(m) = self.message_mut(channel_id, message_id) {
                     add_reaction(&mut m.reactions, emoji, burst, me);
                 }
+                self.dirty = true;
+                return note;
             }
             GatewayEvent::ReactionRemove { channel_id, message_id, user_id, emoji, burst } => {
                 let me = self.is_me(user_id);
@@ -1408,6 +1411,32 @@ impl AppState {
         notification
     }
 
+    /// Notifications > "Notify me about reactions" (7.7: 0 all my messages, 1 only in DMs, 2 never):
+    /// someone else reacted to a message of mine in a channel I am not looking at. Muted
+    /// channels, silenced servers and blocked or ignored people stay quiet.
+    fn reaction_notification(&self, channel_id: Id, message_id: Id, user_id: Id, emoji: &Emoji, author: Option<Id>, focused: Option<Id>) -> Option<Notification> {
+        let ch = self.channels.get(&channel_id)?;
+        let cached = self.messages.get(&channel_id).and_then(|c| c.msgs.iter().find(|m| m.id == message_id));
+        let mine = author.or_else(|| cached.map(|m| m.author.id)).is_some_and(|a| self.is_me(a));
+        let setting = self.account.settings.proto_varint(7, &[7], false).unwrap_or(0);
+        if !mine || self.is_me(user_id) || focused == Some(channel_id) || self.hidden_authors.contains(&user_id) || !reaction_scope(setting, ch.is_dm_like()) {
+            return None;
+        }
+        if self.is_channel_muted(channel_id) || ch.guild_id.is_some_and(|g| self.is_guild_muted(g)) || !self.can_view(channel_id) {
+            return None;
+        }
+        let user = self.users.get(&user_id);
+        let name = user.map_or_else(|| "Someone".to_owned(), |u| self.member_display_name(ch.guild_id, u, None));
+        let shown = match (&emoji.name, emoji.id) {
+            (Some(n), Some(_)) => format!(":{n}:"),
+            (Some(n), None) => n.clone(),
+            _ => "an emoji".to_owned(),
+        };
+        let text = cached.map(notification_body).filter(|t| !t.is_empty());
+        let body = text.map_or_else(|| shown.clone(), |t| format!("{shown} {t}"));
+        Some(Notification { channel_id, message_id: Some(message_id), title: format!("{name} reacted to your message"), body, author_id: Some(user_id), mentioned: false })
+    }
+
     /// Desktop-notification decision (PROTOCOL_NOTES part 2 §6); author/focus checked by caller.
     fn should_notify(&self, msg: &Message, mentioned: bool) -> bool {
         let Some(ch) = self.channels.get(&msg.channel_id) else { return false };
@@ -1743,6 +1772,16 @@ fn apply_list_op(items: &mut Vec<MemberListItem>, op: MemberListOp) {
 }
 
 /// One-line notification text: user mentions resolved, placeholders for media-only messages.
+/// Whether a reaction to my message in a DM (`dm`) or a server channel notifies under the synced
+/// setting `value` (unknown values count as "all").
+pub(crate) fn reaction_scope(value: u64, dm: bool) -> bool {
+    match value {
+        1 => dm,
+        2 => false,
+        _ => true,
+    }
+}
+
 pub(crate) fn notification_body(msg: &Message) -> String {
     let mut text = msg.content.clone();
     for u in &msg.mentions {
@@ -2456,7 +2495,7 @@ mod tests {
         loaded(&mut s, TEXT, [1000]);
         let fire = Emoji { id: None, name: Some("🔥".into()), animated: false };
         let custom = Emoji { id: Some(Id(77)), name: Some("blob".into()), animated: false };
-        let add = |user_id, emoji: &Emoji, burst| GatewayEvent::ReactionAdd { channel_id: TEXT, message_id: Id(1000), user_id, emoji: emoji.clone(), burst };
+        let add = |user_id, emoji: &Emoji, burst| GatewayEvent::ReactionAdd { channel_id: TEXT, message_id: Id(1000), user_id, emoji: emoji.clone(), burst, message_author_id: None };
         let rm = |user_id, emoji: &Emoji, burst| GatewayEvent::ReactionRemove { channel_id: TEXT, message_id: Id(1000), user_id, emoji: emoji.clone(), burst };
         let list = |s: &AppState| {
             s.messages[&TEXT].msgs[0]
@@ -2487,7 +2526,7 @@ mod tests {
         assert!(list(&s).is_empty());
         // Unknown messages are ignored.
         s.apply_gateway(add(OTHER, &fire, false), None);
-        s.apply_gateway(GatewayEvent::ReactionAdd { channel_id: TEXT, message_id: Id(5), user_id: OTHER, emoji: fire, burst: false }, None);
+        s.apply_gateway(GatewayEvent::ReactionAdd { channel_id: TEXT, message_id: Id(5), user_id: OTHER, emoji: fire, burst: false, message_author_id: None }, None);
     }
 
     fn member(id: u64) -> MemberListItem {
@@ -2916,4 +2955,28 @@ mod tests {
         s.on_message_update(MessageUpdate { id: Id(5), channel_id: DM, content: Some("x".into()), ..Default::default() });
         assert!(s.messages[&DM].msgs[0].call.as_ref().is_some_and(|c| c.ended_timestamp.is_some()), "an update without `call` keeps it");
     }
+    #[test]
+    fn reactions_to_my_messages_notify_per_the_setting() {
+        use crate::api::settings_proto::SettingValue;
+        let mut s = state();
+        s.messages.entry(TEXT).or_default().loaded = true;
+        create(&mut s, msg(2000, TEXT, ME), Some(TEXT));
+        create(&mut s, msg(2001, TEXT, OTHER), Some(TEXT));
+        let emoji = Emoji { id: None, name: Some("🔥".into()), animated: false };
+        let react = |s: &mut AppState, message: u64, user: Id, focused: Option<Id>| {
+            s.apply_gateway(GatewayEvent::ReactionAdd { channel_id: TEXT, message_id: Id(message), user_id: user, emoji: emoji.clone(), burst: false, message_author_id: None }, focused)
+        };
+        let n = react(&mut s, 2000, OTHER, None).expect("all messages by default");
+        assert_eq!((n.title.as_str(), n.body.as_str()), ("author reacted to your message", "🔥 m2000"));
+        assert!(react(&mut s, 2000, OTHER, Some(TEXT)).is_none(), "the channel is open");
+        assert!(react(&mut s, 2000, ME, None).is_none(), "my own reaction");
+        assert!(react(&mut s, 2001, Id(3), None).is_none(), "someone else's message");
+        // Only in DMs: a server channel stays quiet; never: nothing.
+        s.account.settings.set_local(7, &[(vec![7], SettingValue::Plain(1))]);
+        assert!(react(&mut s, 2000, OTHER, None).is_none());
+        s.account.settings.set_local(7, &[(vec![7], SettingValue::Plain(2))]);
+        assert!(react(&mut s, 2000, OTHER, None).is_none());
+        assert!(reaction_scope(0, false) && reaction_scope(1, true) && !reaction_scope(1, false) && !reaction_scope(2, true) && reaction_scope(9, false));
+    }
+
 }

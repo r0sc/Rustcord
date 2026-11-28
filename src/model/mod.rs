@@ -154,7 +154,8 @@ pub enum GatewayEvent {
     MessageUpdate(Box<MessageUpdate>),
     MessageDelete { id: Id, channel_id: Id },
     MessageDeleteBulk { ids: Vec<Id>, channel_id: Id },
-    ReactionAdd { channel_id: Id, message_id: Id, user_id: Id, emoji: Emoji, burst: bool },
+    /// `message_author_id`: who wrote the reacted message (guilds and DMs send it; None when absent).
+    ReactionAdd { channel_id: Id, message_id: Id, user_id: Id, emoji: Emoji, burst: bool, message_author_id: Option<Id> },
     ReactionRemove { channel_id: Id, message_id: Id, user_id: Id, emoji: Emoji, burst: bool },
     ReactionRemoveAll { channel_id: Id, message_id: Id },
     ReactionRemoveEmoji { channel_id: Id, message_id: Id, emoji: Emoji },

@@ -431,6 +431,8 @@ struct Fields {
     #[serde(deserialize_with = "null_default")]
     answer_id: u32,
     burst: Option<bool>,
+    /// MESSAGE_REACTION_ADD: the author of the reacted message.
+    message_author_id: Option<Id>,
     /// Reaction type: 0 normal, 1 burst.
     #[serde(rename = "type", deserialize_with = "null_default")]
     kind: u8,
@@ -773,7 +775,7 @@ pub(super) fn dispatch(t: &str, b: &[u8], me: Id) -> serde_json::Result<Vec<Gate
             let burst = f.burst.unwrap_or(f.kind == 1);
             let (channel_id, message_id, user_id, emoji) = (f.channel_id, f.message_id, f.user_id, f.emoji);
             if t == "MESSAGE_REACTION_ADD" {
-                E::ReactionAdd { channel_id, message_id, user_id, emoji, burst }
+                E::ReactionAdd { channel_id, message_id, user_id, emoji, burst, message_author_id: f.message_author_id }
             } else {
                 E::ReactionRemove { channel_id, message_id, user_id, emoji, burst }
             }
@@ -1092,8 +1094,10 @@ mod tests {
     fn small_dispatches() {
         let ev = |t: &str, d: &str| dispatch(t, format!(r#"{{"op":0,"t":"{t}","d":{d}}}"#).as_bytes(), Id(1)).unwrap();
 
-        let r = ev("MESSAGE_REACTION_ADD", r#"{"user_id":"2","channel_id":"3","message_id":"4","emoji":{"id":null,"name":"x"},"type":1}"#);
-        assert!(matches!(&r[..], [GatewayEvent::ReactionAdd { burst: true, user_id: Id(2), .. }]));
+        let r = ev("MESSAGE_REACTION_ADD", r#"{"user_id":"2","channel_id":"3","message_id":"4","emoji":{"id":null,"name":"x"},"type":1,"message_author_id":"7"}"#);
+        assert!(matches!(&r[..], [GatewayEvent::ReactionAdd { burst: true, user_id: Id(2), message_author_id: Some(Id(7)), .. }]));
+        let r = ev("MESSAGE_REACTION_ADD", r#"{"user_id":"2","channel_id":"3","message_id":"4","emoji":{"id":null,"name":"x"}}"#);
+        assert!(matches!(&r[..], [GatewayEvent::ReactionAdd { message_author_id: None, .. }]));
         let r = ev("MESSAGE_REACTION_REMOVE", r#"{"user_id":"2","channel_id":"3","message_id":"4","emoji":{"id":"5","name":null},"burst":false}"#);
         assert!(matches!(&r[..], [GatewayEvent::ReactionRemove { burst: false, .. }]));
 
