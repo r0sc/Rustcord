@@ -425,6 +425,15 @@ struct FolderWire {
     guild_ids: Vec<Id>,
 }
 
+/// One suggestion of an autocomplete answer.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ChoiceWire {
+    #[serde(deserialize_with = "lenient_string")]
+    name: String,
+    value: serde_json::Value,
+}
+
 /// Small dispatches; each event reads the subset of fields it carries.
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -451,6 +460,9 @@ struct Fields {
     /// INTERACTION_*: the nonce of my command.
     #[serde(deserialize_with = "lenient_string")]
     nonce: String,
+    /// APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE.
+    #[serde(deserialize_with = "lenient_vec")]
+    choices: Vec<ChoiceWire>,
     #[serde(deserialize_with = "null_default")]
     unavailable: bool,
     #[serde(deserialize_with = "null_default")]
@@ -818,6 +830,12 @@ pub(super) fn dispatch(t: &str, b: &[u8], me: Id) -> serde_json::Result<Vec<Gate
             };
             E::Interaction { nonce: f.nonce, stage }
         }
+        "APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE" => {
+            let f: Fields = data(b)?;
+            // Discord allows 25; more is a bad answer and costs nothing to cut.
+            let choices = f.choices.into_iter().take(25).map(|c| (c.name, c.value)).collect();
+            E::AutocompleteChoices { nonce: f.nonce, choices }
+        }
         "MESSAGE_ACK" => {
             let f: Fields = data(b)?;
             E::MessageAck { channel_id: f.channel_id, message_id: f.message_id, mention_count: f.mention_count }
@@ -1130,6 +1148,9 @@ mod tests {
             let r = ev(t, r#"{"id":"9","nonce":"123"}"#);
             assert!(matches!(&r[..], [GatewayEvent::Interaction { nonce, stage: s }] if nonce == "123" && *s == stage), "{t}");
         }
+
+        let r = ev("APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE", r#"{"nonce":"55","choices":[{"name":"Rust","value":"rs"},{"name":"Seven","value":7},5]}"#);
+        assert!(matches!(&r[..], [GatewayEvent::AutocompleteChoices { nonce, choices }] if nonce == "55" && choices.len() == 2 && choices[1].1 == 7));
 
         let r = ev("MESSAGE_REACTION_ADD", r#"{"user_id":"2","channel_id":"3","message_id":"4","emoji":{"id":null,"name":"x"},"type":1,"message_author_id":"7"}"#);
         assert!(matches!(&r[..], [GatewayEvent::ReactionAdd { burst: true, user_id: Id(2), message_author_id: Some(Id(7)), .. }]));

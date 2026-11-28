@@ -8,7 +8,7 @@
 
 use super::{AC_HEADER_H, AC_ROW_H};
 use crate::api::cdn;
-use crate::backend::{ChatCommand, Command, IndexApp, RunCommand, Slash};
+use crate::backend::{values, ChatCommand, Command, IndexApp, RunCommand, Slash};
 use crate::model::{perm, Id};
 use crate::state::chat::{ChosenCommand, CommandRun, RunStatus};
 use crate::state::AppState;
@@ -199,11 +199,13 @@ pub(super) fn accept(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, edit_id: eg
     let text = format!("{} ", hit.slash.display());
     let at = text.chars().count();
     *cx.view.drafts.entry(ch).or_default() = text;
-    cx.state.choose_command(ch, ChosenCommand { slash: hit.slash.clone(), app: hit.app.clone() });
+    cx.state.choose_command(ch, ChosenCommand::new(hit.slash.clone(), hit.app.clone()));
     let mut state = egui::text_edit::TextEditState::load(ctx, edit_id).unwrap_or_default();
     state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));
     state.store(ctx, edit_id);
-    ctx.memory_mut(|m| m.request_focus(edit_id));
+    // A command with options goes on in its first field.
+    let first = (!hit.slash.options.is_empty()).then(|| super::options::field_id(ch, 0));
+    ctx.memory_mut(|m| m.request_focus(first.unwrap_or(edit_id)));
     ctx.data_mut(|d| d.insert_temp(filter_id(edit_id), None::<Id>));
     ctx.request_repaint();
 }
@@ -227,17 +229,24 @@ pub(super) fn chosen_here(cx: &mut UiCx<'_>, ch: Id) -> Option<ChosenCommand> {
 /// Enter on a picked command: one `POST /interactions` (the backend sends it once, nothing
 /// retries) and a row under the messages that shows its progress. An `Err` is what the box
 /// says; the draft stays then.
-pub(super) fn run(cx: &mut UiCx<'_>, ch: Id, guild_id: Option<Id>, c: &ChosenCommand) -> Result<(), String> {
-    if !c.slash.required.is_empty() {
-        let names = c.slash.required.iter().map(|o| format!("<{o}>")).collect::<Vec<_>>().join(" ");
-        return Err(format!("Fill in {names} first"));
-    }
+pub(super) fn run(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, guild_id: Option<Id>, c: &ChosenCommand) -> Result<(), String> {
+    let options = match values(&c.slash.options, &c.entries, &|id| cx.state.channels.get(&id).map(|c| c.kind)) {
+        Ok(v) => v,
+        Err((i, why)) => {
+            if let Some(chosen) = cx.state.chat.commands.chosen.get_mut(&ch) {
+                chosen.attempted = true;
+            }
+            ctx.memory_mut(|m| m.request_focus(super::options::field_id(ch, i)));
+            ctx.request_repaint();
+            return Err(format!("{}: {why}", c.slash.options[i].shown));
+        }
+    };
     let session_id = cx.state.rpc.session_id.clone();
     if session_id.is_empty() {
         return Err("Not connected".into());
     }
     let nonce = crate::ui::composer::new_nonce();
-    let run = RunCommand { guild_id, channel_id: ch, session_id, nonce: nonce.clone(), command: c.slash.clone(), options: Vec::new() };
+    let run = RunCommand { guild_id, channel_id: ch, session_id, nonce: nonce.clone(), command: c.slash.clone(), options, focused: None };
     cx.cmd.send(Command::Chat(ChatCommand::RunCommand(run)));
     cx.state.start_run(CommandRun { nonce, channel_id: ch, name: c.slash.display(), app: c.app.clone(), status: RunStatus::Sending, since: std::time::Instant::now() });
     Ok(())
@@ -481,25 +490,32 @@ pub(super) fn fetch(cx: &mut UiCx<'_>, ch: Id, retry: bool) {
 /// `slash*` hooks, test-only); `slash-loading` and `slash-failed` leave it unanswered or failed.
 pub(super) fn demo_index(state: &mut AppState, ch: Id, hook: &str) {
     use crate::backend::{CommandIndex, IndexScope};
-    let cmd = |id: u64, app: u64, path: &[&str], description: &str, required: &[&str]| Slash {
+    use crate::api::apps::Choice;
+    use crate::backend::{option_kind as k, CommandOption};
+    let opt = |kind: u8, name: &str, required: bool, description: &str| CommandOption { name: name.into(), shown: name.into(), description: description.into(), kind, required, ..Default::default() };
+    let cmd = |id: u64, app: u64, path: &[&str], description: &str, options: Vec<CommandOption>| Slash {
         id: Id(id),
         app: Id(app),
         path: path.iter().map(|s| (*s).to_owned()).collect(),
         shown: path.iter().map(|s| (*s).to_owned()).collect(),
         description: description.into(),
-        required: required.iter().map(|s| (*s).to_owned()).collect(),
+        required: options.iter().filter(|o| o.required).map(|o| o.name.clone()).collect(),
+        options,
         dm_permission: true,
         ..Default::default()
     };
+    let mode = CommandOption { choices: ["Single", "Multiple"].iter().map(|n| Choice { name: (*n).into(), value: serde_json::json!(n.to_lowercase()) }).collect(), ..opt(k::STRING, "mode", false, "How many answers a vote may pick") };
+    let days = CommandOption { min_value: Some(1.0), max_value: Some(10.0), ..opt(k::INTEGER, "days", false, "How long it runs (1 to 10)") };
+    let when = CommandOption { autocomplete: true, ..opt(k::STRING, "when", true, "In 10 minutes, tomorrow, …") };
     let app = |id: u64, name: &str| IndexApp { id: Id(id), name: name.into(), icon: None, bot_id: None };
     let index = CommandIndex {
         commands: vec![
-            cmd(1, 10, &["role", "add"], "Give a member a role", &["member", "role"]),
-            cmd(2, 10, &["role", "remove"], "Take a role from a member", &["member", "role"]),
-            cmd(3, 10, &["warn"], "Warn a member and keep the note", &["member"]),
-            cmd(4, 20, &["poll"], "Start a quick poll in this channel", &["question"]),
-            cmd(5, 20, &["remind"], "Remind you of something later", &["when", "what"]),
-            cmd(6, 30, &["help"], "Show what this app can do", &[]),
+            cmd(1, 10, &["role", "add"], "Give a member a role", vec![opt(k::USER, "member", true, "Who gets the role"), opt(k::ROLE, "role", true, "The role to give")]),
+            cmd(2, 10, &["role", "remove"], "Take a role from a member", vec![opt(k::USER, "member", true, ""), opt(k::ROLE, "role", true, "")]),
+            cmd(3, 10, &["warn"], "Warn a member and keep the note", vec![opt(k::USER, "member", true, ""), opt(k::STRING, "reason", false, "Why")]),
+            cmd(4, 20, &["poll"], "Start a quick poll in this channel", vec![opt(k::STRING, "question", true, "What to ask"), mode, days, opt(k::BOOLEAN, "anonymous", false, "Hide who voted")]),
+            cmd(5, 20, &["remind"], "Remind you of something later", vec![when, opt(k::STRING, "what", true, "What to remember")]),
+            cmd(6, 30, &["help"], "Show what this app can do", vec![]),
         ],
         apps: vec![app(10, "Guardian"), app(20, "Quickies"), app(30, "Helper")],
     };
@@ -510,8 +526,24 @@ pub(super) fn demo_index(state: &mut AppState, ch: Id, hook: &str) {
         state.start_run(run("2", "/poll", RunStatus::NoResponse));
         state.start_run(run("3", "/warn", RunStatus::Refused("Unknown Integration".into())));
     }
-    if hook == "slash-chosen" {
-        state.choose_command(ch, ChosenCommand { slash: index.commands[0].clone(), app: Some(index.apps[0].clone()) });
+    if hook == "slash-chosen" || hook == "slash-options" || hook == "slash-pick" {
+        let (at, app) = match hook {
+            "slash-options" => (3, 1),
+            "slash-pick" => (2, 0),
+            _ => (0, 0),
+        };
+        let mut c = ChosenCommand::new(index.commands[at].clone(), Some(index.apps[app].clone()));
+        if hook == "slash-options" {
+            // Half filled, the way a person leaves it: a wrong number, a mode picked, the rest empty.
+            c.entries[1] = crate::backend::Entry { text: "Single".into(), picked: Some(serde_json::json!("single")) };
+            c.entries[2] = crate::backend::Entry { text: "12".into(), picked: None };
+            c.attempted = true;
+        }
+        if hook == "slash-pick" {
+            // The member field has focus with "a" typed: the list of names shows.
+            c.entries[0].text = "a".into();
+        }
+        state.choose_command(ch, c);
     }
     // The fixture's roles predate Use Application Commands: the demo lists what a member sees.
     let guild = state.channels.get(&ch).and_then(|c| c.guild_id);

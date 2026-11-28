@@ -1,7 +1,7 @@
 //! Chat requests, answers and the handler behind `Command::Chat`.
 
 use super::*;
-pub use crate::api::apps::{CommandIndex, IndexApp, IndexScope, RunCommand, Slash};
+pub use crate::api::apps::{CommandIndex, IndexApp, IndexScope, OptionValue, RunCommand, Slash, check_all, option_kind, values, Entry, CommandOption};
 
 #[derive(Debug, Clone)]
 pub struct ReplyTo {

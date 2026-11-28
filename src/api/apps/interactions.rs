@@ -18,8 +18,14 @@ use serde_json::{json, Value};
 pub mod kind {
     pub const SUB_COMMAND: u8 = 1;
     pub const SUB_COMMAND_GROUP: u8 = 2;
-    #[cfg(test)]
+    pub const STRING: u8 = 3;
+    pub const INTEGER: u8 = 4;
+    pub const BOOLEAN: u8 = 5;
     pub const USER: u8 = 6;
+    pub const CHANNEL: u8 = 7;
+    pub const ROLE: u8 = 8;
+    pub const MENTIONABLE: u8 = 9;
+    pub const NUMBER: u8 = 10;
 }
 
 /// One filled option: the canonical name, its kind and the value as the API wants it (ids as
@@ -41,6 +47,8 @@ pub struct RunCommand {
     pub nonce: String,
     pub command: Slash,
     pub options: Vec<OptionValue>,
+    /// Asking the app for suggestions for this option (type 4) instead of running (type 2).
+    pub focused: Option<String>,
 }
 
 impl RunCommand {
@@ -48,7 +56,7 @@ impl RunCommand {
     pub fn body(&self) -> Value {
         let c = &self.command;
         let mut body = json!({
-            "type": 2,
+            "type": if self.focused.is_some() { 4 } else { 2 },
             "application_id": c.app,
             "channel_id": self.channel_id,
             "session_id": self.session_id,
@@ -58,7 +66,7 @@ impl RunCommand {
                 "id": c.id,
                 "name": c.path.first(),
                 "type": 1,
-                "options": nest(&c.path, self.options.iter().map(OptionValue::wire).collect()),
+                "options": nest(&c.path, self.options.iter().map(|o| self.wire(o)).collect()),
                 "application_command": {
                     "id": c.id,
                     "application_id": c.app,
@@ -76,9 +84,13 @@ impl RunCommand {
     }
 }
 
-impl OptionValue {
-    fn wire(&self) -> Value {
-        json!({"type": self.kind, "name": self.name, "value": self.value})
+impl RunCommand {
+    fn wire(&self, o: &OptionValue) -> Value {
+        let mut v = json!({"type": o.kind, "name": o.name, "value": o.value});
+        if self.focused.as_deref() == Some(o.name.as_str()) {
+            v["focused"] = json!(true);
+        }
+        v
     }
 }
 
@@ -113,6 +125,7 @@ mod tests {
             nonce: "99".into(),
             command: Slash { id: Id(5), app: Id(7), version: "6".into(), shown: p.clone(), path: p, ..Default::default() },
             options,
+            focused: None,
         }
     }
 
@@ -125,6 +138,15 @@ mod tests {
         assert_eq!((d["id"].as_str(), d["version"].as_str(), d["name"].as_str(), d["type"].as_u64()), (Some("5"), Some("6"), Some("help"), Some(1)));
         assert_eq!(d["options"], json!([]));
         assert_eq!(d["application_command"]["id"].as_str(), Some("5"));
+    }
+
+    #[test]
+    fn asking_for_suggestions_is_type_4_with_the_typed_option_focused() {
+        let mut r = run(&["find"], vec![OptionValue { name: "q".into(), kind: kind::STRING, value: json!("ra") }, OptionValue { name: "n".into(), kind: kind::INTEGER, value: json!(3) }]);
+        r.focused = Some("q".into());
+        let b = r.body();
+        assert_eq!(b["type"], 4);
+        assert_eq!(b["data"]["options"], json!([{"type": 3, "name": "q", "value": "ra", "focused": true}, {"type": 4, "name": "n", "value": 3}]));
     }
 
     #[test]

@@ -175,6 +175,9 @@ pub enum GatewayEvent {
     PollVote { channel_id: Id, message_id: Id, user_id: Id, answer_id: u32, add: bool },
     /// INTERACTION_CREATE / _SUCCESS / _FAILURE of a command I ran, matched by its nonce.
     Interaction { nonce: String, stage: InteractionStage },
+    /// APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE: the app's suggestions (name, value) for the
+    /// option I am typing in, matched by the nonce of my type 4 request.
+    AutocompleteChoices { nonce: String, choices: Vec<(String, serde_json::Value)> },
     /// Read on another device (or echo of our own ack).
     MessageAck { channel_id: Id, message_id: Id, mention_count: Option<u32> },
     ChannelCreate(Box<Channel>),

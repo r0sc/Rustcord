@@ -5,7 +5,7 @@
 //! OWNERSHIP: apps engineer.
 
 use super::AppState;
-use crate::backend::{CommandIndex, IndexApp, IndexScope, Slash};
+use crate::backend::{CommandIndex, Entry, IndexApp, IndexScope, Slash};
 use crate::model::Id;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -30,6 +30,29 @@ pub enum IndexState {
 pub struct ChosenCommand {
     pub slash: Slash,
     pub app: Option<IndexApp>,
+    /// What is typed into each option, aligned with `slash.options`.
+    pub entries: Vec<Entry>,
+    /// Enter was pressed with a field wrong: every field says what is wrong, empty ones too.
+    pub attempted: bool,
+}
+
+impl ChosenCommand {
+    pub fn new(slash: Slash, app: Option<IndexApp>) -> Self {
+        let entries = vec![Entry::default(); slash.options.len()];
+        Self { slash, app, entries, attempted: false }
+    }
+}
+
+/// The app's suggestions for the option being typed in (one box per channel).
+#[derive(Debug, Clone, Default)]
+pub struct Suggestions {
+    /// The nonce of the request they answer.
+    pub nonce: String,
+    pub option: usize,
+    /// The text they were asked for.
+    pub asked: String,
+    /// (name, value); the last answer stays until the next one arrives, so a list does not blink.
+    pub choices: Vec<(String, serde_json::Value)>,
 }
 
 /// Where a command I ran is: waiting for the app, or over without a reply message.
@@ -66,6 +89,7 @@ pub struct CommandState {
     pub indexes: HashMap<IndexScope, IndexState>,
     pub chosen: HashMap<Id, ChosenCommand>,
     pub runs: Vec<CommandRun>,
+    pub suggestions: HashMap<Id, Suggestions>,
 }
 
 /// What the picker of one channel can use right now.
@@ -143,6 +167,24 @@ impl AppState {
 
     pub fn clear_chosen_command(&mut self, ch: Id) {
         self.chat.commands.chosen.remove(&ch);
+        self.chat.commands.suggestions.remove(&ch);
+    }
+
+    /// A suggestions request for `option` of `ch`'s command went out with this nonce.
+    pub fn asked_suggestions(&mut self, ch: Id, option: usize, asked: String, nonce: String) {
+        let s = self.chat.commands.suggestions.entry(ch).or_default();
+        // Another option's old list is of no use.
+        if s.option != option {
+            s.choices.clear();
+        }
+        (s.option, s.asked, s.nonce) = (option, asked, nonce);
+    }
+
+    /// The app answered: kept when the nonce is the latest one of its channel.
+    pub fn on_autocomplete(&mut self, nonce: &str, choices: Vec<(String, serde_json::Value)>) {
+        if let Some(s) = self.chat.commands.suggestions.values_mut().find(|s| s.nonce == nonce) {
+            s.choices = choices;
+        }
     }
 
     /// A command was posted: show it as sending.
@@ -229,7 +271,7 @@ mod tests {
         assert!(s.want_command_index(Id(9)).is_empty());
         for g in 0..60 {
             s.apply_command_index(IndexScope::Guild(Id(g)), Ok(Arc::new(CommandIndex::default())));
-            s.choose_command(Id(g), ChosenCommand { slash: Slash::default(), app: None });
+            s.choose_command(Id(g), ChosenCommand::new(Slash::default(), None));
         }
         assert!(s.chat.commands.indexes.len() <= MAX_INDEXES && s.chat.commands.chosen.len() <= MAX_CHOSEN);
         s.clear_chosen_command(Id(59));
@@ -244,7 +286,7 @@ mod chosen_tests {
     #[test]
     fn a_picked_command_stays_per_channel_with_its_own_id() {
         let mut s = AppState::default();
-        let pick = |id, app| ChosenCommand { slash: Slash { id: Id(id), app: Id(app), path: vec!["help".into()], shown: vec!["help".into()], ..Default::default() }, app: None };
+        let pick = |id, app| ChosenCommand::new(Slash { id: Id(id), app: Id(app), path: vec!["help".into()], shown: vec!["help".into()], ..Default::default() }, None);
         s.choose_command(Id(1), pick(10, 100));
         s.choose_command(Id(2), pick(20, 200));
         s.choose_command(Id(1), pick(11, 101));
@@ -298,5 +340,29 @@ mod run_tests {
         assert_eq!(r.shown_status(), RunStatus::Sending);
         r.since = Instant::now() - RESPOND_AFTER;
         assert_eq!(r.shown_status(), RunStatus::NoResponse);
+    }
+}
+
+#[cfg(test)]
+mod suggestion_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_the_latest_request_of_a_box_takes_an_answer() {
+        let mut s = AppState::default();
+        s.asked_suggestions(Id(1), 0, "a".into(), "n1".into());
+        s.asked_suggestions(Id(1), 0, "ab".into(), "n2".into());
+        s.on_autocomplete("n1", vec![("old".into(), json!("o"))]);
+        assert!(s.chat.commands.suggestions[&Id(1)].choices.is_empty(), "a late answer to an older request");
+        s.on_autocomplete("n2", vec![("Rust".into(), json!("rs"))]);
+        assert_eq!(s.chat.commands.suggestions[&Id(1)].choices.len(), 1);
+        s.asked_suggestions(Id(1), 0, "abc".into(), "n3".into());
+        assert_eq!(s.chat.commands.suggestions[&Id(1)].choices.len(), 1, "the list stays until the next answer");
+        s.asked_suggestions(Id(1), 1, "".into(), "n4".into());
+        assert!(s.chat.commands.suggestions[&Id(1)].choices.is_empty(), "another option's list is dropped");
+        s.on_autocomplete("zzz", vec![("x".into(), json!(1))]);
+        s.clear_chosen_command(Id(1));
+        assert!(s.chat.commands.suggestions.is_empty());
     }
 }

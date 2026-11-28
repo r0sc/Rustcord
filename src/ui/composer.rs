@@ -17,7 +17,7 @@
 //! placeholder categories and results), `ac` / `ac-channel` / `ac-emoji` (`@` / `#` / `:`
 //! autocomplete open), `cooldown` (send cooldown), `drop` (the drag-and-drop overlay), `online` (no
 //! "Offline" chip, for README screenshots), `select` (a draft with "brave" selected, for the keys),
-//! `style` (markdown in the draft, styled), `slash` / `slash-chosen` / `slash-fuzzy` / `slash-none` / `slash-loading` / `slash-failed` / `slash-run` (the slash picker with a fixture index, or none).
+//! `style` (markdown in the draft, styled), `slash` / `slash-chosen` / `slash-fuzzy` / `slash-none` / `slash-loading` / `slash-failed` / `slash-run` / `slash-options` / `slash-pick` (the slash picker with a fixture index, or none).
 //! OWNERSHIP: composer engineer.
 
 use super::autocomplete::{self, Row};
@@ -45,6 +45,7 @@ pub(super) mod keys;
 pub(in crate::ui) use keys::chat_keys;
 pub(super) mod commands;
 mod handoff;
+mod options;
 mod style;
 mod text_menu;
 mod tools;
@@ -286,6 +287,8 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
     let mut ac: AcState = ctx.data(|d| d.get_temp(ac_id)).unwrap_or_default();
     let mut ac_view = None;
     let mut slash_view = None;
+    // Enter or Esc in an option field of the picked command.
+    let (mut field_run, mut field_back) = (false, false);
     // One calm card: reply bar, the tray, then the input row.
     let shown = card.show(ui, |ui| {
         // The box's outer top (the content starts inside its 1 px border).
@@ -299,6 +302,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
             && commands::chip(ui, cx, &pal, c)
         {
             commands::clear(&ctx, cx, ch, edit_id);
+        } else if let Some(c) = &chosen {
+            let o = options::panel(&ctx, ui, cx, &pal, ch, guild_id, c);
+            (field_run, field_back) = (o.run, o.back);
         }
         if !tray.files.is_empty() || tray.loading > 0 {
             // Short windows (720x420): smaller cards, so a whole card still fits and the history keeps ~120 px.
@@ -520,9 +526,13 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
 
     let (enter, esc, up) = ui.input(|i| (i.key_pressed(Key::Enter) && !i.modifiers.shift, i.key_pressed(Key::Escape), i.key_pressed(Key::ArrowUp)));
     let overlay = editing_here || overlay_open(&ctx, cx);
-    if resp.has_focus() && enter && chosen.is_some() && cx.state.chat.commands.chosen.contains_key(&ch) {
-        // A picked command runs as an interaction, never as the text `/name`.
-        match chosen.as_ref().map_or(Ok(()), |c| commands::run(cx, ch, guild_id, c)) {
+    if field_back {
+        resp.request_focus();
+    }
+    if (field_run || resp.has_focus() && enter) && chosen.is_some() && cx.state.chat.commands.chosen.contains_key(&ch) {
+        // A picked command runs as an interaction, never as the text `/name`. The fields may have
+        // changed since the frame began: run what the state holds now.
+        match cx.state.chat.commands.chosen.get(&ch).cloned().map_or(Ok(()), |c| commands::run(&ctx, cx, ch, guild_id, &c)) {
             Ok(()) => {
                 cx.view.drafts.entry(ch).or_default().clear();
                 cx.state.clear_chosen_command(ch);
@@ -531,7 +541,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
             }
             Err(e) => tray.error = Some((e, now + ERROR_S)),
         }
-        resp.request_focus();
+        if !field_run || !cx.state.chat.commands.chosen.contains_key(&ch) {
+            resp.request_focus();
+        }
     } else if resp.has_focus() && enter {
         let text = autocomplete::expand(cx.view.drafts.get(&ch).map_or("", |d| d), &mentions(&ctx, ch));
         // Plugins (TextReplace): the user's rules, once, on this send.
@@ -1116,10 +1128,13 @@ fn demo_setup(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id) {
                 cx.view.drafts.insert(ch, draft.into());
             }
         }
-        for (flag, draft) in [("slash", "/"), ("slash-chosen", "/role add "), ("slash-fuzzy", "/r a"), ("slash-none", "/zzz"), ("slash-loading", "/"), ("slash-failed", "/he"), ("slash-run", "")] {
+        for (flag, draft) in [("slash", "/"), ("slash-chosen", "/role add "), ("slash-fuzzy", "/r a"), ("slash-none", "/zzz"), ("slash-loading", "/"), ("slash-failed", "/he"), ("slash-run", ""), ("slash-options", "/poll "), ("slash-pick", "/warn ")] {
             if demo(flag) {
                 cx.view.drafts.insert(ch, draft.into());
                 commands::demo_index(cx.state, ch, flag);
+                if flag == "slash-pick" {
+                    ctx.memory_mut(|m| m.request_focus(options::field_id(ch, 0)));
+                }
             }
         }
         if demo("cooldown") {

@@ -10,6 +10,7 @@
 //! OWNERSHIP: apps engineer.
 
 use super::super::{ApiClient, ApiError, net_err};
+use super::options::{option_of, CommandOption};
 use crate::model::Id;
 use reqwest::Method;
 use serde_json::Value;
@@ -55,6 +56,8 @@ pub struct Slash {
     pub description: String,
     /// Names of the options that must be filled, in order (the picker's hint).
     pub required: Vec<String>,
+    /// The options with a value (not subcommands, not files), as the index lists them.
+    pub options: Vec<CommandOption>,
     /// Permissions a member needs (`default_member_permissions`); None = everyone. Zero = admins.
     pub needs: Option<u64>,
     /// Where it may run: 0 server, 1 the DM with the app's bot, 2 other DMs and group DMs.
@@ -168,6 +171,7 @@ fn expand(base: Slash, options: &[Value], out: &mut Vec<Slash>) {
         let mut one = base;
         // The API lists required options first, which is the order they are asked in.
         one.required = options.iter().filter(|o| o.get("required").and_then(Value::as_bool) == Some(true)).filter_map(|o| text(o, "name")).collect();
+        one.options = options.iter().filter_map(option_of).collect();
         out.push(one);
         return;
     }
@@ -230,6 +234,8 @@ mod tests {
         let ban = &i.commands[0];
         assert_eq!((ban.id, ban.app, ban.needs), (Id(1), Id(10), Some(4)));
         assert_eq!(ban.required, ["user", "purge"]);
+        assert_eq!(ban.options.iter().map(|o| (o.name.as_str(), o.kind, o.required)).collect::<Vec<_>>(), [("user", 6, true), ("why", 3, false), ("purge", 5, true)]);
+        assert!(i.commands[2].options.is_empty() && i.commands[1].options[0].kind == 8, "a subcommand lists its own options"); 
         assert_eq!(i.commands[1].description, "Give a role");
         assert_eq!(i.commands[1].required, ["role"]);
         assert!(i.commands[1].nsfw, "the flag of the parent applies to its subcommands");

@@ -1,6 +1,6 @@
 //! Game detection and activity icons (crate::activity): the detectable-games list and public
 //! application metadata (icons), both GETs the official client makes too, through the limiter;
-//! `apps/commands.rs`: the slash command index; `apps/interactions.rs`: running a command.
+//! `apps/commands.rs`: the slash command index; `apps/interactions.rs`: running a command; `apps/options.rs`: its options and the checks before it is sent.
 //!
 //! OWNERSHIP: activities engineer.
 
@@ -12,8 +12,10 @@ use serde::Deserialize;
 
 mod commands;
 mod interactions;
+mod options;
 pub use commands::{CommandIndex, IndexApp, IndexScope, Slash};
-pub use interactions::RunCommand;
+pub use interactions::{kind as option_kind, OptionValue, RunCommand};
+pub use options::{check_all, values, Choice, CommandOption, Entry};
 
 /// Application ids per `/applications/public` request.
 // shortcut: 25 like `/games`; the server's own limit is unconfirmed.
