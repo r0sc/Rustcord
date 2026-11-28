@@ -4,6 +4,8 @@
 //! a thread demuxes the Ogg pages and decodes the Opus packets into the chosen speaker as it
 //! plays. One message plays at a time; memory: the compressed file (capped) and ~0.3 s of PCM.
 
+pub mod files;
+
 use super::{Plugin, enabled, opt_int};
 use crate::model::{Attachment, Id, Message};
 use egui::{Color32, FontId, Rect, Sense, Stroke, Vec2, pos2, vec2};
@@ -102,6 +104,7 @@ pub fn stop() {
 }
 
 fn play(attachment: Id, url: String, output: Option<String>) {
+    files::stop();
     stop();
     let p = Playing { attachment, stop: Arc::default(), pos: Arc::default(), total: Arc::default(), error: Arc::default() };
     let (stop_flag, pos, total, error) = (p.stop.clone(), p.pos.clone(), p.total.clone(), p.error.clone());

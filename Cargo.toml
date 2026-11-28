@@ -48,6 +48,9 @@ semver = "1.0"
 sha2 = "0.11.1"
 # cmap lookups for the system font fallback chain: the version epaint already builds (approved).
 skrifa = { version = "0.44", default-features = false, features = ["std"] }
+# MP3 and FLAC for the inline audio player (approved, pure Rust, MPL-2.0 unmodified; the demuxers and decoders only).
+symphonia-bundle-flac = "=0.6.1"
+symphonia-bundle-mp3 = "=0.6.1"
 # AAC-LC decode for in-app video sound (pure Rust, MPL-2.0 unmodified; approved). docs/MEDIA_DESIGN.md
 symphonia-codec-aac = "=0.6.1"
 # Codec parameters and audio buffers that the AAC decoder takes and returns (approved).
