@@ -17,7 +17,7 @@
 //! placeholder categories and results), `ac` / `ac-channel` / `ac-emoji` (`@` / `#` / `:`
 //! autocomplete open), `cooldown` (send cooldown), `drop` (the drag-and-drop overlay), `online` (no
 //! "Offline" chip, for README screenshots), `select` (a draft with "brave" selected, for the keys),
-//! `style` (markdown in the draft, styled), `slash` / `slash-chosen` / `slash-fuzzy` / `slash-none` / `slash-loading` / `slash-failed` (the slash picker with a fixture index, or none).
+//! `style` (markdown in the draft, styled), `slash` / `slash-chosen` / `slash-fuzzy` / `slash-none` / `slash-loading` / `slash-failed` / `slash-run` (the slash picker with a fixture index, or none).
 //! OWNERSHIP: composer engineer.
 
 use super::autocomplete::{self, Row};
@@ -43,7 +43,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(super) mod keys;
 pub(in crate::ui) use keys::chat_keys;
-mod commands;
+pub(super) mod commands;
 mod handoff;
 mod style;
 mod text_menu;
@@ -521,8 +521,16 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
     let (enter, esc, up) = ui.input(|i| (i.key_pressed(Key::Enter) && !i.modifiers.shift, i.key_pressed(Key::Escape), i.key_pressed(Key::ArrowUp)));
     let overlay = editing_here || overlay_open(&ctx, cx);
     if resp.has_focus() && enter && chosen.is_some() && cx.state.chat.commands.chosen.contains_key(&ch) {
-        // Running app commands is not built yet: say so, never post `/name` as text by accident.
-        tray.error = Some(("Rustcord can't run app commands yet. Clear the command to send text.".into(), now + ERROR_S));
+        // A picked command runs as an interaction, never as the text `/name`.
+        match chosen.as_ref().map_or(Ok(()), |c| commands::run(cx, ch, guild_id, c)) {
+            Ok(()) => {
+                cx.view.drafts.entry(ch).or_default().clear();
+                cx.state.clear_chosen_command(ch);
+                forget_mentions(&ctx, ch);
+                tray.error = None;
+            }
+            Err(e) => tray.error = Some((e, now + ERROR_S)),
+        }
         resp.request_focus();
     } else if resp.has_focus() && enter {
         let text = autocomplete::expand(cx.view.drafts.get(&ch).map_or("", |d| d), &mentions(&ctx, ch));
@@ -1108,7 +1116,7 @@ fn demo_setup(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id) {
                 cx.view.drafts.insert(ch, draft.into());
             }
         }
-        for (flag, draft) in [("slash", "/"), ("slash-chosen", "/role add "), ("slash-fuzzy", "/r a"), ("slash-none", "/zzz"), ("slash-loading", "/"), ("slash-failed", "/he")] {
+        for (flag, draft) in [("slash", "/"), ("slash-chosen", "/role add "), ("slash-fuzzy", "/r a"), ("slash-none", "/zzz"), ("slash-loading", "/"), ("slash-failed", "/he"), ("slash-run", "")] {
             if demo(flag) {
                 cx.view.drafts.insert(ch, draft.into());
                 commands::demo_index(cx.state, ch, flag);

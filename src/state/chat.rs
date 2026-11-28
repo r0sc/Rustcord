@@ -13,7 +13,7 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 mod commands;
-pub use commands::{ChosenCommand, CommandState};
+pub use commands::{ChosenCommand, CommandRun, CommandState, RunStatus, RESPOND_AFTER};
 
 /// A typing indicator lasts this long after the last TYPING_START (UD).
 pub const TYPING_TIMEOUT: Duration = Duration::from_secs(10);
@@ -249,6 +249,7 @@ impl AppState {
                 return Some(format!("Could not vote: {error}"));
             }
             E::CommandIndex { scope, result } => self.apply_command_index(scope, result),
+            E::InteractionSent { nonce, result } => self.on_interaction_sent(&nonce, result),
             // Answered by the UI (ui/mod.rs).
             E::Forwarded { .. } | E::PollPosted { .. } => {}
         }

@@ -60,6 +60,9 @@ pub struct Dave {
     /// This call signs with the device key (`set_device_key` was on when it started), loaded on first use.
     persistent: bool,
     key: Option<SigningKeyPair>,
+    /// Only the call's own connection publishes who can be verified; Go Live has its own group
+    /// and keys, which must not replace the call's codes.
+    publishes: bool,
 }
 
 impl Dave {
@@ -76,7 +79,24 @@ impl Dave {
             recovering: false,
             persistent: DEVICE_KEY.load(std::sync::atomic::Ordering::Relaxed),
             key: None,
+            publishes: false,
         }
+    }
+
+    /// This is the call's connection (not Go Live): its group is the one `verification_code` reads.
+    pub fn publishing_codes(mut self) -> Dave {
+        self.publishes = true;
+        self
+    }
+
+    /// Whose device key to load before the connection starts (None: this call uses fresh keys).
+    pub fn wants_device_key(&self) -> Option<Id> {
+        (self.persistent && self.key.is_none()).then_some(self.user_id)
+    }
+
+    /// The device key `device_key_pair` loaded off the voice task; None keeps a fresh key.
+    pub fn set_device_key_pair(&mut self, key: Option<SigningKeyPair>) {
+        self.key = key;
     }
 
     /// Op 4 Session Description's `dave_protocol_version`. >0: create (or re-init) the
@@ -214,9 +234,6 @@ impl Dave {
     fn try_reinit(&mut self, pv: u16) -> Result<Vec<u8>, Box<dyn Error>> {
         let pv = NonZeroU16::new(pv).ok_or("protocol version 0")?;
         let (me, group) = (self.user_id.0, self.group_id.0);
-        if self.persistent && self.key.is_none() {
-            self.key = device_key_pair(self.user_id);
-        }
         let key = self.key.clone();
         let mut s = match self.session.take() {
             // Keeps the current keys until the next transition, so media continues meanwhile.
@@ -490,9 +507,14 @@ pub fn set_device_key(on: bool) {
     DEVICE_KEY.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Whether a key package can be made with `pair` (a stored key may decode and still not be P-256).
+fn key_works(pair: &SigningKeyPair) -> bool {
+    DaveSession::new(NonZeroU16::MIN, 1, 1, Some(pair)).is_ok_and(|mut s| s.create_key_package().is_ok())
+}
+
 /// The key pair this account signs calls with: the stored one, or a new one stored now. None
 /// (a fresh key for this call only) when the credential store does not take it.
-fn device_key_pair(user: Id) -> Option<SigningKeyPair> {
+pub fn device_key_pair(user: Id) -> Option<SigningKeyPair> {
     let key = match crate::auth::load_device_key(user.0) {
         Some(k) => k,
         None => {
@@ -505,12 +527,21 @@ fn device_key_pair(user: Id) -> Option<SigningKeyPair> {
             key
         }
     };
-    Some(SigningKeyPair { private: key.private.to_vec(), public: key.public })
+    let pair = SigningKeyPair { private: key.private.to_vec(), public: key.public };
+    // A stored key that is not a valid P-256 key would fail every setup: use a fresh one instead.
+    if !key_works(&pair) {
+        eprintln!("voice: the stored device key is not usable; this call uses a fresh key");
+        return None;
+    }
+    Some(pair)
 }
 
 impl Dave {
     /// After a transition: who is in the group now, for `verification_code`.
     fn publish_peers(&self) {
+        if !self.publishes {
+            return;
+        }
         let pairs = match &self.session {
             Some(s) if self.protocol_version != 0 => {
                 self.recognized.iter().filter(|&&u| u != self.user_id.0).filter_map(|&u| Some((Id(u), s.get_key_fingerprint_pair(0, u).ok()?))).collect()
@@ -524,7 +555,7 @@ impl Dave {
 impl Drop for Dave {
     fn drop(&mut self) {
         let mut peers = lock(&PEERS);
-        if peers.as_ref().is_some_and(|p| p.group == self.group_id) {
+        if self.publishes && peers.as_ref().is_some_and(|p| p.group == self.group_id) {
             *peers = None;
             lock(&CODES).clear();
         }
@@ -787,6 +818,32 @@ mod tests {
         d.publish_peers();
         // DAVE off: no keys, so no code for anyone in this group.
         assert!(lock(&PEERS).as_ref().is_none_or(|p| p.group != Id(4242) || p.pairs.is_empty()));
+    }
+
+    #[test]
+    fn only_the_calls_own_connection_publishes_who_can_be_verified() {
+        let group = |d: &mut Dave| {
+            d.recognized = vec![ME.0, 5];
+            d.protocol_version = 1;
+            d.session = Some(DaveSession::new(NonZeroU16::MIN, ME.0, d.group_id.0, None).unwrap());
+            d.publish_peers();
+            lock(&PEERS).as_ref().map(|p| p.group)
+        };
+        let mut call = Dave::new(ME, Id(7001)).publishing_codes();
+        assert_eq!(group(&mut call), Some(Id(7001)));
+        let mut stream = Dave::new(ME, Id(7000));
+        assert_eq!(group(&mut stream), Some(Id(7001)), "a Go Live group leaves the call's list alone");
+        drop(stream);
+        assert_eq!(lock(&PEERS).as_ref().map(|p| p.group), Some(Id(7001)), "and so does its end");
+        drop(call);
+        assert!(lock(&PEERS).is_none());
+    }
+
+    #[test]
+    fn a_key_that_is_not_p256_is_not_taken() {
+        let bad = SigningKeyPair { private: vec![0; 32], public: vec![0; 65] };
+        assert!(!key_works(&bad));
+        assert!(key_works(&SigningKeyPair::generate()));
     }
 
     #[test]

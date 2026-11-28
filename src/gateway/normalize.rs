@@ -448,6 +448,9 @@ struct Fields {
     #[serde(rename = "type", deserialize_with = "null_default")]
     kind: u8,
     mention_count: Option<u32>,
+    /// INTERACTION_*: the nonce of my command.
+    #[serde(deserialize_with = "lenient_string")]
+    nonce: String,
     #[serde(deserialize_with = "null_default")]
     unavailable: bool,
     #[serde(deserialize_with = "null_default")]
@@ -806,6 +809,15 @@ pub(super) fn dispatch(t: &str, b: &[u8], me: Id) -> serde_json::Result<Vec<Gate
             let f: Fields = data(b)?;
             E::PollVote { channel_id: f.channel_id, message_id: f.message_id, user_id: f.user_id, answer_id: f.answer_id, add: t == "MESSAGE_POLL_VOTE_ADD" }
         }
+        "INTERACTION_CREATE" | "INTERACTION_SUCCESS" | "INTERACTION_FAILURE" => {
+            let f: Fields = data(b)?;
+            let stage = match t {
+                "INTERACTION_CREATE" => InteractionStage::Created,
+                "INTERACTION_SUCCESS" => InteractionStage::Succeeded,
+                _ => InteractionStage::Failed,
+            };
+            E::Interaction { nonce: f.nonce, stage }
+        }
         "MESSAGE_ACK" => {
             let f: Fields = data(b)?;
             E::MessageAck { channel_id: f.channel_id, message_id: f.message_id, mention_count: f.mention_count }
@@ -1113,6 +1125,11 @@ mod tests {
     #[test]
     fn small_dispatches() {
         let ev = |t: &str, d: &str| dispatch(t, format!(r#"{{"op":0,"t":"{t}","d":{d}}}"#).as_bytes(), Id(1)).unwrap();
+
+        for (t, stage) in [("INTERACTION_CREATE", InteractionStage::Created), ("INTERACTION_SUCCESS", InteractionStage::Succeeded), ("INTERACTION_FAILURE", InteractionStage::Failed)] {
+            let r = ev(t, r#"{"id":"9","nonce":"123"}"#);
+            assert!(matches!(&r[..], [GatewayEvent::Interaction { nonce, stage: s }] if nonce == "123" && *s == stage), "{t}");
+        }
 
         let r = ev("MESSAGE_REACTION_ADD", r#"{"user_id":"2","channel_id":"3","message_id":"4","emoji":{"id":null,"name":"x"},"type":1,"message_author_id":"7"}"#);
         assert!(matches!(&r[..], [GatewayEvent::ReactionAdd { burst: true, user_id: Id(2), message_author_id: Some(Id(7)), .. }]));

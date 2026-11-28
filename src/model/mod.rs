@@ -150,6 +150,14 @@ pub struct ReadyData {
     pub scheduled_events: Vec<ScheduledEvent>,
 }
 
+/// How far a command I ran got: Discord took it, the app answered in time, or it did not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InteractionStage {
+    Created,
+    Succeeded,
+    Failed,
+}
+
 #[derive(Clone, Debug)]
 pub enum GatewayEvent {
     Ready(Box<ReadyData>),
@@ -165,6 +173,8 @@ pub enum GatewayEvent {
     ReactionRemoveEmoji { channel_id: Id, message_id: Id, emoji: Emoji },
     /// MESSAGE_POLL_VOTE_ADD / _REMOVE, one per answer.
     PollVote { channel_id: Id, message_id: Id, user_id: Id, answer_id: u32, add: bool },
+    /// INTERACTION_CREATE / _SUCCESS / _FAILURE of a command I ran, matched by its nonce.
+    Interaction { nonce: String, stage: InteractionStage },
     /// Read on another device (or echo of our own ack).
     MessageAck { channel_id: Id, message_id: Id, mention_count: Option<u32> },
     ChannelCreate(Box<Channel>),

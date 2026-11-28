@@ -8,9 +8,9 @@
 
 use super::{AC_HEADER_H, AC_ROW_H};
 use crate::api::cdn;
-use crate::backend::{ChatCommand, Command, IndexApp, Slash};
+use crate::backend::{ChatCommand, Command, IndexApp, RunCommand, Slash};
 use crate::model::{perm, Id};
-use crate::state::chat::ChosenCommand;
+use crate::state::chat::{ChosenCommand, CommandRun, RunStatus};
 use crate::state::AppState;
 use crate::ui::messages::{small_button, Pal};
 use crate::ui::{avatar_at, one_line, UiCx};
@@ -224,6 +224,25 @@ pub(super) fn chosen_here(cx: &mut UiCx<'_>, ch: Id) -> Option<ChosenCommand> {
     None
 }
 
+/// Enter on a picked command: one `POST /interactions` (the backend sends it once, nothing
+/// retries) and a row under the messages that shows its progress. An `Err` is what the box
+/// says; the draft stays then.
+pub(super) fn run(cx: &mut UiCx<'_>, ch: Id, guild_id: Option<Id>, c: &ChosenCommand) -> Result<(), String> {
+    if !c.slash.required.is_empty() {
+        let names = c.slash.required.iter().map(|o| format!("<{o}>")).collect::<Vec<_>>().join(" ");
+        return Err(format!("Fill in {names} first"));
+    }
+    let session_id = cx.state.rpc.session_id.clone();
+    if session_id.is_empty() {
+        return Err("Not connected".into());
+    }
+    let nonce = crate::ui::composer::new_nonce();
+    let run = RunCommand { guild_id, channel_id: ch, session_id, nonce: nonce.clone(), command: c.slash.clone(), options: Vec::new() };
+    cx.cmd.send(Command::Chat(ChatCommand::RunCommand(run)));
+    cx.state.start_run(CommandRun { nonce, channel_id: ch, name: c.slash.display(), app: c.app.clone(), status: RunStatus::Sending, since: std::time::Instant::now() });
+    Ok(())
+}
+
 /// The picked command above the input: its app, name and the options it asks for, with a ×
 /// that drops it (and its text). True when that was clicked.
 pub(super) fn chip(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, c: &ChosenCommand) -> bool {
@@ -410,7 +429,7 @@ fn rail(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, apps: &[IndexApp], only
 }
 
 /// The app's picture, or its first letter on a quiet disc.
-fn app_icon(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, app: &IndexApp, rect: Rect) {
+pub(in crate::ui) fn app_icon(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, app: &IndexApp, rect: Rect) {
     match app.icon.as_deref().and_then(|h| cdn::app_icon_url(app.id, h, 64)) {
         Some(url) => avatar_at(ui, cx.images, &url, rect, false, 1.0),
         None => {
@@ -484,6 +503,13 @@ pub(super) fn demo_index(state: &mut AppState, ch: Id, hook: &str) {
         ],
         apps: vec![app(10, "Guardian"), app(20, "Quickies"), app(30, "Helper")],
     };
+    if hook == "slash-run" {
+        let app = &index.apps[0];
+        let run = |nonce: &str, name: &str, status| CommandRun { nonce: nonce.into(), channel_id: ch, name: name.into(), app: Some(app.clone()), status, since: std::time::Instant::now() };
+        state.start_run(run("1", "/help", RunStatus::Sending));
+        state.start_run(run("2", "/poll", RunStatus::NoResponse));
+        state.start_run(run("3", "/warn", RunStatus::Refused("Unknown Integration".into())));
+    }
     if hook == "slash-chosen" {
         state.choose_command(ch, ChosenCommand { slash: index.commands[0].clone(), app: Some(index.apps[0].clone()) });
     }

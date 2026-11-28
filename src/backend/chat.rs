@@ -1,7 +1,7 @@
 //! Chat requests, answers and the handler behind `Command::Chat`.
 
 use super::*;
-pub use crate::api::apps::{CommandIndex, IndexApp, IndexScope, Slash};
+pub use crate::api::apps::{CommandIndex, IndexApp, IndexScope, RunCommand, Slash};
 
 #[derive(Debug, Clone)]
 pub struct ReplyTo {
@@ -81,6 +81,9 @@ pub enum ChatCommand {
     /// The slash command index of a server, a DM or my own apps: `GET …/application-command-index`
     /// -> `CommandIndex`. Sent when the user types `/` and nothing is cached or loading for it.
     FetchCommandIndex { scope: IndexScope },
+    /// The user pressed Enter on a picked slash command: `POST /interactions` (type 2), once, no
+    /// retry -> `InteractionSent`; the app's answer follows as INTERACTION_* events and a message.
+    RunCommand(RunCommand),
 }
 
 /// A poll as the create dialog sends it: trimmed, empty answers dropped.
@@ -204,6 +207,8 @@ pub enum ChatEvent {
     PollPosted { channel_id: Id, result: Result<(), String> },
     /// Answer of `FetchCommandIndex`.
     CommandIndex { scope: IndexScope, result: Result<std::sync::Arc<CommandIndex>, String> },
+    /// Answer of `RunCommand` (204 or Discord's refusal), echoing its nonce.
+    InteractionSent { nonce: String, result: Result<(), String> },
 }
 
 
@@ -399,5 +404,9 @@ pub(super) fn handle_chat(cmd: ChatCommand, session: &mut Option<Session>, sink:
         C::FetchCommandIndex { scope } => rest(session, sink, move |api| async move { api.command_index(scope).await }, move |result| {
             Some(chat_ev(ChatEvent::CommandIndex { scope, result: result.map(std::sync::Arc::new) }))
         }),
+        C::RunCommand(run) => {
+            let nonce = run.nonce.clone();
+            rest(session, sink, move |api| async move { api.interaction(&run).await }, move |result| Some(chat_ev(ChatEvent::InteractionSent { nonce, result })));
+        }
     }
 }

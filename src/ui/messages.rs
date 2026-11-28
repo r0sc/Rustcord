@@ -1646,6 +1646,7 @@ fn list_contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo
 
     if !lc.detached {
         pending_rows(ui, cx, lc, last_author);
+        runs::rows(ui, cx, lc);
     }
     ui.add_space(16.0);
 
@@ -3312,6 +3313,7 @@ mod linked;
 mod media;
 mod menu;
 mod rows;
+mod runs;
 
 pub use header::chat_header;
 use media::media_parts;

@@ -411,6 +411,7 @@ impl AppState {
                     remove_reaction(&mut m.reactions, &emoji, burst, me);
                 }
             }
+            GatewayEvent::Interaction { nonce, stage } => self.on_interaction(&nonce, stage),
             GatewayEvent::PollVote { channel_id, message_id, user_id, answer_id, add } => {
                 let me = self.is_me(user_id);
                 if let Some(p) = self.message_mut(channel_id, message_id).and_then(|m| m.poll.as_deref_mut()) {

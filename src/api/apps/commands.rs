@@ -46,6 +46,8 @@ pub struct IndexApp {
 pub struct Slash {
     pub id: Id,
     pub app: Id,
+    /// The command's version (an id), echoed back when it runs.
+    pub version: String,
     /// Canonical names, what is typed and sent.
     pub path: Vec<String>,
     /// The same path in my language when the app translates it (else the canonical names).
@@ -143,6 +145,7 @@ fn flatten(c: &Value, out: &mut Vec<Slash>) {
     let base = Slash {
         id,
         app,
+        version: id_of(c.get("version")).map(|v| v.0.to_string()).unwrap_or_default(),
         path: vec![name],
         shown: vec![shown],
         description: text(c, "description_localized").or_else(|| text(c, "description")).unwrap_or_default(),

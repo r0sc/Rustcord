@@ -9,6 +9,7 @@ use crate::backend::{CommandIndex, IndexApp, IndexScope, Slash};
 use crate::model::Id;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Indexes kept: a server's can hold thousands of commands.
 const MAX_INDEXES: usize = 24;
@@ -31,10 +32,40 @@ pub struct ChosenCommand {
     pub app: Option<IndexApp>,
 }
 
+/// Where a command I ran is: waiting for the app, or over without a reply message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunStatus {
+    /// Posted; the app has until `RESPOND_AFTER` to answer.
+    Sending,
+    /// The app did not answer in time (Discord said so, or nothing came within the window).
+    NoResponse,
+    /// Discord refused the request: its own words.
+    Refused(String),
+}
+
+/// One command I ran, shown under the messages until the app answers or I dismiss it.
+#[derive(Debug, Clone)]
+pub struct CommandRun {
+    pub nonce: String,
+    pub channel_id: Id,
+    /// `/role add`.
+    pub name: String,
+    pub app: Option<IndexApp>,
+    pub status: RunStatus,
+    pub since: Instant,
+}
+
+/// Discord's window for an app to answer is three seconds; a missing INTERACTION_SUCCESS this
+/// long after sending counts as no answer (a slow one still shows its reply when it comes).
+pub const RESPOND_AFTER: Duration = Duration::from_secs(8);
+/// Runs kept at once.
+const MAX_RUNS: usize = 12;
+
 #[derive(Debug, Default)]
 pub struct CommandState {
     pub indexes: HashMap<IndexScope, IndexState>,
     pub chosen: HashMap<Id, ChosenCommand>,
+    pub runs: Vec<CommandRun>,
 }
 
 /// What the picker of one channel can use right now.
@@ -113,6 +144,52 @@ impl AppState {
     pub fn clear_chosen_command(&mut self, ch: Id) {
         self.chat.commands.chosen.remove(&ch);
     }
+
+    /// A command was posted: show it as sending.
+    pub fn start_run(&mut self, run: CommandRun) {
+        let runs = &mut self.chat.commands.runs;
+        if runs.len() >= MAX_RUNS {
+            runs.remove(0);
+        }
+        runs.push(run);
+    }
+
+    /// The gateway followed one of my commands: an answer in time ends the row (the reply is a
+    /// message), a failure says the app did not respond.
+    pub fn on_interaction(&mut self, nonce: &str, stage: crate::model::InteractionStage) {
+        use crate::model::InteractionStage as S;
+        let runs = &mut self.chat.commands.runs;
+        match stage {
+            S::Created => {}
+            S::Succeeded => runs.retain(|r| r.nonce != nonce),
+            S::Failed => {
+                if let Some(r) = runs.iter_mut().find(|r| r.nonce == nonce) {
+                    r.status = RunStatus::NoResponse;
+                }
+            }
+        }
+    }
+
+    /// The answer of `POST /interactions`: only a refusal matters, success waits for the gateway.
+    pub fn on_interaction_sent(&mut self, nonce: &str, result: Result<(), String>) {
+        if let (Err(e), Some(r)) = (result, self.chat.commands.runs.iter_mut().find(|r| r.nonce == nonce)) {
+            r.status = RunStatus::Refused(e);
+        }
+    }
+
+    pub fn dismiss_run(&mut self, nonce: &str) {
+        self.chat.commands.runs.retain(|r| r.nonce != nonce);
+    }
+}
+
+impl CommandRun {
+    /// What to show: a send that outlived the window reads as no answer.
+    pub fn shown_status(&self) -> RunStatus {
+        match &self.status {
+            RunStatus::Sending if self.since.elapsed() >= RESPOND_AFTER => RunStatus::NoResponse,
+            s => s.clone(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -173,5 +250,53 @@ mod chosen_tests {
         s.choose_command(Id(1), pick(11, 101));
         let id = |ch| s.chat.commands.chosen.get(&Id(ch)).map(|c| (c.slash.id, c.slash.app));
         assert_eq!((id(1), id(2), id(3)), (Some((Id(11), Id(101))), Some((Id(20), Id(200))), None), "two apps' /help stay apart, per channel");
+    }
+}
+
+#[cfg(test)]
+mod run_tests {
+    use super::*;
+    use crate::model::InteractionStage as S;
+
+    fn run(nonce: &str) -> CommandRun {
+        CommandRun { nonce: nonce.into(), channel_id: Id(1), name: "/help".into(), app: None, status: RunStatus::Sending, since: Instant::now() }
+    }
+
+    #[test]
+    fn a_run_ends_on_success_and_says_so_on_failure() {
+        let mut s = AppState::default();
+        s.start_run(run("a"));
+        s.start_run(run("b"));
+        s.on_interaction("a", S::Created);
+        assert_eq!(s.chat.commands.runs.len(), 2);
+        s.on_interaction("a", S::Succeeded);
+        s.on_interaction("b", S::Failed);
+        assert_eq!(s.chat.commands.runs.len(), 1);
+        assert_eq!(s.chat.commands.runs[0].status, RunStatus::NoResponse);
+        s.on_interaction("zzz", S::Failed);
+        s.dismiss_run("b");
+        assert!(s.chat.commands.runs.is_empty());
+    }
+
+    #[test]
+    fn a_refused_request_keeps_the_servers_words_and_the_list_is_bounded() {
+        let mut s = AppState::default();
+        s.start_run(run("a"));
+        s.on_interaction_sent("a", Ok(()));
+        assert_eq!(s.chat.commands.runs[0].status, RunStatus::Sending);
+        s.on_interaction_sent("a", Err("Unknown command".into()));
+        assert_eq!(s.chat.commands.runs[0].status, RunStatus::Refused("Unknown command".into()));
+        for i in 0..40 {
+            s.start_run(run(&i.to_string()));
+        }
+        assert_eq!(s.chat.commands.runs.len(), MAX_RUNS);
+    }
+
+    #[test]
+    fn a_send_past_the_window_reads_as_no_answer() {
+        let mut r = run("a");
+        assert_eq!(r.shown_status(), RunStatus::Sending);
+        r.since = Instant::now() - RESPOND_AFTER;
+        assert_eq!(r.shown_status(), RunStatus::NoResponse);
     }
 }

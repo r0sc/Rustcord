@@ -122,6 +122,12 @@ pub enum End {
 pub async fn run(info: ConnectInfo, media: MediaLink, stop: oneshot::Receiver<()>, connected: impl FnOnce() + Send + 'static) -> End {
     let mut ws = None;
     let mut conn = Conn::new(info, media, Box::new(connected));
+    // The credential store can prompt or block: read it here, not while the Dave mutex is held.
+    let wants = lock(&conn.dave).wants_device_key();
+    if let Some(user) = wants {
+        let key = tokio::task::spawn_blocking(move || dave::device_key_pair(user)).await.ok().flatten();
+        lock(&conn.dave).set_device_key_pair(key);
+    }
     let end = tokio::select! {
         end = conn.run(&mut ws) => end,
         _ = stop => End::Stopped,
@@ -217,7 +223,7 @@ impl Conn {
             playback: media.playback,
             captured: Some(media.captured),
             connected: Some(connected),
-            dave: Arc::new(Mutex::new(Dave::new(info.user_id, info.dave_group))),
+            dave: Arc::new(Mutex::new(if info.mark_priority { Dave::new(info.user_id, info.dave_group).publishing_codes() } else { Dave::new(info.user_id, info.dave_group) })),
             video: info.video.take().map(video::VideoConn::new),
             info,
             users: Arc::default(),
