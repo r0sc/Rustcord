@@ -54,22 +54,6 @@ fn open_page(cx: &mut UiCx<'_>) {
     cx.view.settings_open = true;
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn devices_get_a_headset_a_speaker_or_a_microphone() {
-        assert_eq!(device_icon(Some("Headset Microphone (Logitech G435)"), false), Icon::Headphones);
-        assert_eq!(device_icon(Some("Headphones (USB Audio)"), true), Icon::Headphones);
-        assert_eq!(device_icon(Some("Speakers (Realtek Audio)"), true), Icon::Voice);
-        assert_eq!(device_icon(Some("Microphone Array (Realtek Audio)"), false), Icon::Mic);
-        assert_eq!(device_icon(None, true), Icon::Voice, "Default output");
-        assert_eq!(device_icon(None, false), Icon::Mic, "Default input");
-        assert_eq!(device_icon(Some("AirPods Pro"), true), Icon::Headphones);
-    }
-}
-
 /// The menu of the microphone / headphones (`output`) arrow: the devices of the last `ListVoiceDevices`,
 /// Default first and the pick ticked, for the microphone the input mode (Voice activity / Push to talk),
 /// the volume, then a link to Voice & Video. `align` puts it above (`TOP_START`) or beside its arrow.
@@ -210,5 +194,21 @@ pub(in crate::ui) fn camera_menu(cx: &mut UiCx<'_>, chevron: &egui::Response) {
     }
     if page {
         open_page(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn devices_get_a_headset_a_speaker_or_a_microphone() {
+        assert_eq!(device_icon(Some("Headset Microphone (Logitech G435)"), false), Icon::Headphones);
+        assert_eq!(device_icon(Some("Headphones (USB Audio)"), true), Icon::Headphones);
+        assert_eq!(device_icon(Some("Speakers (Realtek Audio)"), true), Icon::Voice);
+        assert_eq!(device_icon(Some("Microphone Array (Realtek Audio)"), false), Icon::Mic);
+        assert_eq!(device_icon(None, true), Icon::Voice, "Default output");
+        assert_eq!(device_icon(None, false), Icon::Mic, "Default input");
+        assert_eq!(device_icon(Some("AirPods Pro"), true), Icon::Headphones);
     }
 }
