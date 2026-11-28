@@ -247,7 +247,7 @@ pub fn check(path: &std::path::Path) -> Result<(), &'static str> {
     match file::load(path) {
         Ok(_) => Ok(()),
         Err(file::Fail::TooBig) => Err("This file is over 5 MB. Pick a shorter sound."),
-        Err(file::Fail::Unreadable) => Err("Rustcord can't play this file. Pick a WAV or Ogg Opus file."),
+        Err(file::Fail::Unreadable) => Err("Rustcord can't play this file. Pick a WAV, Ogg or MP3 file."),
     }
 }
 

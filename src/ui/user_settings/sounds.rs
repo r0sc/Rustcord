@@ -1,7 +1,7 @@
 //! Notifications > Sounds (docs/DESIGN.md 7.1 and 12): the master switch, one volume, and a
 //! preview button and a switch per sound. Rustcord's own sounds (`src/sounds.rs`); nothing is
 //! sent anywhere. A preview ignores the switches and plays at the volume shown. Below it Custom
-//! sounds: the user's own WAV / Ogg Opus file for a message, mention or incoming call, everywhere
+//! sounds: the user's own WAV / Ogg / MP3 file for a message, mention or incoming call, everywhere
 //! or for one server, channel or DM. The files are read locally and never copied or uploaded.
 
 use super::{Pal, combo_icon, hint, section, setting_row, switch, switch_row};
@@ -94,7 +94,7 @@ fn custom(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         ui.scroll_to_cursor(Some(Align::TOP));
     }
     section(ui, cx.theme, "Custom sounds");
-    hint(ui, cx.theme, "Your own WAV or Ogg Opus files. Only the first 10 seconds play. Where there's none, Rustcord's sound plays.");
+    hint(ui, cx.theme, "Your own WAV, Ogg or MP3 files. Only the first 10 seconds play. Where there's none, Rustcord's sound plays.");
     let deaf = sounds::deafened(cx.state, cx.view.self_deaf);
     let mut place = cx.view.user_settings_ui.sound_place;
     // "Where": everywhere, then every place with a file and the one a menu opened, by name.
@@ -161,7 +161,7 @@ fn custom(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
             false
         }
         Act::Choose(sound) => {
-            let Some(path) = rfd::FileDialog::new().set_title("Choose a sound").add_filter("WAV or Ogg Opus", &["wav", "ogg", "opus"]).pick_file() else { return false };
+            let Some(path) = rfd::FileDialog::new().set_title("Choose a sound").add_filter("WAV, Ogg or MP3", &["wav", "ogg", "opus", "mp3"]).pick_file() else { return false };
             if let Err(e) = sounds::check(&path) {
                 cx.view.toast(e, true);
                 return false;
