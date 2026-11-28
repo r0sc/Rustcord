@@ -28,7 +28,7 @@ fn path() -> std::path::PathBuf {
 /// The kept drafts as they are written: non-blank, cut to `MAX_CHARS`, at most `MAX_DRAFTS`.
 fn clean(drafts: &HashMap<Id, String>) -> HashMap<Id, String> {
     let mut ids: Vec<Id> = drafts.iter().filter(|(_, t)| !t.trim().is_empty()).map(|(i, _)| *i).collect();
-    ids.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    ids.sort_unstable_by_key(|i| std::cmp::Reverse(i.0));
     ids.truncate(MAX_DRAFTS);
     ids.into_iter().map(|i| (i, drafts[&i].chars().take(MAX_CHARS).collect())).collect()
 }
