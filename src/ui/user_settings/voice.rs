@@ -22,6 +22,8 @@ pub(super) struct VoiceForm {
     /// Waiting for the push-to-talk key; `mods` = modifiers when it started (a newly held one
     /// counts as the key).
     capturing: Option<Modifiers>,
+    /// The same for the Push to talk (priority) key.
+    capturing_priority: Option<Modifiers>,
     /// A choice changed and is not saved yet (saved once no button is held, not per drag step).
     dirty: bool,
     /// The "Reset voice settings?" question is open.
@@ -32,6 +34,7 @@ impl VoiceForm {
     pub(super) fn opened(&mut self) {
         self.listed = false;
         self.capturing = None;
+        self.capturing_priority = None;
         self.reset_ask = demo("reset");
     }
 }
@@ -47,6 +50,24 @@ const PROFILES: [(InputProfile, &str, &str); 3] = [
     (InputProfile::Studio, "Studio", "No processing at all: your microphone as it is, for a quiet room and a good microphone."),
     (InputProfile::Custom, "Custom", "Choose noise suppression and gain control yourself."),
 ];
+
+/// `Settings::keybinds` entry of the Push to talk (priority) key: its virtual-key code in decimal
+/// (the page records keys by code, like push-to-talk, so it has no `Bind`).
+const PRIORITY_NAME: &str = "priority_ptt";
+
+/// The saved Push to talk (priority) key; 0 = none.
+pub(in crate::ui) fn priority_key(s: &Settings) -> u16 {
+    s.keybinds.get(PRIORITY_NAME).and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+fn set_priority_key(s: &mut Settings, vk: u16) {
+    if vk == 0 {
+        s.keybinds.remove(PRIORITY_NAME);
+    } else {
+        s.keybinds.insert(PRIORITY_NAME.into(), vk.to_string());
+    }
+    crate::voice::audio::set_priority_key(vk);
+}
 
 /// The saved input mode (push-to-talk only with a key).
 fn input_mode(s: &Settings) -> InputMode {
@@ -84,6 +105,7 @@ pub(in crate::ui) fn restore(s: &Settings, cmd: &CommandSender) {
     crate::voice::audio::set_attenuation(s.voice_attenuation, s.attenuate_when_i_speak, s.attenuate_when_others_speak);
     crate::voice::audio::set_ptt_release(s.push_to_talk_release_ms);
     crate::voice::audio::set_auto_sensitivity(s.voice_auto_sensitivity);
+    crate::voice::audio::set_priority_key(priority_key(s));
     if s.voice_input.is_some() || s.voice_output.is_some() {
         cmd.send(Command::SetVoiceDevices { input: s.voice_input.clone(), output: s.voice_output.clone() });
     }
@@ -95,6 +117,7 @@ pub(in crate::ui) fn restore(s: &Settings, cmd: &CommandSender) {
 /// Reset voice settings, confirmed: the defaults go to `Settings`, the audio task and the devices (local, no request).
 fn reset(s: &mut Settings, cmd: &CommandSender) {
     s.reset_voice();
+    set_priority_key(s, 0);
     crate::voice::audio::set_input_volume(s.voice_input_volume);
     crate::voice::audio::set_output_volume(s.voice_output_volume);
     crate::voice::audio::set_noise_suppression(s.noise_suppression);
@@ -302,6 +325,8 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
         cx.cmd.send(Command::SetVoiceInputMode(mode));
     }
 
+    priority_row(ui, cx.theme, s, f, &pal);
+
     section(ui, cx.theme, "Microphone and sound");
     let (old_mute, old_deaf) = (cx.view.self_mute, cx.view.self_deaf);
     // Shown like the user panel: deafened counts as muted.
@@ -415,6 +440,42 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
     let save = f.dirty && !ui.input(|i| i.pointer.any_down());
     f.dirty &= !save;
     save
+}
+
+/// Push to talk (priority): a key held to speak as a priority speaker. It works in a server voice
+/// channel where I have the Priority Speaker permission; everyone else is lowered while I talk.
+fn priority_row(ui: &mut egui::Ui, theme: &crate::theme::Theme, s: &mut Settings, f: &mut VoiceForm, pal: &Pal) {
+    section(ui, theme, "Push to talk (priority)");
+    hint(ui, theme, "Hold this key to talk as a priority speaker: everyone else in the voice channel is lowered while you do. It needs the Priority Speaker permission in that channel.");
+    ui.add_space(8.0);
+    if !cfg!(windows) {
+        // Linux and macOS have no global key state to read a held key from (the audio engine's `priority_down`).
+        hint(ui, theme, "Not available on Linux and macOS yet.");
+        return;
+    }
+    let vk = priority_key(s);
+    let label = if f.capturing_priority.is_some() { "Press a key…".to_owned() } else { key_name(vk) };
+    ui.horizontal(|ui| {
+        let btn = egui::Button::new(RichText::new(label).color(pal.text)).min_size(vec2(160.0, 32.0)).selected(f.capturing_priority.is_some());
+        let resp = ui.add(btn).on_hover_text(if f.capturing_priority.is_some() { "Esc cancels" } else { "Record a key" });
+        if resp.clicked() && f.capturing_priority.is_none() {
+            f.capturing_priority = Some(ui.input(|i| i.modifiers));
+        } else if let Some(start) = f.capturing_priority {
+            match capture(ui, start) {
+                Some(Some(vk)) => {
+                    f.capturing_priority = None;
+                    set_priority_key(s, vk);
+                    f.dirty = true;
+                }
+                Some(None) => f.capturing_priority = None,
+                None => {}
+            }
+        }
+        if vk != 0 && crate::ui::messages::vector_button(ui, pal, crate::ui::icons::Icon::Reset, "Remove the key", 28.0, false, pal.text).clicked() {
+            set_priority_key(s, 0);
+            f.dirty = true;
+        }
+    });
 }
 
 /// Let's check / Stop testing, and while it runs the level of what the microphone hears. The test

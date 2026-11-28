@@ -110,6 +110,7 @@ pub fn sync(view: &mut ViewState, state: &mut AppState, cmd: &CommandSender, fra
         crate::voice::audio::set_mic_testing(false);
         cmd.send(Command::MicTest(false));
     }
+    crate::voice::audio::set_priority_allowed(can_prioritize(state));
     let ui = &mut view.call_ui;
     ui.frames.get_or_insert_with(|| frames.clone());
     let mut want = std::mem::take(&mut ui.want);
@@ -152,6 +153,13 @@ pub fn sync(view: &mut ViewState, state: &mut AppState, cmd: &CommandSender, fra
             ui.watching.retain(|k, t| streaming(state, ch, k) && (pending(t) || remote.contains_key(&VideoKey::Stream(k.clone()))));
         }
     }
+}
+
+/// The Push to talk (priority) key may be used: connected to a server voice channel where I have the
+/// Priority Speaker permission (a call between friends has no priority speaker).
+fn can_prioritize(state: &AppState) -> bool {
+    let Some(ch) = state.voice.channel_id.filter(|_| state.voice.connected) else { return false };
+    state.channels.get(&ch).is_some_and(|c| c.guild_id.is_some()) && state.channel_permissions(ch) & crate::model::perm::PRIORITY_SPEAKER != 0
 }
 
 /// The owner of stream `key` still streams in `ch`.
@@ -1091,6 +1099,25 @@ fn demo_frame(frames: &VideoFrames, key: VideoKey, (w, h): (u32, u32), desktop: 
 mod tests {
     use super::*;
     use crate::voice::video::VideoEvent;
+
+    #[test]
+    fn the_priority_key_needs_a_server_channel_and_the_permission() {
+        let (me, guild, vc, dm) = (Id(1), Id(10), Id(20), Id(30));
+        let mut state = AppState::default();
+        state.me = Some(crate::model::User { id: me, ..Default::default() });
+        state.guilds.push(crate::model::Guild { id: guild, owner_id: me, ..Default::default() });
+        state.channels.insert(vc, crate::model::Channel { id: vc, guild_id: Some(guild), kind: 2, ..Default::default() });
+        state.channels.insert(dm, crate::model::Channel { id: dm, kind: 1, ..Default::default() });
+        assert!(!can_prioritize(&state), "not in voice");
+        state.voice.channel_id = Some(vc);
+        assert!(!can_prioritize(&state), "still joining");
+        state.voice.connected = true;
+        assert!(can_prioritize(&state), "the owner has every permission");
+        state.guilds[0].owner_id = Id(2);
+        assert!(!can_prioritize(&state), "a member without the permission");
+        state.voice.channel_id = Some(dm);
+        assert!(!can_prioritize(&state), "a call between friends has no priority speaker");
+    }
 
     #[test]
     fn voice_only_tiles_hide_only_while_someone_has_video() {

@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use crate::model::Id;
 use dsp::{Agc, Jitter, Pop, PttGate, Speaking, Trailer, Tx, Vad};
 use opus_rs::{OpusDecoder, OpusEncoder};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc as std_mpsc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -80,6 +80,8 @@ pub enum Captured {
     Frame(Vec<u8>),
     /// Transmission stopped (after the 5 silence frames): the transport sends op 5 speaking 0.
     End,
+    /// The priority-speaker key went down or up: op 5 carries flag 4 for the frames that follow.
+    Priority(bool),
 }
 
 /// The audio half the transport works with.
@@ -93,6 +95,8 @@ pub struct MediaLink {
 enum Packet {
     Opus { user_id: Id, ssrc: u32, seq: u16, opus: Vec<u8> },
     Remove(u32),
+    /// Op 5 of that SSRC says it speaks as a priority speaker (flag 4), or no longer does.
+    Priority(u32, bool),
 }
 
 /// Receive path into the engine. Cheap to clone, `Send + Sync`; methods never block (called
@@ -109,6 +113,11 @@ impl Playback {
     pub fn push(&self, user_id: Id, ssrc: u32, seq: u16, _timestamp: u32, opus: &[u8]) {
         // Full queue (audio thread behind): drop, the jitter buffer conceals it.
         let _ = self.tx.try_send(Packet::Opus { user_id, ssrc, seq, opus: opus.to_vec() });
+    }
+
+    /// Op 5 speaking flags of `ssrc`: whether it is a priority speaker (everyone else is lowered while it talks).
+    pub fn set_priority(&self, ssrc: u32, on: bool) {
+        let _ = self.tx.try_send(Packet::Priority(ssrc, on));
     }
 
     /// The SSRC is gone (op 13 client disconnect): drop its buffer and decoder.
@@ -228,6 +237,47 @@ pub fn set_attenuation(percent: u8, when_i_speak: bool, when_others_speak: bool)
 pub fn recover_ducking() {
     duck::recover();
 }
+
+/// The Push to Talk (Priority) key (virtual-key code, 0 = none) and whether I may use it here (the
+/// Priority Speaker permission in the connected server channel, set by `ui::call::sync`).
+static PRIORITY_KEY: AtomicU32 = AtomicU32::new(0);
+static PRIORITY_ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_priority_key(vk: u16) {
+    PRIORITY_KEY.store(u32::from(vk), Relaxed);
+}
+
+pub fn priority_key() -> u16 {
+    PRIORITY_KEY.load(Relaxed) as u16
+}
+
+pub fn set_priority_allowed(allowed: bool) {
+    PRIORITY_ALLOWED.store(allowed, Relaxed);
+}
+
+/// The key to watch: set and allowed.
+fn priority_vk() -> Option<u16> {
+    watched(priority_key(), PRIORITY_ALLOWED.load(Relaxed))
+}
+
+fn watched(key: u16, allowed: bool) -> Option<u16> {
+    Some(key).filter(|&vk| vk != 0 && allowed)
+}
+
+/// Whether the priority key is held (global key state). Windows only: Linux and macOS have no global
+/// key state, and the window's key is fed to push-to-talk only (`set_ptt_held` in `user_settings::app`).
+#[cfg(windows)]
+fn priority_down(vk: u16) -> bool {
+    key_down(vk)
+}
+
+#[cfg(not(windows))]
+fn priority_down(_vk: u16) -> bool {
+    false
+}
+
+/// Everyone else's volume while a priority speaker talks (-6 dB).
+const PRIORITY_DUCK: f32 = 0.5;
 
 /// Push-to-talk release delay slider maximum (ms; Settings > Voice & Video).
 pub const MAX_PTT_RELEASE_MS: u16 = 2000;
@@ -363,6 +413,11 @@ struct Engine {
     duck: duck::Ducker,
     trailer: Trailer,
     ptt: PttGate,
+    /// The priority key's gate, and what the transport was last told.
+    priority: PttGate,
+    priority_sent: bool,
+    /// SSRCs whose op 5 says priority.
+    priority_ssrcs: HashSet<u32>,
     /// 48 kHz mono not yet cut into frames.
     pending: Vec<f32>,
     meter: Meter,
@@ -391,6 +446,9 @@ impl Engine {
             duck: duck::Ducker::new(),
             trailer: Trailer::default(),
             ptt: PttGate::default(),
+            priority: PttGate::default(),
+            priority_sent: false,
+            priority_ssrcs: HashSet::new(),
             pending: Vec::new(),
             meter: Meter::default(),
             streams: HashMap::new(),
@@ -472,6 +530,11 @@ impl Engine {
         {
             self.ptt.held(now, Duration::from_millis(u64::from(PTT_RELEASE_MS.load(Relaxed))));
         }
+        if let Some(vk) = priority_vk()
+            && priority_down(vk)
+        {
+            self.priority.held(now, Duration::from_millis(u64::from(PTT_RELEASE_MS.load(Relaxed))));
+        }
         let gain = f32::from_bits(INPUT_GAIN.load(std::sync::atomic::Ordering::Relaxed));
         let mut frame = [0.0; FRAME_SAMPLES];
         let mut used = 0;
@@ -499,7 +562,13 @@ impl Engine {
             InputMode::VoiceActivity { threshold_db } => (self.vad.open(db, threshold_db), threshold_db),
             InputMode::PushToTalk { .. } => (self.ptt.open(now), f32::NEG_INFINITY),
         };
-        let open = !self.cfg.muted && gate;
+        // The priority key is a push-to-talk key of its own: it opens the mic and marks the voice as priority.
+        let priority = !self.cfg.muted && priority_vk().is_some() && self.priority.open(now);
+        let open = !self.cfg.muted && (gate || priority);
+        if priority != self.priority_sent {
+            self.priority_sent = priority;
+            self.send(Captured::Priority(priority));
+        }
         let was_talking = self.trailer.talking();
         match self.trailer.next(open) {
             Tx::Voice => {
@@ -540,7 +609,15 @@ impl Engine {
 
     fn on_packet(&mut self, p: Packet, now: Instant) {
         match p {
+            Packet::Priority(ssrc, on) => {
+                if on {
+                    self.priority_ssrcs.insert(ssrc);
+                } else {
+                    self.priority_ssrcs.remove(&ssrc);
+                }
+            }
             Packet::Remove(ssrc) => {
+                self.priority_ssrcs.remove(&ssrc);
                 if let Some(r) = self.streams.remove(&ssrc)
                     && r.speaking.is_on()
                 {
@@ -575,7 +652,7 @@ impl Engine {
         };
         let dry = out.is_empty();
         for i in 0..3 {
-            if !out.wants_more() || !mix_frame(&mut self.streams, &mut self.decoded, &mut self.mix) {
+            if !out.wants_more() || !mix_frame(&mut self.streams, &self.priority_ssrcs, &mut self.decoded, &mut self.mix) {
                 break;
             }
             if i == 0 && dry && self.playing {
@@ -598,12 +675,18 @@ impl Engine {
     }
 }
 
+/// Somebody who is a priority speaker (op 5 flag 4) is talking now: the others are lowered.
+fn priority_speaking(streams: &HashMap<u32, Remote>, priority: &HashSet<u32>) -> bool {
+    priority.iter().any(|ssrc| streams.get(ssrc).is_some_and(|r| r.speaking.is_on()))
+}
+
 /// Mixes the next 20 ms of every playing stream into `mix` (48 kHz stereo, clipped). False
 /// when no stream is playing.
-fn mix_frame(streams: &mut HashMap<u32, Remote>, decoded: &mut [f32], mix: &mut [f32]) -> bool {
+fn mix_frame(streams: &mut HashMap<u32, Remote>, priority: &HashSet<u32>, decoded: &mut [f32], mix: &mut [f32]) -> bool {
     mix.fill(0.0);
     let mut playing = false;
-    for r in streams.values_mut() {
+    let ducked = priority_speaking(streams, priority);
+    for (ssrc, r) in streams.iter_mut() {
         let pop = r.jitter.pop();
         match pop {
             Pop::Idle => continue,
@@ -624,7 +707,7 @@ fn mix_frame(streams: &mut HashMap<u32, Remote>, decoded: &mut [f32], mix: &mut 
         if let Ok(n) = n {
             let pcm = &mut decoded[..n.min(FRAME_SAMPLES) * CHANNELS];
             // Plugins (VolumeBooster): the user's local volume; the mix is clipped below.
-            let gain = crate::plugins::voice::gain(r.user_id);
+            let gain = crate::plugins::voice::gain(r.user_id) * if ducked && !priority.contains(ssrc) { PRIORITY_DUCK } else { 1.0 };
             if gain != 1.0 {
                 pcm.iter_mut().for_each(|s| *s *= gain);
             }
@@ -660,7 +743,7 @@ pub(super) mod test_hooks {
                     r.jitter.push(seq, opus);
                 }
             }
-            mix_frame(&mut streams, &mut decoded, &mut mix).then(|| mix.clone())
+            mix_frame(&mut streams, &HashSet::new(), &mut decoded, &mut mix).then(|| mix.clone())
         };
         (Playback { tx }, speaker)
     }
@@ -697,15 +780,54 @@ mod tests {
         }
         let (mut decoded, mut mix) = (vec![0.0; MAX_DECODE * CHANNELS], vec![0.0; FRAME_SAMPLES * CHANNELS]);
         for _ in 0..3 {
-            assert!(mix_frame(&mut streams, &mut decoded, &mut mix));
+            assert!(mix_frame(&mut streams, &HashSet::new(), &mut decoded, &mut mix));
             assert!(mix.iter().all(|s| (-1.0..=1.0).contains(s)), "clipped");
         }
-        assert!(mix_frame(&mut streams, &mut decoded, &mut mix), "an underrun is concealed");
+        assert!(mix_frame(&mut streams, &HashSet::new(), &mut decoded, &mut mix), "an underrun is concealed");
         assert!(streams.values().all(|r| r.decoder.is_some()));
 
         let mut quiet = HashMap::from([(3, remote(30))]);
-        assert!(!mix_frame(&mut quiet, &mut decoded, &mut mix), "nothing buffered: nothing plays");
+        assert!(!mix_frame(&mut quiet, &HashSet::new(), &mut decoded, &mut mix), "nothing buffered: nothing plays");
         assert!(mix.iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn a_priority_speaker_lowers_everyone_else() {
+        let tone: Vec<f32> = (0..FRAME_SAMPLES).map(|i| 0.3 * (i as f32 * 0.13).sin()).collect();
+        let tone: [f32; FRAME_SAMPLES] = tone.try_into().unwrap();
+        let (mut decoded, mut mix) = (vec![0.0; MAX_DECODE * CHANNELS], vec![0.0; FRAME_SAMPLES * CHANNELS]);
+        // Two streams (SSRC 1 and 2) playing the same tone; the energy of the fourth mixed frame.
+        let mut energy = |priority: &HashSet<u32>, talking: bool| {
+            let mut enc = dsp::encoder().unwrap();
+            let mut streams = HashMap::from([(1, remote(10)), (2, remote(20))]);
+            for (ssrc, r) in &mut streams {
+                for seq in 0..6 {
+                    r.jitter.push(seq, dsp::encode(&mut enc, &tone).unwrap());
+                }
+                if talking || *ssrc == 1 {
+                    r.speaking.packet(true, Instant::now());
+                }
+            }
+            for _ in 0..4 {
+                assert!(mix_frame(&mut streams, priority, &mut decoded, &mut mix));
+            }
+            mix.iter().map(|s| s.abs()).sum::<f32>()
+        };
+        let plain = energy(&HashSet::new(), true);
+        assert!(plain > 50.0, "the tone is audible: {plain}");
+        // Stream 2 marked priority and talking: stream 1 is halved, stream 2 stays.
+        let ducked = energy(&HashSet::from([2]), true);
+        assert!((ducked / plain - 0.75).abs() < 0.03, "{ducked} vs {plain}");
+        // Marked but silent (no voice packet lately): nobody is lowered.
+        let idle = energy(&HashSet::from([2]), false);
+        assert!((idle / plain - 1.0).abs() < 0.03, "{idle} vs {plain}");
+    }
+
+    #[test]
+    fn priority_key_needs_the_permission() {
+        assert_eq!(watched(0x56, false), None, "no permission in this channel");
+        assert_eq!(watched(0x56, true), Some(0x56));
+        assert_eq!(watched(0, true), None, "no key set");
     }
 
     #[test]

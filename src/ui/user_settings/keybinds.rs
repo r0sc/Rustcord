@@ -223,6 +223,14 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
             }
         });
     });
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Push to Talk (Priority)").color(pal.text));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.link("Set in Voice & Video").clicked() {
+                cx.view.settings_page = super::Page::VoiceVideo;
+            }
+        });
+    });
     section(ui, cx.theme, "Built in");
     let built_in = [
         ("Close settings, popups and dialogs", "Esc"),

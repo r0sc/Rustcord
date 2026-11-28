@@ -196,9 +196,9 @@ struct Conn {
     /// From Session Description; shared with the UDP tasks. Some = media is set up (resumable).
     crypt: Option<Arc<Mutex<Crypt>>>,
     /// Set by the send task (Some until it starts); op 5 follows it.
-    speaking_tx: Option<watch::Sender<bool>>,
-    speaking: watch::Receiver<bool>,
-    sent_speaking: Option<bool>,
+    speaking_tx: Option<watch::Sender<u8>>,
+    speaking: watch::Receiver<u8>,
+    sent_speaking: Option<u8>,
     beat_interval: Option<Duration>,
     next_beat: Instant,
     acked: bool,
@@ -210,7 +210,7 @@ struct Conn {
 
 impl Conn {
     fn new(mut info: ConnectInfo, media: MediaLink, connected: Box<dyn FnOnce() + Send>) -> Conn {
-        let (speaking_tx, speaking) = watch::channel(false);
+        let (speaking_tx, speaking) = watch::channel(0u8);
         Conn {
             // Same upgrade headers as the main gateway (user agent, locale).
             props: ClientProps::new(&crate::config::Settings::load()),
@@ -307,8 +307,8 @@ impl Conn {
                     self.next_beat = Instant::now() + interval;
                 }
                 Ok(()) = self.speaking.changed() => {
-                    let on = *self.speaking.borrow_and_update();
-                    self.send_speaking(ws, on).await?;
+                    let flags = *self.speaking.borrow_and_update();
+                    self.send_speaking(ws, flags).await?;
                 }
                 ctl = video::next_ctl(&mut self.video) => self.on_video_ctl(ws, ctl).await?,
                 // A panicked UDP task would leave a silent call behind.
@@ -339,9 +339,13 @@ impl Conn {
                 struct Speaking {
                     user_id: Id,
                     ssrc: u32,
+                    /// Flags (1 voice, 2 soundshare, 4 priority); not read as a number is "none".
+                    #[serde(default)]
+                    speaking: serde_json::Value,
                 }
                 if let Some(s) = data::<Speaking>(text) {
                     lock(&self.users).insert(s.ssrc, s.user_id);
+                    self.playback.set_priority(s.ssrc, priority_flag(&s.speaking));
                 }
             }
             6 => self.acked = true,
@@ -467,8 +471,8 @@ impl Conn {
         send_replies(ws, replies).await?;
         if self.sent_speaking.is_none() {
             // Receive-only clients still announce their SSRC (§2.3 step 6).
-            let on = *self.speaking.borrow();
-            self.send_speaking(ws, on).await?;
+            let flags = *self.speaking.borrow();
+            self.send_speaking(ws, flags).await?;
         }
         if let Some(connected) = self.connected.take() {
             connected();
@@ -490,7 +494,7 @@ impl Conn {
             v.start_media(&mut self.tasks, sock.clone(), crypt.clone(), self.dave.clone());
         }
         if let (Some(captured), Some(speaking)) = (self.captured.take(), self.speaking_tx.take()) {
-            let tx = Sender { sock, ssrc, crypt, dave: self.dave.clone(), clock: RtpClock::new(), speaking };
+            let tx = Sender { sock, ssrc, crypt, dave: self.dave.clone(), clock: RtpClock::new(), speaking, priority: false };
             self.tasks.spawn(tx.run(captured));
         }
     }
@@ -504,11 +508,11 @@ impl Conn {
         Ok(())
     }
 
-    async fn send_speaking(&mut self, ws: &mut Ws, on: bool) -> Result<(), Exit> {
+    async fn send_speaking(&mut self, ws: &mut Ws, flags: u8) -> Result<(), Exit> {
         let Some((_, ssrc)) = self.udp else { return Ok(()) };
-        if self.sent_speaking != Some(on) {
-            send(ws, speaking_payload(on, ssrc)).await?;
-            self.sent_speaking = Some(on);
+        if self.sent_speaking != Some(flags) {
+            send(ws, speaking_payload(flags, ssrc)).await?;
+            self.sent_speaking = Some(flags);
         }
         Ok(())
     }
@@ -632,9 +636,18 @@ fn select_protocol_payload(ip: &str, port: u16, mode: Mode, rtc_connection_id: &
     .to_string()
 }
 
-/// Op 5 with flag 1 (VOICE) or 0.
-fn speaking_payload(on: bool, ssrc: u32) -> String {
-    json!({"op": 5, "d": {"speaking": u8::from(on), "delay": 0, "ssrc": ssrc}}).to_string()
+/// Op 5 speaking flags: 1 = voice, 4 = priority speaker (0 = not speaking).
+const SPEAKING_VOICE: u8 = 1;
+const SPEAKING_PRIORITY: u8 = 4;
+
+/// Op 5 with `flags`.
+fn speaking_payload(flags: u8, ssrc: u32) -> String {
+    json!({"op": 5, "d": {"speaking": flags, "delay": 0, "ssrc": ssrc}}).to_string()
+}
+
+/// Whether op 5 `speaking` flags say priority speaker.
+fn priority_flag(speaking: &serde_json::Value) -> bool {
+    speaking.as_u64().is_some_and(|f| f & u64::from(SPEAKING_PRIORITY) != 0)
 }
 
 /// UDP receive task.
@@ -758,8 +771,10 @@ struct Sender {
     crypt: Arc<Mutex<Crypt>>,
     dave: Arc<Mutex<Dave>>,
     clock: RtpClock,
-    /// Read by the WebSocket loop, which sends op 5.
-    speaking: watch::Sender<bool>,
+    /// Op 5 flags, read by the WebSocket loop, which sends them: 0 while nothing is sent.
+    speaking: watch::Sender<u8>,
+    /// The priority key is held (`Captured::Priority`): flag 4 joins the next op 5.
+    priority: bool,
 }
 
 impl Sender {
@@ -772,14 +787,21 @@ impl Sender {
                 frame = captured.recv() => match frame {
                     Some(Captured::Frame(opus)) => {
                         // Speaking only once a packet goes out: DAVE drops frames until ready.
-                        let after_pause = !*self.speaking.borrow();
+                        let after_pause = *self.speaking.borrow() == 0;
                         if self.packet(&mut pkt, &opus, after_pause) {
-                            self.speaking.send_replace(true);
+                            self.speaking.send_replace(self.flags());
                             let _ = self.sock.send(&pkt).await;
                         }
                     }
                     Some(Captured::End) => {
-                        self.speaking.send_replace(false);
+                        self.speaking.send_replace(0);
+                    }
+                    Some(Captured::Priority(on)) => {
+                        self.priority = on;
+                        // Already talking: op 5 again with the new flags (the next frame would, but a pause may not come).
+                        if *self.speaking.borrow() != 0 {
+                            self.speaking.send_replace(self.flags());
+                        }
                     }
                     None => return, // the audio engine is gone
                 },
@@ -791,6 +813,11 @@ impl Sender {
                 }
             }
         }
+    }
+
+    /// The op 5 flags while I transmit.
+    fn flags(&self) -> u8 {
+        SPEAKING_VOICE | if self.priority { SPEAKING_PRIORITY } else { 0 }
     }
 
     /// Builds the encrypted packet for one Opus frame into `pkt`; false = drop the frame (DAVE
@@ -853,8 +880,17 @@ mod tests {
             select["d"]["codecs"][1],
             json!({"name":"H264","type":"video","priority":1000,"payload_type":103,"rtx_payload_type":104,"encode":true,"decode":true})
         );
-        assert_eq!(parse(speaking_payload(true, 9)), json!({"op":5,"d":{"speaking":1,"delay":0,"ssrc":9}}));
+        assert_eq!(parse(speaking_payload(SPEAKING_VOICE, 9)), json!({"op":5,"d":{"speaking":1,"delay":0,"ssrc":9}}));
+        assert_eq!(parse(speaking_payload(SPEAKING_VOICE | SPEAKING_PRIORITY, 9)), json!({"op":5,"d":{"speaking":5,"delay":0,"ssrc":9}}));
+        assert_eq!(parse(speaking_payload(0, 9)), json!({"op":5,"d":{"speaking":0,"delay":0,"ssrc":9}}));
         assert!(!format!("{:?}", info()).contains("v-secret"), "token redacted in Debug");
+    }
+
+    #[test]
+    fn op5_flags_name_a_priority_speaker() {
+        for (flags, priority) in [(json!(1), false), (json!(5), true), (json!(4), true), (json!(0), false), (json!(2), false), (json!(true), false), (json!(null), false)] {
+            assert_eq!(priority_flag(&flags), priority, "{flags}");
+        }
     }
 
     #[test]
@@ -938,7 +974,7 @@ mod tests {
 
         let key = [5u8; 32];
         let (frames, captured) = mpsc::channel(4);
-        let (speaking, mut speaking_rx) = watch::channel(false);
+        let (speaking, mut speaking_rx) = watch::channel(0u8);
         let sender = Sender {
             sock: Arc::new(sock),
             ssrc: 77,
@@ -946,6 +982,7 @@ mod tests {
             dave: Arc::new(Mutex::new(Dave::new(Id(1), Id(2)))), // DAVE off: passthrough
             clock: RtpClock::new(),
             speaking,
+            priority: false,
         };
         let task = tokio::spawn(sender.run(captured));
         frames.send(Captured::Frame(vec![1, 2, 3])).await.unwrap();
@@ -961,10 +998,17 @@ mod tests {
             assert_eq!(h.payload(plain), Some(&[1u8, 2, 3][..]));
             break;
         }
-        assert!(*speaking_rx.borrow_and_update());
+        assert_eq!(*speaking_rx.borrow_and_update(), 1);
+        // The priority key goes down while talking: op 5 follows with flag 4, and drops it again.
+        frames.send(Captured::Priority(true)).await.unwrap();
+        speaking_rx.changed().await.unwrap();
+        assert_eq!(*speaking_rx.borrow_and_update(), 5);
+        frames.send(Captured::Priority(false)).await.unwrap();
+        speaking_rx.changed().await.unwrap();
+        assert_eq!(*speaking_rx.borrow_and_update(), 1);
         frames.send(Captured::End).await.unwrap();
         speaking_rx.changed().await.unwrap();
-        assert!(!*speaking_rx.borrow());
+        assert_eq!(*speaking_rx.borrow(), 0);
         drop(frames);
         task.await.unwrap(); // ends with the audio engine
     }
@@ -975,15 +1019,15 @@ mod tests {
         sock.connect(sock.local_addr().unwrap()).await.unwrap();
         let mut dave = Dave::new(Id(1), Id(2));
         dave.on_session_description(1); // DAVE on, no group key yet
-        let (speaking, speaking_rx) = watch::channel(false);
+        let (speaking, speaking_rx) = watch::channel(0u8);
         let crypt = Arc::new(Mutex::new(Crypt::new(Mode::XChaCha20, &[5; 32])));
-        let sender = Sender { sock: Arc::new(sock), ssrc: 77, crypt, dave: Arc::new(Mutex::new(dave)), clock: RtpClock::new(), speaking };
+        let sender = Sender { sock: Arc::new(sock), ssrc: 77, crypt, dave: Arc::new(Mutex::new(dave)), clock: RtpClock::new(), speaking, priority: false };
         let (frames, captured) = mpsc::channel(4);
         let task = tokio::spawn(sender.run(captured));
         frames.send(Captured::Frame(vec![1, 2, 3])).await.unwrap();
         drop(frames);
         task.await.unwrap();
-        assert!(!*speaking_rx.borrow(), "no op 5 speaking:1 while nothing is sent");
+        assert_eq!(*speaking_rx.borrow(), 0, "no op 5 speaking:1 while nothing is sent");
     }
 
     /// Offline self-test of the whole media path with real Opus, AEAD and UDP: capture frame ->
@@ -1005,7 +1049,7 @@ mod tests {
         let (playback, mut speaker) = test_hooks::speaker();
         let users = Arc::new(Mutex::new(HashMap::from([(77, Id(5))])));
         let receiver = Receiver { sock: rx_sock.clone(), crypt: crypt(), dave: dave.clone(), users, playback, video: None };
-        let sender = Sender { sock: tx_sock, ssrc: 77, crypt: crypt(), dave, clock: RtpClock::new(), speaking: watch::channel(false).0 };
+        let sender = Sender { sock: tx_sock, ssrc: 77, crypt: crypt(), dave, clock: RtpClock::new(), speaking: watch::channel(0u8).0, priority: false };
         let (frames, captured) = mpsc::channel(CAPTURE_QUEUE);
         let mut tasks = JoinSet::new();
         tasks.spawn(receiver.run());
