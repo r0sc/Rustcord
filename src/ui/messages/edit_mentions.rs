@@ -54,7 +54,8 @@ pub(super) fn collapse(text: &str, name_of: &dyn Fn(Mention) -> Option<String>) 
             let readable = name_of(m).filter(|n| !n.is_empty() && !n.contains(['\n', '<', '>'])).map(|n| if matches!(m, Mention::Channel(_)) { format!("#{n}") } else { format!("@{n}") });
             let glued = text[..i].chars().next_back().is_some_and(word) || text[i + len..].chars().next().is_some_and(word);
             let clash = |r: &str| map.iter().any(|(k, w)| k == r && w != original);
-            if let Some(r) = readable.filter(|r| !glued && !clash(r)) {
+            // A name that already stands in the text literally would come back as a mention.
+            if let Some(r) = readable.filter(|r| !glued && !clash(r) && !text.contains(r.as_str())) {
                 if !map.iter().any(|(k, _)| *k == r) {
                     map.push((r.clone(), original.to_owned()));
                 }
@@ -112,6 +113,8 @@ mod tests {
         for odd in ["<@12>", "<@>", "<#abc>", "<@&>", "<@111111111111111111", "<< >>"] {
             assert_eq!(collapse(odd, &names).0, odd, "{odd}");
         }
+        let lit = format!("hi @Alice and {A}");
+        assert_eq!(collapse(&lit, &names).0, lit, "literal @Alice stays literal");
         assert_eq!(collapse("héllo <@111111111111111111> ünï", &names).0, "héllo @Alice ünï");
     }
 }
