@@ -1,4 +1,5 @@
 use super::*;
+mod safety;
 
 /// Chat header over the message area and the member list (the shell adds it before both): type
 /// icon, name, topic and the toolbar at the window's right edge: threads (threads.rs), pinned
@@ -220,6 +221,7 @@ pub fn chat_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         });
     let r = panel.response.rect;
     ui.painter().hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, pal.tk.rule));
+    safety::bar(ui, cx, ch);
     topic_dialog(ui.ctx(), cx, ch, name, topic);
     super::follow::dialog(ui.ctx(), cx);
 }

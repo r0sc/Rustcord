@@ -121,6 +121,64 @@ pub struct Channel {
     /// A DM filed under Spam.
     #[serde(deserialize_with = "null_default", skip_serializing_if = "std::ops::Not::not")]
     pub is_spam: bool,
+    /// Discord's safety warnings on this DM (CHANNEL_CREATE / UPDATE `safety_warnings`; shape
+    /// UNVERIFIED, read leniently, kinds Rustcord has no text for are dropped). Never cached.
+    #[serde(deserialize_with = "safety_warnings", skip_serializing)]
+    pub safety_warnings: Vec<SafetyWarning>,
+}
+
+/// One entry of a DM's `safety_warnings`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SafetyWarning {
+    pub id: String,
+    pub kind: SafetyKind,
+}
+
+/// What a safety warning is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SafetyKind {
+    /// A first conversation with someone I may not know.
+    Stranger,
+    /// A conversation that may be inappropriate (the two tiers read the same here).
+    Inappropriate,
+}
+
+impl SafetyKind {
+    /// The numeric (1, 2, 3) or named kind of the wire; None for any other.
+    fn from_wire(v: &serde_json::Value) -> Option<Self> {
+        match v {
+            serde_json::Value::Number(n) => match n.as_u64()? {
+                1 => Some(Self::Stranger),
+                2 | 3 => Some(Self::Inappropriate),
+                _ => None,
+            },
+            serde_json::Value::String(s) => match s.to_ascii_lowercase().as_str() {
+                "stranger_danger" => Some(Self::Stranger),
+                "inappropriate_conversation_tier_1" | "inappropriate_conversation_tier_2" => Some(Self::Inappropriate),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+/// `safety_warnings`: a list of objects with a `type` (number or name) and an `id`; entries that
+/// do not read like that are skipped, anything else than a list is none.
+fn safety_warnings<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<SafetyWarning>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    let Some(list) = v.as_array() else { return Ok(Vec::new()) };
+    Ok(list
+        .iter()
+        .filter_map(|w| {
+            let kind = SafetyKind::from_wire(w.get("type")?)?;
+            let id = match w.get("id") {
+                Some(serde_json::Value::String(s)) => s.clone(),
+                Some(serde_json::Value::Number(n)) => n.to_string(),
+                _ => String::new(),
+            };
+            Some(SafetyWarning { id, kind })
+        })
+        .collect())
 }
 
 /// `thread_metadata` of a thread channel.
@@ -303,6 +361,18 @@ pub struct ThreadPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn safety_warnings_read_leniently_and_are_not_cached() {
+        let parse = |s: &str| serde_json::from_str::<Channel>(s).unwrap();
+        let ch = parse(r#"{"id":"5","type":1,"safety_warnings":[{"id":"9","type":1},{"type":"inappropriate_conversation_tier_2","id":7},{"type":99},{"id":"x"},"junk"]}"#);
+        let kinds: Vec<_> = ch.safety_warnings.iter().map(|w| (w.id.as_str(), w.kind)).collect();
+        assert_eq!(kinds, [("9", SafetyKind::Stranger), ("7", SafetyKind::Inappropriate)]);
+        assert!(parse(r#"{"id":"5","safety_warnings":null}"#).safety_warnings.is_empty());
+        assert!(parse(r#"{"id":"5","safety_warnings":{"a":1}}"#).safety_warnings.is_empty());
+        assert!(parse(r#"{"id":"5"}"#).safety_warnings.is_empty());
+        assert!(!serde_json::to_string(&ch).unwrap().contains("safety_warnings"));
+    }
 
     #[test]
     fn voice_state_lenient_and_guild_cache_skips_it() {
