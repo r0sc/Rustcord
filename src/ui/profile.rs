@@ -14,11 +14,12 @@ use super::profile_modal::{self, Tab};
 use super::sidebar::{paint_status_text, status_label, status_tooltip, user_dot, user_presence, user_presence_label, user_status_text};
 use super::{cosmetics, images, rgb, Modal, UiCx};
 use crate::api::cdn;
-use crate::backend::ContextLocation;
+use crate::backend::{Command, ContextLocation, SocialCommand};
 use crate::model::relationship_type;
 use crate::config::AnimateMode;
 use crate::model::{Activity, Id, Member, MemberListItem, Presence, User};
 use crate::overrides::{self, Kind};
+use crate::state::AppState;
 use crate::theme::bold_family;
 use egui::emath::GuiRounding;
 use egui::epaint::{RectShape, Vertex};
@@ -38,6 +39,8 @@ fn banner_id() -> egui::Id {
 
 pub fn show_popup(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     super::friends::ask_stranger(cx);
+    flush_dm(ctx, cx);
+    demo_roles(cx);
     let seen_id = egui::Id::unique("rc_profile_card_seen");
     let Some(t) = cx.view.profile_card else {
         // Just closed: a note still being typed is saved like on blur; the banner texture goes
@@ -159,7 +162,8 @@ pub fn show_popup(ctx: &egui::Context, cx: &mut UiCx<'_>) {
                                 // Status picker, custom status, Edit Profile (user_settings.rs).
                                 super::user_settings::account_popout(ui, cx, &pal);
                             } else {
-                                actions(ui, cx, &pal, user.id, guild_id, is_me);
+                                let name = cx.state.member_display_name(guild_id, &user, member.as_ref());
+                                actions(ui, cx, &pal, (user.id, &name), guild_id, is_me);
                             }
                         });
                     });
@@ -300,6 +304,7 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user: &User, member: Op
     }
     ui.add_space(AVATAR / 2.0 + 6.0);
 
+    let mut role_click = None;
     Frame::new().inner_margin(Margin { left: 16, right: 16, top: 0, bottom: 16 }).show(ui, |ui| {
         ui.set_width(WIDTH - 32.0);
         let style = fx.name_style.as_ref();
@@ -368,15 +373,16 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user: &User, member: Op
             });
         }
         let roles = guild_roles(cx, guild_id, member);
+        let mut pills_edit = role_edit(cx.state, guild_id, member, user.id).filter(|_| !account);
         if !account || !roles.is_empty() || note.is_some() {
             part(ui, secs, 3, |ui| {
                 if !account {
                     section(ui, pal, "Member since");
                     ui.label(RichText::new(member_since(user.id)).size(pal.ui()).color(pal.text));
                 }
-                if !roles.is_empty() {
+                if !roles.is_empty() || pills_edit.as_ref().is_some_and(|e| !e.addable.is_empty()) {
                     section(ui, pal, "Roles");
-                    role_pills(ui, cx.images, pal, &roles, 3);
+                    role_pills_in(ui, cx.images, pal, &roles, 3, pills_edit.as_mut());
                 }
                 if !account {
                     // Plugins: Friends Since, In Voice, Mutual Groups, Connections, Online On, permissions.
@@ -388,7 +394,12 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user: &User, member: Op
                 }
             });
         }
+        role_click = pills_edit.and_then(|e| e.out);
     });
+    // One click, one request (the member menu's gate); the gateway's member update shows it.
+    if let (Some((role, add)), Some(g)) = (role_click, guild_id) {
+        super::server_menu::toggle_role(cx, g, user.id, role, !add);
+    }
     rect.bottom()
 }
 
@@ -625,6 +636,13 @@ fn chips_shown(widths: &[f32], max_w: f32, max_rows: usize, more_w: f32) -> usiz
 /// a row is cut with "…" (tooltip: the whole name); beyond `max_rows` rows a "+N" chip that
 /// shows them all (the card scrolls), until the roles change.
 pub(super) fn role_pills(ui: &mut egui::Ui, images: &mut images::ImageCache, pal: &Pal, roles: &[RolePill], max_rows: usize) {
+    role_pills_in(ui, images, pal, roles, max_rows, None);
+}
+
+/// `role_pills` with the controls of someone who may manage roles (extra-017): an x on the pills
+/// they may take away (it takes the dot's place while hovered or focused) and a + chip last that
+/// lists the roles they may add. A click sets `edit.out`; nothing is sent here.
+fn role_pills_in(ui: &mut egui::Ui, images: &mut images::ImageCache, pal: &Pal, roles: &[RolePill], max_rows: usize, mut edit: Option<&mut PillEdit>) {
     let open_id = ui.make_persistent_id(("rc_roles_open", roles.iter().map(|r| &r.0).collect::<Vec<_>>()));
     let max_rows = if ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) { usize::MAX } else { max_rows };
     let font = FontId::new(pal.meta(), crate::theme::medium_family());
@@ -648,6 +666,10 @@ pub(super) fn role_pills(ui: &mut egui::Ui, images: &mut images::ImageCache, pal
     if let Some(g) = &more_g {
         widths.push(g.size().x + 2.0 * CHIP_PAD);
     }
+    let add_at = edit.as_ref().is_some_and(|e| !e.addable.is_empty()).then(|| {
+        widths.push(CHIP_H);
+        widths.len() - 1
+    });
     let at = flow(&widths, max_w);
     let rows = at.last().map_or(0, |&(r, _)| r + 1) as f32;
     let (rect, _) = ui.allocate_exact_size(vec2(max_w, rows * CHIP_H + (rows - 1.0).max(0.0) * CHIP_GAP), Sense::hover());
@@ -662,6 +684,22 @@ pub(super) fn role_pills(ui: &mut egui::Ui, images: &mut images::ImageCache, pal
         ui.painter().rect_filled(r, radius, pal.tk.hover);
         ui.painter().circle_filled(pos2(r.left() + 10.0, r.center().y), 4.0, if *color != 0 { rgb(*color) } else { pal.muted });
         crate::plugins::people::role_dot(ui, pos2(r.left() + 10.0, r.center().y), *color);
+        if let Some(e) = edit.as_deref_mut().filter(|e| e.removable.get(i).copied().unwrap_or(false)) {
+            let zone = Rect::from_min_size(r.min, vec2(CHIP_LEAD - 2.0, CHIP_H));
+            let resp = ui.interact(zone, ui.make_persistent_id(("rc_role_x", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let label = format!("Remove role {name}");
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+            if resp.hovered() || resp.has_focus() {
+                let c = pos2(r.left() + 10.0, r.center().y);
+                ui.painter().circle_filled(c, 7.0, pal.tk.selected);
+                let s = Stroke::new(1.5, pal.text);
+                ui.painter().line_segment([c + vec2(-2.5, -2.5), c + vec2(2.5, 2.5)], s);
+                ui.painter().line_segment([c + vec2(-2.5, 2.5), c + vec2(2.5, -2.5)], s);
+            }
+            if resp.on_hover_text("Remove role").clicked() {
+                e.out = e.ids.get(i).map(|id| (*id, false));
+            }
+        }
         let elided = g.elided;
         let name_x = if let Some(role) = icon {
             let at = pos2(r.left() + CHIP_LEAD + CHIP_ICON / 2.0, r.center().y);
@@ -685,6 +723,40 @@ pub(super) fn role_pills(ui: &mut egui::Ui, images: &mut images::ImageCache, pal
             ui.data_mut(|d| d.insert_temp(open_id, true));
         }
     }
+    if let (Some(at), Some(e)) = (add_at, edit) {
+        let r = chip(at);
+        let resp = ui.interact(r, ui.make_persistent_id("rc_role_add"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        ui.painter().rect_filled(r, radius, if resp.hovered() { pal.tk.selected } else { pal.tk.hover });
+        let s = Stroke::new(1.5, if resp.hovered() { pal.text } else { pal.muted });
+        ui.painter().line_segment([r.center() + vec2(-4.0, 0.0), r.center() + vec2(4.0, 0.0)], s);
+        ui.painter().line_segment([r.center() + vec2(0.0, -4.0), r.center() + vec2(0.0, 4.0)], s);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Add role"));
+        let resp = resp.on_hover_text("Add role");
+        egui::Popup::menu(&resp).id(egui::Id::unique("rc_role_add_menu")).show(|ui| {
+            menu_setup(ui);
+            ui.set_min_width(200.0);
+            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                for (id, name, color) in &e.addable {
+                    let tint = if *color == 0 { pal.text } else { crate::theme::readable_on(rgb(*color), pal.tk.raised) };
+                    if menu_item(ui, name, MenuIcon::Glyph(""), tint) {
+                        e.out = Some((*id, true));
+                        ui.close();
+                    }
+                }
+            });
+        });
+    }
+}
+
+/// What the role pills offer someone who manages roles: aligned with the pills (`ids`, whether
+/// each may be removed) and the roles that may be added (id, name, colour).
+#[derive(Default)]
+struct PillEdit {
+    ids: Vec<Id>,
+    removable: Vec<bool>,
+    addable: Vec<(Id, String, u32)>,
+    /// The click this pass: the role and whether to add it.
+    out: Option<(Id, bool)>,
 }
 
 /// "3 mutual servers", "2 mutual friends": two ghost links, each opens the full profile on that tab.
@@ -842,8 +914,11 @@ fn menu_id() -> egui::Id {
 
 /// Popout footer (§12): Message (my own card: Edit profile), Add Friend (friends.rs, not on
 /// mine), and More: View full profile (profile_modal.rs), Share profile (forward.rs), Copy user ID in Developer Mode.
-fn actions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user_id: Id, guild_id: Option<Id>, is_me: bool) {
+fn actions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, (user_id, name): (Id, &str), guild_id: Option<Id>, is_me: bool) {
     Frame::new().inner_margin(Margin { left: 16, right: 16, top: 0, bottom: 16 }).show(ui, |ui| {
+        if !is_me {
+            quick_message(ui, cx, pal, user_id, name);
+        }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             // The card's one primary: Message, or on my own card (opened in a server or DM) Edit profile.
@@ -883,13 +958,123 @@ fn actions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user_id: Id, guild_i
     });
 }
 
+/// `RUSTCORD_OFFLINE=1 RUSTCORD_MSG_DEMO=card-roles`: I hold Manage Roles in the open server with two roles
+/// and a third to give, so my own card shows the role controls (once; no request).
+fn demo_roles(cx: &mut UiCx<'_>) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if ONCE.is_completed() || std::env::var_os("RUSTCORD_OFFLINE").is_none() || !std::env::var("RUSTCORD_MSG_DEMO").is_ok_and(|v| v.split(',').any(|x| x == "card-roles")) {
+        return;
+    }
+    let Some(g) = cx.state.selected_guild else { return };
+    ONCE.call_once(|| {
+        let Some(guild) = cx.state.guilds.iter_mut().find(|x| x.id == g) else { return };
+        for r in &mut guild.roles {
+            r.permissions.0 |= crate::model::perm::MANAGE_ROLES;
+        }
+        let held: Vec<Id> = guild.roles.iter().filter(|r| r.id != g).map(|r| r.id).collect();
+        guild.roles.push(crate::model::Role { id: Id(g.0 + 90), name: "Reviewers".into(), color: 15_105_570, position: 1, ..Default::default() });
+        cx.state.my_members.insert(g, Member { roles: held, ..Default::default() });
+    });
+}
+
+/// "Message @name": a line at the card's foot; Enter sends it to the DM with them (opening the DM first
+/// when there is none: the text waits for it) and closes the card. One message per Enter.
+fn quick_message(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user_id: Id, name: &str) {
+    let id = ui.make_persistent_id(("rc_card_dm", user_id));
+    let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
+    let max = crate::plugins::compose::max_len(cx.state.me.as_ref().map_or(0, |u| u.premium_type));
+    // Frameless in the card's own field: the house focus ring shows the focus.
+    let edit = egui::TextEdit::singleline(&mut text).hint_text(format!("Message @{name}")).char_limit(max).desired_width(f32::INFINITY).frame(Frame::NONE);
+    let field = Frame::new().fill(pal.bg).corner_radius(pal.card_radius()).inner_margin(Margin::symmetric(12, 9)).show(ui, |ui| ui.add(edit));
+    let resp = field.inner;
+    if resp.has_focus() {
+        super::messages::focus_ring(ui, pal, field.response.rect, 2.0);
+    }
+    let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    ui.data_mut(|d| d.insert_temp(id, text.clone()));
+    ui.add_space(2.0);
+    if !enter || text.trim().is_empty() {
+        return;
+    }
+    let content = text.trim().to_owned();
+    match cx.state.dm_with(user_id) {
+        Some(dm) if cx.state.can_send(dm) => send_dm(cx, dm, &content),
+        Some(_) => return cx.view.toast("You can't message this person", true),
+        None => {
+            cx.cmd.send(Command::Social(SocialCommand::OpenDm { user_id }));
+            ui.ctx().data_mut(|d| d.insert_temp(dm_wait_id(), Some((user_id, content, std::time::Instant::now()))));
+            ui.ctx().request_repaint();
+        }
+    }
+    ui.data_mut(|d| d.remove_temp::<String>(id));
+    cx.view.profile_card = None;
+}
+
+/// A text waiting for the DM that is being opened: (person, text, since).
+type DmWait = Option<(Id, String, std::time::Instant)>;
+
+/// Temp: the `DmWait`.
+fn dm_wait_id() -> egui::Id {
+    egui::Id::unique("rc_card_dm_wait")
+}
+
+/// How long a text waits for its DM to open.
+const DM_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Sends the text that waited for its DM once the DM is there (called every frame, also with the
+/// card closed); a DM that does not open in `DM_WAIT` drops it with a note.
+fn flush_dm(ctx: &egui::Context, cx: &mut UiCx<'_>) {
+    let Some((user, text, since)) = ctx.data(|d| d.get_temp::<DmWait>(dm_wait_id())).flatten() else { return };
+    if let Some(dm) = cx.state.dm_with(user) {
+        ctx.data_mut(|d| d.insert_temp::<DmWait>(dm_wait_id(), None));
+        if cx.state.can_send(dm) {
+            send_dm(cx, dm, &text);
+        } else {
+            cx.view.toast("You can't message this person", true);
+        }
+    } else if since.elapsed() > DM_WAIT {
+        ctx.data_mut(|d| d.insert_temp::<DmWait>(dm_wait_id(), None));
+        cx.view.toast("Could not open the conversation: your message was not sent", true);
+    } else {
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+    }
+}
+
+/// One message to `dm`, as the composer sends it (shown as sending until the gateway echoes it).
+fn send_dm(cx: &mut UiCx<'_>, dm: Id, text: &str) {
+    let content = crate::plugins::chat::outgoing(text.to_owned());
+    let nonce = super::composer::new_nonce();
+    crate::plugins::chat::on_send(&nonce);
+    cx.state.pending.push(crate::state::PendingMessage { nonce: nonce.clone(), channel_id: dm, content: content.clone(), failed: None, reply: None });
+    cx.cmd.send(Command::SendMessage { channel_id: dm, content, nonce, reply: None });
+}
+
 /// (name, color) of the member's roles in the guild, highest first, without @everyone.
 pub(super) fn guild_roles(cx: &UiCx<'_>, guild_id: Option<Id>, member: Option<&Member>) -> Vec<RolePill> {
     let (Some(g), Some(m)) = (guild_id, member) else { return Vec::new() };
-    let Some(guild) = cx.state.guild(g) else { return Vec::new() };
+    member_roles(cx.state, g, m).into_iter().map(|r| (r.name.clone(), r.color, cx.state.role_icon(g, &[r.id]).cloned())).collect()
+}
+
+/// The member's roles in the guild, highest first, without .
+fn member_roles<'a>(state: &'a AppState, g: Id, m: &Member) -> Vec<&'a crate::model::Role> {
+    let Some(guild) = state.guild(g) else { return Vec::new() };
     let mut roles: Vec<_> = guild.roles.iter().filter(|r| r.id != g && m.roles.contains(&r.id)).collect();
     roles.sort_by_key(|r| std::cmp::Reverse(r.position));
-    roles.into_iter().map(|r| (r.name.clone(), r.color, cx.state.role_icon(g, &[r.id]).cloned())).collect()
+    roles
+}
+
+/// The role controls for this card, when I may change this member's roles (the member menu's
+/// rule: Manage Roles, a role below my top one, a member below me); None otherwise.
+fn role_edit(state: &AppState, guild_id: Option<Id>, member: Option<&Member>, user: Id) -> Option<PillEdit> {
+    let (g, m) = (guild_id?, member?);
+    let list = super::server_menu::assignable_roles(state, g, user);
+    if list.is_empty() {
+        return None;
+    }
+    let ids: Vec<Id> = member_roles(state, g, m).iter().map(|r| r.id).collect();
+    let removable = ids.iter().map(|id| list.iter().any(|(r, _, _, has)| r == id && *has)).collect();
+    let addable = list.into_iter().filter(|(_, _, _, has)| !has).map(|(id, name, color, _)| (id, name, color)).collect();
+    Some(PillEdit { ids, removable, addable, out: None })
 }
 
 fn find_user(cx: &UiCx<'_>, id: Id) -> Option<User> {
@@ -948,6 +1133,32 @@ pub(super) fn cover_uv(tex: Vec2, target: Vec2) -> Rect {
 mod tests {
     use super::*;
 
+
+    /// A server where I hold role 100 (`perms`, position 2) and role 101 (position 1); role 102
+    /// (position 5) and role 103 (position 0, managed) are not mine to give.
+    fn roles_state(perms: u64) -> AppState {
+        use crate::model::{Guild, Perms, Role};
+        let role = |id: u64, position: i32, permissions: u64, managed: bool| Role { id: Id(id), position, permissions: Perms(permissions), managed, ..Default::default() };
+        let mut s = AppState::default();
+        s.me = Some(User { id: Id(1), ..Default::default() });
+        s.guilds = vec![Guild { id: Id(10), owner_id: Id(99), roles: vec![role(10, 0, 0, false), role(100, 2, perms, false), role(101, 1, 0, false), role(102, 5, 0, false), role(103, 0, 0, true)], ..Default::default() }];
+        s.my_members.insert(Id(10), Member { roles: vec![Id(100), Id(101)], ..Default::default() });
+        s
+    }
+
+    #[test]
+    fn the_role_controls_follow_manage_roles_and_my_top_role() {
+        let s = roles_state(crate::model::perm::MANAGE_ROLES);
+        let me = s.my_members.get(&Id(10)).cloned();
+        let e = role_edit(&s, Some(Id(10)), me.as_ref(), Id(1)).expect("I manage roles");
+        // Highest first: my top role stays, the one below it can go.
+        assert_eq!(e.ids, [Id(100), Id(101)]);
+        assert_eq!(e.removable, [false, true]);
+        assert!(e.addable.is_empty(), "role 102 is above mine, 103 is managed, 101 is held");
+        assert!(role_edit(&roles_state(0), Some(Id(10)), me.as_ref(), Id(1)).is_none(), "without Manage Roles");
+        assert!(role_edit(&s, None, me.as_ref(), Id(1)).is_none(), "no server, no roles");
+        assert!(role_edit(&s, Some(Id(10)), None, Id(1)).is_none(), "no member to edit");
+    }
     #[test]
     fn cover_crops_the_longer_side() {
         let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
