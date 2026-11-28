@@ -80,6 +80,7 @@ struct ClearOnDrop;
 impl Drop for ClearOnDrop {
     fn drop(&mut self) {
         sp::set_own(None);
+        sp::forget();
     }
 }
 

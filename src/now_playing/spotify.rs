@@ -194,12 +194,20 @@ fn view(k: Option<&Known>) -> Option<(u64, Option<Vec<ConnectedAccount>>)> {
     k.map(|k| (k.me, (!k.stale).then(|| k.accounts.clone())))
 }
 
-/// A new session (READY) brought my id and my connections.
-pub fn note_ready(me: u64, accounts: Vec<ConnectedAccount>) {
+/// A new session (READY) brought my id and my connections (None: READY had no list, so it is
+/// read once).
+pub fn note_ready(me: u64, accounts: Option<Vec<ConnectedAccount>>) {
     if let Ok(mut k) = KNOWN.lock() {
-        *k = Some(Known { me, accounts, stale: false });
+        *k = Some(Known { me, stale: accounts.is_none(), accounts: accounts.unwrap_or_default() });
     }
     RECHECK.notify_one();
+}
+
+/// The session ended: the next one starts from nothing (not with this account's id and connections).
+pub fn forget() {
+    if let Ok(mut k) = KNOWN.lock() {
+        *k = None;
+    }
 }
 
 /// My id, and my connections unless they must be read again; None before the first READY.
@@ -344,6 +352,21 @@ pub async fn current(token: &crate::auth::Secret) -> Result<Option<Playback>, Fa
 pub async fn play(token: &crate::auth::Secret, track_id: &str, position_ms: u64) -> Result<(), Failure> {
     let r = client().map_err(|_| Failure::Other(0))?.put(format!("{API}/play")).bearer_auth(token.expose()).json(&play_body(track_id, position_ms)).send().await.map_err(|_| Failure::Other(0))?;
     if r.status().is_success() { Ok(()) } else { Err(failed(r).await) }
+}
+
+#[cfg(test)]
+mod known_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_session_starts_without_the_old_ones_id() {
+        note_ready(42, Some(Vec::new()));
+        assert!(matches!(known(), Some((42, Some(_)))));
+        note_ready(43, None);
+        assert!(matches!(known(), Some((43, None))), "no list in READY: to be read");
+        forget();
+        assert!(known().is_none());
+    }
 }
 
 #[cfg(test)]

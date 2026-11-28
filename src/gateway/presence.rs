@@ -75,14 +75,15 @@ pub(super) fn spotify_due(sent_at: Option<Instant>, now: Instant) -> Instant {
 }
 
 /// READY's `connected_accounts`: my own connections, which the Spotify manager goes by instead of
-/// asking Discord. Absent or unreadable: none.
-pub(super) fn ready_connections(bytes: &[u8]) -> Vec<ConnectedAccount> {
+/// asking Discord. None when READY has no such field (or it is unreadable): the list is then
+/// not known, and the manager reads it once.
+pub(super) fn ready_connections(bytes: &[u8]) -> Option<Vec<ConnectedAccount>> {
     #[derive(serde::Deserialize, Default)]
     #[serde(default)]
     struct Ready {
         connected_accounts: Option<Vec<ConnectedAccount>>,
     }
-    super::normalize::data::<Ready>(bytes).ok().and_then(|r| r.connected_accounts).unwrap_or_default()
+    super::normalize::data::<Ready>(bytes).ok().and_then(|r| r.connected_accounts)
 }
 
 #[cfg(test)]
@@ -154,10 +155,11 @@ mod tests {
     fn ready_carries_my_connections() {
         let list = ready_connections(br#"{"op":0,"t":"READY","s":1,"d":{"user":{"id":"1"},"connected_accounts":[
             {"type":"github","id":"g","name":"ferris","verified":true},
-            {"type":"spotify","id":"s1","name":"Ferris","show_activity":true,"visibility":1}]}}"#);
+            {"type":"spotify","id":"s1","name":"Ferris","show_activity":true,"visibility":1}]}}"#).unwrap();
         assert_eq!(list.iter().map(|c| (c.kind.as_str(), c.show_activity)).collect::<Vec<_>>(), [("github", None), ("spotify", Some(true))]);
-        assert!(ready_connections(br#"{"op":0,"d":{"user":{"id":"1"}}}"#).is_empty(), "absent");
-        assert!(ready_connections(br#"{"op":0,"d":{"connected_accounts":null}}"#).is_empty(), "null");
-        assert!(ready_connections(b"not json").is_empty());
+        assert!(ready_connections(br#"{"op":0,"d":{"connected_accounts":[]}}"#).is_some_and(|l| l.is_empty()), "an empty list is known");
+        assert!(ready_connections(br#"{"op":0,"d":{"user":{"id":"1"}}}"#).is_none(), "absent: not known");
+        assert!(ready_connections(br#"{"op":0,"d":{"connected_accounts":null}}"#).is_none(), "null");
+        assert!(ready_connections(b"not json").is_none());
     }
 }
