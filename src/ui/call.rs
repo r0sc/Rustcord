@@ -554,9 +554,10 @@ pub(super) fn stage(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
         glow.push(Shape::mesh(mesh));
     }
     lights.set(slot, Shape::Vec(glow));
-    controls(ui, cx, bar);
-    // The call area above a DM has no header, so the view options (Show non-video participants) get their own button at the bar's right end.
-    if !lit && bar.width() >= 560.0 {
+    let docked = controls(ui, cx, bar);
+    // The call area above a DM has no header, so the view options (Show non-video participants) get their own button at the bar's right end,
+    // whenever the buttons leave its 48 px and a 4 px gap free.
+    if !lit && bar.right() - docked >= 52.0 {
         let more = stage_button(ui, Rect::from_center_size(pos2(bar.right() - 32.0, bar.center().y), Vec2::splat(32.0)), "call_more_dm", Icon::More, "More options", false);
         view_menu(cx, &more);
     }
@@ -929,7 +930,8 @@ pub(super) fn toggle_mute(cx: &mut UiCx<'_>, mic: bool) {
 }
 
 /// Camera, screen share | mute, deafen | disconnect, centred in `bar`.
-fn controls(ui: &mut egui::Ui, cx: &mut UiCx<'_>, bar: Rect) {
+/// Returns the right edge of the dock.
+fn controls(ui: &mut egui::Ui, cx: &mut UiCx<'_>, bar: Rect) -> f32 {
     let v = &cx.state.voice;
     let (connected, cam, share) = (v.connected, v.video.camera_on, v.video.sharing());
     let (mute, deaf) = (cx.view.self_mute || cx.view.self_deaf, cx.view.self_deaf);
@@ -1001,6 +1003,7 @@ fn controls(ui: &mut egui::Ui, cx: &mut UiCx<'_>, bar: Rect) {
         Some(4) => cx.cmd.send(Command::LeaveVoice),
         _ => {}
     }
+    dock.right()
 }
 
 /// The arrow beside a control: a small pill with a ∧, brighter while hovered or its menu is open.
