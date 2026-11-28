@@ -60,10 +60,11 @@ fn fresh(ctx: &egui::Context, k: &egui::KeyboardShortcut) -> bool {
     })
 }
 
-const KEYS: [Bind; 11] = [
+const KEYS: [Bind; 12] = [
     Bind::QuickSwitcher,
     Bind::Shortcuts,
     Bind::OpenSettings,
+    Bind::Reconnect,
     Bind::PrevChannel,
     Bind::NextChannel,
     Bind::PrevUnread,
@@ -101,6 +102,11 @@ fn act(ctx: &egui::Context, cx: &mut UiCx<'_>, b: Bind, open: bool) {
         Bind::Shortcuts => (cx.view.settings_page, cx.view.settings_open) = (super::user_settings::Page::Keybinds, true),
         // Opens where the gear does: the page last used.
         Bind::OpenSettings => cx.view.settings_open = true,
+        // Not while logged out or already reconnecting; the gateway drops a second press within 10 s.
+        Bind::Reconnect if cx.state.conn == crate::backend::ConnState::Connected => {
+            cx.cmd.send(crate::backend::Command::Reconnect);
+            cx.view.toast("Reconnecting to Discord…", false);
+        }
         Bind::PrevChannel | Bind::NextChannel | Bind::PrevUnread | Bind::NextUnread => {
             let (down, unread) = (matches!(b, Bind::NextChannel | Bind::NextUnread), matches!(b, Bind::PrevUnread | Bind::NextUnread));
             if let Some(c) = next_channel(cx.state, cx.view, down, unread) {
@@ -767,6 +773,17 @@ mod tests {
         assert!(!search(&s, "#keybi").contains(&Target::Setting(Page::Keybinds)), "not under a prefix");
         assert!(search(&s, "").iter().all(|t| !matches!(t, Target::Setting(_))), "not in the recent list");
         assert_eq!(describe(&s, Target::Setting(Page::Keybinds)).name, "Keybinds");
+    }
+
+    #[test]
+    fn ctrl_r_reconnects_only_while_connected() {
+        let mut h = Harness::new();
+        tap(&mut h, Modifiers::COMMAND, Key::R);
+        assert!(h.rx.try_recv().is_err(), "nothing while offline");
+        h.state.conn = crate::backend::ConnState::Connected;
+        tap(&mut h, Modifiers::COMMAND, Key::R);
+        assert!(matches!(h.rx.try_recv(), Ok(crate::backend::Command::Reconnect)));
+        assert_eq!(h.view.toasts.len(), 1);
     }
 
     #[test]

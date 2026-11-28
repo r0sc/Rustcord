@@ -57,6 +57,9 @@ pub enum Command {
     AckThread { channel_id: Id, message_id: Id },
     /// Gateway op 37 guild subscription: member sidebar + typing for the viewed guild channel.
     SubscribeMemberList { guild_id: Id, channel_id: Id },
+    /// Ctrl+R: the gateway closes its socket and opens a new one (a click's worth; the gateway
+    /// ignores a second one within 10 s). Nothing while logged out.
+    Reconnect,
     /// Fetch (disk cache, then network) and decode an image. `max_side` is the largest
     /// pixel dimension the UI will draw it at; decoding downsizes to that.
     LoadImage { url: String, max_side: u32 },
@@ -1089,6 +1092,11 @@ async fn run(
             Command::SubscribeMemberList { guild_id, channel_id } => {
                 if let Some(s) = &session {
                     s.gateway.send(GatewayCommand::SubscribeMemberList { guild_id, channel_id });
+                }
+            }
+            Command::Reconnect => {
+                if let Some(s) = &session {
+                    s.gateway.send(GatewayCommand::Reconnect);
                 }
             }
             Command::LoadImage { url, max_side } => images.request(url, max_side, sink.clone()),

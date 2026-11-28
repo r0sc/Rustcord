@@ -24,6 +24,7 @@ pub enum Bind {
     QuickSwitcher,
     Shortcuts,
     OpenSettings,
+    Reconnect,
     PrevChannel,
     NextChannel,
     PrevUnread,
@@ -35,7 +36,7 @@ pub enum Bind {
 }
 
 impl Bind {
-    pub(super) const ALL: [Bind; 19] = [
+    pub(super) const ALL: [Bind; 20] = [
         Bind::ToggleMute,
         Bind::ToggleDeafen,
         Bind::ToggleStreamerMode,
@@ -47,6 +48,7 @@ impl Bind {
         Bind::QuickSwitcher,
         Bind::Shortcuts,
         Bind::OpenSettings,
+        Bind::Reconnect,
         Bind::PrevChannel,
         Bind::NextChannel,
         Bind::PrevUnread,
@@ -71,6 +73,7 @@ impl Bind {
             Bind::QuickSwitcher => "quick_switcher",
             Bind::Shortcuts => "shortcuts",
             Bind::OpenSettings => "open_settings",
+            Bind::Reconnect => "reconnect",
             Bind::PrevChannel => "prev_channel",
             Bind::NextChannel => "next_channel",
             Bind::PrevUnread => "prev_unread",
@@ -95,6 +98,7 @@ impl Bind {
             Bind::QuickSwitcher => "Open quick switcher",
             Bind::Shortcuts => "Show keyboard shortcuts",
             Bind::OpenSettings => "Open settings",
+            Bind::Reconnect => "Reconnect to Discord",
             Bind::PrevChannel => "Previous channel",
             Bind::NextChannel => "Next channel",
             Bind::PrevUnread => "Previous unread channel",
@@ -119,6 +123,7 @@ impl Bind {
             Bind::QuickSwitcher => "Ctrl+K",
             Bind::Shortcuts => "Ctrl+Slash",
             Bind::OpenSettings => "Ctrl+Comma",
+            Bind::Reconnect => "Ctrl+R",
             Bind::PrevChannel => "Alt+Up",
             Bind::NextChannel => "Alt+Down",
             Bind::PrevUnread => "Alt+Shift+Up",

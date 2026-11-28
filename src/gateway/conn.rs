@@ -69,6 +69,8 @@ const MAX_MEMBERS_RETRY: Duration = Duration::from_secs(30);
 const MAX_STREAM_OPS: usize = 8;
 /// Non-1000 close code: keeps the session resumable.
 const CLOSE_RESUMABLE: u16 = 4000;
+/// A Ctrl+R sooner than this after the last one is ignored (each reconnect is a new socket).
+const MANUAL_RECONNECT_GAP: Duration = Duration::from_secs(10);
 /// IDENTIFYs in a row without a READY before giving up: each one is a session start, and the
 /// backoff alone would still allow over a thousand per day.
 const MAX_IDENTIFIES_WITHOUT_READY: u32 = 5;
@@ -104,6 +106,11 @@ enum CloseAction {
     Reidentify,
     AuthFailed,
     Fatal(&'static str),
+}
+
+/// Whether a Ctrl+R now may act: not within `MANUAL_RECONNECT_GAP` of the last one that did.
+fn manual_reconnect_due(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|at| now.duration_since(at) >= MANUAL_RECONNECT_GAP)
 }
 
 fn close_action(code: u16) -> CloseAction {
@@ -284,6 +291,8 @@ struct Gateway {
     /// Op 3 not sent yet (newest wins), and its `afk`.
     want_presence: Option<UserStatus>,
     afk: bool,
+    /// The last Ctrl+R that was acted on.
+    manual_reconnect: Option<Instant>,
     presence_limiter: SendLimiter,
     /// Op 8 not sent yet (newest wins), and sent ones awaiting their chunks (oldest first).
     want_members: Option<MemberQuery>,
@@ -380,6 +389,7 @@ impl Gateway {
             spotify_sent: None,
             want_presence: None,
             afk: false,
+            manual_reconnect: None,
             presence_limiter: SendLimiter::new(PRESENCE_LIMIT, PRESENCE_WINDOW),
             want_members: None,
             member_requests: VecDeque::new(),
@@ -465,6 +475,8 @@ impl Gateway {
                 (self.token, self.token_due) = (token, None);
                 true
             }
+            // Only meaningful on a live socket (the main loop); waiting to reconnect already is one.
+            Some(GatewayCommand::Reconnect) => true,
             Some(GatewayCommand::Shutdown) | None => false,
         }
     }
@@ -613,6 +625,14 @@ impl Gateway {
                         Some(GatewayCommand::UpdatePresence { .. } | GatewayCommand::SetActivities { .. }) => PRESENCE_DEBOUNCE,
                         Some(GatewayCommand::RequestMembers { .. }) => MEMBERS_DEBOUNCE,
                         Some(GatewayCommand::Stream(_) | GatewayCommand::ExpectToken) => Duration::ZERO,
+                        Some(GatewayCommand::Reconnect) => {
+                            if manual_reconnect_due(self.manual_reconnect, Instant::now()) {
+                                self.manual_reconnect = Some(Instant::now());
+                                link.close(CLOSE_RESUMABLE).await;
+                                return End::resume();
+                            }
+                            continue;
+                        }
                         Some(GatewayCommand::SetToken(_)) => {
                             // The old token is void: a fresh IDENTIFY with the new one.
                             self.note_cmd(cmd);
@@ -1123,6 +1143,14 @@ mod tests {
         gw.token_due = Some(Instant::now() + TOKEN_WAIT);
         tx.send(GatewayCommand::Shutdown).unwrap();
         assert_eq!(gw.await_token().await, None);
+    }
+
+    #[test]
+    fn ctrl_r_reconnects_at_most_every_ten_seconds() {
+        let now = Instant::now();
+        assert!(manual_reconnect_due(None, now));
+        assert!(!manual_reconnect_due(Some(now - Duration::from_secs(9)), now));
+        assert!(manual_reconnect_due(Some(now - Duration::from_secs(10)), now));
     }
 
     #[test]

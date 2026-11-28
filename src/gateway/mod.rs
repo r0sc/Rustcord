@@ -45,6 +45,9 @@ pub enum GatewayCommand {
     /// that the gateway keeps from READY / USER_SETTINGS_UPDATE, so op 3 never wipes it.
     /// Max 5 per 20 s: debounced, newest wins, through the send limiter; survives a reconnect.
     UpdatePresence { status: UserStatus, afk: bool },
+    /// Ctrl+R: close the socket and open a new one (a resume where the session still allows it).
+    /// At most one per `MANUAL_RECONNECT_GAP`; others are dropped.
+    Reconnect,
     /// A game's own presence over the local pipe, my detected game and Rustcord's own presence
     /// (None: none) for op 3's activity list, after the custom status, in that order. On a change an op 3 with my current status is queued like
     /// `UpdatePresence` (after READY; a new session gets it again after its READY).
