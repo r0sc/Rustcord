@@ -70,10 +70,12 @@ pub(super) fn items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, target: &Ta
         }
         Target::Media(item) => {
             let image = matches!(item.kind, Kind::Image { .. });
-            if image && menu_item(ui, "Copy image", MenuIcon::Icon(Icon::Copy), pal.text) {
+            // A media channel that hides downloads drops these, as the lightbox does.
+            let save = !item.hide_save;
+            if save && image && menu_item(ui, "Copy image", MenuIcon::Icon(Icon::Copy), pal.text) {
                 viewer::copy_image(&ui.ctx().clone(), cx, item);
             }
-            if menu_item(ui, if image { "Save image" } else { "Save video" }, MenuIcon::Icon(Icon::Download), pal.text) {
+            if save && menu_item(ui, if image { "Save image" } else { "Save video" }, MenuIcon::Icon(Icon::Download), pal.text) {
                 viewer::save(&ui.ctx().clone(), cx, item);
             }
             if menu_item(ui, "Copy link", MenuIcon::Icon(Icon::Link), pal.text) {
