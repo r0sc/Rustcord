@@ -48,7 +48,7 @@ pub enum SocialCommand {
     /// `PATCH /channels/{t} {"archived"}` (unarchive: any member unless locked; archive:
     /// creator or MANAGE_THREADS). THREAD_UPDATE carries the result.
     SetThreadArchived { thread_id: Id, archived: bool },
-    /// `PATCH /channels/{t}/thread-members//settings`: my notification level and mute of a
+    /// `PATCH /channels/{t}/thread-members/@me/settings`: my notification level and mute of a
     /// joined thread. THREAD_MEMBER_UPDATE carries the result.
     SetThreadSettings { thread_id: Id, patch: ThreadSettings },
     /// `GET /channels/{t}/thread-members?with_member=true`: who is in the thread, written into
