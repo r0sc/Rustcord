@@ -7,6 +7,9 @@ use super::*;
 /// whose success shows up through the gateway (RELATIONSHIP_*, THREAD_*, CHANNEL_RECIPIENT_*,
 /// CHANNEL_DELETE, USER_NOTE_UPDATE, RECENT_MENTION_DELETE) only report failures, as
 /// `ActionFailed`.
+/// How a request the UI waits on ended: None while it runs, then the link or the error text.
+pub type LinkReply = Arc<std::sync::Mutex<Option<Result<String, String>>>>;
+
 /// Most message requests one batch ignore takes (`batch-reject`).
 pub const MAX_REJECT_BATCH: usize = 50;
 
@@ -124,6 +127,9 @@ pub enum SocialCommand {
     UpdateConnection { kind: String, id: String, visibility: Option<bool>, show_activity: Option<bool> },
     /// `DELETE /users/@me/connections/{type}/{id}` (confirm first), then the list again.
     RemoveConnection { kind: String, id: String },
+    /// Connections > Add: `GET /connections/{type}/authorize` -> the service's authorize page,
+    /// written into `reply` for the UI to open in the browser (discord.com finishes the link there).
+    AuthorizeConnection { kind: String, reply: LinkReply },
 }
 
 /// Which thread list `SocialCommand::FetchThreads` loads; echoed in `ThreadsLoaded`.
@@ -455,6 +461,14 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
             },
             |result| Some(BackendEvent::Social(SocialEvent::ConnectionsLoaded(result.map_err(|e| format!("Could not change the connection: {e}"))))),
         ),
+        C::AuthorizeConnection { kind, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.connection_authorize_url(&kind).await }, move |r| {
+                *reply.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(r);
+                wake.wake();
+                None
+            });
+        }
         C::RemoveConnection { kind, id } => rest(
             session,
             sink,

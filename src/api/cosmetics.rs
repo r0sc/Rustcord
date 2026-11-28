@@ -42,10 +42,22 @@ impl ApiClient {
         self.send(Method::PATCH, Self::url(&["users", "@me", "connections", kind, id]), Some(Value::Object(body))).await.map(drop)
     }
 
+    /// `GET /connections/{type}/authorize` -> `{url}`: the service's authorize page. Only an
+    /// https link is handed on; the callback is done by discord.com in the browser.
+    pub async fn connection_authorize_url(&self, kind: &str) -> Result<String, ApiError> {
+        let v: Value = self.send_json(Method::GET, Self::url(&["connections", kind, "authorize"]), None).await?;
+        authorize_link(&v).ok_or_else(|| ApiError::Decode("no authorize link in the answer".into()))
+    }
+
     /// `DELETE /users/@me/connections/{type}/{id}` -> 204 (also leaves guilds joined through it).
     pub async fn remove_connection(&self, kind: &str, id: &str) -> Result<(), ApiError> {
         self.send(Method::DELETE, Self::url(&["users", "@me", "connections", kind, id]), None).await.map(drop)
     }
+}
+
+/// The `url` of an authorize answer, only when it is an https link.
+fn authorize_link(v: &Value) -> Option<String> {
+    v["url"].as_str().filter(|u| u.starts_with("https://") && !u.contains(char::is_whitespace)).map(str::to_owned)
 }
 
 fn games_url(ids: &[Id]) -> Url {
@@ -62,6 +74,16 @@ fn games_url(ids: &[Id]) -> Url {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_https_authorize_link_is_opened() {
+        let link = |s: &str| authorize_link(&serde_json::json!({ "url": s }));
+        assert_eq!(link("https://github.com/login/oauth/authorize?x=1").as_deref(), Some("https://github.com/login/oauth/authorize?x=1"));
+        assert_eq!((link("http://x.test"), link("file:///c:/x"), link("javascript:1"), link("https://a b")), (None, None, None, None));
+        assert_eq!(authorize_link(&serde_json::json!({})), None);
+        let c = ApiClient::url(&["connections", "github", "authorize"]);
+        assert!(c.as_str().ends_with("/connections/github/authorize"), "{c}");
+    }
 
     #[test]
     fn routes() {
