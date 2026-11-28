@@ -164,6 +164,9 @@ pub enum AccountCommand {
     UploadEmoji { guild_id: Id, name: String, path: PathBuf },
     /// `DELETE /guilds/{g}/emojis/{e}` (confirm first).
     DeleteEmoji { guild_id: Id, emoji_id: Id },
+    /// `PATCH /guilds/{g}/emojis/{e} {"name","roles"}`; `roles` empty = everyone may use it.
+    /// GUILD_EMOJIS_UPDATE follows (it carries no roles: the page asks `FetchServerExtra` again).
+    UpdateEmoji { guild_id: Id, emoji_id: Id, name: String, roles: Vec<Id> },
     // ----- invites (§3.8). INVITE_* dispatches never reach users: lists come from REST.
     /// `POST /channels/{c}/invites` (`max_age` s 0..=5184000, 0 = never; `max_uses` 0..=100,
     /// 0 = unlimited) -> `InviteCreated` (`Ok(None)` = invites paused for the guild).
@@ -408,6 +411,7 @@ pub enum OpKind {
     FetchBans,
     UploadEmoji,
     DeleteEmoji,
+    UpdateEmoji,
     CreateInvite,
     ResolveInvite,
     AcceptInvite,
@@ -490,6 +494,7 @@ impl AccountCommand {
             C::FetchBans { guild_id, .. } => (OpKind::FetchBans, Some(*guild_id)),
             C::UploadEmoji { guild_id, .. } => (OpKind::UploadEmoji, Some(*guild_id)),
             C::DeleteEmoji { emoji_id, .. } => (OpKind::DeleteEmoji, Some(*emoji_id)),
+            C::UpdateEmoji { emoji_id, .. } => (OpKind::UpdateEmoji, Some(*emoji_id)),
             C::CreateInvite { channel_id, .. } => (OpKind::CreateInvite, Some(*channel_id)),
             C::ResolveInvite { .. } => (OpKind::ResolveInvite, None),
             C::AcceptInvite { .. } => (OpKind::AcceptInvite, None),
@@ -548,6 +553,7 @@ impl AccountCommand {
                 | C::ReorderChannels { .. }
                 | C::UploadEmoji { .. }
                 | C::DeleteEmoji { .. }
+                | C::UpdateEmoji { .. }
                 | C::UploadSticker { .. }
                 | C::UpdateSticker { .. }
                 | C::DeleteSticker { .. }
@@ -1004,6 +1010,12 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
         C::DeleteEmoji { guild_id, emoji_id } => {
             rest(session, sink, move |api| async move { api.delete_emoji(guild_id, emoji_id).await }, done(op, "Could not delete the emoji"));
         }
+        C::UpdateEmoji { guild_id, emoji_id, name, roles } => rest(
+            session,
+            sink,
+            move |api| async move { api.update_emoji(guild_id, emoji_id, &name, &roles).await },
+            done(op, "Could not save the emoji"),
+        ),
         C::CreateInvite { channel_id, max_age, max_uses, temporary } => rest(
             session,
             sink,
@@ -1111,6 +1123,7 @@ mod tests {
             AccountCommand::ReorderChannels { guild_id: g, positions: Vec::new() },
             AccountCommand::UploadEmoji { guild_id: g, name: "a".into(), path: PathBuf::new() },
             AccountCommand::DeleteEmoji { guild_id: g, emoji_id: u },
+            AccountCommand::UpdateEmoji { guild_id: g, emoji_id: u, name: "a".into(), roles: Vec::new() },
             AccountCommand::DeleteInvite { code: "x".into() },
         ] {
             assert_eq!(c.moderation_retry().expect("gated").op(), c.op());

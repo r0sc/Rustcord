@@ -20,6 +20,17 @@ pub const STICKER_PX: u32 = 320;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExtraKind {
     Stickers,
+    Emojis,
+}
+
+/// One emoji with the roles that may use it (empty = everyone).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct EmojiInfo {
+    pub id: Id,
+    pub name: String,
+    #[serde(deserialize_with = "crate::model::null_default")]
+    pub roles: Vec<Id>,
 }
 
 /// A custom sticker of the server (`GET /guilds/{g}/stickers`).
@@ -38,6 +49,7 @@ pub struct Sticker {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Extra {
     Stickers(Vec<Sticker>),
+    Emojis(Vec<EmojiInfo>),
 }
 
 /// The answers of the open server's small pages (None = not asked yet or loading).
@@ -45,6 +57,7 @@ pub enum Extra {
 pub struct ServerExtras {
     pub guild_id: Id,
     pub stickers: Option<Result<Vec<Sticker>, String>>,
+    pub emojis: Option<Result<Vec<EmojiInfo>, String>>,
 }
 
 impl ServerExtras {
@@ -53,7 +66,9 @@ impl ServerExtras {
         self.switch(guild_id);
         match (kind, result) {
             (_, Ok(Extra::Stickers(v))) => self.stickers = Some(Ok(v)),
+            (_, Ok(Extra::Emojis(v))) => self.emojis = Some(Ok(v)),
             (ExtraKind::Stickers, Err(e)) => self.stickers = Some(Err(e)),
+            (ExtraKind::Emojis, Err(e)) => self.emojis = Some(Err(e)),
         }
     }
 
@@ -62,6 +77,7 @@ impl ServerExtras {
         self.switch(guild_id);
         match kind {
             ExtraKind::Stickers => self.stickers = None,
+            ExtraKind::Emojis => self.emojis = None,
         }
     }
 
@@ -123,9 +139,14 @@ impl ApiClient {
     /// The answer of a `GET` for one page.
     pub async fn server_extra(&self, guild_id: Id, kind: ExtraKind) -> Result<Extra, ApiError> {
         let g = guild_id.to_string();
-        let resp = self.send_admin(Method::GET, Self::url(&["guilds", &g, "stickers"]), None, &[]).await?;
+        let path = match kind {
+            ExtraKind::Stickers => "stickers",
+            ExtraKind::Emojis => "emojis",
+        };
+        let resp = self.send_admin(Method::GET, Self::url(&["guilds", &g, path]), None, &[]).await?;
         Ok(match kind {
             ExtraKind::Stickers => Extra::Stickers(json_of(resp).await?),
+            ExtraKind::Emojis => Extra::Emojis(json_of(resp).await?),
         })
     }
 
@@ -161,6 +182,16 @@ impl ApiClient {
         self.send_admin(Method::DELETE, url, None, &[]).await.map(drop)
     }
 
+    /// `PATCH /guilds/{g}/emojis/{e} {"name","roles"}` (`roles` empty = everyone).
+    pub async fn update_emoji(&self, guild_id: Id, emoji_id: Id, name: &str, roles: &[Id]) -> Result<(), ApiError> {
+        if !super::valid_emoji_name(name) {
+            return Err(local("Emoji names are 2-32 letters, digits or underscores."));
+        }
+        let url = Self::url(&["guilds", &guild_id.to_string(), "emojis", &emoji_id.to_string()]);
+        let body = json!({ "name": name, "roles": roles.iter().map(Id::to_string).collect::<Vec<_>>() });
+        self.send_admin(Method::PATCH, url, Some(body), &[]).await.map(drop)
+    }
+
 }
 
 #[cfg(test)]
@@ -187,6 +218,12 @@ mod tests {
     fn the_answers_parse() {
         let s: Vec<Sticker> = serde_json::from_str(r#"[{"id":"5","name":"wave","description":null,"tags":"hi","format_type":4,"available":true,"guild_id":"1"}]"#).unwrap();
         assert_eq!((s[0].id, s[0].name.as_str(), s[0].description.clone(), s[0].format_type), (Id(5), "wave", None, 4));
+    }
+
+    #[test]
+    fn an_emoji_lists_the_roles_that_may_use_it() {
+        let e: Vec<EmojiInfo> = serde_json::from_str(r#"[{"id":"9","name":"pog","roles":["3","4"],"animated":false},{"id":"10","name":"x","roles":null}]"#).unwrap();
+        assert_eq!((e[0].roles.clone(), e[1].roles.len()), (vec![Id(3), Id(4)], 0));
     }
 
     #[test]

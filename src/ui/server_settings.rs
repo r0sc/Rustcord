@@ -138,6 +138,8 @@ pub struct ServerSettingsUi {
     ban_hits: Option<(String, usize, Vec<usize>)>,
     /// Emoji: the picked file and its name.
     emoji: Option<(PathBuf, String)>,
+    /// Emoji: the one being renamed or limited to roles.
+    emoji_edit: Option<EmojiEdit>,
     /// Stickers: the one being added or edited.
     sticker: stickers::Draft,
     /// Roles: the role being dragged.
@@ -213,6 +215,7 @@ fn enter(cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
         }
         Page::Overview | Page::Safety => fetch_config(cx, guild_id),
         Page::Stickers => stickers::fetch(cx, guild_id),
+        Page::Emoji => fetch_emoji_roles(cx, guild_id),
         _ => {}
     }
 }
@@ -569,7 +572,7 @@ mod stickers;
 pub(in crate::ui) use channel::SLOWMODE;
 use channel::{channel_overview, channel_permissions};
 use members::{bans, invites, members};
-use overview::{EMOJI_PX, delete_dialog, delete_open, emoji, open_delete, overview, reset, safety};
+use overview::{EMOJI_PX, EmojiEdit, delete_dialog, delete_open, emoji, fetch_emoji_roles, open_delete, overview, reset, safety};
 use roles::{PERMS, PermRow, T, V, role_editor, roles};
 
 #[cfg(test)]

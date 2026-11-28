@@ -140,7 +140,11 @@ impl AppState {
             }
             // shortcut: CREATE_GUILD_EXPRESSIONS may delete one's own emoji, but the uploader is
             // not cached; that case stays hidden until it is.
-            C::DeleteEmoji { guild_id, .. } | C::UpdateSticker { guild_id, .. } | C::DeleteSticker { guild_id, .. } => need(guild(*guild_id), perm::MANAGE_GUILD_EXPRESSIONS, MANAGE_EXPRESSIONS),
+            C::DeleteEmoji { guild_id, .. }
+            | C::UpdateEmoji { guild_id, .. }
+            | C::FetchServerExtra { guild_id, kind: ExtraKind::Emojis }
+            | C::UpdateSticker { guild_id, .. }
+            | C::DeleteSticker { guild_id, .. } => need(guild(*guild_id), perm::MANAGE_GUILD_EXPRESSIONS, MANAGE_EXPRESSIONS),
             C::CreateInvite { channel_id, .. } => need(channel(*channel_id), perm::CREATE_INSTANT_INVITE, INVITE),
             C::FetchGuildInvites { guild_id } => need(guild(*guild_id), perm::MANAGE_GUILD | perm::VIEW_AUDIT_LOG, MANAGE_GUILD),
             _ => Ok(()),

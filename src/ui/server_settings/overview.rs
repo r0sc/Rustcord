@@ -1,10 +1,12 @@
 use super::*;
 
 mod danger;
+mod emoji_edit;
 mod safety;
 mod system;
 
 pub(super) use danger::{delete_dialog, delete_open, open_delete};
+pub(super) use emoji_edit::{Edit as EmojiEdit, fetch as fetch_emoji_roles};
 pub(super) use safety::safety;
 pub(super) use system::demo_config;
 
@@ -130,8 +132,14 @@ pub(super) fn emoji(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     let Some(g) = state.guild(guild_id) else { return };
     let upload_check = state.account_check(&AccountCommand::UploadEmoji { guild_id, name: String::new(), path: PathBuf::new() });
     let can_delete = state.account_check(&AccountCommand::DeleteEmoji { guild_id, emoji_id: Id(0) }).is_ok();
+    let can_edit = state.account_check(&AccountCommand::UpdateEmoji { guild_id, emoji_id: Id(0), name: String::new(), roles: Vec::new() }).is_ok();
     let status = op_state(state, cx.view.server_settings_ui.op);
     let busy = matches!(status, Some(OpState::Pending));
+    // Emoji only some roles may use (from the list the edit dialog reads).
+    let limited: Vec<Id> = match &state.account.extras {
+        x if x.guild_id == guild_id => x.emojis.iter().flatten().flatten().filter(|e| !e.roles.is_empty()).map(|e| e.id).collect(),
+        _ => Vec::new(),
+    };
     let images = &mut *cx.images;
     let s = &mut cx.view.server_settings_ui;
     let mut acts = Vec::new();
@@ -194,6 +202,16 @@ pub(super) fn emoji(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
             }
             let name = one_line(ui, format!(":{}:", e.name), FontId::proportional(pal.size), pal.text, row.width() - 120.0);
             ui.painter().galley(pos2(row.left() + 56.0, row.center().y - name.size().y / 2.0), name, pal.text);
+            if limited.contains(&e.id) {
+                let tag = ui.painter().layout_no_wrap("Some roles only".into(), FontId::proportional(pal.meta()), pal.muted);
+                ui.painter().galley(pos2(row.right() - 84.0 - tag.size().x, row.center().y - tag.size().y / 2.0), tag, pal.muted);
+            }
+            if can_edit && resp.hovered() {
+                let x = Rect::from_center_size(pos2(row.right() - if can_delete { 48.0 } else { 20.0 }, row.center().y), Vec2::splat(24.0));
+                if ui.scope_builder(UiBuilder::new().max_rect(x), |ui| vector_button(ui, &pal, Icon::Edit, "Edit emoji", 24.0, false, pal.text)).inner.clicked() {
+                    s.emoji_edit = Some(EmojiEdit::new(e.id, &e.name));
+                }
+            }
             if can_delete && resp.hovered() {
                 let x = Rect::from_center_size(pos2(row.right() - 20.0, row.center().y), Vec2::splat(24.0));
                 let clicked = ui.scope_builder(UiBuilder::new().max_rect(x), |ui| vector_button(ui, &pal, Icon::Trash, "Delete emoji", 24.0, false, pal.danger)).inner.clicked();
@@ -207,6 +225,7 @@ pub(super) fn emoji(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         }
     }
     apply(cx, guild_id, acts);
+    emoji_edit::dialog(ui.ctx(), cx, guild_id);
 }
 
 #[cfg(test)]

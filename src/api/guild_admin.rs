@@ -28,7 +28,7 @@ use std::path::PathBuf;
 mod extras;
 mod raw;
 
-pub use extras::{Extra, ExtraKind, ServerExtras, Sticker, sticker_problem, sticker_slots};
+pub use extras::{EmojiInfo, Extra, ExtraKind, ServerExtras, Sticker, sticker_problem, sticker_slots};
 
 const MAX_REASON_CHARS: usize = 512;
 const MAX_BAN_DELETE_SECS: u32 = 604_800;
