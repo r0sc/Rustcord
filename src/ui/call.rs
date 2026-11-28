@@ -950,7 +950,7 @@ fn controls(ui: &mut egui::Ui, cx: &mut UiCx<'_>, bar: Rect) -> f32 {
     let buttons = [
         MediaButton { icon: Icon::Camera, tip: unsupported(wait(if cam { "Turn off camera" } else { "Turn on camera" }), capture::NO_CAMERA), on: cam, red: false, slashed: false, enabled: send },
         MediaButton { icon: Icon::Screen, tip: unsupported(wait(if share { "Stop streaming" } else { "Share your screen" }), capture::NO_SHARE), on: share, red: false, slashed: false, enabled: send },
-        MediaButton { icon: Icon::Voice, tip: if connected { &sound_tip } else { "Connecting…" }, on: false, red: false, slashed: false, enabled: connected },
+        MediaButton { icon: Icon::Soundboard, tip: if connected { &sound_tip } else { "Connecting…" }, on: false, red: false, slashed: false, enabled: connected },
         MediaButton { icon: Icon::Mic, tip: if mute { "Unmute" } else { "Mute" }, on: false, red: false, slashed: mute, enabled: true },
         MediaButton { icon: Icon::Headphones, tip: if deaf { "Undeafen" } else { "Deafen" }, on: false, red: false, slashed: deaf, enabled: true },
         MediaButton { icon: Icon::Hangup, tip: "Disconnect", on: false, red: true, slashed: false, enabled: true },

@@ -496,6 +496,7 @@ Our own vector set, drawn from simple geometry. **Never copy Discord's SVG paths
 | `Competing` | Cup half-disc (6.5,−2)+(11×16). Handles r3. Stem (12,14)→(12,18). Base (7.5,18)+(9×3) r1. |
 | `Mic` | Capsule (8.5,2.5)+(7×12) r3.5. Lower arc r6.5 about (12,11). Stem (12,17.5)→(12,21). Foot 8.5..15.5. |
 | `Headphones` | Upper arc r8.5 about (12,13). Cups (2.5,12.5)+(5×8.5) r2 and (16.5,12.5)+(5×8.5) r2. |
+| `Soundboard` | Four pads 7.5×7.5 at (3,3), (13.5,3), (3,13.5), (13.5,13.5): the first filled, the others r1.5 outlines. The soundboard button (the speaker is the voice channel's and the output device's). |
 | `Gear` | 8 teeth 4×5 r1 at radius 10, rotated 45° apart. Body r7. Hole r2.75 in `bg`. Replaces the "⚙" glyph (sidebar.rs:1300). |
 | `Members` | Front bust (head r3.5 at (9,8.5), shoulders) over a back bust offset (+7,−1), with a 1.5-unit `bg` gap. |
 | `Inbox` | Tray outline (3,13)(5.5,4.5)(18.5,4.5)(21,13)(21,19.5)(3,19.5). Notched rim through (8,13)(9.5,15.75)(14.5,15.75)(16,13). |

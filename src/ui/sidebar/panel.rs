@@ -302,7 +302,7 @@ fn voice_panel(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
     let screen = super::super::call::MediaButton { icon: Icon::Screen, tip: if !SUPPORTED { NO_SHARE } else if share { "Stop streaming" } else { "Share your screen" }, on: share, red: false, slashed: false, enabled: SUPPORTED };
     let radius = cx.theme.layout.corner_radius;
     let sound_tip = super::super::call::soundboard::tip(cx, ui.ctx());
-    let sound = super::super::call::MediaButton { icon: Icon::Voice, tip: &sound_tip, on: false, red: false, slashed: false, enabled: true };
+    let sound = super::super::call::MediaButton { icon: Icon::Soundboard, tip: &sound_tip, on: false, red: false, slashed: false, enabled: true };
     if camera.show(ui, Rect::from_min_size(pos2(row.left(), row.bottom() + 8.0), vec2(w, 32.0)), radius, "voice_camera", colors).clicked() {
         super::super::call::toggle_camera(cx);
     }

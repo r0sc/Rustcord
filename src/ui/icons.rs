@@ -47,6 +47,8 @@ pub(crate) enum Icon {
     Gear,
     /// A sound wave: noise suppression (the voice panel's quick toggle, the call bar's microphone menu).
     NoiseSuppression,
+    /// Four sound pads: the soundboard button (the speaker is the voice channel's and the output's).
+    Soundboard,
     // People.
     Person,
     PersonAdd,
@@ -158,11 +160,11 @@ pub(crate) enum Badge {
 
 impl Icon {
     /// Every icon, in declaration order (the icon sheet hook, tests).
-    pub(crate) const ALL: [Icon; 113] = {
+    pub(crate) const ALL: [Icon; 114] = {
         use Icon::*;
         [
             Text, Voice, Announcement, Stage, Forum, Media, Thread, Rules, Directory, Playing, Listening, Streaming, Watching, Competing, Mic, MicOff, Headphones,
-            Deafened, Camera, CameraOff, Screen, Hangup, Phone, Gear, NoiseSuppression, Person, PersonAdd, PersonRemove, Members, At, IdCard, Close, Plus, Minus, Check, Search, Edit,
+            Deafened, Camera, CameraOff, Screen, Hangup, Phone, Gear, NoiseSuppression, Soundboard, Person, PersonAdd, PersonRemove, Members, At, IdCard, Close, Plus, Minus, Check, Search, Edit,
             Trash, Reply, Forward, Copy, Link, External, Leave, Block, Shield, Ban, Refresh, Reset, Sort, Grip, More, Inbox, Pin, Message, Bell, BellOff, Archive, Envelope,
             SplitView, File, Attach, Hourglass, Key, Desktop, Card, Video, Eye, EyeOff, Lock, Unlock, Boost, Clock, Star, Crown, Globe, Info, Poll, Quest, Orb, Gift, Verified, Partnered, BoostTier1, BoostTier2, BoostTier3, Play, Pause, Next, Download, VoiceOff, Expand, Collapse, ArrowLeft, ArrowRight, ChevronUp,
             ChevronDown,
@@ -768,6 +770,12 @@ fn draw(k: &mut Pen, icon: Icon, locked: bool) {
             k.line(&[(9.0, 10.5), (12.0, 7.5), (15.0, 10.5)]);
         }
         Desktop => monitor(k),
+        Soundboard => {
+            k.fill(&[(3.0, 3.0), (10.5, 3.0), (10.5, 10.5), (3.0, 10.5)]);
+            k.rrect(13.5, 3.0, 21.0, 10.5, 1.5);
+            k.rrect(3.0, 13.5, 10.5, 21.0, 1.5);
+            k.rrect(13.5, 13.5, 21.0, 21.0, 1.5);
+        }
         NoiseSuppression => {
             for (x, h) in [(3.0, 4.0), (7.5, 10.0), (12.0, 16.0), (16.5, 10.0), (21.0, 4.0)] {
                 k.line(&[(x, 12.0 - h / 2.0), (x, 12.0 + h / 2.0)]);
