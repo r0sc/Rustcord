@@ -6,6 +6,7 @@
 pub mod account;
 pub mod calls;
 pub mod chat;
+pub mod events;
 mod memstats;
 pub mod polls;
 pub mod social;
@@ -164,6 +165,8 @@ pub struct AppState {
     pub rpc: crate::rpc::RpcState,
     /// The Quests page: quests, Orbs, clicks on their way (`crate::quests`). Not cached.
     pub quests: crate::quests::QuestState,
+    /// Scheduled events per server (`state/events.rs`). Not cached.
+    pub events: events::EventsState,
 }
 
 /// What `BackendEvent::Voice` reported so far (read by the voice panel).
@@ -222,6 +225,7 @@ impl Default for AppState {
             activity: Default::default(),
             rpc: Default::default(),
             quests: Default::default(),
+            events: Default::default(),
         }
     }
 }
@@ -244,6 +248,7 @@ impl AppState {
             relationships: Vec::new(),
             auth_session_id_hash: String::new(),
             session_id: String::new(),
+            scheduled_events: Vec::new(),
         });
         s.me = snap.me;
         for (id, mut msgs) in snap.recent_messages {
@@ -463,6 +468,7 @@ impl AppState {
                     }
                 } else {
                     self.remove_guild(id);
+                    self.events.forget_guild(id);
                 }
                 self.fix_selection();
             }
@@ -572,6 +578,13 @@ impl AppState {
             // Not cached: nothing to persist.
             GatewayEvent::Quests(ev) => {
                 self.quests.apply(ev);
+                return None;
+            }
+            ev @ (GatewayEvent::ScheduledEventUpsert(_)
+            | GatewayEvent::ScheduledEventDelete { .. }
+            | GatewayEvent::ScheduledEventRsvp { .. }
+            | GatewayEvent::ScheduledEventsSeen { .. }) => {
+                self.on_events_gateway(ev);
                 return None;
             }
         }
@@ -1134,6 +1147,7 @@ impl AppState {
         self.set_relationships(r.relationships);
         self.account.session_hash = r.auth_session_id_hash;
         self.rpc.session_id = r.session_id;
+        self.events_ready(r.scheduled_events);
     }
 
     /// Moves a guild's channels into `self.channels` and its voice states (a complete list,

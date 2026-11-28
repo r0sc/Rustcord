@@ -10,6 +10,9 @@ use crate::model::{Member, perm};
 use crate::state::AppState;
 use std::sync::{Mutex, PoisonError};
 
+mod events;
+pub use events::{EventsSlot, can_create_events};
+
 /// One change of a member's voice state (`PATCH /guilds/{g}/members/{u}`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VoiceChange {
@@ -67,6 +70,10 @@ pub enum CommunityCommand {
     InviteFriend { user_id: Id, dm: Option<Id>, link: String, reply: Reply },
     /// Load a member and their messages for the Mod View.
     ModView { guild_id: Id, user_id: Id, slot: ModViewSlot },
+    /// Load a server's scheduled events (the Events entry opening).
+    Events { guild_id: Id, slot: EventsSlot },
+    /// Interested on or off for one event; `reply` says how it ended.
+    Interested { guild_id: Id, event_id: Id, on: bool, reply: Reply },
 }
 
 fn put<T>(slot: &Mutex<T>, f: impl FnOnce(&mut T)) {
@@ -130,6 +137,22 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
         C::InviteFriend { user_id, dm, link, reply } => {
             let wake = sink.clone();
             rest(session, sink, move |api| async move { api.dm_invite(user_id, dm, &link).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r));
+                wake.wake();
+                None
+            });
+        }
+        C::Events { guild_id, slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.scheduled_events(guild_id).await }, move |r| {
+                put(&slot, |v| *v = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::Interested { guild_id, event_id, on, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.event_interest(guild_id, event_id, on).await }, move |r| {
                 put(&reply, |slot| *slot = Some(r));
                 wake.wake();
                 None
@@ -235,7 +258,7 @@ impl CommunityCommand {
                 ok(have & perm::MANAGE_CHANNELS != 0, CHANNELS)
             }
             C::ModView { guild_id, .. } => can_mod_view(s, *guild_id),
-            C::InviteFriend { .. } => Ok(()),
+            C::InviteFriend { .. } | C::Events { .. } | C::Interested { .. } => Ok(()),
         }
     }
 }

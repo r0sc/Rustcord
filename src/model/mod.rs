@@ -12,12 +12,14 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 
 mod channel;
+mod event;
 mod guild;
 mod message;
 pub mod perm;
 mod user;
 
 pub use channel::*;
+pub use event::*;
 pub use guild::*;
 pub use message::*;
 pub use perm::Perms;
@@ -144,6 +146,8 @@ pub struct ReadyData {
     pub auth_session_id_hash: String,
     /// The gateway `session_id` (Ask to Join names it, `crate::rpc`).
     pub session_id: String,
+    /// `guild_scheduled_events` of the READY guilds (not every payload carries them).
+    pub scheduled_events: Vec<ScheduledEvent>,
 }
 
 #[derive(Clone, Debug)]
@@ -285,4 +289,13 @@ pub enum GatewayEvent {
     /// QUESTS_USER_STATUS_UPDATE, QUESTS_USER_COMPLETION_UPDATE, VIRTUAL_CURRENCY_BALANCE_UPDATE
     /// (docs/QUESTS_NOTES.md).
     Quests(crate::quests::QuestEvent),
+    // ----- scheduled events (src/state/events.rs)
+    /// GUILD_SCHEDULED_EVENT_CREATE / _UPDATE.
+    ScheduledEventUpsert(Box<ScheduledEvent>),
+    /// GUILD_SCHEDULED_EVENT_DELETE.
+    ScheduledEventDelete { guild_id: Id, id: Id },
+    /// GUILD_SCHEDULED_EVENT_USER_ADD / _REMOVE.
+    ScheduledEventRsvp { guild_id: Id, event_id: Id, user_id: Id, add: bool },
+    /// The events a GUILD_CREATE carries (the full list is fetched when the Events entry opens).
+    ScheduledEventsSeen { guild_id: Id, events: Vec<ScheduledEvent> },
 }

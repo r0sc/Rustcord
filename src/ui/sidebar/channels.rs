@@ -1,5 +1,6 @@
 use super::*;
 
+pub(super) mod events;
 mod pills;
 pub(super) mod reorder;
 
@@ -57,6 +58,7 @@ pub fn channel_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         }
         None => dm_list(ui, cx, area.content_margin(egui::Margin { left: 0, right: 0, top: 0, bottom: 12 })),
     });
+    events::dialog(ui.ctx(), cx);
     // The list fades into the card at its scrolled edges; the top one takes the server's band along.
     if let (true, Some(out)) = (flat, out) {
         let side = cx.theme.colors.sidebar.to_color32();
@@ -147,6 +149,7 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     if cx.view.hide_muted.contains(&guild_id) {
         drop_muted(cx.state, &mut items);
     }
+    events::entry(ui, cx, guild_id);
     if items.is_empty() {
         empty_state(ui, cx, 12.0, "No visible channels");
         return;

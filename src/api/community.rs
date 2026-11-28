@@ -15,6 +15,8 @@ use serde::Deserialize;
 use serde_json::Map;
 use serde_json::{Value, json};
 
+mod events;
+
 /// The longest timeout Discord takes: 28 days.
 pub const MAX_TIMEOUT_SECS: u32 = 28 * 86_400;
 /// Channel kinds a create or a clone takes: the ones the plain create takes plus Media.
