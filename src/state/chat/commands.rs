@@ -53,6 +53,18 @@ pub struct Suggestions {
     pub asked: String,
     /// (name, value); the last answer stays until the next one arrives, so a list does not blink.
     pub choices: Vec<(String, serde_json::Value)>,
+    /// When the request still waiting for its answer went out.
+    pub sent: Option<Instant>,
+}
+
+/// An unanswered request counts as lost after this long, so the next one may go.
+pub const SUGGESTIONS_LOST_AFTER: Duration = Duration::from_secs(5);
+
+impl Suggestions {
+    /// A request is out and neither answered, refused nor lost yet.
+    pub fn in_flight(&self) -> bool {
+        self.sent.is_some_and(|t| t.elapsed() < SUGGESTIONS_LOST_AFTER)
+    }
 }
 
 /// Where a command I ran is: waiting for the app, or over without a reply message.
@@ -178,12 +190,24 @@ impl AppState {
             s.choices.clear();
         }
         (s.option, s.asked, s.nonce) = (option, asked, nonce);
+        s.sent = Some(Instant::now());
+    }
+
+    /// Whether a request for `option` of `ch` is out.
+    pub fn suggestions_in_flight(&self, ch: Id) -> bool {
+        self.chat.commands.suggestions.get(&ch).is_some_and(Suggestions::in_flight)
+    }
+
+    /// The text the app was last asked about for `option` of `ch`.
+    pub fn suggestions_asked(&self, ch: Id, option: usize) -> Option<&str> {
+        self.chat.commands.suggestions.get(&ch).filter(|s| s.option == option && !s.nonce.is_empty()).map(|s| s.asked.as_str())
     }
 
     /// The app answered: kept when the nonce is the latest one of its channel.
     pub fn on_autocomplete(&mut self, nonce: &str, choices: Vec<(String, serde_json::Value)>) {
         if let Some(s) = self.chat.commands.suggestions.values_mut().find(|s| s.nonce == nonce) {
             s.choices = choices;
+            s.sent = None;
         }
     }
 
@@ -214,6 +238,12 @@ impl AppState {
 
     /// The answer of `POST /interactions`: only a refusal matters, success waits for the gateway.
     pub fn on_interaction_sent(&mut self, nonce: &str, result: Result<(), String>) {
+        if result.is_err()
+            && let Some(s) = self.chat.commands.suggestions.values_mut().find(|s| s.nonce == nonce)
+        {
+            // A refused request for suggestions (a 429 too) is no answer to wait for.
+            s.sent = None;
+        }
         if let (Err(e), Some(r)) = (result, self.chat.commands.runs.iter_mut().find(|r| r.nonce == nonce)) {
             r.status = RunStatus::Refused(e);
         }
@@ -364,5 +394,22 @@ mod suggestion_tests {
         s.on_autocomplete("zzz", vec![("x".into(), json!(1))]);
         s.clear_chosen_command(Id(1));
         assert!(s.chat.commands.suggestions.is_empty());
+    }
+
+    #[test]
+    fn one_request_is_in_flight_until_answered_refused_or_lost() {
+        let mut s = AppState::default();
+        assert!(!s.suggestions_in_flight(Id(1)));
+        s.asked_suggestions(Id(1), 0, "ru".into(), "n1".into());
+        assert!(s.suggestions_in_flight(Id(1)));
+        assert_eq!((s.suggestions_asked(Id(1), 0), s.suggestions_asked(Id(1), 1)), (Some("ru"), None));
+        s.on_autocomplete("n1", vec![]);
+        assert!(!s.suggestions_in_flight(Id(1)), "answered");
+        s.asked_suggestions(Id(1), 0, "rus".into(), "n2".into());
+        s.on_interaction_sent("n2", Err("429".into()));
+        assert!(!s.suggestions_in_flight(Id(1)), "refused");
+        s.asked_suggestions(Id(1), 0, "rust".into(), "n3".into());
+        s.chat.commands.suggestions.get_mut(&Id(1)).unwrap().sent = Some(Instant::now() - SUGGESTIONS_LOST_AFTER);
+        assert!(!s.suggestions_in_flight(Id(1)), "lost");
     }
 }

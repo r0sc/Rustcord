@@ -22,8 +22,11 @@ const MAX_H: f32 = 220.0;
 const SUG_ROW: f32 = 28.0;
 /// Suggestions listed at most.
 const MAX_SUGGESTIONS: usize = 8;
-/// A pause in typing before the app is asked for suggestions.
-const ASK_AFTER: f64 = 0.4;
+/// A pause in typing before the app is asked for suggestions (Discord's own client waits about
+/// as long).
+const ASK_AFTER: f64 = 0.3;
+/// How often a waiting question looks again while an earlier one is still out (s).
+const RECHECK: f64 = 0.5;
 
 /// The text field of option `i` in `ch`'s box (also where focus goes after picking the command).
 pub(super) fn field_id(ch: Id, i: usize) -> egui::Id {
@@ -49,11 +52,37 @@ struct Sug {
     color: Option<Color32>,
 }
 
-/// A request for suggestions waiting for a pause in typing.
+/// A request for suggestions waiting for a pause in typing: when the user last typed.
 #[derive(Clone)]
 struct Waiting {
-    text: String,
     at: f64,
+}
+
+/// What a waiting suggestion request does this pass.
+#[derive(Debug, PartialEq)]
+enum Due {
+    /// Nothing to ask any more: the field lost the focus, is empty or was asked as it is.
+    Drop,
+    /// Look again in this many seconds.
+    Wait(f64),
+    /// Ask the app now.
+    Ask,
+}
+
+/// Whether the app is asked: only while the user is in that field with text it has not been asked
+/// about, after a pause in typing, and never while an earlier request is still out.
+fn due(now: f64, typed_at: f64, focused: bool, in_flight: bool, text: &str, asked: Option<&str>) -> Due {
+    if !focused || text.trim().is_empty() || asked == Some(text) {
+        return Due::Drop;
+    }
+    let left = typed_at + ASK_AFTER - now;
+    if left > 0.0 {
+        Due::Wait(left)
+    } else if in_flight {
+        Due::Wait(RECHECK)
+    } else {
+        Due::Ask
+    }
 }
 
 fn hint(o: &CommandOption) -> String {
@@ -313,18 +342,17 @@ fn text_field(ctx: &egui::Context, ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &P
     }
     if o.autocomplete {
         let (now, wait_id) = (ctx.input(|inp| inp.time), id.with("wait"));
-        let text = entries[i].text.clone();
         if typed {
-            ctx.data_mut(|d| d.insert_temp(wait_id, Waiting { text, at: now }));
+            ctx.data_mut(|d| d.insert_temp(wait_id, Waiting { at: now }));
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(ASK_AFTER));
         } else if let Some(w) = ctx.data(|d| d.get_temp::<Waiting>(wait_id)) {
-            if now >= w.at + ASK_AFTER {
-                ctx.data_mut(|d| d.remove::<Waiting>(wait_id));
-                if !w.text.trim().is_empty() {
+            match due(now, w.at, r.has_focus(), cx.state.suggestions_in_flight(ch), entries[i].text.as_str(), cx.state.suggestions_asked(ch, i)) {
+                Due::Drop => ctx.data_mut(|d| d.remove::<Waiting>(wait_id)),
+                Due::Wait(secs) => ctx.request_repaint_after(std::time::Duration::from_secs_f64(secs)),
+                Due::Ask => {
+                    ctx.data_mut(|d| d.remove::<Waiting>(wait_id));
                     ask_app(cx, ch, guild_id, c, entries, i);
                 }
-            } else {
-                ctx.request_repaint_after(std::time::Duration::from_secs_f64(w.at + ASK_AFTER - now));
             }
         }
     }
@@ -366,4 +394,27 @@ fn suggestion_popup(ctx: &egui::Context, pal: &Pal, id: egui::Id, field: egui::R
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_app_is_asked_after_a_pause_once_and_only_while_the_field_has_the_focus() {
+        // Typed at t = 10: 0.3 s of quiet first, as Discord's client waits.
+        assert_eq!(ASK_AFTER, 0.3);
+        assert!(matches!(due(10.1, 10.0, true, false, "ru", None), Due::Wait(w) if (w - 0.2).abs() < 1e-9));
+        assert_eq!(due(10.3, 10.0, true, false, "ru", None), Due::Ask);
+        assert_eq!(due(10.0, 10.0, false, false, "ru", None), Due::Drop, "the user left the field");
+        assert_eq!(due(11.0, 10.0, true, false, "  ", None), Due::Drop, "nothing typed");
+        assert_eq!(due(11.0, 10.0, true, false, "ru", Some("ru")), Due::Drop, "already asked about this text");
+        assert_eq!(due(11.0, 10.0, true, false, "rus", Some("ru")), Due::Ask);
+    }
+
+    #[test]
+    fn a_second_request_waits_for_the_first() {
+        assert_eq!(due(11.0, 10.0, true, true, "rus", Some("ru")), Due::Wait(RECHECK));
+        assert_eq!(due(11.0, 10.0, true, false, "rus", Some("ru")), Due::Ask, "answered, refused or lost");
+    }
 }
