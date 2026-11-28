@@ -130,23 +130,23 @@ cargo check
 ## Module ownership (one implementer per row; don't edit other rows' files)
 | Owner | Files |
 |---|---|
-| api | `src/api/*`, body of `backend::run` (+ private helpers in `backend/mod.rs`; the `handle_chat`, `handle_social` and `handle_account` bodies in `backend/{chat,social,account}.rs`) |
+| api | `src/api/*`, body of `backend::run` (+ private helpers in `backend/mod.rs`; the `handle_chat`, `handle_social`, `handle_account` and `handle_community` bodies in `backend/{chat,social,account,community}.rs`) |
 | gateway | `src/gateway/*` (add `payloads.rs`, `inflate.rs`, ... as needed) |
 | state | `src/state.rs` |
 | cache | `src/cache/*`, `src/ui/images.rs` |
 | theme+notify | `src/theme/*`, `src/notify.rs` |
-| ui-shell | `src/ui/mod.rs`, `login.rs`, `members.rs`, `chrome.rs` (frameless window: title bar buttons, drag, edge resize), `motion.rs` (DESIGN §7 tokens and helpers) |
+| ui-shell | `src/ui/mod.rs`, `login.rs`, `members.rs`, `chrome.rs` (frameless window: title bar buttons, drag, edge resize), `motion.rs` (DESIGN §7 tokens and helpers), `mfa_prompt.rs` (the 2FA re-check of a waiting server action outside User Settings) |
 | cosmetics | `src/ui/cosmetics.rs` (shared renderers), `src/api/{cosmetics,collectibles}.rs`, `src/ui/user_settings/{cosmetics,connections}.rs`, `src/theme/gradient.rs`: see `docs/COSMETICS_NOTES.md` |
-| ui-messages | `src/ui/messages.rs` (+ `messages/{header,keys,media,media/{mosaic,spoiler},menu,rows}.rs`: keyboard mode, row kinds, grids, spoilers), `composer.rs` (+ `composer/{handoff,keys,text_menu,tools,typing}.rs`), `polls.rs`, `forward.rs` |
+| ui-messages | `src/ui/messages.rs` (+ `messages/{header,keys,media,media/{mosaic,spoiler},menu,menu/reactions,rows}.rs`: keyboard mode, row kinds, grids, spoilers, the View reactions dialog), `composer.rs` (+ `composer/{handoff,keys,text_menu,tools,typing}.rs`), `polls.rs`, `forward.rs` |
 | sounds | `src/sounds.rs` (gates, cues, player threads), `src/sounds/synth.rs` (recipes), `src/ui/user_settings/sounds.rs`; hooks in `ui/mod.rs` (`sound_cues`, the ping in `drain_events`) |
 | navigation | `src/ui/switcher.rs` (quick switcher, navigation keys; called from `user_settings/app.rs` `global_keys`), helpers in `sidebar.rs` / `server_menu.rs` |
 | alerts | `src/alerts.rs`, `src/ui/user_settings/alerts.rs`, the Keywords tab in `ui/inbox.rs`; hooks: `ui/mod.rs` `drain_events`, `messages.rs` `for_me`, tray items in `notify.rs` |
-| markdown | `src/ui/markdown.rs`, `src/ui/markdown/parse.rs` |
+| markdown | `src/ui/markdown.rs`, `src/ui/markdown/parse.rs`, `src/ui/markdown/highlight.rs` (code block colours) |
 | phase2-profile | `src/overrides.rs` (local banner/avatar and local cosmetics: client-only, never uploaded) |
-| social / server / settings UI | `src/ui/{sidebar,friends,inbox,profile,profile_modal,threads,forum,server_menu,server_settings,user_settings}.rs`, `src/ui/{sidebar,server_settings,user_settings}/*`: split in `docs/SOCIAL_UI_DESIGN.md` |
+| social / server / settings UI | `src/ui/{sidebar,friends,inbox,profile,profile_modal,threads,forum,server_menu,server_settings,user_settings}.rs`, `src/ui/{sidebar,server_menu,server_settings,user_settings}/*`: split in `docs/SOCIAL_UI_DESIGN.md` |
 | profile | `src/ui/guild_card.rs` (server tag card: join / apply on click), badge popover and `tag_button` in `cosmetics.rs`, server marks (`icons::guild_mark`): see `docs/GUILD_CARD_NOTES.md` |
 | integrator | `src/model/*` (`mod.rs` Id, ReadyData, GatewayEvent; `perm.rs`, `user.rs`, `guild.rs`, `channel.rs`, `message.rs`), the enums and structs in `src/backend/*` (`Command` in `mod.rs`; chat, social and account requests and events in their own files), `src/main.rs`, `src/config.rs`, `src/auth.rs`, `Cargo.toml` |
-| voice | `src/voice/*`, split per file in `docs/VOICE_DESIGN.md` (audio) and `docs/VIDEO_DESIGN.md` (video, Go Live) |
+| voice | `src/voice/*`, split per file in `docs/VOICE_DESIGN.md` (audio) and `docs/VIDEO_DESIGN.md` (video, Go Live); the call UI `src/ui/{call,dm_call}.rs` (+ `call/menus.rs`: device, input mode and volume menus shared by the call bar and the voice panel) |
 | chat essentials | `src/api/chat.rs`, `src/api/upload.rs`, `src/state/chat.rs`, `src/emoji.rs`, gateway typing/presence/op 3/op 8: split in `docs/CHAT_ESSENTIALS_DESIGN.md` |
 | social | `src/api/social.rs`, `src/state/social.rs`, gateway thread/recipient/note dispatches: split in `docs/SOCIAL_DESIGN.md` |
 | account & server | `src/api/account.rs`, `src/api/settings_proto.rs`, `src/api/guild_admin.rs`, `src/state/account.rs`, gateway settings-proto/ban dispatches: split in `docs/ACCOUNT_SERVER_DESIGN.md` |
@@ -265,7 +265,7 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   order, e.g. `channel:<group dm id>,toast`. Social / server / settings surfaces (no request is
   sent by the hook; an opened view sends its one fetch, answered "Not connected" offline):
   `settings:<page>`, `settings-search:<text>` (the settings sidebar search filled in), `server-settings[:<page>|role-<id>|channel-<id>]`, `server-menu`,
-  `friends`, `inbox`, `threads`, `thread:<id>`, `card:<user id>`, `modal:<name>` (`modal:forward` = Forward on the newest message of the open channel, `modal:create-poll`), `confirm`; see
+  `friends`, `inbox`, `threads`, `thread:<id>`, `card:<user id>`, `modal:<name>` (`modal:forward` = Forward on the newest message of the open channel, `modal:create-poll`), `confirm`, `mfa` (a kick waiting for its 2FA code: the global "Confirm it's you" prompt, ui/mfa_prompt.rs), `partial:<group dm id>` (a group call I'm in with one member, one rung and the rest not in it: their Ring buttons); see
   `docs/SOCIAL_UI_DESIGN.md`. `modal:apply` / `modal:apply-rules`: the join form for the open
   server with sample questions / its rules only (no fetch).
 - `RUSTCORD_PLUGINS=all|<Name>,<Name>`: switches those plugins on for this run (`plugins::apply_env`),
@@ -292,7 +292,7 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   command line, a context command, a forwarded one), `call` (kind 3 messages: ended, missed, ongoing), `thread` (a thread starter and its card), `blocked` (a blocked author's
   messages folded into one row with Show), `webhook` (webhook posts that keep their own name and never merge), `crosspost` (a followed announcement, one whose source is gone), `mosaic` (2 to 5
   pictures, a picture with a video, one post of three embeds), `spoilerlink` (a link inside a spoiler keeps its preview covered), `kbd` (keyboard mode on the second newest
-  message; with `RUSTCORD_NAV_DEMO=press:<key>`). Composer (ui/composer.rs): `attach` (tray with sample files and an error),
+  message; with `RUSTCORD_NAV_DEMO=press:<key>`), `reactions` (messages/menu/reactions.rs: the View reactions dialog on the first message with reactions, the channel's authors as the people). Composer (ui/composer.rs): `attach` (tray with sample files and an error),
   `upload` (an upload in flight), `typing` (two people typing), `gif` (GIF tab with placeholder
   category tiles; its Trending tile lists placeholder results), `ac` / `ac-channel` / `ac-emoji` (`@` / `#` / `:` autocomplete open), `cooldown`
   (send cooldown), `drop` (drag-and-drop overlay). Media (ui/viewer.rs `demo`, files seeded into
@@ -333,7 +333,7 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   state, `ui/guild_card.rs` `demo`), `boost` (server marks: the first server boost level 2 with
   9 boosts, the second verified, the third partnered; the rail tooltip shows them with
   `RUSTCORD_POINTER` on a server tile, the header without),
-  `tab:<online|all|pending|blocked|add>` (Friends tab), `press:<shortcut>` (that key combination,
+  `tab:<online|all|pending|blocked|add>` (Friends tab), `ask:<block|leave|remove|owner|crown>` (ui/friends.rs `demo_ask`: the Block question for the first friend, Leave Group, or, with me made owner of the first group DM, Remove from group / Make group owner for its first other member; `crown` only makes me the owner), `standing:1` (Account standing on My account with sample violations), `age:<adult|teen|unconfirmed>` (the Age group row on My account), `press:<shortcut>` (that key combination,
   e.g. `Alt+Down`, once at frame 14, wherever the focus is), `settings` (sample devices, authorized apps
   and consents on those Settings pages, two sample security keys),
   `account:<password|totp|scan|sms|codes-key|codes|mfa|removal>` (that My Account security dialog
@@ -347,6 +347,7 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   `RUSTCORD_OPEN=server-menu` 11 its first item; with `settings:windows` 4 the settings search,
   -3 the first switch; with `modal:create-channel` 6 its name field. More than 16 presses need a
   later `RUSTCORD_SCREENSHOT_FRAME`).
+- `RUSTCORD_MOD_DEMO=1` with `RUSTCORD_OPEN=modal:kick` (ui/server_menu/mod_view.rs): the Mod View with a sample member, timeout and messages instead of its fetch. `RUSTCORD_VOICE_DEMO=reset` (offline only, with `RUSTCORD_OPEN=settings:voice`): the Reset voice settings question open.
 - `RUSTCORD_FAKE_GAME=<name>` (activity/scan.rs): game detection reports that game, started 47
   minutes ago (its icon from the saved games list `cache/detectable.tsv` when the name is in it):
   my user panel, my profile and Registered Games show it. Offline nothing is sent; online it would
@@ -368,7 +369,7 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   `RUSTCORD_OPEN=voice:<id>,channel:<id>` (the call view): `people` (cached users in the call:
   speaking, muted, deafened + live, camera), `video` (synthetic camera / stream frames, my camera
   on, the stream watched), `share` (I share my screen), `focus`, `chat`, `connecting`, `picker`
-  (screen share picker, sample sources), `stream:<picture>` (with `people`: the watched stream shows that
+  (screen share picker, sample sources), `hidevoice` / `hidestrip` (the header menu's "Show non-video participants" off / the strip hidden in focus), `stream:<picture>` (with `people`: the watched stream shows that
   local PNG / JPEG; README screenshots). No request; with `settings:voice`, `video` shows the
   camera preview.
 
