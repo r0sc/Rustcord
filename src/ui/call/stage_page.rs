@@ -163,7 +163,9 @@ fn start_card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, area: Rect, moderato
     let y = top + g.size().y + 28.0;
     let edit = Rect::from_center_size(pos2(mid.x - 60.0, y), vec2(300.0, 36.0));
     let mut child = ui.new_child(UiBuilder::new().max_rect(edit));
-    let r = child.add(TextEdit::singleline(&mut cx.view.call_ui.stage.topic).char_limit(STAGE_TOPIC_MAX).hint_text("Topic").desired_width(edit.width()).margin(vec2(10.0, 8.0)));
+    // The stage is dark in every theme: so is its topic field (a light theme's would glare).
+    child.visuals_mut().override_text_color = Some(FG);
+    let r = child.add(TextEdit::singleline(&mut cx.view.call_ui.stage.topic).char_limit(STAGE_TOPIC_MAX).hint_text("Topic").desired_width(edit.width()).margin(vec2(10.0, 8.0)).background_color(TILE));
     let topic = cx.view.call_ui.stage.topic.clone();
     let valid = clean_topic(&topic).is_some();
     let tip = if !connected { "Connecting…" } else if valid { "" } else { "Give the stage a topic first." };
@@ -194,8 +196,9 @@ fn header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, head: Rect, topic: &str,
     if editing {
         let edit = Rect::from_min_max(pos2(left, cy - 18.0), pos2((right - 8.0).max(left + 120.0), cy + 18.0));
         let mut child = ui.new_child(UiBuilder::new().max_rect(edit));
+        child.visuals_mut().override_text_color = Some(FG);
         let id = ui.make_persistent_id("stage_topic_edit");
-        let r = child.add(TextEdit::singleline(&mut cx.view.call_ui.stage.topic).id(id).char_limit(STAGE_TOPIC_MAX).hint_text("Topic").desired_width(edit.width()).margin(vec2(10.0, 8.0)));
+        let r = child.add(TextEdit::singleline(&mut cx.view.call_ui.stage.topic).id(id).char_limit(STAGE_TOPIC_MAX).hint_text("Topic").desired_width(edit.width()).margin(vec2(10.0, 8.0)).background_color(TILE));
         if !r.has_focus() && !r.lost_focus() {
             r.request_focus();
         }
