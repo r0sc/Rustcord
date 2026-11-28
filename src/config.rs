@@ -244,6 +244,8 @@ pub struct Settings {
     pub call_message_previews: bool,
     /// My Account > Call encryption: a long-term key for call verification codes (crate::voice::dave); its private half is only in the OS credential store. Off by default.
     pub call_device_key: bool,
+    /// Appearance > Dark sidebar: the built-in light theme keeps the server bar, channel list and user panel dark (a theme file has its own `[dark_sidebar]`).
+    pub dark_sidebar: bool,
 }
 
 /// Notifications > Sounds (`src/sounds.rs`): Rustcord's own sounds.
@@ -473,6 +475,7 @@ impl Default for Settings {
             verified_codes: Vec::new(),
             call_message_previews: true,
             call_device_key: false,
+            dark_sidebar: false,
         }
     }
 }
@@ -541,6 +544,7 @@ impl Settings {
     pub fn publish(&self) {
         ROLE_COLORS.store(self.role_colors, std::sync::atomic::Ordering::Relaxed);
         crate::theme::set_saturation(self.saturation);
+        crate::theme::set_dark_sidebar_default(self.dark_sidebar);
         crate::names::publish(&self.custom_names);
         crate::voice::levels::publish(&self.user_audio);
         crate::voice::dave::set_device_key(self.call_device_key);
@@ -711,6 +715,10 @@ mod tests {
         let kept: Settings = toml::from_str("voice_qos = false\n").unwrap();
         assert!(!kept.voice_qos, "a saved off stays off");
         assert!(old.status_presets.is_empty() && old.music_controls, "music controls: on for old files");
+        // Dark sidebar for the built-in light theme: off in old files.
+        assert!(!old.dark_sidebar);
+        let own: Settings = toml::from_str(&toml::to_string_pretty(&Settings { dark_sidebar: true, ..Default::default() }).unwrap()).unwrap();
+        assert!(own.dark_sidebar);
         assert_eq!(crate::theme::Theme::find(&old.theme).name, "Nightshade");
         assert!(old.streamer.hides_invites() && !old.streamer.hide_from_capture && !old.autostart_default_done);
         // Updates install automatically unless switched off; older files: on.

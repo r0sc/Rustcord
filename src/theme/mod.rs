@@ -27,6 +27,13 @@ pub fn set_saturation(s: f32) {
     SATURATION.store(s.to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Appearance > Dark sidebar, for the built-in light theme; set by `config::Settings::publish`.
+static DARK_SIDEBAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_dark_sidebar_default(on: bool) {
+    DARK_SIDEBAR.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// `c` moved towards its own grey by the saturation setting.
 fn desaturate(c: [u8; 4]) -> [u8; 4] {
     let s = f32::from_bits(SATURATION.load(std::sync::atomic::Ordering::Relaxed));
@@ -289,10 +296,17 @@ impl Theme {
         }
     }
 
-    /// The built-ins: dark, light, high-contrast, then the gradient themes in picker order.
+    /// The built-ins: dark, light, high-contrast, then the gradient themes in picker order. The
+    /// light one wears the dark sidebar while Appearance > Dark sidebar is on (`Settings::dark_sidebar`).
     pub fn builtins() -> Vec<Theme> {
+        Self::builtins_with(DARK_SIDEBAR.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    fn builtins_with(dark_sidebar: bool) -> Vec<Theme> {
         let mut all = vec![Self::nightshade(), Self::lilac(), Self::high_contrast()];
         all.extend(gradient::presets());
+        // Only a flat light theme can have it (`set_dark_sidebar`).
+        all.iter_mut().for_each(|t| t.set_dark_sidebar(dark_sidebar));
         all
     }
 
@@ -574,6 +588,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_dark_sidebar_goes_to_the_flat_light_builtin_only() {
+        let named = |on| Theme::builtins_with(on).into_iter().filter(|t| t.dark_sidebar.is_some()).map(|t| t.name).collect::<Vec<_>>();
+        assert_eq!(named(true), ["Lilac"]);
+        assert!(named(false).is_empty());
     }
 
     #[test]

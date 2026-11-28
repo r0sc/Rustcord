@@ -179,7 +179,7 @@ impl Page {
     /// shortcut: kept by hand next to the pages' code; move the labels into shared consts if they drift.
     fn local_labels(self) -> &'static [&'static str] {
         match self {
-            Page::Appearance => &["Theme", "Gradients", "People's colours", "Message display", "Cozy", "Compact", "Use Discord font (gg sans)", "Show member list", "Show music controls"],
+            Page::Appearance => &["Theme", "Gradients", "Dark sidebar", "People's colours", "Message display", "Cozy", "Compact", "Use Discord font (gg sans)", "Show member list", "Show music controls"],
             Page::Accessibility => &[
                 "Saturation",
                 "Show role colours in names",
@@ -703,9 +703,30 @@ fn appearance(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     let gradient = ui.horizontal_wrapped(|ui| theme_editor::swatches(ui, &themes, cx.theme, true)).inner;
     picked = picked.or(gradient);
     hint(ui, cx.theme, "Free, only on this device.");
+    // The built-in light theme can keep its rails dark (a theme file has its own switch in the editor).
+    let mut rails = false;
+    if cx.theme.can_dark_sidebar() && cx.theme.is_builtin() {
+        section(ui, cx.theme, "Sidebar");
+        let mut on = cx.settings.dark_sidebar;
+        let hint = Some("The server bar, channel list and user panel stay dark; the chat and the member list use the light theme.");
+        if switch_row(ui, cx.theme, "Dark sidebar", hint, &mut on) {
+            cx.settings.dark_sidebar = on;
+            cx.settings.publish();
+            cx.theme.set_dark_sidebar(on);
+            cx.view.theme_dirty = true;
+            rails = true;
+        }
+    }
     cx.view.settings_themes = Some(themes);
 
-    let Some(theme) = picked.filter(|t| *t != *cx.theme) else { return false };
+    let Some(mut theme) = picked else { return rails };
+    // The list was read when the page opened: a built-in comes with the switch as it is now.
+    if theme.is_builtin() {
+        theme.set_dark_sidebar(cx.settings.dark_sidebar);
+    }
+    if theme == *cx.theme {
+        return rails;
+    }
     cx.settings.theme = theme.name.clone();
     *cx.theme = theme;
     cx.view.theme_dirty = true;
