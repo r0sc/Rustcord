@@ -279,6 +279,7 @@ pub(in crate::ui) fn frame(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     // Signed in only; recording a shortcut on the Keybinds page takes every key.
     if cx.view.screen == super::super::Screen::Main && !keybinds::recording(ctx) && !crate::lock::locked() {
         save |= global_keys(ctx, cx);
+        region_keys(ctx, cx);
     }
     exclude_from_capture(ctx, cx.settings.streamer.enabled && cx.settings.streamer.hide_from_capture);
     if save
@@ -302,6 +303,19 @@ fn follow_os_contrast(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     if *cx.theme != want {
         *cx.theme = want;
         cx.view.theme_dirty = true;
+    }
+}
+
+/// F6 / Shift+F6: the focus jumps to the next / previous region of the window (`ui::regions`).
+/// Not while a dialog, the quick switcher or a menu has the window's attention.
+fn region_keys(ctx: &egui::Context, cx: &mut UiCx<'_>) {
+    use egui::{Key, Modifiers};
+    if cx.view.modal.is_some() || cx.view.chat_hidden() || egui::Popup::is_any_open(ctx) {
+        return;
+    }
+    let back = ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F6));
+    if back || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F6)) {
+        crate::ui::regions::jump(ctx, cx, back);
     }
 }
 

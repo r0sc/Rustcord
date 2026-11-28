@@ -36,6 +36,7 @@ pub mod polls;
 pub mod profile;
 pub mod profile_modal;
 pub mod quests;
+pub(crate) mod regions;
 pub mod requests;
 pub mod screen_share;
 pub mod search;
@@ -1078,7 +1079,7 @@ impl eframe::App for RustcordApp {
         }
         self.maybe_save_cache(false);
         if self.view.screen == Screen::Main {
-            self.drafts_saver.tick(&ctx, &self.view.drafts);
+            self.drafts_saver.tick(ctx, &self.view.drafts);
         }
         // My id and Nitro (local cosmetics apply only without it).
         let me = self.state.me.as_ref().map(|u| (u.id, u.premium_type));
@@ -1420,6 +1421,7 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
                 let (clip, full) = (ui.max_rect(), slid(ui, GUILD_BAR_W));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(full), |ui| {
                     ui.set_clip_rect(clip.intersect(ui.clip_rect()));
+                    regions::note(ui.ctx(), regions::Region::Servers, clip);
                     sidebar::guild_bar(ui, cx)
                 });
             });
@@ -1438,6 +1440,7 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
                 ui.scope_builder(egui::UiBuilder::new().max_rect(full), |ui| {
                     ui.set_clip_rect(clip.intersect(ui.clip_rect()));
                     sidebar::paint_card(ui.painter(), full, &ThemeColors { sidebar: fill.card, ..c.clone() });
+                    regions::note(ui.ctx(), regions::Region::Channels, clip);
                     sidebar::channel_list(ui, cx)
                 });
             })
@@ -1526,6 +1529,7 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
                 .show(ui, |ui| members::show(ui, cx))
                 .response
                 .rect;
+            regions::note(ui.ctx(), regions::Region::Members, r);
             ui.painter().vline(r.left() + 0.5, r.y_range(), edge);
         }
         let _t = frame_stats::scope("+chat");
@@ -1539,6 +1543,7 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
             (_, _, Some(f)) => forum::show(ui, cx, f),
             _ => focus_column(ui, lists, |ui| messages::show(ui, cx)),
         });
+        regions::note(ui.ctx(), regions::Region::Chat, central.response.rect);
         // Too narrow for a side-by-side split: the split pane is the whole page.
         let mut main = egui::Rect::from_min_max(egui::pos2(list.right(), origin.top()), egui::pos2(split_rect.map_or(origin.right(), |r| r.left()), origin.bottom()));
         if split.is_some() && right == 0.0 && thread.is_none() {
