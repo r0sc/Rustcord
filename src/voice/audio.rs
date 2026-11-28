@@ -614,7 +614,7 @@ impl Engine {
         };
         let gate = gate_allowed(self.cfg.mode, VAD_ALLOWED.load(Relaxed), gate);
         // The priority key is a push-to-talk key of its own: it opens the mic and marks the voice as priority.
-        let priority = !self.cfg.muted && priority_vk().is_some() && self.priority.open(now);
+        let priority = !self.cfg.muted && SPEAK_ALLOWED.load(Relaxed) && priority_vk().is_some() && self.priority.open(now);
         let open = !self.cfg.muted && SPEAK_ALLOWED.load(Relaxed) && (gate || priority);
         if priority != self.priority_sent {
             self.priority_sent = priority;

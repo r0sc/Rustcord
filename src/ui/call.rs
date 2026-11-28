@@ -40,6 +40,7 @@ use std::time::Instant;
 
 /// Tooltips of the controls my permissions in the channel take away.
 pub(in crate::ui) const NO_VIDEO: &str = "You don't have permission to use video in this channel.";
+const AUDIENCE_ONLY: &str = "Only speakers can use the microphone and video on a stage.";
 const NO_SPEAK: &str = "You don't have permission to speak in this channel.";
 
 /// How long a clicked Ring button waits for the gateway's CALL_UPDATE before it can be clicked again.
@@ -147,7 +148,7 @@ pub fn sync(view: &mut ViewState, state: &mut AppState, cmd: &CommandSender, fra
     }
     crate::voice::audio::set_priority_allowed(can_prioritize(state));
     let here = state.voice.channel_id.filter(|_| state.voice.connected);
-    crate::voice::audio::set_input_permissions(here.is_none_or(|c| state.can_use_vad(c)), here.is_none_or(|c| state.can_speak(c)));
+    crate::voice::audio::set_input_permissions(here.is_none_or(|c| state.can_use_vad(c)), here.is_none_or(|c| state.can_speak(c)) && !in_audience(state));
     let ui = &mut view.call_ui;
     ui.frames.get_or_insert_with(|| frames.clone());
     let mut want = std::mem::take(&mut ui.want);
@@ -174,6 +175,8 @@ pub fn sync(view: &mut ViewState, state: &mut AppState, cmd: &CommandSender, fra
             ui.focus = None;
             ui.video_off.clear();
             ui.rung.clear();
+            ui.silence = Default::default();
+            ui.stage = Default::default();
         }
         Some(_) if !is_open(state) => {
             for (stream_key, _) in ui.watching.drain() {
@@ -536,7 +539,8 @@ pub(super) fn stage(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
     }
     let rect = ui.max_rect();
     let mut tiles = tiles(cx, ch);
-    let mask = shown(cx.view.call_ui.hide_voice_only, &tiles.iter().map(|t| t.video.is_some() || t.stream.is_some()).collect::<Vec<_>>());
+    // The stage page lists people, not videos.
+    let mask = shown(cx.view.call_ui.hide_voice_only && !stage_page::applies(cx.state, ch), &tiles.iter().map(|t| t.video.is_some() || t.stream.is_some()).collect::<Vec<_>>());
     cx.view.call_ui.hidden = mask.iter().filter(|s| !**s).count();
     let mut keep = mask.into_iter();
     tiles.retain(|_| keep.next().unwrap_or(true));
@@ -938,7 +942,7 @@ impl MediaButton<'_> {
 /// Camera button: on with the camera picked in Voice & Video settings, or off.
 pub(super) fn toggle_camera(cx: &mut UiCx<'_>) {
     if !cx.state.voice.video.camera_on && !video_allowed(cx.state) {
-        return cx.view.toast(NO_VIDEO, true);
+        return cx.view.toast(no_video(cx.state), true);
     }
     if !cx.state.voice.video.camera_on && preview::wanted(cx) {
         return preview::open(cx);
@@ -997,13 +1001,24 @@ fn silence_notice(ui: &mut egui::Ui, cx: &mut UiCx<'_>, bar: Rect) {
 
 /// The camera and Go Live are allowed in the connected channel (the Video permission).
 pub(in crate::ui) fn video_allowed(state: &AppState) -> bool {
-    state.voice.channel_id.is_none_or(|c| state.can_video(c))
+    state.voice.channel_id.is_none_or(|c| state.can_video(c)) && !in_audience(state)
+}
+
+/// Why `video_allowed` is false.
+pub(in crate::ui) fn no_video(state: &AppState) -> &'static str {
+    if in_audience(state) { AUDIENCE_ONLY } else { NO_VIDEO }
+}
+
+/// I listen on the stage I am in (suppressed): like server-muted, and no video either.
+fn in_audience(state: &AppState) -> bool {
+    let (Some(ch), Some(me)) = (state.voice.channel_id, state.me.as_ref().map(|u| u.id)) else { return false };
+    stage_page::applies(state, ch) && state.voice_states.get(&ch).and_then(|m| m.get(&me)).is_some_and(|v| v.suppress)
 }
 
 /// Screen-share button: the picker, or Stop Streaming while I share or Go Live is connecting.
 pub(super) fn toggle_share(cx: &mut UiCx<'_>) {
     if !cx.state.voice.video.sharing() && !video_allowed(cx.state) {
-        return cx.view.toast(NO_VIDEO, true);
+        return cx.view.toast(no_video(cx.state), true);
     }
     let v = &mut cx.state.voice.video;
     if v.sharing() {
@@ -1032,19 +1047,20 @@ pub(super) fn toggle_mute(cx: &mut UiCx<'_>, mic: bool) {
 fn controls(ui: &mut egui::Ui, cx: &mut UiCx<'_>, bar: Rect) -> f32 {
     let v = &cx.state.voice;
     let (connected, cam, share) = (v.connected, v.video.camera_on, v.video.sharing());
-    let speak = cx.state.voice.channel_id.is_none_or(|c| cx.state.can_speak(c));
+    let speak = cx.state.voice.channel_id.is_none_or(|c| cx.state.can_speak(c)) && !in_audience(cx.state);
     let (mute, deaf) = (cx.view.self_mute || cx.view.self_deaf || !speak, cx.view.self_deaf);
     let wait = |tip| if connected { tip } else { "Connecting…" };
     // Linux / macOS: no camera or screen capture yet; without the Video permission neither (disabled with the reason).
     let video_ok = video_allowed(cx.state);
     let send = connected && capture::SUPPORTED && video_ok;
-    let unsupported = |tip: &'static str, no: &'static str| if !video_ok { NO_VIDEO } else if capture::SUPPORTED { tip } else { no };
+    let no_video = no_video(cx.state);
+    let unsupported = |tip: &'static str, no: &'static str| if !video_ok { no_video } else if capture::SUPPORTED { tip } else { no };
     let sound_tip = soundboard::tip(cx, ui.ctx());
     let buttons = [
         MediaButton { icon: Icon::Camera, tip: unsupported(wait(if cam { "Turn off camera" } else { "Turn on camera" }), capture::NO_CAMERA), on: cam, red: false, slashed: false, enabled: send },
         MediaButton { icon: Icon::Screen, tip: unsupported(wait(if share { "Stop streaming" } else { "Share your screen" }), capture::NO_SHARE), on: share, red: false, slashed: false, enabled: send },
         MediaButton { icon: Icon::Soundboard, tip: if connected { &sound_tip } else { "Connecting…" }, on: false, red: false, slashed: false, enabled: connected },
-        MediaButton { icon: Icon::Mic, tip: if !speak { NO_SPEAK } else if mute { "Unmute" } else { "Mute" }, on: false, red: false, slashed: mute, enabled: true },
+        MediaButton { icon: Icon::Mic, tip: if in_audience(cx.state) { AUDIENCE_ONLY } else if !speak { NO_SPEAK } else if mute { "Unmute" } else { "Mute" }, on: false, red: false, slashed: mute, enabled: true },
         MediaButton { icon: Icon::Headphones, tip: if deaf { "Undeafen" } else { "Deafen" }, on: false, red: false, slashed: deaf, enabled: true },
         MediaButton { icon: Icon::Hangup, tip: "Disconnect", on: false, red: true, slashed: false, enabled: true },
     ];
@@ -1185,6 +1201,41 @@ mod tests {
         sync(&mut view, &mut state, &cmd, &frames);
         assert!(matches!(rx.try_recv(), Ok(Command::Video(VideoCommand::SetVideoVisible { visible: false, .. }))));
         assert!(view.call_ui.video_off.is_empty(), "no call here: a finished call forgets it");
+    }
+
+    #[test]
+    fn the_silence_watch_starts_over_in_the_next_call() {
+        use crate::state::voice::{Mic, SilenceWatch};
+        let ctx = egui::Context::default();
+        let frames = Arc::new(VideoFrames::new(ctx));
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let cmd = CommandSender(tx);
+        let (mut state, mut view) = (AppState::default(), ViewState::default());
+        let (t0, after) = (Instant::now(), SilenceWatch::AFTER);
+        view.call_ui.silence.tick(t0, 0.5, Mic::Open, after);
+        view.call_ui.silence.dismiss();
+        sync(&mut view, &mut state, &cmd, &frames);
+        assert!(view.call_ui.silence.tick(t0, 0.0, Mic::Open, after).is_some(), "a dead mic in the next call warns again");
+    }
+
+    #[test]
+    fn the_stage_audience_has_no_video() {
+        use crate::model::channel_type;
+        let (me, g, st, vc) = (Id(1), Id(10), Id(20), Id(21));
+        let mut state = AppState::default();
+        state.me = Some(crate::model::User { id: me, ..Default::default() });
+        state.guilds.push(crate::model::Guild { id: g, owner_id: me, ..Default::default() });
+        for (id, kind) in [(st, channel_type::GUILD_STAGE_VOICE), (vc, channel_type::GUILD_VOICE)] {
+            state.channels.insert(id, crate::model::Channel { id, guild_id: Some(g), kind, ..Default::default() });
+            state.voice_states.entry(id).or_default().insert(me, VoiceState { channel_id: Some(id), user_id: me, suppress: true, ..Default::default() });
+        }
+        assert!(video_allowed(&state), "not in a call");
+        state.voice.channel_id = Some(vc);
+        assert!(video_allowed(&state), "suppress means nothing outside a stage");
+        state.voice.channel_id = Some(st);
+        assert!(!video_allowed(&state) && no_video(&state) == AUDIENCE_ONLY);
+        state.voice_states.get_mut(&st).unwrap().get_mut(&me).unwrap().suppress = false;
+        assert!(video_allowed(&state), "a speaker may");
     }
 
     #[test]

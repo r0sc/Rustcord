@@ -302,10 +302,10 @@ fn voice_panel(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
     // Linux / macOS: no camera or screen capture yet (disabled with the reason).
     use crate::voice::video::capture::{NO_CAMERA, NO_SHARE, SUPPORTED};
     let video_ok = super::super::call::video_allowed(cx.state);
-    let camera = super::super::call::MediaButton { icon: Icon::Camera, tip: if !video_ok { super::super::call::NO_VIDEO } else if !SUPPORTED { NO_CAMERA } else if cam { "Turn off camera" } else { "Turn on camera" }, on: cam, red: false, slashed: false, enabled: SUPPORTED && video_ok };
+    let camera = super::super::call::MediaButton { icon: Icon::Camera, tip: if !video_ok { super::super::call::no_video(cx.state) } else if !SUPPORTED { NO_CAMERA } else if cam { "Turn off camera" } else { "Turn on camera" }, on: cam, red: false, slashed: false, enabled: SUPPORTED && video_ok };
     // Lit from the Go Live click on (still connecting): a click cancels it.
     let share = cx.state.voice.video.sharing();
-    let screen = super::super::call::MediaButton { icon: Icon::Screen, tip: if !video_ok { super::super::call::NO_VIDEO } else if !SUPPORTED { NO_SHARE } else if share { "Stop streaming" } else { "Share your screen" }, on: share, red: false, slashed: false, enabled: SUPPORTED && video_ok };
+    let screen = super::super::call::MediaButton { icon: Icon::Screen, tip: if !video_ok { super::super::call::no_video(cx.state) } else if !SUPPORTED { NO_SHARE } else if share { "Stop streaming" } else { "Share your screen" }, on: share, red: false, slashed: false, enabled: SUPPORTED && video_ok };
     let radius = cx.theme.layout.corner_radius;
     let sound_tip = super::super::call::soundboard::tip(cx, ui.ctx());
     let sound = super::super::call::MediaButton { icon: Icon::Soundboard, tip: &sound_tip, on: false, red: false, slashed: false, enabled: true };
