@@ -137,7 +137,7 @@ fn body(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, name: &str, id: Id, ani
 }
 
 fn server_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, g: Id, name: &str, icon: Option<&str>) {
-    ui.add(Label::new(RichText::new("FROM").size(pal.badge()).family(crate::theme::bold_family()).color(pal.muted)).selectable(false));
+    ui.add(Label::new(RichText::new("From").size(pal.badge()).family(crate::theme::bold_family()).color(pal.muted)).selectable(false));
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
         let tex = icon.and_then(|h| cdn::guild_icon_hash_url(g, h, 64, false)).and_then(|u| cx.images.get(ui.ctx(), &u, 64, false));

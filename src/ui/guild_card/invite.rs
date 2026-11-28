@@ -68,19 +68,6 @@ fn look(result: Option<&Result<crate::model::Invite, String>>, now: chrono::Date
     }
 }
 
-/// 12345 -> "12,345".
-fn grouped(n: u32) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
 /// The popup of a clicked invite link (markdown.rs).
 pub(in crate::ui) fn link_popup(r: &egui::Response, cx: &mut UiCx<'_>, code: &str) {
     let pal = Pal::new(cx.theme);
@@ -125,7 +112,7 @@ pub(in crate::ui) fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, code:
     Frame::new().fill(pal.surface).stroke(Stroke::new(1.0, pal.tk.rule)).corner_radius(pal.card_radius()).inner_margin(Margin::same(16)).show(ui, |ui| {
         ui.set_max_width(ui.available_width().min(WIDTH));
         ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
-        ui.add(Label::new(RichText::new(header.to_uppercase()).size(pal.badge()).family(bold_family()).color(pal.muted)).selectable(false));
+        ui.add(Label::new(RichText::new(header).size(pal.badge()).family(bold_family()).color(pal.muted)).selectable(false));
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(Vec2::splat(ICON), Sense::hover());
@@ -171,10 +158,10 @@ pub(in crate::ui) fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, code:
                         ui.horizontal(|ui| {
                             let online = crate::theme::Tokens::new(&cx.theme.colors).positive;
                             if let Some(n) = invite.as_ref().and_then(|i| i.approximate_presence_count) {
-                                stat(ui, pal, online, &format!("{} Online", grouped(n)));
+                                stat(ui, pal, online, &format!("{} online", super::thousands(n)));
                             }
                             if let Some(n) = invite.as_ref().and_then(|i| i.approximate_member_count) {
-                                stat(ui, pal, pal.muted, &format!("{} Members", grouped(n)));
+                                stat(ui, pal, pal.muted, &super::count(n, "member", "members"));
                             }
                         });
                     }
@@ -242,10 +229,5 @@ mod tests {
         assert_eq!(look(Some(&ok(2, None)), now), Look::Friend);
         assert_eq!(look(Some(&ok(0, Some("2001-01-01T00:00:00+00:00"))), now), Look::Invalid, "past its end");
         assert_eq!(look(Some(&ok(0, Some("2999-01-01T00:00:00+00:00"))), now), Look::Server);
-    }
-
-    #[test]
-    fn counts_get_separators() {
-        assert_eq!([0, 999, 1000, 12_345, 1_234_567].map(grouped), ["0", "999", "1,000", "12,345", "1,234,567"]);
     }
 }
