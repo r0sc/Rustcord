@@ -10,7 +10,7 @@
 //! OWNERSHIP: composer engineer.
 
 use super::icons::{self, Icon as Vector};
-use super::messages::{menu_item, menu_setup, MenuIcon, Pal};
+use super::messages::{button, menu_item, menu_setup, Btn, MenuIcon, Pal};
 use super::{images, UiCx};
 use crate::api::cdn;
 use crate::backend::{ChatCommand, Command, SocialCommand};
@@ -27,6 +27,8 @@ use egui::{
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+
+mod add;
 
 mod sync;
 pub(super) use sync::{queue_gif, tick};
@@ -123,6 +125,8 @@ struct Mem {
     sections: Option<(u64, Arc<Vec<Section>>)>,
     /// Reaction mode: the next pick is a Super Reaction (off on every open).
     super_react: bool,
+    /// An emoji being added to this server (the footer holds its form).
+    add: Option<add::Draft>,
 }
 
 /// Temp-memory key of the open marker: `u64` = the pass it opened in (also set by the
@@ -600,7 +604,7 @@ fn emoji_tab(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut Mem, ch:
     });
     // Nothing hovered: the first emoji of the section in view, as Discord does.
     let shown = mem.preview.clone().or_else(|| all.get(current_section(&mem.section_tops, mem.scroll_y)).and_then(|s| s.items.first().cloned()));
-    footer(ui, cx, pal, mem, shown);
+    footer(ui, cx, pal, mem, shown, ch);
     if let Some(Pick::Insert(t)) = &pick {
         record_use(cx, t);
     }
@@ -782,12 +786,14 @@ fn paint_item(ui: &mut egui::Ui, cx: &mut UiCx<'_>, mem: &mut Mem, item: &Item, 
 }
 
 /// `item`: large preview, `:name:` and, for custom emoji, its server (🔒 if unusable).
-fn footer(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut Mem, item: Option<Item>) {
+fn footer(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut Mem, item: Option<Item>, ch: Id) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), FOOTER_H), Sense::hover());
     let r = pal.card_radius();
     ui.painter().rect_filled(rect, egui::CornerRadius { nw: 0, ne: 0, sw: r, se: r }, pal.bg.gamma_multiply(0.6));
     ui.painter().hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, pal.line()));
-    let Some(item) = item else { return };
+    let guild = cx.state.channels.get(&ch).and_then(|c| c.guild_id);
+    let (taken, button_w) = add::footer(ui, cx, pal, mem, rect, guild);
+    let Some(item) = item.filter(|_| !taken) else { return };
     let icon = Rect::from_center_size(pos2(rect.left() + 32.0, rect.center().y), Vec2::splat(28.0));
     paint_item(ui, cx, mem, &item, icon, false);
     let (locked, name, sub) = match &item {
@@ -796,7 +802,7 @@ fn footer(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut Mem, item: 
     };
     let x = icon.right() + 12.0;
     let name_x = if locked { x + 20.0 } else { x };
-    let g = super::one_line(ui, name.as_str(), super::bold(pal.size), pal.text, rect.right() - name_x - 12.0);
+    let g = super::one_line(ui, name.as_str(), super::bold(pal.size), pal.text, rect.right() - name_x - 12.0 - button_w);
     let y = if sub.is_empty() { rect.center().y - g.size().y / 2.0 } else { rect.center().y - g.size().y };
     if locked {
         icons::paint(ui.painter(), Vector::Lock, Rect::from_min_size(pos2(x, y + g.size().y / 2.0 - 8.0), Vec2::splat(16.0)), pal.text, Color32::TRANSPARENT);
