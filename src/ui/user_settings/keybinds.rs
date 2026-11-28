@@ -243,6 +243,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         ("Jump to the oldest unread message", "Shift+PageUp"),
         ("Mark the top unread channel as read", "Ctrl+Shift+E"),
         ("Move the focused server or channel", "Ctrl+D, arrows, Enter"),
+        ("Jump to the next / previous part of the window", "F6 / Shift+F6"),
         ("Zoom in / out / reset", "Ctrl + / Ctrl − / Ctrl 0"),
         ("New line in a message", "Shift+Enter"),
         ("Bold / italic / underline the selected text", "Ctrl+B / Ctrl+I / Ctrl+U"),
