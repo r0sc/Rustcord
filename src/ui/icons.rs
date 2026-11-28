@@ -45,6 +45,8 @@ pub(crate) enum Icon {
     Hangup,
     Phone,
     Gear,
+    /// A sound wave: noise suppression (the voice panel's quick toggle, the call bar's microphone menu).
+    NoiseSuppression,
     // People.
     Person,
     PersonAdd,
@@ -154,11 +156,11 @@ pub(crate) enum Badge {
 
 impl Icon {
     /// Every icon, in declaration order (the icon sheet hook, tests).
-    pub(crate) const ALL: [Icon; 111] = {
+    pub(crate) const ALL: [Icon; 112] = {
         use Icon::*;
         [
             Text, Voice, Announcement, Stage, Forum, Media, Thread, Rules, Directory, Playing, Listening, Streaming, Watching, Competing, Mic, MicOff, Headphones,
-            Deafened, Camera, CameraOff, Screen, Hangup, Phone, Gear, Person, PersonAdd, PersonRemove, Members, At, IdCard, Close, Plus, Minus, Check, Search, Edit,
+            Deafened, Camera, CameraOff, Screen, Hangup, Phone, Gear, NoiseSuppression, Person, PersonAdd, PersonRemove, Members, At, IdCard, Close, Plus, Minus, Check, Search, Edit,
             Trash, Reply, Forward, Copy, Link, External, Leave, Block, Shield, Ban, Refresh, Reset, Sort, Grip, More, Inbox, Pin, Message, Bell, BellOff, Archive, Envelope,
             SplitView, File, Attach, Hourglass, Key, Desktop, Card, Video, Eye, EyeOff, Lock, Unlock, Boost, Clock, Star, Globe, Info, Poll, Quest, Orb, Gift, Verified, Partnered, BoostTier1, BoostTier2, BoostTier3, Play, Pause, Next, Download, VoiceOff, Expand, Collapse, ArrowLeft, ArrowRight, ChevronUp,
             ChevronDown,
@@ -764,6 +766,11 @@ fn draw(k: &mut Pen, icon: Icon, locked: bool) {
             k.line(&[(9.0, 10.5), (12.0, 7.5), (15.0, 10.5)]);
         }
         Desktop => monitor(k),
+        NoiseSuppression => {
+            for (x, h) in [(3.0, 4.0), (7.5, 10.0), (12.0, 16.0), (16.5, 10.0), (21.0, 4.0)] {
+                k.line(&[(x, 12.0 - h / 2.0), (x, 12.0 + h / 2.0)]);
+            }
+        }
         Hangup => handset(k, false),
         Phone => handset(k, true),
         Gear => {

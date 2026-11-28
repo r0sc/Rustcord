@@ -26,7 +26,8 @@ pub(in crate::ui) fn device_menu(cx: &mut UiCx<'_>, chevron: &egui::Response, ou
     let (text, muted) = (cx.theme.colors.text.to_color32(), cx.theme.colors.text_muted.to_color32());
     let (list, current) = if output { (&cx.state.voice.outputs, &cx.settings.voice_output) } else { (&cx.state.voice.inputs, &cx.settings.voice_input) };
     let ptt = cx.settings.push_to_talk && cx.settings.push_to_talk_key != 0;
-    let (mut pick, mut page, mut volume, mut mode) = (None, false, false, None);
+    let noise_on = cx.settings.noise_suppression;
+    let (mut pick, mut page, mut volume, mut mode, mut noise) = (None, false, false, None, false);
     // Close on a click outside only: a click on the slider must not close the menu, a row closes it by hand.
     egui::Popup::menu(chevron).align(align).gap(8.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         menu_setup(ui);
@@ -79,6 +80,14 @@ pub(in crate::ui) fn device_menu(cx: &mut UiCx<'_>, chevron: &egui::Response, ou
         }
         // shortcut: saved when a drag ends or a click/typed value lands (a small toml write), not per drag frame.
         volume = r.drag_stopped() || (r.changed() && !r.dragged());
+        if !output {
+            ui.separator();
+            let label = if noise_on { "Turn off noise suppression" } else { "Turn on noise suppression" };
+            noise = menu_item(ui, label, MenuIcon::Icon(crate::ui::icons::Icon::NoiseSuppression), text);
+            if noise {
+                ui.close();
+            }
+        }
         ui.separator();
         page = menu_item(ui, "Voice settings", MenuIcon::Glyph("⚙"), text);
         if page {
@@ -86,6 +95,12 @@ pub(in crate::ui) fn device_menu(cx: &mut UiCx<'_>, chevron: &egui::Response, ou
         }
     });
     let mut changed = volume;
+    if noise {
+        cx.settings.noise_suppression = !noise_on;
+        cx.settings.keep_input_profile_honest();
+        crate::voice::audio::set_noise_suppression(!noise_on);
+        changed = true;
+    }
     if let Some(name) = pick {
         *(if output { &mut cx.settings.voice_output } else { &mut cx.settings.voice_input }) = name;
         cx.cmd.send(Command::SetVoiceDevices { input: cx.settings.voice_input.clone(), output: cx.settings.voice_output.clone() });
