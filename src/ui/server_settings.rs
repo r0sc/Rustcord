@@ -248,12 +248,14 @@ fn leave_page(cx: &mut UiCx<'_>) {
             cx.images.remove(&url);
         }
     }
-    if cx.view.server_settings_ui.page == Some(Page::Webhooks)
-        && let Some(Ok(list)) = &cx.state.account.extras.webhooks
-    {
-        for url in webhooks::avatar_urls(list) {
-            cx.images.remove(&url);
+    if cx.view.server_settings_ui.page == Some(Page::Webhooks) {
+        if let Some(Ok(list)) = &cx.state.account.extras.webhooks {
+            for url in webhooks::avatar_urls(list) {
+                cx.images.remove(&url);
+            }
         }
+        // The list holds each webhook's secret token: it goes with the page.
+        webhooks::forget(&mut cx.state.account.extras);
     }
     if cx.view.server_settings_ui.page == Some(Page::Applications)
         && let Some((_, Ok(list))) = &cx.state.account.extras.join_requests

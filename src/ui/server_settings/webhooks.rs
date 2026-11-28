@@ -80,6 +80,11 @@ fn postable_channels(state: &AppState, guild_id: Id) -> Vec<(Id, String)> {
     v
 }
 
+/// Drops the parsed list (its webhooks carry their secret tokens) when the page is left.
+pub(super) fn forget(extras: &mut crate::api::guild_admin::ServerExtras) {
+    extras.webhooks = None;
+}
+
 /// Asks for the list; offline there is no backend, so a sample takes its place.
 pub(super) fn fetch(cx: &mut UiCx<'_>, guild_id: Id) {
     if allowed(cx.state, guild_id).is_err() {
@@ -382,6 +387,15 @@ mod tests {
         assert!(!w.masked_url().contains("demo-token") && w.masked_url().ends_with("••••••••••••••••"));
         assert!(!format!("{w:?}").contains("demo-token"));
         assert!(w.url().unwrap().expose().ends_with("/demo-token-never-shown"));
+    }
+
+    #[test]
+    fn leaving_the_page_drops_the_tokens() {
+        let mut extras = crate::api::guild_admin::ServerExtras::default();
+        extras.apply(Id(1), ExtraKind::Webhooks, Ok(Extra::Webhooks(demo(&[]))));
+        assert!(matches!(&extras.webhooks, Some(Ok(l)) if l.iter().any(|w| w.token.is_some())));
+        forget(&mut extras);
+        assert!(extras.webhooks.is_none());
     }
 
     #[test]
