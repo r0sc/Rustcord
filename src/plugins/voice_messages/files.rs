@@ -1,4 +1,4 @@
-//! Audio files in chat (mp3, flac, wav, Ogg Opus, m4a with AAC): one file plays at a time on a
+//! Audio files in chat (mp3, flac, wav, Ogg Opus, Ogg Vorbis, m4a with AAC): one file plays at a time on a
 //! worker thread that fetches the file (the image cache and host list, no token, at most
 //! 32 MiB), decodes it a little ahead of the speaker, and obeys pause, seek and volume from the
 //! UI. The format is read from the bytes, not the name. A file that cannot be decoded says so in
@@ -29,17 +29,24 @@ pub enum Format {
     Flac,
     Wav,
     Opus,
+    Vorbis,
     M4a,
 }
 
-/// The format of a file's first bytes; None for anything else (Ogg Vorbis, AAC in ADTS, ...).
+/// The format of a file's first bytes; None for anything else (AAC in ADTS, ...).
 pub fn sniff(b: &[u8]) -> Option<Format> {
     if b.starts_with(b"fLaC") {
         Some(Format::Flac)
     } else if b.len() > 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WAVE" {
         Some(Format::Wav)
     } else if b.starts_with(b"OggS") {
-        b.get(..64.min(b.len())).is_some_and(|h| h.windows(8).any(|w| w == b"OpusHead")).then_some(Format::Opus)
+        // The first packet names the codec: Opus has its own head, Vorbis starts with 0x01 "vorbis".
+        let head = b.get(..64.min(b.len())).unwrap_or_default();
+        if head.windows(8).any(|w| w == b"OpusHead") {
+            Some(Format::Opus)
+        } else {
+            head.windows(7).any(|w| w == b"\x01vorbis").then_some(Format::Vorbis)
+        }
     } else if b.len() > 12 && &b[4..8] == b"ftyp" {
         Some(Format::M4a)
     } else if b.starts_with(b"ID3") || (b.len() > 2 && b[0] == 0xFF && b[1] & 0xE0 == 0xE0) {
@@ -71,7 +78,7 @@ fn open(bytes: Vec<u8>) -> Result<Box<dyn Source>, String> {
         Format::Wav => Box::new(Wav::new(bytes)?),
         Format::Opus => Box::new(OpusFile::new(&bytes)?),
         Format::M4a => Box::new(M4a::new(bytes)?),
-        Format::Mp3 | Format::Flac => Box::new(Sym::new(bytes, format)?),
+        Format::Mp3 | Format::Flac | Format::Vorbis => Box::new(Sym::new(bytes, format)?),
     })
 }
 
@@ -310,6 +317,7 @@ impl Sym {
         let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
         let reader: Box<dyn FormatReader> = match format {
             Format::Flac => Box::new(symphonia_bundle_flac::FlacReader::try_new(mss, FormatOptions::default()).map_err(unsupported)?),
+            Format::Vorbis => Box::new(symphonia_format_ogg::OggReader::try_new(mss, FormatOptions::default()).map_err(unsupported)?),
             _ => Box::new(symphonia_bundle_mp3::MpaReader::try_new(mss, FormatOptions::default()).map_err(unsupported)?),
         };
         let track = reader.tracks().first().ok_or("This file has no sound.")?;
@@ -319,6 +327,7 @@ impl Sym {
         let id = track.id;
         let dec: Box<dyn AudioDecoder> = match format {
             Format::Flac => Box::new(symphonia_bundle_flac::FlacDecoder::try_new(&params, &AudioDecoderOptions::default()).map_err(unsupported)?),
+            Format::Vorbis => Box::new(symphonia_codec_vorbis::VorbisDecoder::try_new(&params, &AudioDecoderOptions::default()).map_err(unsupported)?),
             _ => Box::new(symphonia_bundle_mp3::MpaDecoder::try_new(&params, &AudioDecoderOptions::default()).map_err(unsupported)?),
         };
         Ok(Sym { reader, dec, track: id, rate, total })
@@ -621,12 +630,15 @@ mod tests {
         assert_eq!(sniff(b"ID3\x04\0\0\0\0\0\0rest of it"), Some(Format::Mp3));
         assert_eq!(sniff(&[0xFF, 0xFB, 0x90, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(Format::Mp3));
         assert_eq!(sniff(&wave(8000, &[0; 4])), Some(Format::Wav));
+        assert_eq!(sniff(b"OggS\0\x02\0\0\0\0\0\0\0\0\x01vorbis\0\0\0\0"), Some(Format::Vorbis));
+        assert_eq!(sniff(b"OggS\0\x02\0\0\0\0\0\0\0\0OpusHead\x01\x02"), Some(Format::Opus));
+        assert_eq!(sniff(b"OggS\0\x02\0\0\0\0\0\0\0\0Speex   "), None);
         assert_eq!(sniff(b"\0\0\0\x20ftypM4A rest of the box"), Some(Format::M4a));
         let mut opus = b"OggS".to_vec();
         opus.extend([0; 22]);
         opus.extend(b"\x01\x13OpusHead");
         assert_eq!(sniff(&opus), Some(Format::Opus));
-        assert_eq!(sniff(b"OggS\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x1e\x01vorbis"), None, "Vorbis is not played");
+        assert_eq!(sniff(b"OggS\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x1e\x01vorbis"), Some(Format::Vorbis));
         assert_eq!(sniff(b"just some text, not sound"), None);
         assert!(is_audio(None, "Song.MP3") && is_audio(Some("audio/mpeg"), "x") && !is_audio(Some("video/mp4"), "clip.mp4"));
     }
