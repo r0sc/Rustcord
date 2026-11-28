@@ -17,6 +17,7 @@ pub(super) fn media_parts(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &
     demo_audio(ui, cx, lc, msg);
     demo_code(ui, cx, lc, msg);
     filter::demo(ui, cx, lc, msg);
+    super::automod::demo(ui, cx, lc, msg);
     for code in crate::ui::guild_card::invite::codes(&msg.content) {
         crate::ui::guild_card::invite::card(ui, cx, &lc.pal, &code, lc.me == Some(msg.author.id));
         ui.add_space(4.0);
@@ -24,8 +25,12 @@ pub(super) fn media_parts(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &
     stickers(ui, cx, lc, msg);
     if msg.flags & SUPPRESS_EMBEDS == 0 {
         let media = |e: &Embed| matches!(e.kind.as_deref(), Some("image" | "gifv")) || super::super::viewer::plays_inline(e);
+        // An AutoMod alert has its own card, whatever the embed settings say.
+        for e in msg.embeds.iter().filter(|e| super::automod::is_alert(e)) {
+            super::automod::card(ui, cx, lc, msg, e);
+        }
         let spoiled = spoiler::spoiler_only_links(&msg.content);
-        for (i, e) in msg.embeds.iter().enumerate().filter(|(_, e)| if media(e) { links } else { embeds }) {
+        for (i, e) in msg.embeds.iter().enumerate().filter(|(_, e)| !super::automod::is_alert(e) && if media(e) { links } else { embeds }) {
             if merged_into_lead(&msg.embeds, i) {
                 continue;
             }

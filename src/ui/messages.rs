@@ -2836,6 +2836,9 @@ fn pending_rows(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, last_author: Opt
                         cancel = Some(p.nonce.clone());
                     }
                     if let Some(err) = &p.failed {
+                        if let Some(f) = automod::failure(err) {
+                            automod::notice(ui, &pal, f);
+                        }
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             status_chip(ui, &pal, Some(pal.danger), "Not sent", pal.danger).on_hover_text(err);
@@ -3295,6 +3298,7 @@ fn local_format(iso: &str, fmt: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(iso).map(|t| t.with_timezone(&chrono::Local).format(fmt).to_string()).unwrap_or_default()
 }
 
+mod automod;
 mod gate;
 mod header;
 mod keys;

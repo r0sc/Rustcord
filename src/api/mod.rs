@@ -37,6 +37,13 @@ pub const API_BASE: &str = "https://discord.com/api/v9";
 const MFA_REQUIRED: u64 = 60003;
 /// What a captcha answer (400 with `captcha_key`) becomes; quests turn it into their own copy.
 pub(crate) const CAPTCHA_MSG: &str = "Discord wants a captcha for this action. Complete it in the official app, then try again.";
+/// Discord error codes of a send that was refused for a reason worth its own notice in chat: blocked
+/// by AutoMod (message, title), and a DM that could not be delivered.
+const AUTOMOD_CODES: [u64; 2] = [200_000, 200_001];
+const CANNOT_DELIVER_CODE: u64 = 50_007;
+/// What those errors say. The chat shows them as notices (`ui/messages/automod.rs` tells them apart by these texts).
+pub const AUTOMOD_BLOCKED: &str = "AutoMod blocked this message because it breaks one of this server's rules.";
+pub const NOT_DELIVERED: &str = "Your message could not be delivered. This is usually because you don't share a server with the recipient, or they only accept messages from friends.";
 
 #[derive(Debug, Clone)]
 pub enum ApiError {
@@ -103,6 +110,8 @@ fn error_from(status: u16, body: &[u8]) -> ApiError {
         // code are about the action, not the login, and must not log the user out.
         401 if matches!(code, None | Some(0) | Some(40001)) => ApiError::Unauthorized,
         401 => ApiError::Http { status, message },
+        _ if code.is_some_and(|c| AUTOMOD_CODES.contains(&c)) => ApiError::Http { status, message: AUTOMOD_BLOCKED.into() },
+        403 | 400 if code == Some(CANNOT_DELIVER_CODE) => ApiError::Http { status, message: NOT_DELIVERED.into() },
         403 => ApiError::Forbidden(message),
         404 => ApiError::NotFound,
         429 => ApiError::RateLimited,
@@ -549,6 +558,16 @@ mod tests {
             ApiError::Http { status: 401, message } => assert_eq!(message, "Password does not match"),
             e => panic!("{e:?}"),
         }
+    }
+
+    #[test]
+    fn refused_sends_say_why_in_plain_words() {
+        let body = |code: u64| format!(r#"{{"message":"raw text","code":{code}}}"#);
+        for (status, code) in [(400, 200_000), (400, 200_001)] {
+            assert!(matches!(error_from(status, body(code).as_bytes()), ApiError::Http { message, .. } if message == AUTOMOD_BLOCKED), "{code}");
+        }
+        assert!(matches!(error_from(403, body(50_007).as_bytes()), ApiError::Http { status: 403, message } if message == NOT_DELIVERED));
+        assert!(matches!(error_from(403, body(50_013).as_bytes()), ApiError::Forbidden(m) if m == "raw text"), "other 403s keep Discord's words");
     }
 
     #[test]
