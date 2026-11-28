@@ -75,6 +75,9 @@ pub(super) fn accessibility(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         }
     });
 
+    section(ui, cx.theme, "Chat box");
+    changed |= switch_row(ui, cx.theme, "Suggest people while typing @", Some("Off: typing @ opens no member list; a mention still works when typed out."), &mut s.mention_suggestions);
+
     section(ui, cx.theme, "Text-to-speech playback");
     changed |= tts_playback(ui, cx.theme, s);
 

@@ -206,6 +206,8 @@ pub struct Settings {
     pub tray_hint_shown: bool,
     /// Notifications > Taskbar flashing on a notification while the window is in the background.
     pub flash_taskbar: bool,
+    /// Accessibility > Chat box: the member list that opens while typing `@` (off: none).
+    pub mention_suggestions: bool,
     /// Accessibility > Text-to-speech: which `/tts` messages are read aloud.
     pub tts_scope: TtsScope,
     /// Accessibility > Text-to-speech rate, -10 (slow) to 10 (fast), 0 = the voice's own.
@@ -438,6 +440,7 @@ impl Default for Settings {
             minimize_to_tray: true,
             tray_hint_shown: false,
             flash_taskbar: true,
+            mention_suggestions: true,
             tts_scope: TtsScope::default(),
             tts_rate: 0,
             auto_update: true,
@@ -593,6 +596,16 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_box_and_speech_options_default_on_for_old_files() {
+        let old: Settings = toml::from_str("theme = \"Ember Dark\"").unwrap();
+        assert!(old.mention_suggestions);
+        assert_eq!((old.tts_scope, old.tts_rate), (TtsScope::All, 0));
+        let off: Settings = toml::from_str("mention_suggestions = false\ntts_scope = \"current\"\ntts_rate = -3").unwrap();
+        assert!(!off.mention_suggestions);
+        assert_eq!((off.tts_scope, off.tts_rate), (TtsScope::Current, -3));
+    }
 
     #[test]
     fn input_profiles_set_the_switches_and_fall_back_to_custom() {

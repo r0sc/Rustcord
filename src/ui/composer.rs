@@ -392,7 +392,11 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
                                 text_menu::text_menu(ui, &resp, draft);
                                 let cursor = out.cursor_range.map_or_else(|| draft.chars().count(), |r| r.primary.index.0);
                                 let start = draft.chars().take(cursor).enumerate().filter(|(_, c)| c.is_whitespace()).last().map_or(0, |(i, _)| i + 1);
-                                let word: String = draft.chars().skip(start).take(cursor - start).collect();
+                                let mut word: String = draft.chars().skip(start).take(cursor - start).collect();
+                                // Accessibility > "Suggest people while typing @": off, no member list opens.
+                                if !cx.settings.mention_suggestions && word.starts_with('@') {
+                                    word.clear();
+                                }
                                 let glyph = |s: &str| pickers::drawable(&ctx, s);
                                 let (rows, accepted) = ac.update(&word, &keys, || {
                                     if let Some(autocomplete::Trigger::Member(m)) = autocomplete::trigger(&word) {
