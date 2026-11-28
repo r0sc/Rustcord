@@ -556,10 +556,12 @@ fn embed_media(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e:
 #[allow(clippy::too_many_arguments)]
 fn embed_mosaic(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e: &Embed, first: &EmbedMedia, extras: &[&EmbedMedia], width: f32) {
     let all: Vec<&EmbedMedia> = std::iter::once(first).chain(extras.iter().copied()).collect();
+    // Followers share the lead's url; one flagged picture veils the whole group, as the lightbox checks each.
+    let flagged = e.explicit() || msg.embeds.iter().any(|f| f.url == e.url && f.explicit());
     let tiles: Vec<mosaic::Tile> = all
         .iter()
         .enumerate()
-        .map(|(k, m)| mosaic::Tile { url: Box::new(move |w, h| cdn::embed_media_url(m, w, h)), natural: natural_size(m.width, m.height), gif: false, video: false, spoiler: false, veil: filter::veil(cx.state, msg, e.explicit()), alt: None, chip: false, key: (msg.id, 2000 + k), item: Box::new(move || super::super::viewer::embed_image_item(e, m)) })
+        .map(|(k, m)| mosaic::Tile { url: Box::new(move |w, h| cdn::embed_media_url(m, w, h)), natural: natural_size(m.width, m.height), gif: false, video: false, spoiler: false, veil: filter::veil(cx.state, msg, flagged), alt: None, chip: false, key: (msg.id, 2000 + k), item: Box::new(move || super::super::viewer::embed_image_item(e, m)) })
         .collect();
     if let Some(k) = mosaic::draw(ui, cx, lc, msg, &tiles, width.min(MOSAIC_WIDTH))
         && let Some(item) = super::super::viewer::embed_image_item(e, all[k])
