@@ -115,7 +115,7 @@ pub fn chat_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     super::super::friends::demo_wave(cx.state, ch);
     topic_demo(ui.ctx(), cx, ch);
     let Some(channel) = cx.state.channels.get(&ch) else { return };
-    let (kind, topic) = (channel.kind, channel.topic.clone().unwrap_or_default());
+    let (kind, topic, guild_id) = (channel.kind, channel.topic.clone().unwrap_or_default(), channel.guild_id);
     let dm_user = channel.recipient_ids.first().copied().filter(|_| kind == channel_type::DM);
     // Threads and forum posts: "parent › thread" (threads.rs).
     let parent = channel.parent_id.filter(|_| channel.is_thread());
@@ -175,9 +175,11 @@ pub fn chat_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
                     let w = (ui.available_width() - tools_w).max(0.0);
                     ui.scope(|ui| {
                         ui.set_max_width(w);
-                        let text = RichText::new(first).size(pal.ui()).color(pal.muted);
-                        // A click reads it in full (`topic_dialog`).
-                        let r = ui.add(Label::new(text).selectable(false).truncate().sense(Sense::click())).on_hover_cursor(CursorIcon::PointingHand).on_hover_text(topic);
+                        // The first line with its markdown drawn, as one line; a click, also on a
+                        // link, reads the whole topic (`topic_dialog`).
+                        let look = markdown::oneline::Look { size: pal.ui(), color: pal.muted, link: pal.link, code_bg: pal.tk.selected };
+                        let text = markdown::oneline::job(cx.state, guild_id, first, look);
+                        let r = ui.add(Label::new(text).selectable(false).truncate().sense(Sense::click())).on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Read the whole topic");
                         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Channel topic"));
                         if r.clicked() {
                             ui.ctx().data_mut(|d| d.insert_temp(topic_id(), ch));

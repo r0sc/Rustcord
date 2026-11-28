@@ -6,6 +6,7 @@
 
 mod emoji_card;
 mod highlight;
+pub(in crate::ui) mod oneline;
 mod parse;
 
 use super::{ProfileTarget, UiCx};
