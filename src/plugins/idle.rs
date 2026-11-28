@@ -1,9 +1,10 @@
-//! Auto idle and the push timeout, like the official client's. After the push timeout (5 min
+//! Auto idle and the push timeout, like the official client's. After the push timeout (1 min
 //! unless changed) without input anywhere on the system (Windows `GetLastInputInfo`, macOS
 //! CoreGraphics) my session goes away with one op 3 (`afk: true`, the status stays) so Discord
 //! sends mobile pushes; after the idle timeout (10 min) an Online status becomes Idle with one
-//! more; the first input restores Online with one more. Only my own presence changes and only
-//! while Online: never a message, never a settings write, a no-op on Linux.
+//! more; the first input restores Online with one more. Only my own presence changes (a status I
+//! set myself, Idle or Invisible, only gets the away mark, never another status): never a
+//! message, never a settings write, a no-op on Linux.
 //! The two times are kept on this device in a file of their own (`auto-idle`); the CustomIdle
 //! plugin's timeout, while the plugin is on, replaces the idle one (PLUGINS_NOTES S45).
 
@@ -18,7 +19,8 @@ use std::time::Duration;
 /// How far away I am: the session is marked away (pushes go to the phone), or the status is Idle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Away {
-    Afk,
+    /// Only the session is marked away; the status (the one named) stays.
+    Afk(UserStatus),
     Idle,
 }
 
@@ -41,13 +43,14 @@ pub struct Timeouts {
 
 impl Default for Timeouts {
     fn default() -> Self {
-        Self { idle: 10, push: 5 }
+        Self { idle: 10, push: 1 }
     }
 }
 
 /// The choices of the idle timeout (minutes, 0 = never) and of the push timeout.
 pub const IDLE_CHOICES: [u32; 6] = [0, 5, 10, 15, 30, 60];
-pub const PUSH_CHOICES: [u32; 6] = [1, 2, 5, 10, 15, 30];
+/// The push timeout's choices, 1 to 10 minutes (docs/SETTINGS_NOTES.md, Notifications).
+pub const PUSH_CHOICES: [u32; 4] = [1, 2, 5, 10];
 
 static TIMEOUTS: Mutex<Option<Timeouts>> = Mutex::new(None);
 
@@ -104,16 +107,29 @@ pub fn logic(ctx: &egui::Context, state: &AppState, cmd: &CommandSender) {
         cmd.send(Command::Chat(ChatCommand::SetStatus { status, afk }));
     }
     let soonest = [idle_t, push_t].into_iter().flatten().min();
-    match (*restore, soonest) {
-        (Some(_), Some(t)) => watch_return(ctx, t),
-        (None, Some(_)) if state.chat.my_status == Some(UserStatus::Online) => {
-            // The next time that is still ahead.
-            if let Some(next) = [idle_t, push_t].into_iter().flatten().filter(|t| *t > idle).min() {
-                ctx.request_repaint_after(next - idle + Duration::from_secs(1));
-            }
-        }
-        _ => {}
+    if let (Some(_), Some(t)) = (*restore, soonest) {
+        watch_return(ctx, t);
     }
+    if let Some(wait) = next_wake(*restore, state.chat.my_status, idle, idle_t, push_t) {
+        ctx.request_repaint_after(wait);
+    }
+}
+
+/// When the UI must look again for a move that no input will bring: the next time still ahead
+/// that can change something (while nothing is sent yet, the push and the idle time; after the
+/// push stage from Online, only the idle one).
+fn next_wake(restore: Option<Away>, status: Option<UserStatus>, idle: Duration, idle_t: Option<Duration>, push_t: Option<Duration>) -> Option<Duration> {
+    let times = match restore {
+        None if can_push(status) => [idle_t, push_t],
+        Some(Away::Afk(UserStatus::Online)) if status == Some(UserStatus::Online) => [idle_t, None],
+        _ => return None,
+    };
+    times.into_iter().flatten().filter(|t| *t > idle).min().map(|next| next - idle + Duration::from_secs(1))
+}
+
+/// The session may be marked away (pushes go to the phone) whatever of these my status is.
+fn can_push(status: Option<UserStatus>) -> bool {
+    matches!(status, Some(UserStatus::Online | UserStatus::Idle | UserStatus::Invisible))
 }
 
 /// While away: polls the system idle time off the UI thread and wakes the UI only once input
@@ -151,26 +167,33 @@ fn step(restore: &mut Option<Away>, status: Option<UserStatus>, idle: Duration, 
     let want = if reached(idle_t) {
         Some(Away::Idle)
     } else if reached(push_t) {
-        Some(Away::Afk)
+        Some(Away::Afk(UserStatus::Online))
     } else {
         None
     };
-    match (*restore, want) {
-        // Away from Online, never from another status.
-        (None, Some(level)) if status == Some(UserStatus::Online) => {
+    match (*restore, want, status) {
+        // Idle only from Online.
+        (None, Some(level), Some(UserStatus::Online)) => {
             *restore = Some(level);
             Some((if level == Away::Idle { UserStatus::Idle } else { UserStatus::Online }, true))
         }
-        (Some(Away::Afk), Some(Away::Idle)) if status == Some(UserStatus::Online) => {
+        // From a status I set (Idle, Invisible) only the session is marked away, the status stays.
+        (None, Some(_), Some(s)) if can_push(Some(s)) => {
+            *restore = Some(Away::Afk(s));
+            Some((s, true))
+        }
+        (Some(Away::Afk(UserStatus::Online)), Some(Away::Idle), Some(UserStatus::Online)) => {
             *restore = Some(Away::Idle);
             Some((UserStatus::Idle, true))
         }
-        // Back (or the times were switched off): Online again, unless the user picked another
+        // Back (or the times were switched off): as before, unless the user picked another
         // status meanwhile (the echo of my op 3 may not have arrived yet: still the old one then).
-        (Some(level), None) => {
+        (Some(level), None, _) => {
             *restore = None;
-            let mine = if level == Away::Idle { UserStatus::Idle } else { UserStatus::Online };
-            (status == Some(mine) || status == Some(UserStatus::Idle)).then_some((UserStatus::Online, false))
+            match level {
+                Away::Idle => (status == Some(UserStatus::Idle)).then_some((UserStatus::Online, false)),
+                Away::Afk(s) => (status == Some(s)).then_some((s, false)),
+            }
         }
         _ => None,
     }
@@ -252,9 +275,38 @@ mod tests {
     }
 
     #[test]
+    fn a_status_i_set_myself_gets_the_away_mark_only() {
+        let (i, p) = (mins(10), mins(5));
+        for s in [Idle, Invisible] {
+            let mut r = None;
+            assert_eq!(step(&mut r, Some(s), 5 * MIN, i, p), Some((s, true)));
+            assert_eq!(step(&mut r, Some(s), 12 * MIN, i, p), None);
+            assert_eq!(step(&mut r, Some(s), Duration::ZERO, i, p), Some((s, false)));
+            assert_eq!(r, None);
+        }
+        // Do Not Disturb never.
+        assert_eq!(step(&mut None, Some(Dnd), 30 * MIN, i, p), None);
+    }
+
+    #[test]
+    fn the_idle_time_is_scheduled_after_the_push_stage() {
+        let (i, p) = (mins(10), mins(5));
+        let s = Duration::from_secs(1);
+        // Nothing sent yet: the push time, then (once past) the idle one.
+        assert_eq!(next_wake(None, Some(Online), MIN, i, p), Some(4 * MIN + s));
+        assert_eq!(next_wake(None, Some(Online), 6 * MIN, i, p), Some(4 * MIN + s));
+        // Marked away from Online: the idle time, which no input will bring.
+        assert_eq!(next_wake(Some(Away::Afk(Online)), Some(Online), 5 * MIN, i, p), Some(5 * MIN + s));
+        // Nothing left ahead, or nothing to move.
+        assert_eq!(next_wake(Some(Away::Afk(Online)), Some(Online), 11 * MIN, i, p), None);
+        assert_eq!(next_wake(Some(Away::Afk(Idle)), Some(Idle), 5 * MIN, i, p), None);
+        assert_eq!(next_wake(None, Some(Dnd), MIN, i, p), None);
+    }
+
+    #[test]
     fn the_times_come_from_one_line_and_a_late_push_time_is_dropped() {
         assert_eq!(parse("15 2\n"), Timeouts { idle: 15, push: 2 });
-        assert_eq!(parse("0 30"), Timeouts { idle: 0, push: 30 });
+        assert_eq!(parse("0 10"), Timeouts { idle: 0, push: 10 });
         for bad in ["", "x y", "7 5", "10 0", "10"] {
             assert_eq!(parse(bad), Timeouts::default(), "{bad:?}");
         }
