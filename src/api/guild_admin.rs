@@ -123,6 +123,14 @@ impl ApiClient {
         self.send_admin(Method::POST, url, Some(json!({})), &[]).await.map(drop)
     }
 
+    /// `POST /guilds/{g}/mfa {"level": 0|1}` (owner only; the 2FA ticket header comes from
+    /// `with_mfa`) -> `{"level"}`; GUILD_UPDATE follows. Unverified live: the route is from
+    /// Discord's own client.
+    pub async fn set_guild_mfa(&self, guild_id: Id, level: u8) -> Result<(), ApiError> {
+        let url = Self::url(&["guilds", &guild_id.to_string(), "mfa"]);
+        self.send_admin(Method::POST, url, Some(json!({ "level": level.min(1) })), &[]).await.map(drop)
+    }
+
     // ----- channels (§3.4)
 
     /// `POST /guilds/{g}/channels {"name","type","parent_id"?}` -> the new channel's id.

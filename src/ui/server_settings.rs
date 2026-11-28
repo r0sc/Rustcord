@@ -41,6 +41,8 @@ pub enum Page {
     Members,
     Invites,
     Bans,
+    /// Safety Setup: verification level, explicit media filter, the 2FA requirement.
+    Safety,
     /// Edit Channel / Edit Category of this channel.
     Channel(Id),
     /// Roles > Edit Role.
@@ -51,6 +53,7 @@ impl Page {
     /// Nav groups: the server's own pages, then User Management.
     const SERVER: [Page; 3] = [Page::Overview, Page::Roles, Page::Emoji];
     const PEOPLE: [Page; 3] = [Page::Members, Page::Invites, Page::Bans];
+    const MODERATION: [Page; 1] = [Page::Safety];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -60,6 +63,7 @@ impl Page {
             Page::Members => "Members",
             Page::Invites => "Invites",
             Page::Bans => "Bans",
+            Page::Safety => "Safety Setup",
         }
     }
 
@@ -72,15 +76,16 @@ impl Page {
             Page::Members => Icon::Members,
             Page::Invites => Icon::Link,
             Page::Bans => Icon::Ban,
+            Page::Safety => Icon::Lock,
         }
     }
 
-    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, roles, emoji, members, invites, bans,
+    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, roles, emoji, members, invites, bans, safety,
     /// `role-<id>` (Edit Role), `channel-<id>` (Edit Channel).
     pub fn from_name(name: &str) -> Option<Page> {
         let id = |prefix: &str| name.strip_prefix(prefix)?.parse().ok().map(Id);
-        (Page::SERVER.into_iter().chain(Page::PEOPLE))
-            .find(|p| p.title().eq_ignore_ascii_case(name))
+        (Page::SERVER.into_iter().chain(Page::PEOPLE).chain(Page::MODERATION))
+            .find(|p| p.title().eq_ignore_ascii_case(name) || (*p == Page::Safety && name.eq_ignore_ascii_case("safety")))
             .or_else(|| id("role-").map(Page::Role))
             .or_else(|| id("channel-").map(Page::Channel))
     }
@@ -89,7 +94,7 @@ impl Page {
     fn allowed(self, state: &AppState, guild_id: Id) -> bool {
         let ok = |cmd: AccountCommand| state.account_check(&cmd).is_ok();
         match self {
-            Page::Overview => ok(AccountCommand::UpdateGuild { guild_id, patch: GuildPatch::default() }),
+            Page::Overview | Page::Safety => ok(AccountCommand::UpdateGuild { guild_id, patch: GuildPatch::default() }),
             Page::Roles | Page::Role(_) => ok(AccountCommand::CreateRole { guild_id, role: RolePatch::default() }),
             Page::Emoji => ok(AccountCommand::UploadEmoji { guild_id, name: String::new(), path: PathBuf::new() }),
             Page::Members => state.guild_permissions(guild_id) & (perm::KICK_MEMBERS | perm::BAN_MEMBERS | perm::MANAGE_ROLES | perm::MANAGE_NICKNAMES) != 0,
@@ -102,7 +107,7 @@ impl Page {
 
 /// The first server page I may use: what "Server Settings" opens (None = no such item).
 pub fn first_page(state: &AppState, guild_id: Id) -> Option<Page> {
-    Page::SERVER.into_iter().chain(Page::PEOPLE).find(|p| p.allowed(state, guild_id))
+    Page::SERVER.into_iter().chain(Page::PEOPLE).chain(Page::MODERATION).find(|p| p.allowed(state, guild_id))
 }
 
 /// Drafts of the server settings forms (in `ViewState::server_settings_ui`); a page change
@@ -189,7 +194,7 @@ fn enter(cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
                 cx.cmd.send(Command::Account(cmd));
             }
         }
-        Page::Overview => fetch_config(cx, guild_id),
+        Page::Overview | Page::Safety => fetch_config(cx, guild_id),
         _ => {}
     }
 }
@@ -314,7 +319,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
             }
             _ => {
                 let mut first = true;
-                for (heading, pages) in [(name.as_str(), &Page::SERVER), ("User management", &Page::PEOPLE)] {
+                for (heading, pages) in [(name.as_str(), &Page::SERVER[..]), ("User management", &Page::PEOPLE[..]), ("Moderation", &Page::MODERATION[..])] {
                     let shown: Vec<Page> = pages.iter().copied().filter(|p| p.allowed(cx.state, guild_id) || *p == page).collect();
                     if shown.is_empty() {
                         continue;
@@ -330,6 +335,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
         },
         |ui, cx| match page {
             Page::Overview => overview(ui, cx, guild_id),
+            Page::Safety => safety(ui, cx, guild_id),
             Page::Roles => roles(ui, cx, guild_id),
             Page::Role(r) => role_editor(ui, cx, guild_id, r),
             Page::Emoji => emoji(ui, cx, guild_id),
@@ -528,7 +534,7 @@ mod roles;
 
 use channel::{channel_overview, channel_permissions};
 use members::{bans, invites, members};
-use overview::{EMOJI_PX, emoji, overview, reset};
+use overview::{EMOJI_PX, emoji, overview, reset, safety};
 use roles::{PERMS, PermRow, T, V, role_editor, roles};
 
 #[cfg(test)]
@@ -539,6 +545,8 @@ mod tests {
     fn page_names() {
         assert_eq!(Page::from_name("roles"), Some(Page::Roles));
         assert_eq!(Page::from_name("Bans"), Some(Page::Bans));
+        assert_eq!(Page::from_name("safety"), Some(Page::Safety));
+        assert_eq!(Page::from_name("Safety Setup"), Some(Page::Safety));
         assert_eq!(Page::from_name("role-42"), Some(Page::Role(Id(42))));
         assert_eq!(Page::from_name("channel-7"), Some(Page::Channel(Id(7))));
         assert_eq!(Page::from_name(""), None);

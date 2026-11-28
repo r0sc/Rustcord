@@ -110,6 +110,9 @@ pub enum AccountCommand {
     TransferOwnership { guild_id: Id, user_id: Id },
     /// `POST /guilds/{g}/delete` (owner only; 2FA ticket when I have 2FA). GUILD_DELETE follows.
     DeleteGuild { guild_id: Id },
+    /// `POST /guilds/{g}/mfa {"level"}`: 1 = moderators need 2FA, 0 = not (owner only, and only
+    /// with 2FA on my own account; 2FA ticket). GUILD_UPDATE carries the new `mfa_level`.
+    SetGuildMfa { guild_id: Id, level: u8 },
     // ----- channels (§3.4, MANAGE_CHANNELS)
     /// `POST /guilds/{g}/channels {"name","type","parent_id"}`; `kind` 0/2/4/5/13/15 ->
     /// `Done(Some(channel id))`; the state opens it (text-like kinds) once known.
@@ -363,6 +366,7 @@ pub enum OpKind {
     UpdateGuild,
     TransferOwnership,
     DeleteGuild,
+    SetGuildMfa,
     CreateChannel,
     UpdateChannel,
     DeleteChannel,
@@ -440,6 +444,7 @@ impl AccountCommand {
             C::UpdateGuild { guild_id, .. } => (OpKind::UpdateGuild, Some(*guild_id)),
             C::TransferOwnership { guild_id, .. } => (OpKind::TransferOwnership, Some(*guild_id)),
             C::DeleteGuild { guild_id } => (OpKind::DeleteGuild, Some(*guild_id)),
+            C::SetGuildMfa { guild_id, .. } => (OpKind::SetGuildMfa, Some(*guild_id)),
             C::CreateChannel { guild_id, .. } => (OpKind::CreateChannel, Some(*guild_id)),
             C::UpdateChannel { channel_id, .. } => (OpKind::UpdateChannel, Some(*channel_id)),
             C::DeleteChannel { channel_id } => (OpKind::DeleteChannel, Some(*channel_id)),
@@ -522,6 +527,7 @@ impl AccountCommand {
                 | C::UpdateGuild { .. }
                 | C::TransferOwnership { .. }
                 | C::DeleteGuild { .. }
+                | C::SetGuildMfa { .. }
         )
         .then(|| self.clone())
     }
@@ -849,6 +855,12 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
         C::DeleteGuild { guild_id } => {
             rest(session, sink, move |api| async move { api.delete_guild(guild_id).await }, done(op, "Could not delete the server"));
         }
+        C::SetGuildMfa { guild_id, level } => rest(
+            session,
+            sink,
+            move |api| async move { api.set_guild_mfa(guild_id, level).await },
+            done(op, "Could not change the two-factor requirement"),
+        ),
         C::CreateChannel { guild_id, name, kind, parent_id } => rest(
             session,
             sink,
@@ -1043,6 +1055,7 @@ mod tests {
             AccountCommand::UpdateGuild { guild_id: g, patch: GuildPatch::default() },
             AccountCommand::TransferOwnership { guild_id: g, user_id: u },
             AccountCommand::DeleteGuild { guild_id: g },
+            AccountCommand::SetGuildMfa { guild_id: g, level: 1 },
             AccountCommand::ReorderChannels { guild_id: g, positions: Vec::new() },
             AccountCommand::UploadEmoji { guild_id: g, name: "a".into(), path: PathBuf::new() },
             AccountCommand::DeleteEmoji { guild_id: g, emoji_id: u },

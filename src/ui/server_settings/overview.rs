@@ -1,8 +1,10 @@
 use super::*;
 
 mod danger;
+mod safety;
 mod system;
 
+pub(super) use safety::safety;
 pub(super) use system::demo_config;
 
 pub(super) fn overview(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {

@@ -24,6 +24,7 @@ const EXPRESSIONS: &str = "You need the Create Expressions or Manage Expressions
 const MANAGE_EXPRESSIONS: &str = "You need the Manage Expressions permission.";
 const INVITE: &str = "You need the Create Invite permission in this channel.";
 const OWNER_ONLY: &str = "Only the server owner can do this.";
+const MFA_FIRST: &str = "Turn on two-factor authentication for your own account first (Settings > My Account).";
 const TRANSFER_SELF: &str = "You already own this server.";
 const OWNER_LEAVE: &str = "You own this server. Transfer it or delete it in Server Settings before leaving.";
 
@@ -47,6 +48,11 @@ impl AppState {
             }
             C::UpdateGuild { guild_id, .. } => need(guild(*guild_id), perm::MANAGE_GUILD, MANAGE_GUILD),
             C::DeleteGuild { guild_id } => check(self.guild(*guild_id).is_some_and(|g| self.is_me(g.owner_id)), OWNER_ONLY),
+            // Discord refuses it for an owner without 2FA of their own.
+            C::SetGuildMfa { guild_id, level } => {
+                check(self.guild(*guild_id).is_some_and(|g| self.is_me(g.owner_id)), OWNER_ONLY)?;
+                check(*level == 0 || self.me.as_ref().is_some_and(|u| u.mfa_enabled), MFA_FIRST)
+            }
             C::TransferOwnership { guild_id, user_id } => {
                 check(self.guild(*guild_id).is_some_and(|g| self.me.as_ref().is_some_and(|me| me.id == g.owner_id)), OWNER_ONLY)?;
                 check(!self.is_me(*user_id), TRANSFER_SELF)
@@ -178,6 +184,18 @@ mod tests {
         assert_eq!(s.account_check(&AccountCommand::UpdateGuild { guild_id: G, patch: Default::default() }), Err(MANAGE_GUILD));
         assert_eq!(s.account_check(&AccountCommand::LeaveGuild { guild_id: G }), Ok(()));
         assert_eq!(s.account_check(&AccountCommand::CreateGuild { name: "x".into(), icon: None }), Ok(()), "needs nothing");
+    }
+
+    #[test]
+    fn the_two_factor_requirement_is_the_owners_and_needs_my_own_two_factor() {
+        let mut s = state(perm::ADMINISTRATOR);
+        let cmd = |level| AccountCommand::SetGuildMfa { guild_id: G, level };
+        assert_eq!(s.account_check(&cmd(1)), Err(OWNER_ONLY), "an admin is not the owner");
+        s.guilds[0].owner_id = ME;
+        assert_eq!(s.account_check(&cmd(1)), Err(MFA_FIRST));
+        assert_eq!(s.account_check(&cmd(0)), Ok(()), "switching it off needs no 2FA");
+        s.me.as_mut().unwrap().mfa_enabled = true;
+        assert_eq!(s.account_check(&cmd(1)), Ok(()));
     }
 
     #[test]
