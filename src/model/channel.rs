@@ -188,7 +188,17 @@ pub struct DefaultReaction {
     pub emoji_name: Option<String>,
 }
 
+/// `Channel::flags` bit of a spoiler channel (UNVERIFIED, see `Channel::is_spoiler`).
+pub const SPOILER_FLAG: u64 = 1 << 18;
+
 impl Channel {
+    /// A spoiler channel: members get a notice with its name and topic before they enter. UNVERIFIED:
+    /// the flag is not in the public docs and no payload was captured, so `SPOILER_FLAG` is a
+    /// placeholder bit; read one real channel's `flags` and correct it in this one place.
+    pub fn is_spoiler(&self) -> bool {
+        self.flags & SPOILER_FLAG != 0
+    }
+
     pub fn is_dm_like(&self) -> bool {
         matches!(self.kind, channel_type::DM | channel_type::GROUP_DM)
     }

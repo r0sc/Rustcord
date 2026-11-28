@@ -12,6 +12,8 @@ pub(super) enum Gate {
     Blocked,
     /// Asks "continue?" before the first look.
     Age,
+    /// A spoiler channel: its name and topic, once, before the first look.
+    Spoiler,
 }
 
 /// The channel a gate depends on: `ch`, or a thread's parent.
@@ -30,6 +32,9 @@ pub(super) fn needed(src: &Channel, minor: bool, acked: impl Fn(Gate) -> bool) -
         if !acked(Gate::Age) {
             return Some(Gate::Age);
         }
+    }
+    if src.is_spoiler() && !acked(Gate::Spoiler) {
+        return Some(Gate::Spoiler);
     }
     None
 }
@@ -55,6 +60,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, gate
     let (icon, title, body) = match gate {
         Gate::Blocked => (Icon::Lock, "You can't view this channel", "It is age-restricted, and your account isn't allowed to see adult content. Discord decides this from your age; you can check it in Discord's own apps."),
         Gate::Age => (Icon::Shield, "This channel is age-restricted", "It may contain content that isn't suitable for everyone. You have to be an adult to continue."),
+        Gate::Spoiler => (Icon::EyeOff, "This is a spoiler channel", "What is said here may spoil something for you. Its name and topic are below."),
     };
     let (mut go, mut leave) = (false, false);
     ui.vertical_centered(|ui| {
@@ -66,12 +72,19 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, gate
         ui.label(RichText::new(title).family(bold_family()).size(pal.size + 6.0).color(pal.text));
         ui.add_space(4.0);
         ui.label(RichText::new(body).color(pal.muted));
+        if gate == Gate::Spoiler {
+            ui.add_space(12.0);
+            ui.label(RichText::new(format!("#{}", cx.state.channel_name(src))).family(bold_family()).color(pal.text));
+            if let Some(topic) = cx.state.channels.get(&src).and_then(|c| c.topic.as_deref()).map(str::trim).filter(|t| !t.is_empty()) {
+                ui.label(RichText::new(truncate_chars(topic, 300)).color(pal.muted));
+            }
+        }
         ui.add_space(16.0);
         ui.horizontal(|ui| {
             // Centred by hand: the row is as wide as its two buttons.
-            let w = if gate == Gate::Age { 170.0 } else { 80.0 };
+            let w = if gate == Gate::Blocked { 80.0 } else { 170.0 };
             ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
-            if gate == Gate::Age {
+            if gate != Gate::Blocked {
                 let r = button(ui, pal, Btn::Primary, "Continue", true);
                 // The default key answer is the one that does nothing irreversible.
                 go = r.clicked();
@@ -101,16 +114,20 @@ fn go_back(cx: &mut UiCx<'_>, from: Id) {
     }
 }
 
-/// `RUSTCORD_MSG_DEMO=age` (offline only) makes the open channel age-restricted, `age-teen` also
+/// `RUSTCORD_MSG_DEMO=spoiler` makes the open channel a spoiler channel with a topic. /// `RUSTCORD_MSG_DEMO=age` (offline only) makes the open channel age-restricted, `age-teen` also
 /// an account that may not see adult content: the gate shows (once per run).
 pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id) {
-    if !crate::config::offline_mode() || !(demo_flag("age") || demo_flag("age-teen")) {
+    if !crate::config::offline_mode() || !(demo_flag("age") || demo_flag("age-teen") || demo_flag("spoiler")) {
         return;
     }
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         if let Some(c) = cx.state.channels.get_mut(&ch) {
-            c.nsfw = true;
+            c.nsfw = !demo_flag("spoiler");
+            if demo_flag("spoiler") {
+                c.flags |= crate::model::SPOILER_FLAG;
+                c.topic.get_or_insert_with(|| "The season finale, plot twists and all".into());
+            }
         }
         if demo_flag("age-teen") && let Some(me) = cx.state.me.as_mut() {
             me.nsfw_allowed = Some(false);
@@ -138,6 +155,12 @@ mod tests {
         assert_eq!(needed(&channel(Some(1), true), false, |g| g == Gate::Age), None, "answered");
         assert_eq!(needed(&channel(Some(1), true), true, |g| g == Gate::Age), Some(Gate::Blocked), "an answer never lets a minor in");
         assert_eq!(needed(&channel(None, true), true, none), None, "DMs have no gate");
+        let spoiler = Channel { flags: crate::model::SPOILER_FLAG, ..channel(Some(1), false) };
+        assert_eq!(needed(&spoiler, false, none), Some(Gate::Spoiler));
+        assert_eq!(needed(&spoiler, false, |g| g == Gate::Spoiler), None, "told once");
+        assert_eq!(needed(&spoiler, true, none), Some(Gate::Spoiler), "no age check, a minor reads spoilers too");
+        let both = Channel { nsfw: true, ..spoiler };
+        assert_eq!(needed(&both, false, |g| g == Gate::Age), Some(Gate::Spoiler), "the age question comes first, then the notice");
     }
 
     #[test]
