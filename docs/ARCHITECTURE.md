@@ -347,7 +347,7 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   `RUSTCORD_OPEN=server-menu` 11 its first item; with `settings:windows` 4 the settings search,
   -3 the first switch; with `modal:create-channel` 6 its name field. More than 16 presses need a
   later `RUSTCORD_SCREENSHOT_FRAME`).
-- `RUSTCORD_MOD_DEMO=1` with `RUSTCORD_OPEN=modal:kick` (ui/server_menu/mod_view.rs): the Mod View with a sample member, timeout and messages instead of its fetch. `RUSTCORD_VOICE_DEMO=reset` (offline only, with `RUSTCORD_OPEN=settings:voice`): the Reset voice settings question open.
+- `RUSTCORD_MOD_DEMO=1` with `RUSTCORD_OPEN=modal:kick` (ui/server_menu/mod_view.rs): the Mod View with a sample member, timeout and messages instead of its fetch. `RUSTCORD_VOICE_DEMO=reset` (offline only, with `RUSTCORD_OPEN=settings:voice`): the Reset voice settings question open. `RUSTCORD_VOICE_DEMO=mictest` (same page): the mic test shown running, no device opened. In `RUSTCORD_CALL_DEMO`: `camtest` (the Voice page's Test video with a synthetic picture), `campreview` (the Always preview video dialog, no camera opened), `videooff` (the fourth person's video disabled for me).
 - `RUSTCORD_FAKE_GAME=<name>` (activity/scan.rs): game detection reports that game, started 47
   minutes ago (its icon from the saved games list `cache/detectable.tsv` when the name is in it):
   my user panel, my profile and Registered Games show it. Offline nothing is sent; online it would
