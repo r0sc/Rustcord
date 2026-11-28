@@ -22,6 +22,8 @@ pub(in crate::ui::messages) struct Tile<'a> {
     pub chip: bool,
     /// `revealed_spoilers` key of its cover (message id, number).
     pub key: (Id, usize),
+    /// The lightbox item of the picture, for the right-click menu.
+    pub item: Box<dyn Fn() -> Option<crate::ui::viewer::MediaItem> + 'a>,
 }
 
 /// How many cells each row of an `n`-picture mosaic has (3 is laid out apart: one tall cell
@@ -102,6 +104,7 @@ pub(in crate::ui::messages) fn draw(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &L
             continue;
         }
         let resp = ui.interact(rect, ui.make_persistent_id(("rc_mosaic", tile.key, i)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+        targets::note(ui.ctx(), rect, || (tile.item)().map(|i| targets::Target::Media(Box::new(i))));
         // Pixels for the crop: the picture scaled so it fills the cell.
         let want = tile.natural.map_or(rect.size(), |n| n * (rect.width() / n.x).max(rect.height() / n.y)) * ppp;
         let radius = ui.visuals().widgets.noninteractive.corner_radius;

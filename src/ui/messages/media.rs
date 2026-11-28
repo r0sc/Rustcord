@@ -198,7 +198,7 @@ fn attachments(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
             .iter()
             .map(|&i| {
                 let a = &msg.attachments[i];
-                mosaic::Tile { url: Box::new(move |w, h| Some(cdn::attachment_preview_url(a, w, h))), natural: natural_size(a.width, a.height), gif: is_gif(a), video: a.is_video(), spoiler: a.is_spoiler(), alt: a.alt(), chip, key: (msg.id, 1000 + i) }
+                mosaic::Tile { url: Box::new(move |w, h| Some(cdn::attachment_preview_url(a, w, h))), natural: natural_size(a.width, a.height), gif: is_gif(a), video: a.is_video(), spoiler: a.is_spoiler(), alt: a.alt(), chip, key: (msg.id, 1000 + i), item: Box::new(move || Some(super::super::viewer::attachment_item(a))) }
             })
             .collect();
         let width = ui.available_width().min(MOSAIC_WIDTH);
@@ -234,9 +234,11 @@ fn attachments(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
         // Videos play in place (viewer.rs); Full screen opens the lightbox.
         if a.is_video() {
             let item = super::super::viewer::attachment_item(a);
+            let top = ui.cursor().min;
             if super::super::viewer::video(ui, cx, &item, max) {
                 open_viewer(ui.ctx(), cx, lc, msg, &item);
             }
+            targets::note(ui.ctx(), Rect::from_min_max(top, pos2(top.x + max.x, ui.cursor().min.y)), || Some(targets::Target::Media(Box::new(item))));
             continue;
         }
         let px = shown * ui.ctx().pixels_per_point();
@@ -246,6 +248,7 @@ fn attachments(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
         let r = images::fit_image(ui, cx.images, &url, max, natural, animate)
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(&a.filename);
+        targets::note(ui.ctx(), r.rect, || Some(targets::Target::Media(Box::new(super::super::viewer::attachment_item(a)))));
         // ImageZoom: a held click shows the lens instead of opening the image.
         if crate::plugins::media::image_zoom(ui, cx.images, &r, &url) {
             continue;
@@ -359,10 +362,12 @@ fn embed(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e: &Embe
     match (kind, item) {
         (_, Some(item)) if item.play_url.is_some() => {
             let max = media_box(ui, MAX_MEDIA);
+            let top = ui.cursor().min;
             let open = if item.kind == super::super::viewer::Kind::Gifv { super::super::viewer::gifv(ui, cx, &item, max) } else { super::super::viewer::video(ui, cx, &item, max) };
             if open {
                 open_viewer(ui.ctx(), cx, lc, msg, &item);
             }
+            targets::note(ui.ctx(), Rect::from_min_max(top, pos2(top.x + max.x, ui.cursor().min.y)), || Some(targets::Target::Media(Box::new(item))));
         }
         ("image" | "gifv", item) => {
             // Media-only embeds keep the picture in `thumbnail`; gifv without a proxied video has its still.
@@ -372,6 +377,7 @@ fn embed(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e: &Embe
                 // Only proxied media is shown; third-party hosts are never contacted directly.
                 let Some(url) = cdn::embed_media_url(m, px.x.round() as u32, px.y.round() as u32) else { return };
                 let r = images::fit_image(ui, cx.images, &url, max, natural, kind == "gifv").on_hover_cursor(CursorIcon::PointingHand);
+                targets::note(ui.ctx(), r.rect, || item.clone().map(|i| targets::Target::Media(Box::new(i))));
                 if r.clicked()
                     && let Some(item) = item
                 {
@@ -492,7 +498,11 @@ fn embed_media(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e:
     if embed_covered(ui, cx, lc, msg, fit_size(natural, max)) {
         return;
     }
-    if !images::fit_image(ui, cx.images, &url, max, natural, false).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+    let r = images::fit_image(ui, cx.images, &url, max, natural, false).on_hover_cursor(CursorIcon::PointingHand);
+    if e.kind.as_deref() != Some("video") {
+        targets::note(ui.ctx(), r.rect, || super::super::viewer::embed_image_item(e, m).map(|i| targets::Target::Media(Box::new(i))));
+    }
+    if !r.clicked() {
         return;
     }
     match super::super::viewer::embed_image_item(e, m).filter(|_| e.kind.as_deref() != Some("video")) {
@@ -513,7 +523,7 @@ fn embed_mosaic(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e
     let tiles: Vec<mosaic::Tile> = all
         .iter()
         .enumerate()
-        .map(|(k, m)| mosaic::Tile { url: Box::new(move |w, h| cdn::embed_media_url(m, w, h)), natural: natural_size(m.width, m.height), gif: false, video: false, spoiler: false, alt: None, chip: false, key: (msg.id, 2000 + k) })
+        .map(|(k, m)| mosaic::Tile { url: Box::new(move |w, h| cdn::embed_media_url(m, w, h)), natural: natural_size(m.width, m.height), gif: false, video: false, spoiler: false, alt: None, chip: false, key: (msg.id, 2000 + k), item: Box::new(move || super::super::viewer::embed_image_item(e, m)) })
         .collect();
     if let Some(k) = mosaic::draw(ui, cx, lc, msg, &tiles, width.min(MOSAIC_WIDTH))
         && let Some(item) = super::super::viewer::embed_image_item(e, all[k])
@@ -538,7 +548,8 @@ fn embed_covered(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, 
 fn link_or_label(ui: &mut egui::Ui, text: RichText, url: Option<&str>) {
     match url {
         Some(url) if markdown::is_web_scheme(url) => {
-            ui.add(egui::Hyperlink::from_label_and_url(text, url).open_in_new_tab(true));
+            let r = ui.add(egui::Hyperlink::from_label_and_url(text, url).open_in_new_tab(true));
+            targets::note(ui.ctx(), r.rect, || Some(targets::Target::Link(url.to_owned())));
         }
         _ => {
             ui.label(text);

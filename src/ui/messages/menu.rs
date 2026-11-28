@@ -1,6 +1,7 @@
 use super::*;
 
 mod reactions;
+pub(in crate::ui) mod targets;
 
 /// Quick reactions | Add reaction, Reply, Edit, More ("…", the context menu) at the hovered
 /// message's top-right corner.
@@ -45,6 +46,7 @@ pub(super) fn hover_toolbar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo
             let demo_menu = demo("menu") && !DEMO_MENU.swap(true, std::sync::atomic::Ordering::Relaxed);
             if more.clicked() || demo_menu {
                 memo.menu = (!open).then_some(MsgMenu { id: h.id, anchor: more.rect, from_button: true, new: true });
+                memo.hit = None;
                 ui.ctx().request_repaint();
             }
             // Shift held: a Delete that skips the question.
@@ -181,6 +183,7 @@ pub(super) fn message_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mu
         (RectAlign::BOTTOM_START, &[RectAlign::TOP_START, RectAlign::BOTTOM_END, RectAlign::TOP_END])
     };
     let (mut marked, mut view_more) = (false, false);
+    let hit = memo.hit.clone();
     egui::Popup::new(popup_id, ctx.clone(), anchor, ui.layer_id())
         .kind(egui::PopupKind::Menu)
         .layout(Layout::top_down_justified(Align::Min))
@@ -191,6 +194,10 @@ pub(super) fn message_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mu
         .gap(4.0)
         .show(|ui| {
             menu_setup(ui);
+            if let Some(hit) = &hit {
+                targets::items(ui, cx, &pal, hit);
+                ui.separator();
+            }
             if lc.can_react && !system {
                 // The hover toolbar's quick reactions as a row on top.
                 let usable: HashSet<Id> = custom.iter().map(|e| e.id).collect();

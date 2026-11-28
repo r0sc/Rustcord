@@ -874,6 +874,8 @@ struct Memo {
     view_h: f32,
     /// Open message context menu.
     menu: Option<MsgMenu>,
+    /// The picture or link the right-click that opened it landed on (`menu/targets.rs`).
+    hit: Option<targets::Target>,
     /// The message keyboard mode has focused (`keys.rs`).
     kbd: Option<Id>,
     /// `+` in keyboard mode: the message whose reaction picker opens under its row this pass.
@@ -2009,6 +2011,7 @@ fn message_block(
         && let Some(pos) = ui.input(|i| i.pointer.secondary_clicked().then(|| i.pointer.interact_pos()).flatten())
     {
         memo.menu = Some(MsgMenu { id: msg.id, anchor: Rect::from_pos(pos), from_button: false, new: true });
+        memo.hit = targets::at(ui.ctx(), pos);
         ui.ctx().request_repaint();
     }
     // Hover is on at once and fades out over FAST (DESIGN §7).
@@ -3284,6 +3287,7 @@ mod rows;
 pub use header::chat_header;
 use media::media_parts;
 use menu::{delete_modal, hover_toolbar, message_menu, reaction_picker, toolbar_in_id};
+pub(in crate::ui) use menu::targets;
 #[cfg(test)]
 use media::{fit_size, natural_size};
 #[cfg(test)]

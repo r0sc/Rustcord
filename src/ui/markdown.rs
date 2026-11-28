@@ -484,6 +484,7 @@ fn flush(ui: &mut Ui, cx: &mut UiCx<'_>, job: &mut LayoutJob, look: Look<'_>) {
         Some((url, masked)) => {
             let r = ui.add(Label::new(job).selectable(false).sense(Sense::click()));
             let web = is_web_scheme(url);
+            super::messages::targets::note(ui.ctx(), r.rect, || web.then(|| super::messages::targets::Target::Link(url.to_owned())));
             let inside = inside_target(cx.state, url);
             let tip = if !web {
                 format!("Not opened (unsupported link type): {url}")

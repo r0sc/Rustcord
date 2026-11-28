@@ -715,7 +715,7 @@ fn error_card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, item: &MediaItem, rect: Rect
 }
 
 /// Save dialog, then the download on the runtime; a toast when it ends.
-fn save(ctx: &egui::Context, cx: &mut UiCx<'_>, item: &MediaItem) {
+pub fn save(ctx: &egui::Context, cx: &mut UiCx<'_>, item: &MediaItem) {
     let name = item.filename.clone();
     let Some(path) = rfd::FileDialog::new().set_file_name(&name).save_file() else { return };
     let (tx, url, ctx2) = (cx.view.media_ui.done.0.clone(), item.file_url.clone(), ctx.clone());
@@ -730,7 +730,7 @@ fn save(ctx: &egui::Context, cx: &mut UiCx<'_>, item: &MediaItem) {
     }
 }
 
-fn copy_image(ctx: &egui::Context, cx: &mut UiCx<'_>, item: &MediaItem) {
+pub fn copy_image(ctx: &egui::Context, cx: &mut UiCx<'_>, item: &MediaItem) {
     let (tx, url, ctx2) = (cx.view.media_ui.done.0.clone(), item.file_url.clone(), ctx.clone());
     net::spawn(async move {
         let r = match net::fetch_all(url, net::MAX_WHOLE).await {
