@@ -367,11 +367,11 @@ impl GuildWire {
         }
         // Only what the UI reads: a big guild lists ~40 features.
         // Server marks, role looks, Stage and Media channels (COMMUNITY), sticker and sound slots,
-        // the Channels & roles and Server guide rows.
+        // the Channels & roles and Server guide rows, the Applications page (manual approval).
         g.features.retain(|f| {
             matches!(
                 f.as_str(),
-                "VERIFIED" | "PARTNERED" | "ROLE_ICONS" | "ENHANCED_ROLE_COLORS" | "COMMUNITY" | "MORE_STICKERS" | "MORE_SOUNDBOARD" | "GUILD_ONBOARDING" | "GUILD_SERVER_GUIDE"
+                "VERIFIED" | "PARTNERED" | "ROLE_ICONS" | "ENHANCED_ROLE_COLORS" | "COMMUNITY" | "MORE_STICKERS" | "MORE_SOUNDBOARD" | "GUILD_ONBOARDING" | "GUILD_SERVER_GUIDE" | "MEMBER_VERIFICATION_MANUAL_APPROVAL"
             )
         });
         // Channels and voice states inside guild dispatches may lack guild_id.
@@ -1152,10 +1152,10 @@ mod tests {
         let r = ready_of(
             r#"{"t":"READY","s":1,"op":0,"d":{"user":{"id":"1","username":"me"},"session_id":"s",
             "guilds":[{"id":"10","premium_subscription_count":9,
-              "properties":{"id":"10","name":"N","features":["VERIFIED","NEWS","COMMUNITY","ROLE_ICONS"],"premium_tier":2}}]}}"#,
+              "properties":{"id":"10","name":"N","features":["VERIFIED","NEWS","COMMUNITY","ROLE_ICONS","MEMBER_VERIFICATION_MANUAL_APPROVAL"],"premium_tier":2}}]}}"#,
         );
         let g = &r.data.guilds[0];
-        assert_eq!((g.features.as_slice(), g.premium_tier, g.premium_subscription_count), (&["VERIFIED".to_owned(), "COMMUNITY".to_owned(), "ROLE_ICONS".to_owned()][..], 2, 9));
+        assert_eq!((g.features.as_slice(), g.premium_tier, g.premium_subscription_count), (&["VERIFIED".to_owned(), "COMMUNITY".to_owned(), "ROLE_ICONS".to_owned(), "MEMBER_VERIFICATION_MANUAL_APPROVAL".to_owned()][..], 2, 9));
         let out = ev("GUILD_UPDATE", r#"{"id":"10","name":"N","features":["PARTNERED","BANNER"],"premium_tier":1,"premium_subscription_count":3}"#);
         let [GatewayEvent::GuildUpdate(g)] = &out[..] else { panic!("{out:?}") };
         assert_eq!((g.features.as_slice(), g.premium_tier, g.premium_subscription_count), (&["PARTNERED".to_owned()][..], 1, 3));
