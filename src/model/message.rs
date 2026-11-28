@@ -482,10 +482,15 @@ pub struct DefaultValue {
     pub kind: String,
 }
 
-/// Kinds of `Component::kind`.
+/// Kinds of `Component::kind`: rows, buttons and the select menus.
 pub mod component_type {
     pub const ACTION_ROW: u8 = 1;
     pub const BUTTON: u8 = 2;
+    pub const STRING_SELECT: u8 = 3;
+    pub const USER_SELECT: u8 = 5;
+    pub const ROLE_SELECT: u8 = 6;
+    pub const MENTIONABLE_SELECT: u8 = 7;
+    pub const CHANNEL_SELECT: u8 = 8;
 }
 
 /// The message flags that matter to app replies.

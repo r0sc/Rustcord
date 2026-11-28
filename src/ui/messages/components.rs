@@ -17,8 +17,10 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(GAP, GAP);
             for c in row.components.iter().take(5) {
-                if c.kind == ct::BUTTON {
-                    button_of(ui, cx, lc, msg, c);
+                match c.kind {
+                    ct::BUTTON => button_of(ui, cx, lc, msg, c),
+                    ct::STRING_SELECT | ct::USER_SELECT | ct::ROLE_SELECT | ct::MENTIONABLE_SELECT | ct::CHANNEL_SELECT => select_of(ui, cx, lc, msg, c),
+                    _ => {}
                 }
             }
         });
@@ -84,10 +86,10 @@ fn button_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
     };
     let outward = link || premium;
     // A link leaves the app: room for the arrow icon at the right, in the same fill as the others.
-    let shown = if outward { format!("{label}\u{2003}") } else { label };
+    let shown = if outward { format!("{label}\u{2003}\u{2003}") } else { label };
     let resp = button(ui, &pal, kind, &shown, enabled);
     if outward {
-        let at = Rect::from_center_size(pos2(resp.rect.right() - 16.0 - 6.0, resp.rect.center().y), Vec2::splat(16.0));
+        let at = Rect::from_center_size(pos2(resp.rect.right() - 16.0 - 8.0, resp.rect.center().y), Vec2::splat(16.0));
         icons::paint(ui.painter(), Icon::External, at, if enabled { pal.text } else { pal.muted }, Color32::TRANSPARENT);
     }
     if let Some(id) = custom_emoji
@@ -141,6 +143,246 @@ pub(super) fn send(cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &Component, va
     cx.state.start_click(Click { nonce, message_id: msg.id, custom_id, since: std::time::Instant::now() });
 }
 
+// ---- select menus
+
+/// Widest a menu grows.
+const MENU_W: f32 = 420.0;
+/// Entries listed at once (a big server has thousands; narrow them with the search).
+const LISTED: usize = 200;
+/// A list longer than this gets a search box.
+const SEARCHABLE: usize = 8;
+
+/// One entry of a menu.
+struct Opt {
+    value: String,
+    label: String,
+    desc: Option<String>,
+}
+
+fn opt(value: impl ToString, label: impl Into<String>) -> Opt {
+    Opt { value: value.to_string(), label: label.into(), desc: None }
+}
+
+/// Members the client knows of in this chat: the loaded member list, or the people of a DM.
+fn member_opts(state: &crate::state::AppState, lc: &Lcx) -> Vec<Opt> {
+    use crate::model::MemberListItem;
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let mut add = |id: Id, name: &str| {
+        if seen.insert(id) {
+            out.push(opt(id.0, name));
+        }
+    };
+    match lc.guild_id {
+        Some(g) => {
+            for it in state.member_lists.get(&g).map_or(&[][..], |l| &l.items[..]) {
+                if let MemberListItem::Member { member, .. } = it
+                    && let Some(u) = &member.user
+                {
+                    add(u.id, member.nick.as_deref().unwrap_or_else(|| u.display_name()));
+                }
+            }
+        }
+        None => {
+            for id in state.channels.get(&lc.ch).map_or(&[][..], |c| &c.recipient_ids[..]) {
+                if let Some(u) = state.users.get(id) {
+                    add(u.id, u.display_name());
+                }
+            }
+        }
+    }
+    if let Some(me) = &state.me {
+        add(me.id, me.display_name());
+    }
+    out
+}
+
+fn role_opts(state: &crate::state::AppState, lc: &Lcx) -> Vec<Opt> {
+    let Some(g) = lc.guild_id.and_then(|g| state.guild(g)) else { return Vec::new() };
+    let mut roles: Vec<_> = g.roles.iter().filter(|r| r.id != g.id).collect();
+    roles.sort_by_key(|r| std::cmp::Reverse(r.position));
+    roles.into_iter().map(|r| opt(r.id.0, r.name.clone())).collect()
+}
+
+fn channel_opts(state: &crate::state::AppState, lc: &Lcx, kinds: &[u8]) -> Vec<Opt> {
+    let Some(g) = lc.guild_id else { return Vec::new() };
+    let mut list: Vec<_> = state.channels.values().filter(|c| c.guild_id == Some(g) && (kinds.is_empty() || kinds.contains(&c.kind))).collect();
+    list.sort_by_key(|c| (c.position, c.id));
+    list.into_iter().map(|c| opt(c.id.0, format!("{}{}", channel_prefix(c.kind), state.channel_name(c.id)))).collect()
+}
+
+/// What a menu lists: its own options, or what the server has.
+fn options_of(state: &crate::state::AppState, lc: &Lcx, c: &Component) -> Vec<Opt> {
+    match c.kind {
+        ct::USER_SELECT => member_opts(state, lc),
+        ct::ROLE_SELECT => role_opts(state, lc),
+        ct::MENTIONABLE_SELECT => {
+            let mut v = role_opts(state, lc);
+            v.extend(member_opts(state, lc));
+            v
+        }
+        ct::CHANNEL_SELECT => channel_opts(state, lc, &c.channel_types),
+        _ => c.options.iter().map(|o| Opt { value: o.value.clone(), label: o.label.clone(), desc: o.description.clone().filter(|d| !d.is_empty()) }).collect(),
+    }
+}
+
+/// What a menu shows chosen when nobody chose yet.
+fn defaults_of(c: &Component) -> Vec<String> {
+    if c.kind == ct::STRING_SELECT {
+        c.options.iter().filter(|o| o.default).map(|o| o.value.clone()).collect()
+    } else {
+        c.default_values.iter().map(|d| d.id.0.to_string()).collect()
+    }
+}
+
+/// (fewest, most) values: Discord's defaults are one and one, at most 25.
+pub(super) fn bounds(c: &Component) -> (usize, usize) {
+    let max = c.max_values.unwrap_or(1).clamp(1, 25) as usize;
+    ((c.min_values.unwrap_or(1) as usize).min(max), max)
+}
+
+/// `chosen` with `value` flipped: a menu that takes one value replaces it, one that takes
+/// several adds up to `max` and removes freely.
+pub(super) fn toggled(chosen: &[String], value: &str, max: usize) -> Vec<String> {
+    if max == 1 {
+        return vec![value.to_owned()];
+    }
+    if chosen.iter().any(|c| c == value) {
+        return chosen.iter().filter(|c| *c != value).cloned().collect();
+    }
+    let mut v = chosen.to_vec();
+    if v.len() < max {
+        v.push(value.to_owned());
+    }
+    v
+}
+
+/// Do two choices hold the same values?
+fn same_set(a: &[String], b: &[String]) -> bool {
+    a.len() == b.len() && a.iter().all(|x| b.contains(x))
+}
+
+/// One row of an open menu: 32 px (44 with a description), a check box for menus that take
+/// several values, a check mark at the right for the chosen one of the others.
+fn option_row(ui: &mut egui::Ui, pal: &Pal, o: &Opt, on: bool, multi: bool, room: bool) -> egui::Response {
+    let h = if o.desc.is_some() { 44.0 } else { 32.0 };
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width().max(200.0), h), Sense::click());
+    let resp = resp.on_hover_cursor(if room || on { CursorIcon::PointingHand } else { CursorIcon::NotAllowed });
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &o.label));
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    let p = ui.painter();
+    if resp.hovered() || resp.has_focus() {
+        p.rect_filled(rect, pal.radius, pal.tk.hover);
+    } else if on && !multi {
+        p.rect_filled(rect, pal.radius, pal.tk.selected);
+    }
+    let mut x = rect.left() + 8.0;
+    if multi {
+        paint_checkbox(p, &pal.tk, Rect::from_min_size(pos2(x, rect.center().y - 8.0), Vec2::splat(16.0)), on, 4.0);
+        x += 24.0;
+    }
+    let color = if room || on { pal.text } else { pal.muted };
+    let width = rect.right() - x - 28.0;
+    let g = p.layout(o.label.clone(), FontId::proportional(pal.ui()), color, width);
+    let top = match &o.desc {
+        Some(_) => rect.top() + 4.0,
+        None => rect.center().y - g.size().y / 2.0,
+    };
+    let below = top + g.size().y;
+    p.galley(pos2(x, top), g, color);
+    if let Some(d) = &o.desc {
+        let g = p.layout(d.clone(), FontId::proportional(pal.meta()), pal.muted, width);
+        p.galley(pos2(x, below), g, pal.muted);
+    }
+    if on && !multi {
+        icons::paint(p, Icon::Check, Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), Vec2::splat(16.0)), pal.text, Color32::TRANSPARENT);
+    }
+    resp
+}
+
+fn select_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &Component) {
+    let Some(custom) = c.custom_id.clone() else { return };
+    let pal = lc.pal;
+    let waiting = cx.state.click_wait_left(msg.id, &custom);
+    if let Some(left) = waiting {
+        ui.ctx().request_repaint_after(left);
+    }
+    let opts = options_of(cx.state, lc, c);
+    let (min, max) = bounds(c);
+    let multi = max > 1;
+    let defaults = defaults_of(c);
+    let key = egui::Id::unique("rc_select").with((msg.id.0, &custom));
+    let open_key = key.with("open");
+    let was_open = ui.data(|d| d.get_temp::<bool>(open_key)).unwrap_or(false);
+    // What is picked lives here while the menu is open or an answer is awaited; then the app's own
+    // defaults show again.
+    let mut chosen: Vec<String> = if was_open || waiting.is_some() { ui.data(|d| d.get_temp(key)).unwrap_or_else(|| defaults.clone()) } else { defaults.clone() };
+    let names: Vec<&str> = chosen.iter().filter_map(|v| opts.iter().find(|o| &o.value == v).map(|o| o.label.as_str())).collect();
+    let text = if names.is_empty() {
+        RichText::new(c.placeholder.clone().filter(|p| !p.is_empty()).unwrap_or_else(|| "Make a selection".into())).color(pal.muted)
+    } else {
+        RichText::new(names.join(", ")).color(pal.text)
+    };
+    let mut send_now: Option<Vec<String>> = None;
+    let mut open_now = false;
+    let search_id = key.with("search");
+    ui.add_enabled_ui(!c.disabled && waiting.is_none(), |ui| {
+        let r = egui::ComboBox::from_id_salt(key)
+            .width(MENU_W.min(ui.available_width()))
+            .selected_text(text)
+            .icon(super::super::user_settings::combo_icon)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show_ui(ui, |ui| {
+                ui.set_min_width(240.0);
+                let mut q: String = if opts.len() > SEARCHABLE { ui.data(|d| d.get_temp(search_id)).unwrap_or_default() } else { String::new() };
+                if opts.len() > SEARCHABLE {
+                    ui.add(egui::TextEdit::singleline(&mut q).hint_text("Search").desired_width(f32::INFINITY));
+                    ui.data_mut(|d| d.insert_temp(search_id, q.clone()));
+                }
+                let q = q.trim().to_lowercase();
+                egui::ScrollArea::vertical().max_height(280.0).auto_shrink([true, true]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    let shown = opts.iter().filter(|o| q.is_empty() || o.label.to_lowercase().contains(&q)).take(LISTED);
+                    for o in shown {
+                        let on = chosen.contains(&o.value);
+                        let room = on || !multi || chosen.len() < max;
+                        if option_row(ui, &pal, o, on, multi, room).clicked() && (room || !multi) {
+                            chosen = toggled(&chosen, &o.value, max);
+                            if !multi {
+                                send_now = Some(chosen.clone());
+                                ui.close();
+                            }
+                        }
+                    }
+                    if opts.is_empty() {
+                        ui.label(RichText::new("Nothing to choose from").color(pal.muted));
+                    }
+                });
+            });
+        open_now = r.inner.is_some();
+    });
+    if multi && was_open && !open_now && !same_set(&chosen, &defaults) {
+        if chosen.len() >= min {
+            send_now = Some(chosen.clone());
+        } else {
+            cx.view.toast(format!("Choose at least {min}"), true);
+        }
+    }
+    ui.data_mut(|d| {
+        d.insert_temp(open_key, open_now);
+        if open_now || send_now.is_some() {
+            d.insert_temp(key, chosen.clone());
+        } else {
+            d.remove_temp::<Vec<String>>(key);
+        }
+    });
+    if let Some(values) = send_now {
+        send(cx, lc, msg, c, Some(values));
+    }
+}
+
 /// `RUSTCORD_MSG_DEMO=components` (offline only): app messages with buttons in every style.
 pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
     if !demo("components") || !crate::config::offline_mode() {
@@ -172,11 +414,20 @@ pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
         guild_id,
         author,
         content: "Release 0.9 is ready. What should happen with it?".into(),
-        timestamp: newest.1,
+        timestamp: newest.1.clone(),
         components: rows,
         ..Message::default()
     };
+    let (id, author) = (Id(m.id.0 + (1 << 22)), m.author.clone());
     list.msgs.push(m);
+    let sopt = |label: &str, value: &str, desc: Option<&str>, default: bool| crate::model::SelectOption { label: label.into(), value: value.into(), description: desc.map(Into::into), default, ..Default::default() };
+    let menu = |kind: u8, custom: &str, placeholder: &str, max: u32| Component { kind, custom_id: Some(custom.into()), placeholder: Some(placeholder.into()), max_values: Some(max), ..Default::default() };
+    let mut colour = menu(ct::STRING_SELECT, "colour", "Pick a colour", 1);
+    colour.options = vec![sopt("Orange", "o", Some("Like the crab"), false), sopt("Blue", "b", None, false), sopt("Green", "g", Some("Go"), false)];
+    let mut tags = menu(ct::STRING_SELECT, "tags", "Choose up to three tags", 3);
+    tags.options = vec![sopt("Bug", "bug", None, true), sopt("Idea", "idea", None, false), sopt("Question", "q", Some("Needs an answer"), false), sopt("Docs", "docs", None, false)];
+    let rows = vec![row(vec![colour]), row(vec![tags]), row(vec![menu(ct::ROLE_SELECT, "role", "Pick a role", 1)]), row(vec![menu(ct::CHANNEL_SELECT, "chan", "Pick a channel", 1)]), row(vec![menu(ct::USER_SELECT, "who", "Pick people", 2)])];
+    list.msgs.push(Message { id, channel_id: ch, guild_id, author, content: "A few questions:".into(), timestamp: newest.1.clone(), components: rows, ..Message::default() });
 }
 
 #[cfg(test)]
@@ -196,6 +447,36 @@ mod tests {
     fn a_premium_button_leads_to_the_stores_page_on_discord() {
         assert_eq!(store_url(Id(5), None), "https://discord.com/application-directory/5/store");
         assert_eq!(store_url(Id(5), Some(Id(9))), "https://discord.com/application-directory/5/store/9");
+    }
+
+    #[test]
+    fn a_menu_takes_one_value_or_up_to_its_maximum() {
+        let none: Vec<String> = Vec::new();
+        assert_eq!(toggled(&["a".into()], "b", 1), vec!["b"], "one value is replaced");
+        assert_eq!(toggled(&none, "a", 2), vec!["a"]);
+        assert_eq!(toggled(&["a".into()], "b", 2), vec!["a", "b"]);
+        assert_eq!(toggled(&["a".into(), "b".into()], "c", 2), vec!["a", "b"], "no more than the maximum");
+        assert_eq!(toggled(&["a".into(), "b".into()], "a", 2), vec!["b"], "a chosen one can always go");
+    }
+
+    #[test]
+    fn bounds_follow_discords_defaults_and_cap() {
+        let c = |min, max| Component { min_values: min, max_values: max, ..Default::default() };
+        assert_eq!(bounds(&c(None, None)), (1, 1));
+        assert_eq!(bounds(&c(Some(0), Some(5))), (0, 5));
+        assert_eq!(bounds(&c(Some(9), Some(3))), (3, 3), "never more required than allowed");
+        assert_eq!(bounds(&c(None, Some(99))), (1, 25));
+    }
+
+    #[test]
+    fn defaults_come_from_the_options_or_the_default_values() {
+        let mut c = Component { kind: ct::STRING_SELECT, options: vec![crate::model::SelectOption { value: "a".into(), default: true, ..Default::default() }, crate::model::SelectOption { value: "b".into(), ..Default::default() }], ..Default::default() };
+        assert_eq!(defaults_of(&c), vec!["a"]);
+        c.kind = ct::ROLE_SELECT;
+        c.default_values = vec![crate::model::DefaultValue { id: Id(7), kind: "role".into() }];
+        assert_eq!(defaults_of(&c), vec!["7"]);
+        assert!(same_set(&["a".into(), "b".into()], &["b".into(), "a".into()]));
+        assert!(!same_set(&["a".into()], &["b".into()]));
     }
 
     #[test]
