@@ -161,7 +161,7 @@ pub(super) fn message_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mu
     let system = !normal_kind(msg.kind);
     let own = lc.me == Some(msg.author.id);
     let moderator = is_moderator(cx.state, lc);
-    let (can_edit, forwardable) = (msg.can_edit(), msg.forwardable());
+    let (can_edit, forwardable, forwarded) = (msg.can_edit(), msg.forwardable(), !msg.message_snapshots.is_empty());
     let content = msg.content.clone();
     let (mid, pinned, flags, kind) = (msg.id, msg.pinned, msg.flags, msg.kind);
     let has_reactions = !msg.reactions.is_empty();
@@ -269,13 +269,15 @@ pub(super) fn message_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mu
             if menu_item(ui, "Copy message link", MenuIcon::Icon(Icon::Link), pal.text) {
                 ctx.copy_text(message_link(lc.guild_id, lc.ch, mid));
             }
-            if can_publish(lc.kind, kind, flags, own && lc.can_send, moderator) && menu_item(ui, "Publish", MenuIcon::Glyph("📢"), pal.text) {
-                cx.view.confirm(
-                    "Publish message",
-                    "This sends the post to every server that follows this channel. It can't be taken back.",
-                    "Publish",
-                    Command::Chat(ChatCommand::Publish { channel_id: lc.ch, message_id: mid }),
-                );
+            if can_publish(lc.kind, kind, flags, own && lc.can_send, moderator, forwarded) && menu_item(ui, "Publish", MenuIcon::Glyph("📢"), pal.text) {
+                // Not destructive: the primary button, not the red one.
+                cx.view.confirm = Some(crate::ui::Confirm {
+                    title: "Publish message".into(),
+                    body: "This sends the post to every server that follows this channel. It can't be taken back.".into(),
+                    button: "Publish".into(),
+                    danger: false,
+                    then: Command::Chat(ChatCommand::Publish { channel_id: lc.ch, message_id: mid }),
+                });
             }
             if (own || moderator) && embeds && menu_item(ui, "Remove embeds", MenuIcon::Glyph("🚫"), pal.text) {
                 let then = Command::Chat(ChatCommand::SuppressEmbeds { channel_id: lc.ch, message_id: mid, flags });
@@ -350,8 +352,8 @@ const IS_CROSSPOST: u64 = 1 << 1;
 
 /// "Publish": a normal post in an announcement channel that went out to no one yet. Your own
 /// need Send Messages (`own_sendable`), other people's Manage Messages (`moderator`).
-fn can_publish(channel_kind: u8, msg_kind: u8, flags: u64, own_sendable: bool, moderator: bool) -> bool {
-    channel_kind == ANNOUNCEMENT && matches!(msg_kind, 0 | 19) && flags & (CROSSPOSTED | IS_CROSSPOST) == 0 && (own_sendable || moderator)
+fn can_publish(channel_kind: u8, msg_kind: u8, flags: u64, own_sendable: bool, moderator: bool, forwarded: bool) -> bool {
+    !forwarded && channel_kind == ANNOUNCEMENT && matches!(msg_kind, 0 | 19) && flags & (CROSSPOSTED | IS_CROSSPOST) == 0 && (own_sendable || moderator)
 }
 
 /// The "View reactions" dialog is open (Esc closes it and nothing else).
@@ -538,13 +540,14 @@ mod tests {
 
     #[test]
     fn publish_shows_once_in_announcement_channels_with_the_right_permission() {
-        assert!(can_publish(5, 0, 0, true, false));
-        assert!(can_publish(5, 19, 0, false, true), "a reply, by a moderator");
-        assert!(!can_publish(0, 0, 0, true, true), "a text channel");
-        assert!(!can_publish(5, 0, 1, true, true), "already published");
-        assert!(!can_publish(5, 0, 2, true, true), "a copy of a followed channel");
-        assert!(!can_publish(5, 7, 0, true, true), "a system message");
-        assert!(!can_publish(5, 0, 0, false, false), "someone else's, no Manage Messages");
+        assert!(can_publish(5, 0, 0, true, false, false));
+        assert!(can_publish(5, 19, 0, false, true, false), "a reply, by a moderator");
+        assert!(!can_publish(0, 0, 0, true, true, false), "a text channel");
+        assert!(!can_publish(5, 0, 1, true, true, false), "already published");
+        assert!(!can_publish(5, 0, 2, true, true, false), "a copy of a followed channel");
+        assert!(!can_publish(5, 7, 0, true, true, false), "a system message");
+        assert!(!can_publish(5, 0, 0, false, false, false), "someone else's, no Manage Messages");
+        assert!(!can_publish(5, 0, 0, true, true, true), "a forward");
     }
 
     #[test]
