@@ -13,7 +13,7 @@ use super::icons::{self, Icon as Vector};
 use super::messages::{menu_item, menu_setup, MenuIcon, Pal};
 use super::{images, UiCx};
 use crate::api::cdn;
-use crate::backend::{ChatCommand, Command};
+use crate::backend::{ChatCommand, Command, SocialCommand};
 use crate::config::MAX_FAVORITE_GIFS;
 use crate::emoji;
 use crate::model::{perm, CustomEmoji, Emoji, GifItem, Id};
@@ -114,6 +114,8 @@ struct Mem {
     anim: Option<String>,
     /// The emoji sections and the hash of what they were built from (rebuilt when it changes).
     sections: Option<(u64, Arc<Vec<Section>>)>,
+    /// Reaction mode: the next pick is a Super Reaction (off on every open).
+    super_react: bool,
 }
 
 /// Temp-memory key of the open marker: `u64` = the pass it opened in (also set by the
@@ -224,13 +226,43 @@ pub(super) fn reaction_contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal,
     ui.set_max_size(size);
     ui.spacing_mut().item_spacing = Vec2::ZERO;
     ui.add_space(12.0);
+    super_row(ui, cx, pal, &mut mem);
     let pick = emoji_tab(ui, cx, pal, &mut mem, ch);
+    // A Super Reaction goes out here, on the message the picker was opened for; the picker closes.
+    if let (Some(Pick::Insert(t)), true, Some((rch, mid))) = (&pick, mem.super_react, cx.view.reaction_picker) {
+        let emoji = if t.starts_with('<') { parse_emoji(t) } else { Some(Emoji { id: None, name: Some(t.clone()), animated: false }) };
+        if let Some(emoji) = emoji {
+            cx.cmd.send(Command::Social(SocialCommand::SetSuperReaction { channel_id: rch, message_id: mid, emoji, add: true }));
+            cx.view.reaction_picker = None;
+        }
+        ctx.data_mut(|d| d.insert_temp(reaction_mem_id(), mem));
+        return None;
+    }
     ctx.data_mut(|d| d.insert_temp(reaction_mem_id(), mem));
     match pick? {
         Pick::Insert(t) if t.starts_with('<') => parse_emoji(&t),
         Pick::Insert(t) => Some(Emoji { id: None, name: Some(t), animated: false }),
         Pick::SendGif(_) => None,
     }
+}
+
+/// "Super Reaction" and its switch over the emoji search: on, the next emoji is sent as a Super
+/// Reaction. Without Nitro the switch is off and says why.
+fn super_row(ui: &mut egui::Ui, cx: &UiCx<'_>, pal: &Pal, mem: &mut Mem) {
+    let allowed = cx.state.me.as_ref().is_some_and(|u| crate::api::super_reactions_allowed(u.premium_type));
+    Frame::new().inner_margin(Margin { left: 12, right: 12, top: 0, bottom: 8 }).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.add(egui::Label::new(egui::RichText::new("Super reaction").color(if allowed { pal.text } else { pal.muted })).selectable(false));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let tip = if allowed { "Send the next emoji as an animated Super Reaction" } else { "Super Reactions come with Nitro" };
+                let mut on = mem.super_react && allowed;
+                let resp = ui.add_enabled_ui(allowed, |ui| super::messages::switch(ui, pal, &mut on, "Super reaction")).inner;
+                resp.on_hover_text(tip).on_disabled_hover_text(tip);
+                mem.super_react = on;
+            });
+        });
+    });
 }
 
 /// The reaction picker is closed: free what it loaded; the next one opens fresh (tone kept).

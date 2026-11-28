@@ -413,6 +413,18 @@ impl ApiClient {
         self.send(Method::DELETE, url, None).await.map(drop)
     }
 
+    /// Super Reactions (`burst`): `PUT /channels/{c}/messages/{m}/reactions/{emoji}/@me?location=Message&type=1`.
+    /// The server refuses it for accounts without Nitro; the UI gates on `super_reactions_allowed`.
+    pub async fn add_super_reaction(&self, channel_id: Id, message_id: Id, emoji: &Emoji) -> Result<(), ApiError> {
+        self.send(Method::PUT, super_reaction_url(channel_id, message_id, emoji, true)?, None).await.map(drop)
+    }
+
+    /// `DELETE /channels/{c}/messages/{m}/reactions/{emoji}/1/@me?location=Message&burst=true`: takes my
+    /// Super Reaction back (a normal removal only ever touches type 0).
+    pub async fn remove_super_reaction(&self, channel_id: Id, message_id: Id, emoji: &Emoji) -> Result<(), ApiError> {
+        self.send(Method::DELETE, super_reaction_url(channel_id, message_id, emoji, false)?, None).await.map(drop)
+    }
+
     /// `thread`: read-state `flags` 3 (IS_GUILD_CHANNEL | IS_THREAD) for types 10/11/12.
     pub async fn ack(&self, channel_id: Id, message_id: Id, thread: bool) -> Result<(), ApiError> {
         let url = Self::url(&["channels", &channel_id.to_string(), "messages", &message_id.to_string(), "ack"]);
@@ -444,6 +456,25 @@ fn send_body(channel_id: Id, content: &str, nonce: &str, reply: Option<&ReplyTo>
         });
     }
     body
+}
+
+/// Nitro (Classic, full or Basic) sends Super Reactions; an account without it does not.
+pub fn super_reactions_allowed(premium_type: u8) -> bool {
+    matches!(premium_type, 1..=3)
+}
+
+/// The Super Reaction route: add is `.../{emoji}/@me?type=1`, remove is `.../{emoji}/1/@me?burst=true`.
+fn super_reaction_url(channel_id: Id, message_id: Id, emoji: &Emoji, add: bool) -> Result<Url, ApiError> {
+    let e = reaction_path_emoji(emoji)?;
+    let (c, m) = (channel_id.to_string(), message_id.to_string());
+    let mut url = if add {
+        ApiClient::url(&["channels", &c, "messages", &m, "reactions", &e, "@me"])
+    } else {
+        ApiClient::url(&["channels", &c, "messages", &m, "reactions", &e, "1", "@me"])
+    };
+    url.query_pairs_mut().append_pair("location", "Message");
+    url.query_pairs_mut().append_pair(if add { "type" } else { "burst" }, if add { "1" } else { "true" });
+    Ok(url)
 }
 
 /// Path segment for a reaction: the unicode emoji itself (the URL builder percent-encodes
@@ -492,6 +523,17 @@ mod tests {
         assert!(url.as_str().ends_with("/reactions/blobcat:123/@me"));
 
         assert!(reaction_path_emoji(&Emoji::default()).is_err());
+    }
+
+    #[test]
+    fn super_reactions_use_type_one_and_follow_nitro() {
+        let fire = Emoji { id: None, name: Some("🔥".into()), animated: false };
+        let path = |add| super_reaction_url(Id(1), Id(2), &fire, add).unwrap();
+        assert_eq!(path(true).as_str(), "https://discord.com/api/v9/channels/1/messages/2/reactions/%F0%9F%94%A5/@me?location=Message&type=1");
+        assert_eq!(path(false).as_str(), "https://discord.com/api/v9/channels/1/messages/2/reactions/%F0%9F%94%A5/1/@me?location=Message&burst=true");
+        assert!(super_reaction_url(Id(1), Id(2), &Emoji::default(), true).is_err());
+        let gate: Vec<bool> = (0..=4).map(super_reactions_allowed).collect();
+        assert_eq!(gate, [false, true, true, true, false], "none, Classic, Nitro, Basic; unknown values stay off");
     }
 
     #[test]

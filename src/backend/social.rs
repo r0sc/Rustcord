@@ -57,6 +57,9 @@ pub enum SocialCommand {
     /// `DELETE /channels/{t}/thread-members/{u}` (MANAGE_THREADS or the creator). Failures only;
     /// the list drops the row at once.
     RemoveThreadMember { thread_id: Id, user_id: Id },
+    /// A Super Reaction (type 1): `add` puts mine on, else takes it back. Nitro only; the UI
+    /// checks `api::super_reactions_allowed`. MESSAGE_REACTION_ADD / _REMOVE (`burst`) carry the result.
+    SetSuperReaction { channel_id: Id, message_id: Id, emoji: Emoji, add: bool },
     /// New forum/media post: cloud uploads against the forum (the `SendWithFiles` pipeline),
     /// then `POST /channels/{forum}/threads` with the first message. Needs SEND_MESSAGES on the
     /// forum; REQUIRE_TAG forums need ≥ 1 tag. -> `ChannelOpened` (the post is opened).
@@ -376,6 +379,14 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
             sink,
             move |api| async move { api.remove_thread_member(thread_id, user_id).await },
             failed("Could not remove the person from the thread"),
+        ),
+        C::SetSuperReaction { channel_id, message_id, emoji, add } => rest(
+            session,
+            sink,
+            move |api| async move {
+                if add { api.add_super_reaction(channel_id, message_id, &emoji).await } else { api.remove_super_reaction(channel_id, message_id, &emoji).await }
+            },
+            failed(if add { "Could not add the Super Reaction" } else { "Could not remove the Super Reaction" }),
         ),
         C::CreateForumPost { channel_id, post } => rest(
             session,
