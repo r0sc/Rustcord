@@ -16,6 +16,7 @@ pub(super) fn media_parts(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &
     demo_files(ui, cx, lc, msg);
     demo_audio(ui, cx, lc, msg);
     demo_code(ui, cx, lc, msg);
+    demo_role_gradient(ui, cx, lc, msg);
     filter::demo(ui, cx, lc, msg);
     super::automod::demo(ui, cx, lc, msg);
     for code in crate::ui::guild_card::invite::codes(&msg.content) {
@@ -90,6 +91,25 @@ fn demo_emoji(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
     ONCE.call_once(|| markdown::demo_emoji_card(if which == Some(0) { mine } else { other }, other));
     let opts = MdOpts { guild_id: lc.guild_id, mentions: &[], id_salt: Id(msg.id.0 ^ 1), color: None, highlight: &[], bg: None };
     markdown::render(ui, cx, &format!("<:ferris:{}> and <:wave:{}>", mine.0, other.0), &opts);
+}
+
+/// `RUSTCORD_MSG_DEMO=rolegradient` (offline only): under the newest message role mentions of a gradient
+/// role, a three-colour one and a solid one, in a server that has ENHANCED_ROLE_COLORS.
+fn demo_role_gradient(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
+    if !crate::config::offline_mode() || !super::demo("rolegradient") || cx.state.messages.get(&lc.ch).and_then(|c| c.msgs.last()).is_none_or(|m| m.id != msg.id) {
+        return;
+    }
+    let Some(g) = lc.guild_id else { return };
+    let ids = [Id(7_700_000_000_000_031), Id(7_700_000_000_000_032), Id(7_700_000_000_000_033)];
+    if let Some(guild) = cx.state.guilds.iter_mut().find(|x| x.id == g).filter(|x| x.roles.iter().all(|r| r.id != ids[0])) {
+        guild.features.push("ENHANCED_ROLE_COLORS".into());
+        let role = |id, name: &str, color: u32, second: Option<u32>, third: Option<u32>| crate::model::Role { id, name: name.into(), color, colors: second.map(|s| crate::model::RoleColors { secondary_color: Some(s), tertiary_color: third }), ..Default::default() };
+        guild.roles.push(role(ids[0], "Sunset", 0xF0_50_30, Some(0x7A_3C_F0), None));
+        guild.roles.push(role(ids[1], "Rainbow", 0xE0_30_30, Some(0x30_C0_60), Some(0x30_60_E0)));
+        guild.roles.push(role(ids[2], "Plain", 0x20_80_C0, None, None));
+    }
+    let opts = MdOpts { guild_id: lc.guild_id, mentions: &[], id_salt: Id(msg.id.0 ^ 6), color: None, highlight: &[], bg: None };
+    markdown::render(ui, cx, &format!("<@&{}> <@&{}> <@&{}> mention roles", ids[0].0, ids[1].0, ids[2].0), &opts);
 }
 
 /// `RUSTCORD_MSG_DEMO=textfile` (offline only): under the newest message uploads whose bytes the

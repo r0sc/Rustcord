@@ -302,7 +302,12 @@ impl Md<'_, '_> {
                         // Readable on its tint over the chat (docs/DESIGN.md §2.4).
                         let fill = c.gamma_multiply(0.18);
                         let on = self.opts.bg.unwrap_or_else(|| self.cx.theme.colors.background.to_color32()).blend(fill);
-                        pill(ui, &name, self.cx.theme.readable_on_pane(c, on), fill, look.size)
+                        // A gradient or holographic role draws as its gradient, like a name in the member list.
+                        let member = Member { roles: vec![*id], ..Default::default() };
+                        match super::members::role_name_style(self.cx, self.opts.guild_id, Id(0), Some(&member), on) {
+                            Some(style) => gradient_pill(ui, &name, self.cx.theme.readable_on_pane(c, on), fill, look.size, &style),
+                            None => pill(ui, &name, self.cx.theme.readable_on_pane(c, on), fill, look.size),
+                        }
                     }
                     None => pill(ui, &name, pal.ink, pal.chip, look.size),
                 };
@@ -528,6 +533,18 @@ fn pill(ui: &mut Ui, text: &str, fg: Color32, fill: Color32, size: f32) -> egui:
         // Hover keeps the fill and underlines the label: 2 px in from both ends, 1 px above the bottom.
         let y = r.rect.bottom() - 1.5;
         ui.painter().hline(r.rect.left() + 2.0..=r.rect.right() - 2.0, y, egui::Stroke::new(1.0, fg));
+    }
+    r
+}
+
+/// `pill` with the text painted in a name style (a role's gradient); `fg` is the fallback colour.
+fn gradient_pill(ui: &mut Ui, text: &str, fg: Color32, fill: Color32, size: f32, style: &crate::model::NameStyle) -> egui::Response {
+    let galley = super::cosmetics::name_galley(ui, &format!("\u{202F}{text}\u{202F}"), FontId::proportional(size), Some(style), fg, f32::INFINITY);
+    let (rect, r) = ui.allocate_exact_size(galley.size(), Sense::click());
+    ui.painter().rect_filled(rect, 4, fill);
+    super::cosmetics::paint_name(ui.painter(), rect.min, galley, Some(style), fg, ui.visuals().dark_mode);
+    if r.hovered() {
+        ui.painter().hline(rect.left() + 2.0..=rect.right() - 2.0, rect.bottom() - 1.5, egui::Stroke::new(1.0, fg));
     }
     r
 }
