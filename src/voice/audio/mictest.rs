@@ -32,8 +32,9 @@ pub struct MicTest {
 
 impl MicTest {
     /// Opens the devices on the test thread and plays the microphone back until dropped.
-    /// A device that fails to open ends the test with `VoiceEvent::Error`.
-    pub fn start(input: Option<String>, output: Option<String>, events: VoiceEvents) -> MicTest {
+    /// A device that fails to open ends the test with `VoiceEvent::Error` and calls `failed`
+    /// (so the owner can drop its handle: a dead test must not keep the call muted).
+    pub fn start(input: Option<String>, output: Option<String>, events: VoiceEvents, failed: impl FnOnce() + Send + 'static) -> MicTest {
         let generation = GENERATION.fetch_add(1, Relaxed) + 1;
         TESTING.store(true, Relaxed);
         let (stop_tx, stop) = std_mpsc::channel::<()>();
@@ -42,10 +43,8 @@ impl MicTest {
         let forward = std::thread::Builder::new().name("rustcord-mictest-ev".into()).spawn(move || ev_rx.iter().for_each(|e| events.send(e)));
         let spawned = std::thread::Builder::new().name("rustcord-mictest".into()).spawn(move || {
             boost_thread();
-            run(input.as_deref(), output.as_deref(), &Events(ev_tx), &stop);
-            if GENERATION.load(Relaxed) == generation {
-                TESTING.store(false, Relaxed);
-            }
+            let opened = run(input.as_deref(), output.as_deref(), &Events(ev_tx), &stop);
+            finish(opened, generation, failed);
             // The meter drops to 0 and the page redraws its button.
             ui.send(VoiceEvent::LocalLevel(0.0));
         });
@@ -56,13 +55,33 @@ impl MicTest {
     }
 }
 
+#[cfg(test)]
+impl MicTest {
+    /// A handle with no thread behind it: what the owner holds after a failed start.
+    pub fn dead() -> MicTest {
+        MicTest { _stop: std_mpsc::channel().0 }
+    }
+}
+
 /// The test ended on purpose (stopped, page left): its flag goes with it.
 pub fn stopped() {
     GENERATION.fetch_add(1, Relaxed);
     TESTING.store(false, Relaxed);
 }
 
-fn run(input: Option<&str>, output: Option<&str>, events: &Events, stop: &std_mpsc::Receiver<()>) {
+/// The thread's end: a test that is still the current one clears the flag, and one that never
+/// got its devices tells its owner.
+fn finish(opened: bool, generation: u32, failed: impl FnOnce()) {
+    if GENERATION.load(Relaxed) == generation {
+        TESTING.store(false, Relaxed);
+        if !opened {
+            failed();
+        }
+    }
+}
+
+/// False when a device would not open.
+fn run(input: Option<&str>, output: Option<&str>, events: &Events, stop: &std_mpsc::Receiver<()>) -> bool {
     let host = cpal::default_host();
     let (mut input, mut output) = match (device::Input::open(&host, input, events), device::Output::open(&host, output, events)) {
         (Ok(i), Ok(o)) => (i, o),
@@ -70,7 +89,7 @@ fn run(input: Option<&str>, output: Option<&str>, events: &Events, stop: &std_mp
             for e in [i.err(), o.err()].into_iter().flatten() {
                 events.send(VoiceEvent::Error(e));
             }
-            return;
+            return false;
         }
     };
     let (mut lb, mut stereo) = (Loopback::default(), Vec::new());
@@ -90,6 +109,7 @@ fn run(input: Option<&str>, output: Option<&str>, events: &Events, stop: &std_mp
             output.write(frame);
         }
     }
+    true
 }
 
 /// The settings the loop reads for every pass.
@@ -195,6 +215,19 @@ mod tests {
         off.drain(PLAIN, &mut b);
         assert!(a[..20].iter().all(|s| *s == 0.0), "RNNoise's first block is silenced");
         assert!(b.iter().any(|s| s.abs() > 0.2), "without it the mic passes unchanged");
+    }
+
+    #[test]
+    fn a_test_that_could_not_open_tells_its_owner_once_and_a_replaced_one_stays_quiet() {
+        let called = std::cell::Cell::new(0);
+        let generation = GENERATION.fetch_add(1, Relaxed) + 1;
+        finish(true, generation, || called.set(called.get() + 1));
+        assert_eq!(called.get(), 0, "an opened test that ended on its own is not a failure");
+        finish(false, generation, || called.set(called.get() + 1));
+        assert_eq!(called.get(), 1);
+        GENERATION.fetch_add(1, Relaxed);
+        finish(false, generation, || called.set(called.get() + 1));
+        assert_eq!(called.get(), 1, "a newer test owns the state now");
     }
 
     #[test]

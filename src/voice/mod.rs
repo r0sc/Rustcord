@@ -528,7 +528,13 @@ impl Manager {
     fn set_mic_test(&mut self, on: bool) {
         self.mic_test = None; // releases the devices first
         if on {
-            self.mic_test = Some(audio::MicTest::start(self.prefs.input.clone(), self.prefs.output.clone(), self.events.clone()));
+            let tx = self.tx.clone();
+            let failed = move || {
+                if let Some(tx) = tx.upgrade() {
+                    let _ = tx.send(Msg::MicTest(false));
+                }
+            };
+            self.mic_test = Some(audio::MicTest::start(self.prefs.input.clone(), self.prefs.output.clone(), self.events.clone(), failed));
         } else {
             audio::mic_test_stopped();
         }
@@ -648,6 +654,15 @@ mod tests {
         let (gw_tx, gw_rx) = mpsc::unbounded_channel();
         m.gateway = Some(gw_tx);
         (m, ev_rx, gw_rx)
+    }
+
+    #[test]
+    fn a_failed_mic_test_does_not_keep_the_call_muted() {
+        let (mut m, _ev, _gw) = manager();
+        m.mic_test = Some(audio::MicTest::dead());
+        assert!(m.audio_config().muted && m.audio_config().deafened, "a running test mutes locally");
+        m.handle(Msg::MicTest(false)); // what the failed thread posts
+        assert!(!m.audio_config().muted && !m.audio_config().deafened);
     }
 
     #[test]
