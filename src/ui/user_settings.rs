@@ -140,7 +140,7 @@ impl Page {
             Page::MyAccount => (
                 "My account",
                 "my-account",
-                "display name username email phone password two-factor 2fa authenticator sms backup codes security keys account standing disable delete",
+                "display name username email phone password two-factor 2fa authenticator sms backup codes security keys account standing disable delete call encryption device key verification code",
             ),
             Page::Profiles => ("Profiles", "profiles", "pronouns about me bio avatar banner colour color"),
             Page::Cosmetics => ("Profile cosmetics", "cosmetics", "avatar decoration profile effect nameplate frame"),
@@ -1026,6 +1026,7 @@ mod tests {
         assert_eq!(hits("upgrade"), [Page::Windows]);
         assert_eq!(hits("install updates"), [Page::Windows], "the Updates rows");
         assert_eq!(hits("authenticator"), [Page::MyAccount]);
+        assert_eq!(hits("device key"), [Page::MyAccount], "Call encryption");
         assert_eq!(hits("avatar").first(), Some(&Page::Profiles), "the upload rows moved to Profiles");
         assert_eq!(hits("").len(), all.len());
         assert!(hits("no such setting").is_empty());

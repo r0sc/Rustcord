@@ -155,13 +155,16 @@ fn call_encryption(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, me: &User) {
             cx.view.toast(format!("Could not save settings: {e}"), true);
         }
     }
-    if cx.settings.call_device_key {
-        let text = "Its private half stays in this computer's credential store, never in a file. Forgetting it makes your next call start a new key, and people you verified are asked again.";
-        if row(ui, pal, "Device key", text, "Forget key", Ok(())).clicked() {
-            match crate::auth::clear_device_key(me.id.0) {
-                Ok(()) => cx.view.toast("Device key forgotten", false),
-                Err(e) => cx.view.toast(e, true),
-            }
+    // Shown while the switch is off too: a key from before stays in the store until it is forgotten.
+    let text = if cx.settings.call_device_key {
+        "Its private half stays in this computer's credential store, never in a file. Forgetting it makes your next call start a new key, and people you verified are asked again."
+    } else {
+        "A key you kept earlier stays in this computer's credential store until you forget it."
+    };
+    if row(ui, pal, "Device key", text, "Forget key", Ok(())).clicked() {
+        match crate::auth::clear_device_key(me.id.0) {
+            Ok(()) => cx.view.toast("Device key forgotten", false),
+            Err(e) => cx.view.toast(e, true),
         }
     }
 }
