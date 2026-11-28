@@ -4,6 +4,9 @@
 //!   and the channels and DMs I can send in (`AppState::forward_targets`); one pick, one
 //!   `ChatCommand::Forward`. `answered` ends the flow with a toast (or the error in the dialog).
 //!
+//! - Share profile (the profile menus) uses the same dialog (`open_share`): the destination list
+//!   is the same, and a pick sends one message with the person's profile link, like typing it.
+//!
 //! Left out on purpose: text sent along, several destinations, partial forwards.
 //! OWNERSHIP: ui-messages.
 
@@ -11,6 +14,7 @@ use super::icons;
 use super::messages::{Pal, focus_ring, paint_radio, preview_text};
 use super::{Modal, UiCx, ViewState, bold, composer, dialog, dialog_buttons, one_line};
 use crate::backend::{ChatCommand, Command};
+use crate::state::PendingMessage;
 use crate::model::{Id, Message, MessageReference, MessageSnapshot, User, channel_type};
 use crate::state::AppState;
 use egui::{FontId, Frame, Label, Margin, Rect, RichText, ScrollArea, Sense, Shape, TextEdit, Vec2, pos2, vec2};
@@ -22,12 +26,37 @@ pub struct ForwardUi {
     dest: Option<Id>,
     busy: bool,
     error: Option<String>,
+    /// Sharing this person's profile instead of a message.
+    share: Option<Id>,
 }
 
 /// Opens the Forward dialog for a message of `channel_id`.
 pub(super) fn open(cx: &mut UiCx<'_>, channel_id: Id, message_id: Id) {
     cx.view.forward_ui = ForwardUi::default();
     cx.view.modal = Some(Modal::Forward { channel_id, message_id });
+}
+
+/// Opens the dialog to share `user`'s profile into a chat (profile menus). The modal slot is the
+/// Forward one; `ForwardUi::share` tells the two apart.
+pub(super) fn open_share(cx: &mut UiCx<'_>, user: Id) {
+    cx.view.forward_ui = ForwardUi { share: Some(user), ..Default::default() };
+    cx.view.modal = Some(Modal::Forward { channel_id: Id(0), message_id: Id(0) });
+}
+
+/// The link a shared profile is sent as.
+fn profile_link(user: Id) -> String {
+    format!("https://discord.com/users/{user}")
+}
+
+/// One ordinary message with the profile link into `dest`, through the composer's pending list
+/// (a failure shows in that chat with its retry).
+fn share(cx: &mut UiCx<'_>, user: Id, dest: Id) {
+    let (nonce, content) = (composer::new_nonce(), profile_link(user));
+    cx.state.pending.push(PendingMessage { nonce: nonce.clone(), channel_id: dest, content: content.clone(), failed: None, reply: None });
+    cx.cmd.send(Command::SendMessage { channel_id: dest, content, nonce, reply: None });
+    let name = cx.state.channel_name(dest);
+    let to = if cx.state.channels.get(&dest).is_some_and(|c| c.is_dm_like()) { name } else { format!("#{name}") };
+    cx.view.toast(format!("Shared the profile in {to}"), false);
 }
 
 fn close(cx: &mut UiCx<'_>) {
@@ -41,10 +70,17 @@ fn close(cx: &mut UiCx<'_>) {
 pub fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>, channel_id: Id, message_id: Id) {
     let pal = Pal::new(cx.theme);
     let theme = cx.theme.clone();
-    let preview = cx.state.messages.get(&channel_id).and_then(|c| c.msgs.iter().find(|m| m.id == message_id)).map(|m| (m.author.display_name().to_owned(), preview_text(cx.state, m)));
+    let sharing = cx.view.forward_ui.share;
+    let preview = match sharing {
+        Some(user) => {
+            let name = cx.state.users.get(&user).or(cx.state.me.as_ref().filter(|m| m.id == user)).map_or_else(|| "Profile".to_owned(), |u| u.display_name().to_owned());
+            Some((name, profile_link(user)))
+        }
+        None => cx.state.messages.get(&channel_id).and_then(|c| c.msgs.iter().find(|m| m.id == message_id)).map(|m| (m.author.display_name().to_owned(), preview_text(cx.state, m))),
+    };
     let targets = cx.state.forward_targets(&cx.view.forward_ui.query, 50);
     let (dest, busy) = (cx.view.forward_ui.dest, cx.view.forward_ui.busy);
-    let resp = dialog(ctx, &theme, "rc_forward", 440.0, "Forward to", |ui| {
+    let resp = dialog(ctx, &theme, "rc_forward", 440.0, if sharing.is_some() { "Share profile to" } else { "Forward to" }, |ui| {
         if let Some((author, text)) = &preview {
             Frame::new().fill(pal.bg).corner_radius(pal.card_radius()).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -73,12 +109,15 @@ pub fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>, channel_id: Id, message_id:
         if let Some(e) = &cx.view.forward_ui.error {
             ui.label(RichText::new(e).size(pal.meta()).color(pal.danger));
         }
-        dialog_buttons(ui, &theme, if busy { "Forwarding…" } else { "Forward" }, false, dest.is_some() && !busy)
+        dialog_buttons(ui, &theme, if busy { "Forwarding…" } else if sharing.is_some() { "Share" } else { "Forward" }, false, dest.is_some() && !busy)
     });
     match resp.inner {
         Some(true) => {
             let ui = &mut cx.view.forward_ui;
-            if let Some(dest) = ui.dest.filter(|_| !ui.busy) {
+            if let (Some(dest), Some(user)) = (ui.dest, ui.share) {
+                share(cx, user, dest);
+                close(cx);
+            } else if let Some(dest) = ui.dest.filter(|_| !ui.busy) {
                 (ui.busy, ui.error) = (true, None);
                 let guild_id = cx.state.channels.get(&channel_id).and_then(|c| c.guild_id);
                 cx.cmd.send(Command::Chat(ChatCommand::Forward { channel_id, guild_id, message_id, dest, nonce: composer::new_nonce() }));
@@ -168,6 +207,11 @@ pub(super) fn demo_author(state: &AppState) -> User {
 
 /// `RUSTCORD_MSG_DEMO=forward`: a forward of the message in the middle of the loaded history.
 pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
+    // `RUSTCORD_MSG_DEMO=share`: the Share profile dialog for the first other user, once.
+    static SHARED: std::sync::Once = std::sync::Once::new();
+    if demo("share") {
+        SHARED.call_once(|| open_share(cx, demo_author(cx.state).id));
+    }
     if !demo("forward") {
         return;
     }
@@ -195,4 +239,14 @@ pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
         ..Message::default()
     };
     list.msgs.push(forward);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shared_profile_is_its_link() {
+        assert_eq!(profile_link(Id(1234)), "https://discord.com/users/1234");
+    }
 }

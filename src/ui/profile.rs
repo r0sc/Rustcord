@@ -816,7 +816,7 @@ fn menu_id() -> egui::Id {
 }
 
 /// Popout footer (§12): Message (my own card: Edit profile), Add Friend (friends.rs, not on
-/// mine), and More: View full profile (profile_modal.rs), Copy user ID in Developer Mode.
+/// mine), and More: View full profile (profile_modal.rs), Share profile (forward.rs), Copy user ID in Developer Mode.
 fn actions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user_id: Id, guild_id: Option<Id>, is_me: bool) {
     Frame::new().inner_margin(Margin { left: 16, right: 16, top: 0, bottom: 16 }).show(ui, |ui| {
         ui.horizontal(|ui| {
@@ -841,6 +841,10 @@ fn actions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user_id: Id, guild_i
                 let text = cx.theme.colors.text.to_color32();
                 if menu_item(ui, "View full profile", MenuIcon::Icon(Icon::Person), text) {
                     profile_modal::open(cx, user_id, guild_id);
+                }
+                if menu_item(ui, "Share profile", MenuIcon::Icon(Icon::Forward), text) {
+                    cx.view.profile_card = None;
+                    super::forward::open_share(cx, user_id);
                 }
                 // Settings > Advanced > Developer Mode.
                 if cx.state.account.settings.developer_mode() {

@@ -226,13 +226,15 @@ pub fn show(ctx: &egui::Context, cx: &mut UiCx<'_>, user_id: Id, guild_id: Optio
 /// Message (the one primary), the friend state, and More (relationship items, Copy user ID).
 fn actions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user_id: Id, is_me: bool) {
     ui.spacing_mut().item_spacing.x = 8.0;
-    if is_me {
-        return;
-    }
     let more = vector_button(ui, pal, Icon::More, "More", 32.0, false, pal.text);
     egui::Popup::menu(&more).show(|ui| {
         menu_setup(ui);
-        super::friends::user_menu_items(ui, cx, user_id);
+        if !is_me {
+            super::friends::user_menu_items(ui, cx, user_id);
+        }
+        if menu_item(ui, "Share profile", MenuIcon::Icon(Icon::Forward), pal.text) {
+            super::forward::open_share(cx, user_id);
+        }
         // Settings > Advanced > Developer Mode.
         let dev = cx.state.account.settings.developer_mode();
         if dev {
@@ -242,6 +244,9 @@ fn actions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user_id: Id, is_me: 
             ui.ctx().copy_text(user_id.0.to_string());
         }
     });
+    if is_me {
+        return;
+    }
     super::profile::friend_button(ui, cx, pal, user_id);
     if super::messages::button(ui, pal, Btn::Primary, "Message", true).clicked() {
         super::friends::message_user(cx, user_id);
