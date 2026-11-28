@@ -7,11 +7,11 @@
 //! state. The mentions list is dropped when it closes.
 //! OWNERSHIP: friends/DMs/inbox/profile engineer (docs/SOCIAL_UI_DESIGN.md).
 
-use super::messages::{Pal, icon_button, jump_to, message_card, sheen, small_button};
+use super::messages::{MenuIcon, Pal, icon_button, jump_to, menu_item, menu_setup, message_card, sheen, small_button};
 use super::sidebar::{self, badge, dm_avatar_at, empty_state};
 use super::icons::{self, Icon};
 use super::{UiCx, bold, one_line};
-use crate::backend::{ChatCommand, Command, ConnState, MentionFilter, SocialCommand};
+use crate::backend::{AccountCommand, ChatCommand, Command, ConnState, MentionFilter, NotificationPatch, SocialCommand, ThreadSettings};
 use crate::model::{Id, channel_type};
 use crate::plugins::link_embeds::{self, Look};
 use crate::saved;
@@ -50,6 +50,12 @@ pub struct InboxUi {
     saved_wait: Option<(Id, Id)>,
     /// The Remind modal's (day, minute); None until it is drawn (then the default).
     pub(super) remind: Option<(u8, u16)>,
+    /// Mentions: the @everyone and @role switches ("this server only" is `this_server`, the
+    /// server is whichever is open when the list loads). Kept while the popout is closed.
+    filter: MentionFilter,
+    this_server: bool,
+    /// Mentions: the card whose mute bell menu is open (its hover bar stays while it is).
+    bell: Option<Id>,
 }
 
 /// Mentions per page (the API allows 1-100).
@@ -165,13 +171,23 @@ fn contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
 
 /// A header tab: tinted while selected or hovered.
 fn tab_pill(ui: &mut egui::Ui, pal: &Pal, text: &str, selected: bool) -> egui::Response {
+    pill(ui, pal, text, selected, egui::Role::Tab)
+}
+
+/// A tab or a switch in the same look.
+fn pill(ui: &mut egui::Ui, pal: &Pal, text: &str, selected: bool, role: egui::Role) -> egui::Response {
     let g = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(pal.size - 1.0), pal.text);
     let (rect, resp) = ui.allocate_exact_size(g.size() + vec2(16.0, 10.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, text));
+    resp.widget_info(|| egui::WidgetInfo::selected(role, ui.is_enabled(), selected, text));
     let hot = resp.hovered() || resp.has_focus();
     let fill = if selected { pal.text.gamma_multiply(0.14) } else if hot { pal.tint() } else { egui::Color32::TRANSPARENT };
     ui.painter().rect_filled(rect, pal.radius, fill);
-    ui.painter().galley(rect.center() - g.size() / 2.0, g, if selected || hot { pal.text } else { pal.muted });
+    // A switch keeps an edge when off, so it never reads as a bare label.
+    if role == egui::Role::CheckBox {
+        ui.painter().rect_stroke(rect, pal.radius, Stroke::new(1.0, pal.tk.rule), egui::StrokeKind::Inside);
+    }
+    let color = if selected || hot { pal.text } else { pal.muted };
+    ui.painter().galley(rect.center() - g.size() / 2.0, g, if ui.is_enabled() { color } else { color.gamma_multiply(0.45) });
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -187,6 +203,12 @@ fn mentions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
     let Some(v) = cx.state.social.mentions.as_ref() else { return };
     let (n, has_more, loading, error) = (v.messages.len(), v.has_more, v.loading, v.error.clone());
     ui.spacing_mut().item_spacing.y = 8.0;
+    filter_bar(ui, cx, pal);
+    // A switch just flipped drops the list; the next pass loads it again.
+    if cx.state.social.mentions.is_none() {
+        ui.ctx().request_repaint();
+        return;
+    }
     if n == 0 {
         if loading {
             ui.add_space(48.0);
@@ -218,7 +240,7 @@ fn mentions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
         if card.clicked() {
             jump = Some((msg.channel_id, msg.id));
         }
-        if ui.rect_contains_pointer(card.rect) {
+        if ui.rect_contains_pointer(card.rect) || cx.view.inbox_ui.bell == Some(msg.id) {
             let bar = Rect::from_min_max(card.rect.left_top() + vec2(0.0, 8.0), card.rect.right_top() + vec2(-8.0, 32.0));
             let mut bar = ui.new_child(UiBuilder::new().max_rect(bar).layout(Layout::right_to_left(Align::Min)));
             bar.spacing_mut().item_spacing.x = 4.0;
@@ -228,6 +250,14 @@ fn mentions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
             }
             if small_button(&mut bar, pal, "Jump", pal.text).clicked() {
                 jump = Some((msg.channel_id, msg.id));
+            }
+            let muted = cx.state.is_channel_muted(msg.channel_id);
+            let bell = icon_button(&mut bar, pal, if muted { "🔕" } else { "🔔" }, "Mute", 24.0, false, pal.text);
+            let open = egui::Popup::menu(&bell).show(|ui| mute_menu(ui, cx, guild_id, msg.channel_id)).is_some();
+            if open {
+                cx.view.inbox_ui.bell = Some(msg.id);
+            } else if cx.view.inbox_ui.bell == Some(msg.id) {
+                cx.view.inbox_ui.bell = None;
             }
         }
     }
@@ -263,6 +293,84 @@ fn mentions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
         cx.view.inbox_open = false;
         jump_to(ui.ctx(), cx, ch, mid);
     }
+}
+
+/// The three switches over the list: this server only, @everyone and @here, @roles. A flip
+/// loads the list again with the new filter.
+fn filter_bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
+    let in_server = cx.state.selected_guild.is_some();
+    let ui_state = &cx.view.inbox_ui;
+    let (mut this_server, mut everyone, mut roles) = (ui_state.this_server && in_server, ui_state.filter.everyone, ui_state.filter.roles);
+    let before = (this_server, everyone, roles);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+        let r = ui.add_enabled_ui(in_server, |ui| pill(ui, pal, "This server only", this_server, egui::Role::CheckBox));
+        let r = r.inner;
+        if r.clicked() {
+            this_server = !this_server;
+        }
+        r.on_hover_text(if in_server { "Only mentions from the open server" } else { "Open a server to filter by it" });
+        if pill(ui, pal, "@everyone", everyone, egui::Role::CheckBox).on_hover_text("Include @everyone and @here").clicked() {
+            everyone = !everyone;
+        }
+        if pill(ui, pal, "@roles", roles, egui::Role::CheckBox).on_hover_text("Include mentions of your roles").clicked() {
+            roles = !roles;
+        }
+    });
+    if (this_server, everyone, roles) != before {
+        let ui_state = &mut cx.view.inbox_ui;
+        ui_state.this_server = this_server;
+        ui_state.filter = MentionFilter { everyone, roles, ..ui_state.filter };
+        cx.state.social.mentions = None;
+        cx.view.inbox_ui.heights = HashMap::new();
+    }
+}
+
+/// The filter a list is asked for: the switches, and the open server when "This server only" is on.
+fn active_filter(base: MentionFilter, this_server: bool, guild: Option<Id>) -> MentionFilter {
+    MentionFilter { guild_id: guild.filter(|_| this_server), ..base }
+}
+
+/// The bell's menu on a mention card: mute the channel (a joined thread: the thread) and the
+/// server, or unmute what is muted. One click, one request.
+fn mute_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, channel: Id) {
+    menu_setup(ui);
+    let thread = cx.state.channels.get(&channel).filter(|c| c.is_thread() && c.member.is_some()).is_some();
+    let (noun, muted) = match (thread, guild_id) {
+        (true, _) => ("thread".to_owned(), cx.state.is_channel_muted(channel)),
+        (false, Some(_)) => (place_name(cx, channel).1, cx.state.is_channel_muted(channel)),
+        (false, None) => ("conversation".to_owned(), cx.state.is_channel_muted(channel)),
+    };
+    if let Some(p) = mute_rows(ui, cx, &noun, muted) {
+        let cmd = if thread {
+            Command::Social(SocialCommand::SetThreadSettings { thread_id: channel, patch: ThreadSettings { muted: p.muted, mute_secs: p.mute_secs, ..Default::default() } })
+        } else {
+            Command::Account(AccountCommand::UpdateChannelOverride { guild_id, channel_id: channel, patch: p })
+        };
+        cx.cmd.send(cmd);
+    }
+    if let Some(g) = guild_id {
+        let muted = cx.state.is_guild_muted(g);
+        if let Some(p) = mute_rows(ui, cx, "server", muted) {
+            cx.cmd.send(Command::Account(AccountCommand::UpdateGuildNotifications { guild_id: Some(g), patch: p }));
+        }
+    }
+}
+
+/// "Mute X ▸" with the durations, or "Unmute X" while muted: what the click asks for.
+fn mute_rows(ui: &mut egui::Ui, cx: &UiCx<'_>, noun: &str, muted: bool) -> Option<NotificationPatch> {
+    let text = cx.theme.colors.text.to_color32();
+    if muted {
+        return menu_item(ui, &format!("Unmute {noun}"), MenuIcon::Icon(Icon::Bell), text).then(|| NotificationPatch { muted: Some(false), ..Default::default() });
+    }
+    let secs = ui
+        .menu_button(RichText::new(format!("Mute {noun}")).color(text), |ui| {
+            menu_setup(ui);
+            super::threads::MUTE_FOR.into_iter().find(|(label, _)| menu_item(ui, label, MenuIcon::Glyph(""), text)).map(|(_, secs)| secs)
+        })
+        .inner
+        .flatten()?;
+    Some(NotificationPatch { muted: Some(true), mute_secs: secs, ..Default::default() })
 }
 
 /// The 16 px line above a run of cards: "#channel in Server" (a thread's icon in front).
@@ -310,7 +418,7 @@ fn place_name(cx: &UiCx<'_>, ch: Id) -> (Option<Icon>, String) {
 
 /// The first page (`RUSTCORD_NAV_DEMO=mentions`: cached messages instead, no request).
 fn start(cx: &mut UiCx<'_>) {
-    let filter = MentionFilter::default();
+    let filter = active_filter(cx.view.inbox_ui.filter, cx.view.inbox_ui.this_server, cx.state.selected_guild);
     if sidebar::nav_demo("mentions") {
         let msgs = cx.state.messages.values().flat_map(|c| c.msgs.iter().rev().take(3)).take(5).cloned().collect();
         cx.state.social.mentions = Some(MentionsView { filter, messages: msgs, ..Default::default() });
@@ -888,6 +996,16 @@ mod tests {
     use super::*;
     use crate::model::{Channel, Guild, Message, User};
     use crate::state::AppState;
+
+    #[test]
+    fn the_mention_filter_follows_the_switches_and_the_open_server() {
+        let base = MentionFilter { guild_id: None, roles: false, everyone: true };
+        assert_eq!(active_filter(base, false, Some(Id(7))), base, "all servers");
+        assert_eq!(active_filter(base, true, Some(Id(7))), MentionFilter { guild_id: Some(Id(7)), ..base });
+        assert_eq!(active_filter(base, true, None), base, "a DM has no server to filter by");
+        let default = InboxUi::default().filter;
+        assert!(default.roles && default.everyone && default.guild_id.is_none(), "everything shows until a switch is turned off");
+    }
 
     #[test]
     fn reminder_text_names_the_author_or_the_place() {
