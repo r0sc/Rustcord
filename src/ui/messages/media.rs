@@ -263,7 +263,8 @@ fn attachments(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
         }
         // Videos play in place (viewer.rs); Full screen opens the lightbox.
         if a.is_video() {
-            let item = super::super::viewer::attachment_item(a);
+            let mut item = super::super::viewer::attachment_item(a);
+            item.hide_save = super::super::viewer::no_download(cx.state, msg.channel_id);
             let top = ui.cursor().min;
             if super::super::viewer::video(ui, cx, &item, max) {
                 open_viewer(ui.ctx(), cx, lc, msg, &item);
@@ -381,7 +382,10 @@ fn merged_images(embeds: &[Embed], i: usize) -> Vec<&EmbedMedia> {
 fn embed(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e: &Embed, idx: usize, extras: &[&EmbedMedia]) {
     let kind = e.kind.as_deref().unwrap_or("rich");
     // gifv and proxied videos play in place, images open the lightbox (viewer.rs).
-    let item = matches!(kind, "image" | "gifv" | "video").then(|| super::super::viewer::embed_item(e)).flatten();
+    let mut item = matches!(kind, "image" | "gifv" | "video").then(|| super::super::viewer::embed_item(e)).flatten();
+    if let Some(it) = item.as_mut() {
+        it.hide_save = super::super::viewer::no_download(cx.state, msg.channel_id);
+    }
     if item.is_some() || matches!(kind, "image" | "gifv") {
         let max = media_box(ui, MAX_MEDIA);
         let size = e.thumbnail.as_ref().or(e.image.as_ref()).or(e.video.as_ref()).map_or(max, |m| fit_size(natural_size(m.width, m.height), max));

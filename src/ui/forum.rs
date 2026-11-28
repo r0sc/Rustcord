@@ -22,7 +22,7 @@ use super::threads::{self, ago, archive_combo, field_label};
 use super::{Modal, UiCx, bold, composer, dialog, dialog_buttons, images, one_line};
 use crate::api::cdn;
 use crate::backend::{Command, ConnState, ForumPost, SocialCommand, ThreadList, ThreadQuery, ThreadSort};
-use crate::model::{Channel, ForumTag, Id, Message, User, channel_type};
+use crate::model::{Channel, DefaultReaction, Emoji, ForumTag, Id, Message, User, channel_type, perm};
 use crate::state::AppState;
 use crate::theme::bold_family;
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
@@ -60,6 +60,11 @@ pub struct ForumUi {
     post_tags: Vec<Id>,
     archive_minutes: u32,
     error: Option<String>,
+    /// The guidelines are open in full.
+    guidelines_open: bool,
+    /// Posts whose default reaction I toggled here: whether it is mine now (the list holds the
+    /// first messages as they were fetched, so the card follows the click itself).
+    reacted: std::collections::HashMap<Id, bool>,
 }
 
 /// The open channel when it is a forum or media channel (`main_layout` shows `show` then).
@@ -90,6 +95,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, forum: Id) {
     let default_sort = if f.default_sort_order == Some(1) { ThreadSort::Created } else { ThreadSort::LastActivity };
     let default_gallery = f.kind == channel_type::GUILD_MEDIA || f.default_forum_layout == Some(2);
     let available: Vec<ForumTag> = f.available_tags.clone();
+    let guidelines = f.topic.clone().filter(|t| !t.trim().is_empty());
     if cx.view.forum_ui.forum != Some(forum) {
         cx.view.forum_ui = ForumUi { forum: Some(forum), ..ForumUi::default() };
     }
@@ -102,6 +108,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, forum: Id) {
 
     let bar = Frame::new().inner_margin(Margin { left: 16, right: 16, top: 12, bottom: 10 }).show(ui, |ui| {
         top_bar(ui, cx, &pal, forum, (default_sort, default_gallery), &available);
+        if let Some(text) = &guidelines {
+            guidelines_box(ui, cx, &pal, text);
+        }
     });
     let r = bar.response.rect;
     ui.painter().hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, pal.tk.rule));
@@ -160,6 +169,43 @@ fn top_bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, forum: Id, defaults:
             tag_filter(ui, cx, pal, available);
         }
     });
+}
+
+/// Collapsed guidelines show this many lines.
+const GUIDELINE_ROWS: usize = 3;
+
+/// The guidelines (the channel's topic) as plain text: markers out, line breaks kept.
+fn guideline_text(topic: &str) -> String {
+    let lines: Vec<String> = topic
+        .trim()
+        .lines()
+        .map(|l| l.chars().filter(|c| !matches!(c, '*' | '_' | '`' | '~' | '|')).collect::<String>().trim().trim_start_matches('>').trim().to_owned())
+        .collect();
+    lines.join("\n")
+}
+
+/// The forum's guidelines under the search row: three lines, with Show more / Show less when
+/// the text is longer.
+fn guidelines_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, topic: &str) {
+    let text = guideline_text(topic);
+    let font = FontId::proportional(pal.meta());
+    let open = cx.view.forum_ui.guidelines_open;
+    let mut toggle = false;
+    ui.add_space(8.0);
+    Frame::new().fill(pal.surface).corner_radius(pal.card_radius()).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.add(Label::new(RichText::new("Guidelines").font(FontId::new(pal.meta(), bold_family())).color(pal.muted)).selectable(false));
+        let width = ui.available_width();
+        let long = ui.painter().layout(text.clone(), font.clone(), pal.text, width).rows.len() > GUIDELINE_ROWS;
+        let mut job = LayoutJob::single_section(text, TextFormat::simple(font, pal.text));
+        job.wrap = TextWrapping { max_width: width, max_rows: if open || !long { usize::MAX } else { GUIDELINE_ROWS }, break_anywhere: false, overflow_character: Some('…') };
+        ui.add(Label::new(job).selectable(true));
+        if long && small_button(ui, pal, if open { "Show less" } else { "Show more" }, pal.text).clicked() {
+            toggle = true;
+        }
+    });
+    cx.view.forum_ui.guidelines_open ^= toggle;
 }
 
 /// Tag filter pills (any of the picked tags), in one scrolling row.
@@ -336,6 +382,33 @@ struct PostInfo {
     author: Option<User>,
     snippet: String,
     image: Option<String>,
+    /// The forum's default reaction on this post: the emoji, its count and whether it is mine.
+    reaction: Option<PostReaction>,
+}
+
+/// The default reaction button of a card.
+struct PostReaction {
+    emoji: Emoji,
+    count: u32,
+    me: bool,
+    /// ADD_REACTIONS here (removing my own never needs it).
+    can_add: bool,
+}
+
+/// Whether `e` is the forum's default reaction `d`.
+fn is_default(e: &Emoji, d: &DefaultReaction) -> bool {
+    match d.emoji_id {
+        Some(id) => e.id == Some(id),
+        None => e.id.is_none() && e.name.is_some() && e.name == d.emoji_name,
+    }
+}
+
+/// The count and mine-ness after my click here: it adds or takes away my one reaction.
+fn after_click(count: u32, me: bool, now_mine: Option<bool>) -> (u32, bool) {
+    match now_mine {
+        Some(mine) if mine != me => (if mine { count + 1 } else { count.saturating_sub(1) }, mine),
+        _ => (count, me),
+    }
 }
 
 fn post_info(cx: &UiCx<'_>, id: Id, thumb: (u32, u32)) -> Option<PostInfo> {
@@ -355,7 +428,67 @@ fn post_info(cx: &UiCx<'_>, id: Id, thumb: (u32, u32)) -> Option<PostInfo> {
         author,
         snippet: first.map(|m| plain(&m.content)).unwrap_or_default(),
         image,
+        reaction: post_reaction(cx, c, first),
     })
+}
+
+/// The default reaction of the forum `post` sits in, with the count on its first message.
+fn post_reaction(cx: &UiCx<'_>, post: &Channel, first: Option<&Message>) -> Option<PostReaction> {
+    let s = &*cx.state;
+    let forum = post.parent_id?;
+    let d = s.channels.get(&forum)?.default_reaction_emoji.as_ref().filter(|d| d.emoji_id.is_some() || d.emoji_name.as_deref().is_some_and(|n| !n.is_empty()))?;
+    let emoji = Emoji { id: d.emoji_id, name: d.emoji_name.clone(), animated: false };
+    let seen = first.and_then(|m| m.reactions.iter().find(|r| is_default(&r.emoji, d)));
+    let (count, me) = after_click(seen.map_or(0, |r| r.count), seen.is_some_and(|r| r.me), cx.view.forum_ui.reacted.get(&post.id).copied());
+    let can_add = s.channel_permissions(forum) & perm::ADD_REACTIONS != 0 && !post.is_archived();
+    Some(PostReaction { emoji, count, me, can_add })
+}
+
+/// The default reaction button, right-aligned on `right` and centred on `y`; the click adds or
+/// removes my reaction on the post's first message (its id is the post's). Returns its width,
+/// so the line next to it can make room.
+fn reaction_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, post: Id, r: &PostReaction, right: f32, y: f32) -> f32 {
+    let count = if r.count > 0 { r.count.to_string() } else { String::new() };
+    let g = ui.painter().layout_no_wrap(count, FontId::new(pal.meta(), crate::theme::medium_family()), pal.text);
+    let tex = r.emoji.id.and_then(|id| super::messages::emoji_texture(ui, cx.images, id, None));
+    let glyph = r.emoji.name.clone().filter(|_| r.emoji.id.is_none()).map(|n| if super::messages::has_emoji_glyph(ui, &n) { n } else { super::messages::NO_GLYPH.to_owned() });
+    let glyph_g = glyph.map(|n| ui.painter().layout_no_wrap(n, FontId::proportional(pal.meta() + 2.0), pal.text));
+    let icon_w = glyph_g.as_ref().map_or(16.0, |g| g.size().x);
+    let w = 16.0 + icon_w + if g.size().x > 0.0 { 6.0 + g.size().x } else { 0.0 };
+    let rect = Rect::from_min_size(pos2(right - w, y - 11.0), vec2(w, 22.0));
+    // Over the card's own click: registered later, so it wins the pointer.
+    let resp = ui.interact(rect, ui.make_persistent_id(("forum_react", post.0)), Sense::click());
+    let on = r.me;
+    let enabled = on || r.can_add;
+    let hot = resp.hovered() && enabled;
+    let fill = match (on, hot) {
+        (true, false) => pal.tk.chip,
+        (true, true) => pal.tk.chip.blend(pal.tk.hover),
+        (false, true) => pal.surface.blend(pal.tk.hover),
+        _ => pal.surface,
+    };
+    let stroke = if on { Stroke::new(1.0, pal.tk.accent_ink) } else { Stroke::new(1.0, pal.tk.rule) };
+    ui.painter().rect(rect, 11, fill, stroke, egui::StrokeKind::Inside);
+    let x = rect.left() + 8.0;
+    match (tex, glyph_g) {
+        (Some(t), _) => egui::Image::from_texture(t).paint_at(ui, Rect::from_center_size(pos2(x + 8.0, rect.center().y), Vec2::splat(16.0))),
+        (None, Some(gl)) => {
+            let at = pos2(x, rect.center().y - gl.size().y / 2.0);
+            ui.painter().galley(at, gl, pal.text);
+        }
+        (None, None) => {}
+    }
+    if g.size().x > 0.0 {
+        ui.painter().galley(pos2(x + icon_w + 6.0, rect.center().y - g.size().y / 2.0), g, pal.text);
+    }
+    let tip = if on { "Remove your reaction" } else if r.can_add { "React to this post" } else { "You can't add reactions here" };
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, tip));
+    if resp.on_hover_text(tip).on_hover_cursor(CursorIcon::PointingHand).clicked() && enabled {
+        let (channel_id, message_id, emoji) = (post, post, r.emoji.clone());
+        cx.view.forum_ui.reacted.insert(post, !on);
+        cx.cmd.send(if on { Command::RemoveReaction { channel_id, message_id, emoji } } else { Command::AddReaction { channel_id, message_id, emoji } });
+    }
+    w
 }
 
 /// Markdown markers and line breaks out, for a one- or two-line snippet.
@@ -414,7 +547,8 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, id: Id, available: &[Fo
     let job = snippet_job(p.author.as_ref().map(User::display_name), &p.snippet, pal, right - sx);
     let g = ui.painter().layout_job(job);
     ui.painter().galley(pos2(sx, snippet_top), g, pal.muted);
-    footer(ui, pal, &p, available, pos2(inner.left(), inner.bottom() - 9.0), w);
+    let react_w = p.reaction.as_ref().map_or(0.0, |r| reaction_button(ui, cx, pal, id, r, right, inner.bottom() - 9.0) + 8.0);
+    footer(ui, pal, &p, available, pos2(inner.left(), inner.bottom() - 9.0), w - react_w);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &p.title));
     resp.context_menu(|ui| threads::thread_menu(ui, cx, id));
     resp
@@ -467,7 +601,8 @@ fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, id: Id, available: &[Fo
     if p.unread {
         ui.painter().circle_filled(pos2(rect.right() - 12.0, img.bottom() + 12.0), 4.0, pal.text);
     }
-    footer(ui, pal, &p, available, pos2(inner.left(), inner.bottom() - 9.0), inner.width());
+    let react_w = p.reaction.as_ref().map_or(0.0, |r| reaction_button(ui, cx, pal, id, r, inner.right(), inner.bottom() - 9.0) + 8.0);
+    footer(ui, pal, &p, available, pos2(inner.left(), inner.bottom() - 9.0), inner.width() - react_w);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &p.title));
     resp.context_menu(|ui| threads::thread_menu(ui, cx, id));
     resp
@@ -644,5 +779,29 @@ mod tests {
         assert!(same_query(&b, &ThreadQuery { offset: 50, ..b.clone() }), "pages of one search");
         fu.sort = Some(ThreadSort::LastActivity);
         assert_eq!(wanted_query(&fu, ThreadSort::Created).sort, ThreadSort::LastActivity);
+    }
+
+    #[test]
+    fn guidelines_lose_markers_and_keep_lines() {
+        assert_eq!(guideline_text("  **Be kind**\n> no _spam_\n\nUse tags "), "Be kind\nno spam\n\nUse tags");
+    }
+
+    #[test]
+    fn the_default_reaction_matches_by_id_or_name() {
+        let unicode = DefaultReaction { emoji_id: None, emoji_name: Some("🔥".into()) };
+        let custom = DefaultReaction { emoji_id: Some(Id(5)), emoji_name: Some("party".into()) };
+        let e = |id: Option<u64>, name: &str| Emoji { id: id.map(Id), name: Some(name.into()), animated: false };
+        assert!(is_default(&e(None, "🔥"), &unicode) && !is_default(&e(None, "🦀"), &unicode));
+        assert!(!is_default(&e(Some(5), "🔥"), &unicode), "a custom emoji is not the unicode one");
+        assert!(is_default(&e(Some(5), "renamed"), &custom) && !is_default(&e(Some(6), "party"), &custom));
+    }
+
+    #[test]
+    fn my_click_moves_the_count_by_one() {
+        assert_eq!(after_click(3, false, None), (3, false), "nothing clicked: as fetched");
+        assert_eq!(after_click(3, false, Some(true)), (4, true));
+        assert_eq!(after_click(3, true, Some(false)), (2, false));
+        assert_eq!(after_click(3, true, Some(true)), (3, true), "fetched after the add: no double count");
+        assert_eq!(after_click(0, true, Some(false)), (0, false));
     }
 }

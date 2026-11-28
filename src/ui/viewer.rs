@@ -12,7 +12,7 @@ use super::{Modal, UiCx};
 use crate::api::cdn;
 use crate::config::AnimateMode;
 use crate::media::{self, Fail, Opts, Player, State, Status, net};
-use crate::model::{Attachment, Embed, EmbedMedia, Id, Message};
+use crate::model::{Attachment, Embed, EmbedMedia, Id, Message, channel_type};
 use crate::voice::video::VideoKey;
 use egui::{Align2, Color32, CursorIcon, FontId, Key, Modifiers, Rect, Sense, Stroke, Vec2, pos2, vec2};
 use std::collections::{HashMap, HashSet};
@@ -66,6 +66,8 @@ pub struct MediaItem {
     pub natural: Option<Vec2>,
     /// WebM / Matroska: the can't-play card without any request.
     pub unsupported: bool,
+    /// The media channel it sits in hides download options: no Save, no Copy image.
+    pub hide_save: bool,
 }
 
 impl MediaItem {
@@ -163,6 +165,7 @@ pub fn attachment_item(a: &Attachment) -> MediaItem {
         alt: a.alt().map(str::to_owned),
         natural: natural(a.width, a.height),
         unsupported: video && (matches!(ct, "video/webm" | "video/x-matroska") || name.ends_with(".webm") || name.ends_with(".mkv")),
+        hide_save: false,
     }
 }
 
@@ -185,6 +188,7 @@ pub fn embed_item(e: &Embed) -> Option<MediaItem> {
                 filename: net::file_name(&url),
                 alt: None,
                 unsupported: v.content_type.as_deref() == Some("video/webm") || lower.ends_with(".webm"),
+                hide_save: false,
                 play_url: Some(url),
             })
         }
@@ -199,7 +203,7 @@ pub fn embed_image_item(e: &Embed, m: &EmbedMedia) -> Option<MediaItem> {
     let file = m.proxy_url.clone().filter(|p| cdn::is_discord_media_host(p))?;
     let gif = e.kind.as_deref() == Some("gifv") || file.split('?').next().unwrap_or_default().to_ascii_lowercase().ends_with(".gif");
     let open_url = e.url.clone().filter(|u| markdown::is_web_scheme(u)).unwrap_or_else(|| m.url.clone());
-    Some(MediaItem { kind: Kind::Image { gif }, src: Some(Src::Embed(m.clone())), play_url: None, filename: net::file_name(&m.url), alt: None, open_url, file_url: file, natural: natural(m.width, m.height), unsupported: false })
+    Some(MediaItem { kind: Kind::Image { gif }, src: Some(Src::Embed(m.clone())), play_url: None, filename: net::file_name(&m.url), alt: None, open_url, file_url: file, natural: natural(m.width, m.height), unsupported: false, hide_save: false })
 }
 
 /// A message's media in lightbox order: uploads (images and videos, uncovered spoilers only)
@@ -233,15 +237,27 @@ pub fn open(ctx: &egui::Context, cx: &mut UiCx<'_>, msg: &Message, author: Optio
         .collect();
     items.retain(|it| !hidden.contains(&it.file_url));
     let index = items.iter().position(|i| i.file_url == clicked.file_url);
-    let items = if index.is_some() { items } else { vec![clicked.clone()] };
+    let mut items = if index.is_some() { items } else { vec![clicked.clone()] };
+    let hide = no_download(cx.state, msg.channel_id);
+    items.iter_mut().for_each(|it| it.hide_save |= hide);
     open_items(ctx, cx, items, index.unwrap_or(0), author);
+}
+
+/// Channel flag of a media channel: "Hide download options".
+const HIDE_MEDIA_DOWNLOAD_OPTIONS: u64 = 1 << 15;
+
+/// Whether files in `channel` (a media channel or one of its posts) must not offer Save or Copy
+/// image: the media channel asks to hide download options.
+pub fn no_download(state: &crate::state::AppState, channel: Id) -> bool {
+    let media = state.channels.get(&channel).map(|c| if c.is_thread() { c.parent_id.unwrap_or(channel) } else { channel });
+    media.and_then(|m| state.channels.get(&m)).is_some_and(|m| m.kind == channel_type::GUILD_MEDIA && m.flags & HIDE_MEDIA_DOWNLOAD_OPTIONS != 0)
 }
 
 /// ViewIcons: opens the CDN image `url` (an avatar, banner or server icon; `aspect` = width / height,
 /// as these have no stored size) in the lightbox. Animated ones (gif) animate.
 pub fn open_icon(ctx: &egui::Context, cx: &mut UiCx<'_>, url: String, aspect: f32) {
     let gif = url.split('?').next().unwrap_or_default().to_ascii_lowercase().ends_with(".gif");
-    let item = MediaItem { kind: Kind::Image { gif }, src: Some(Src::Url(url.clone())), play_url: None, filename: net::file_name(&url), alt: None, open_url: url.clone(), file_url: url, natural: Some(vec2(1024.0 * aspect.max(1.0), 1024.0 / aspect.min(1.0))), unsupported: false };
+    let item = MediaItem { kind: Kind::Image { gif }, src: Some(Src::Url(url.clone())), play_url: None, filename: net::file_name(&url), alt: None, open_url: url.clone(), file_url: url, natural: Some(vec2(1024.0 * aspect.max(1.0), 1024.0 / aspect.min(1.0))), unsupported: false, hide_save: false };
     open_items(ctx, cx, vec![item], 0, None);
 }
 
@@ -540,7 +556,7 @@ fn player_view(ui: &mut egui::Ui, cx: &mut UiCx<'_>, item: &MediaItem, rect: Rec
         egui::Spinner::new().size(24.0).color(INK).paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(24.0)));
     }
     // Download, top right on hover (inline; the lightbox has it in its top bar).
-    if place == Place::Inline && hover && rect.width() > 120.0 {
+    if place == Place::Inline && hover && rect.width() > 120.0 && !item.hide_save {
         let d = Rect::from_min_size(pos2(rect.right() - 40.0, rect.top() + 8.0), Vec2::splat(32.0));
         if disc(ui, &pal, d, id.with("dl"), Icon::Download, "Save video").clicked() {
             save(&ctx, cx, item);
@@ -818,7 +834,7 @@ fn gifv_view(ui: &mut egui::Ui, cx: &mut UiCx<'_>, item: &MediaItem, rect: Rect,
 /// plays on the user's click. Its `Status::played_ms` is the time it really played on screen.
 #[allow(dead_code, reason = "the Quests area's video modal adopts it")]
 pub fn video_slot(ui: &mut egui::Ui, cx: &mut UiCx<'_>, url: &str, size: Vec2, no_seek_ahead: bool) -> Option<Status> {
-    let item = MediaItem { kind: Kind::Video, src: None, play_url: Some(url.to_owned()), file_url: url.to_owned(), open_url: url.to_owned(), filename: net::file_name(url), alt: None, natural: None, unsupported: false };
+    let item = MediaItem { kind: Kind::Video, src: None, play_url: Some(url.to_owned()), file_url: url.to_owned(), open_url: url.to_owned(), filename: net::file_name(url), alt: None, natural: None, unsupported: false, hide_save: false };
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let opts = Opts { no_seek_ahead, output: cx.settings.voice_output.clone(), ..Opts::default() };
     ensure_player(&ui.ctx().clone(), cx, &item, opts);
@@ -892,11 +908,11 @@ pub fn lightbox(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             ctx.copy_text(item.open_url.clone());
             cx.view.toast("Link copied", false);
         }
-        if matches!(item.kind, Kind::Image { .. }) && messages::vector_button(&mut row, &mp, Icon::Copy, "Copy image", 32.0, false, Color32::WHITE).clicked() {
+        if !item.hide_save && matches!(item.kind, Kind::Image { .. }) && messages::vector_button(&mut row, &mp, Icon::Copy, "Copy image", 32.0, false, Color32::WHITE).clicked() {
             copy_image(ctx, cx, &item);
         }
         let save_tip = if matches!(item.kind, Kind::Image { .. }) { "Save image" } else { "Save video" };
-        if messages::vector_button(&mut row, &mp, Icon::Download, save_tip, 32.0, false, Color32::WHITE).clicked() {
+        if !item.hide_save && messages::vector_button(&mut row, &mp, Icon::Download, save_tip, 32.0, false, Color32::WHITE).clicked() {
             save(ctx, cx, &item);
         }
         // Arrows.
@@ -1128,6 +1144,26 @@ pub(super) fn demo(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, flag: impl Fn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_media_channel_can_hide_download_options() {
+        use crate::model::{Channel, channel_type};
+        let mut s = crate::state::AppState::default();
+        let ch = |id: u64, kind, parent: Option<u64>, flags| Channel { id: Id(id), kind, parent_id: parent.map(Id), flags, ..Default::default() };
+        for c in [
+            ch(1, channel_type::GUILD_MEDIA, None, HIDE_MEDIA_DOWNLOAD_OPTIONS),
+            ch(2, channel_type::PUBLIC_THREAD, Some(1), 0),
+            ch(3, channel_type::GUILD_MEDIA, None, 1 << 4),
+            ch(4, channel_type::PUBLIC_THREAD, Some(3), 0),
+            ch(5, channel_type::GUILD_TEXT, None, HIDE_MEDIA_DOWNLOAD_OPTIONS),
+        ] {
+            s.channels.insert(c.id, c);
+        }
+        assert!(no_download(&s, Id(1)) && no_download(&s, Id(2)), "the channel and its posts");
+        assert!(!no_download(&s, Id(3)) && !no_download(&s, Id(4)), "the flag is off");
+        assert!(!no_download(&s, Id(5)), "only media channels hide");
+        assert!(!no_download(&s, Id(99)), "unknown channel");
+    }
 
     fn att(name: &str, ct: &str) -> Attachment {
         Attachment { filename: name.into(), url: format!("https://cdn.discordapp.com/attachments/1/2/{name}"), proxy_url: format!("https://media.discordapp.net/attachments/1/2/{name}"), content_type: Some(ct.into()), width: Some(100), height: Some(50), ..Default::default() }
