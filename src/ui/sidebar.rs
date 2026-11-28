@@ -684,6 +684,9 @@ pub(super) fn user_context_menu(resp: &egui::Response, cx: &mut UiCx<'_>, user: 
         // voice; more rows (plugins, Developer Mode) scroll instead of leaving the window.
         let max = ui.ctx().content_rect().height() - 16.0;
         dark::menu(ui, cx, |ui, cx| {
+            // An area's ui is only as tall as last frame's contents, and the scroll area takes its height from
+            // it: without this the menu stays about as tall as its first frame was (cut at 400 px) and never grows.
+            ui.set_max_height(max);
             egui::ScrollArea::vertical().max_height(max).show(ui, |ui| user_menu(ui, cx, user, guild_id, at));
         });
         let clicked = ui.ctx().data_mut(|d| d.remove_temp::<Option<egui::LayerId>>(super::messages::menu_click_id())).flatten();
