@@ -775,7 +775,7 @@ fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: &Tile, rect: Rect, (glow, arriv
             }
         }
     }
-    // Disable video / Enable video: their camera is on in the call; this changes only what I see.
+    // Disable video / Enable video (also in their user menu, `video_off`): their camera is on in the call; this changes only what I see.
     if matches!(t.key, TileKey::User(_)) && !t.mine && cx.state.voice.video.remote.contains_key(&VideoKey::User(t.user)) {
         let off = cx.view.call_ui.video_off.contains(&t.user);
         let hot = ui.rect_contains_pointer(rect) || cx.view.call_ui.focus.as_ref() == Some(&t.key);
@@ -794,10 +794,7 @@ fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: &Tile, rect: Rect, (glow, arriv
         let tip = if off { format!("Enable {}'s video", t.name) } else { format!("Disable {}'s video", t.name) };
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &tip));
         if resp.on_hover_text(&tip).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-            let set = &mut cx.view.call_ui.video_off;
-            if !set.remove(&t.user) {
-                set.insert(t.user);
-            }
+            toggle_video(cx, t.user);
         }
     }
     // Also while joining or before the first frame (a watch that never decodes must be stoppable).
@@ -1036,6 +1033,19 @@ fn arrow_button(ui: &mut egui::Ui, rect: Rect, salt: &str, tip: &str, enabled: b
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, tip));
     let resp = if open { resp } else { resp.on_hover_text(tip) };
     if enabled { resp.on_hover_cursor(CursorIcon::PointingHand) } else { resp }
+}
+
+/// Whether `user`'s camera is on in my call (`Some`), and whether I turned it off for me (`true`).
+pub(in crate::ui) fn video_off(cx: &UiCx<'_>, user: Id) -> Option<bool> {
+    cx.state.voice.video.remote.contains_key(&VideoKey::User(user)).then(|| cx.view.call_ui.video_off.contains(&user))
+}
+
+/// Disable video / Enable video for one person: only what I see changes, nothing is sent.
+pub(in crate::ui) fn toggle_video(cx: &mut UiCx<'_>, user: Id) {
+    let set = &mut cx.view.call_ui.video_off;
+    if !set.remove(&user) {
+        set.insert(user);
+    }
 }
 
 #[cfg(test)]

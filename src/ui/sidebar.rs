@@ -710,6 +710,12 @@ fn user_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id, guild_id: Option<Id
         }
         draft.push_str(&format!("<@{}> ", user.0));
     }
+    // Their camera is on in my call: only what I see changes, as on their tile.
+    if let Some(off) = super::call::video_off(cx, user)
+        && menu_item(ui, if off { "Enable video" } else { "Disable video" }, MenuIcon::Icon(if off { Icon::Camera } else { Icon::CameraOff }), text)
+    {
+        super::call::toggle_video(cx, user);
+    }
     // Message, Add Friend (friends.rs); Kick / Ban (server_menu.rs).
     super::friends::user_menu_items(ui, cx, user);
     if let Some(g) = guild_id {
