@@ -1561,9 +1561,10 @@ fn list_contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo
             let date_sep = with_times(&ctx, |t| prev.is_none_or(|p| t.day(p.id) != t.day(m.id)));
             // A folded line ends its group: the next shown message gets its header again.
             let collapsed = hidden_word(cx, m) && !memo.unhidden.contains(&m.id);
-            let fold = rows::fold_at(msgs, i, |x| rows::folded(cx.state, x, &memo.unhidden));
-            let group_start = is_group_start(prev, m, date_sep) || (prev_collapsed && !collapsed && fold == rows::Fold::No);
-            prev_collapsed = collapsed || fold != rows::Fold::No;
+            let fold = rows::fold_at(msgs, i, |x| rows::hider(cx.state, x), &memo.unhidden);
+            // After a fold row (or an opened run's Hide row) the next message gets its header again.
+            let group_start = is_group_start(prev, m, date_sep) || (prev_collapsed && !collapsed && !fold.covers()) || matches!(fold, rows::Fold::Open { .. });
+            prev_collapsed = collapsed || fold.covers();
             // First unread message; at the list top only if nothing older can be paged in.
             let new_sep = lc.unread_after.is_some_and(|b| m.id > b && prev.map_or(!more_before, |p| p.id <= b));
             let revealed = cx.view.revealed_spoilers.iter().filter(|(mid, _)| *mid == m.id).count();
@@ -1931,14 +1932,17 @@ fn message_block(
     if date_sep || new_sep {
         separator(ui, &pal, msg.id, date_sep, new_sep);
     }
-    if fold != rows::Fold::No {
-        if let rows::Fold::First { count, ignored } = fold {
-            if group_start && !date_sep && !new_sep {
-                ui.add_space(if lc.compact { 4.0 } else { cx.settings.message_group_spacing });
-            }
-            let ids: Vec<Id> = shown(cx.state, lc.ch).iter().skip_while(|m| m.id != msg.id).take(count).map(|m| m.id).collect();
-            rows::fold_row(ui, &pal, lc, memo, msg.id, &ids, &rows::fold_label(count, ignored));
+    // A run behind a fold row draws only that row; an opened one a "Hide" row above its first message.
+    let mut spaced = false;
+    if let rows::Fold::First { count, kind } | rows::Fold::Open { count, kind } = fold {
+        if group_start && !date_sep && !new_sep {
+            ui.add_space(if lc.compact { 4.0 } else { cx.settings.message_group_spacing });
+            spaced = true;
         }
+        let ids: Vec<Id> = shown(cx.state, lc.ch).iter().skip_while(|m| m.id != msg.id).take(count).map(|m| m.id).collect();
+        rows::fold_row(ui, &pal, lc, memo, &ids, &rows::fold_label(count, kind), matches!(fold, rows::Fold::Open { .. }));
+    }
+    if fold.covers() {
         return None;
     }
     // A thread's starter stub shows the message the thread was created from.
@@ -1958,8 +1962,8 @@ fn message_block(
         _ => msg,
     };
     let system = system_line(cx.state, lc, msg);
-    // A separator already spaces the group it opens.
-    if group_start && !date_sep && !new_sep {
+    // A separator (or the Hide row above) already spaces the group it opens.
+    if group_start && !date_sep && !new_sep && !spaced {
         ui.add_space(if lc.compact { 4.0 } else { cx.settings.message_group_spacing });
     }
     if collapsed {
@@ -2069,7 +2073,7 @@ fn keyword_covered(cx: &UiCx<'_>, me: Option<Id>, msg: &Message) -> bool {
 
 /// A hidden-word message folded to one thin line; the whole line is a button that shows it.
 fn hidden_row(ui: &mut egui::Ui, pal: &Pal, lc: &Lcx, memo: &mut Memo, msg: &Message) {
-    rows::fold_row(ui, pal, lc, memo, msg.id, &[msg.id], "Hidden message");
+    rows::fold_row(ui, pal, lc, memo, &[msg.id], "Hidden message", false);
 }
 
 /// Whether a picture of a message sits under its cover: a spoiler (unless spoilers are open) or
@@ -4026,7 +4030,19 @@ mod tests {
         for _ in 0..3 {
             h.frame();
         }
-        assert!(!h.texts().iter().any(|t| t.contains("blocked message")), "{:?}", h.texts());
+        // Opened, the run keeps a "Hide" row above its first message and the messages show.
+        let texts = h.texts();
+        assert!(texts.iter().any(|t| t.starts_with("1 blocked message")) && texts.iter().any(|t| t == "Hide") && !texts.iter().any(|t| t == "Show"), "{texts:?}");
+        assert!(texts.iter().any(|t| t.contains("Morning all")), "{texts:?}");
+        // "Hide" is the run's ids leaving `memo.unhidden`: folded again.
+        let mut memo = h.memo();
+        memo.unhidden.clear();
+        h.ctx.data_mut(|d| d.insert_temp(memo_id(), memo));
+        for _ in 0..3 {
+            h.frame();
+        }
+        let texts = h.texts();
+        assert!(texts.iter().any(|t| t == "Show") && !texts.iter().any(|t| t.contains("Morning all")), "{texts:?}");
     }
 
     #[test]

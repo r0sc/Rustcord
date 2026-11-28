@@ -106,44 +106,91 @@ pub(super) fn other_webhook_voice(prev: &Message, m: &Message) -> bool {
     prev.webhook_id != m.webhook_id || (m.webhook_id.is_some() && (prev.author.username != m.author.username || prev.author.avatar != m.author.avatar))
 }
 
-/// Where a message sits in a run of messages from blocked or ignored people that folds into one row.
+/// Whose messages a run holds: blocked people, ignored people or both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum FoldKind {
+    Blocked,
+    Ignored,
+    Mixed,
+}
+
+/// Where a message sits in a run of messages from blocked or ignored people.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Fold {
     No,
-    /// Draws the row: how many messages it covers, and whether all of them are from ignored people.
-    First { count: usize, ignored: bool },
+    /// Draws the row of a folded run: how many messages it covers and whose they are.
+    First { count: usize, kind: FoldKind },
     /// Covered by the row above: draws nothing.
     Rest,
+    /// The first message of a run that was opened with "Show": a "Hide" row goes above it.
+    Open { count: usize, kind: FoldKind },
+}
+
+impl Fold {
+    /// The message draws nothing of its own (it sits behind a fold row).
+    pub(super) fn covers(self) -> bool {
+        matches!(self, Fold::First { .. } | Fold::Rest)
+    }
+}
+
+/// Whether `m`'s author is blocked (`Some(false)`) or ignored (`Some(true)`), opened or not.
+pub(super) fn hider(state: &AppState, m: &Message) -> Option<bool> {
+    state.social.relationships.get(&m.author.id).filter(|r| r.hides_author()).map(|r| r.kind != 2)
 }
 
 /// Whether `m` hides behind a fold: its author is blocked (`Some(false)`) or ignored
 /// (`Some(true)`) and its run was not opened with "Show".
 pub(super) fn folded(state: &AppState, m: &Message, opened: &HashSet<Id>) -> Option<bool> {
-    let r = state.social.relationships.get(&m.author.id).filter(|r| r.hides_author())?;
-    (!opened.contains(&m.id)).then_some(r.kind != 2)
+    hider(state, m).filter(|_| !opened.contains(&m.id))
 }
 
-/// The fold role of `msgs[i]`, given which messages are folded (`Some(ignored)`).
-pub(super) fn fold_at(msgs: &[Message], i: usize, folded: impl Fn(&Message) -> Option<bool>) -> Fold {
-    let Some(first) = msgs.get(i).and_then(&folded) else { return Fold::No };
-    if i > 0 && folded(&msgs[i - 1]).is_some() {
-        return Fold::Rest;
+fn kind_of(ignored: impl IntoIterator<Item = bool>) -> FoldKind {
+    let (mut blocked, mut ignore) = (false, false);
+    for i in ignored {
+        (blocked, ignore) = (blocked || !i, ignore || i);
     }
-    let run = msgs[i + 1..].iter().map_while(&folded).collect::<Vec<_>>();
-    Fold::First { count: run.len() + 1, ignored: first && run.iter().all(|x| *x) }
+    match (blocked, ignore) {
+        (true, true) => FoldKind::Mixed,
+        (_, true) => FoldKind::Ignored,
+        _ => FoldKind::Blocked,
+    }
 }
 
-/// "1 blocked message", "3 ignored messages".
-pub(super) fn fold_label(count: usize, ignored: bool) -> String {
-    format!("{count} {} message{}", if ignored { "ignored" } else { "blocked" }, if count == 1 { "" } else { "s" })
+/// The fold role of `msgs[i]`: `hider` says whether an author is blocked or ignored (`Some(ignored)`),
+/// `opened` which messages were opened with "Show". Every message of such an author is either
+/// behind exactly one fold row or drawn, the first one of an opened run under a "Hide" row.
+pub(super) fn fold_at(msgs: &[Message], i: usize, hider: impl Fn(&Message) -> Option<bool>, opened: &HashSet<Id>) -> Fold {
+    let Some(first) = msgs.get(i).and_then(&hider) else { return Fold::No };
+    // A run: consecutive messages of such authors that are all folded, or all opened.
+    let open = opened.contains(&msgs[i].id);
+    let same = |m: &Message| hider(m).filter(|_| opened.contains(&m.id) == open);
+    if i > 0 && same(&msgs[i - 1]).is_some() {
+        return if open { Fold::No } else { Fold::Rest };
+    }
+    let run: Vec<bool> = msgs[i + 1..].iter().map_while(&same).collect();
+    let (count, kind) = (run.len() + 1, kind_of(std::iter::once(first).chain(run)));
+    if open { Fold::Open { count, kind } } else { Fold::First { count, kind } }
 }
 
-/// The row of a fold: icon, count, "Show". A click opens every message of the run (`ids`).
-pub(super) fn fold_row(ui: &mut egui::Ui, pal: &Pal, lc: &Lcx, memo: &mut Memo, first: Id, ids: &[Id], label: &str) {
-    for id in ids {
+/// "1 blocked message", "3 ignored messages", "2 blocked or ignored messages".
+pub(super) fn fold_label(count: usize, kind: FoldKind) -> String {
+    let who = match kind {
+        FoldKind::Blocked => "blocked",
+        FoldKind::Ignored => "ignored",
+        FoldKind::Mixed => "blocked or ignored",
+    };
+    format!("{count} {who} message{}", if count == 1 { "" } else { "s" })
+}
+
+/// The row of a fold: icon, count, "Show"; `open`: the run is shown and the link says "Hide". A click opens
+/// (or closes again) every message of the run (`ids`, the first one names the row).
+pub(super) fn fold_row(ui: &mut egui::Ui, pal: &Pal, lc: &Lcx, memo: &mut Memo, ids: &[Id], label: &str, open: bool) {
+    let first = ids.first().copied().unwrap_or_default();
+    for id in ids.iter().filter(|_| !open) {
         // Folded: the fade of a later "Show" starts from 0.
         super::super::motion::anim(ui.ctx(), egui::Id::unique("rc_unhidden").with(id.0), false, super::super::motion::FAST, 0.0);
     }
+    let action = if open { "Hide" } else { "Show" };
     let bg = ui.painter().add(Shape::Noop);
     let rect = Frame::new()
         .inner_margin(Margin { left: 16, right: 16, top: 2, bottom: 2 })
@@ -155,7 +202,7 @@ pub(super) fn fold_row(ui: &mut egui::Ui, pal: &Pal, lc: &Lcx, memo: &mut Memo, 
         .rect;
     let line = rect.shrink2(vec2(16.0, 2.0));
     let resp = ui.interact(rect, ui.make_persistent_id(("rc_fold_row", first.0)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Show {label}")));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{action} {label}")));
     let p = ui.painter();
     if resp.hovered() {
         p.set(bg, Shape::rect_filled(rect, 0.0, pal.hover));
@@ -164,7 +211,7 @@ pub(super) fn fold_row(ui: &mut egui::Ui, pal: &Pal, lc: &Lcx, memo: &mut Memo, 
     super::icons::paint(p, Icon::EyeOff, Rect::from_center_size(pos2(icon_x, line.center().y), Vec2::splat(16.0)), pal.muted, pal.bg);
     let meta = pal.meta();
     let text = p.layout_no_wrap(label.to_owned(), FontId::proportional(meta), pal.muted);
-    let show = p.layout_no_wrap("Show".into(), FontId::new(meta, crate::theme::semibold_family()), pal.link);
+    let show = p.layout_no_wrap(action.into(), FontId::new(meta, crate::theme::semibold_family()), pal.link);
     let x = line.left() + lc.gutter();
     let end = x + text.size().x + 8.0;
     p.galley(pos2(x, line.center().y - text.size().y / 2.0), text, pal.muted);
@@ -173,7 +220,13 @@ pub(super) fn fold_row(ui: &mut egui::Ui, pal: &Pal, lc: &Lcx, memo: &mut Memo, 
         focus_ring(ui, pal, rect, 0.0);
     }
     if resp.clicked() {
-        memo.unhidden.extend(ids.iter().copied());
+        if open {
+            for id in ids {
+                memo.unhidden.remove(id);
+            }
+        } else {
+            memo.unhidden.extend(ids.iter().copied());
+        }
         ui.ctx().request_repaint();
     }
 }
@@ -313,29 +366,69 @@ mod tests {
 
     #[test]
     fn blocked_runs_fold_into_one_row() {
+        use FoldKind::*;
         let msg = |author: u64| Message { id: Id(author * 10), author: User { id: Id(author), ..Default::default() }, ..Default::default() };
         // Authors 2 and 3 are blocked, 4 is ignored.
-        let state = |m: &Message| match m.author.id.0 {
+        let hider = |m: &Message| match m.author.id.0 {
             2 | 3 => Some(false),
             4 => Some(true),
             _ => None,
         };
         let msgs: Vec<Message> = [1, 2, 3, 1, 4, 4, 1, 2].into_iter().map(msg).collect();
-        let at = |i| fold_at(&msgs, i, state);
+        let none = HashSet::new();
+        let at = |i| fold_at(&msgs, i, hider, &none);
         assert_eq!(at(0), Fold::No);
-        assert_eq!(at(1), Fold::First { count: 2, ignored: false });
+        assert_eq!(at(1), Fold::First { count: 2, kind: Blocked });
         assert_eq!(at(2), Fold::Rest);
         assert_eq!(at(3), Fold::No);
-        assert_eq!(at(4), Fold::First { count: 2, ignored: true });
+        assert_eq!(at(4), Fold::First { count: 2, kind: Ignored });
         assert_eq!(at(5), Fold::Rest);
         assert_eq!(at(6), Fold::No);
-        assert_eq!(at(7), Fold::First { count: 1, ignored: false });
-        // An opened message leaves the run.
-        let opened = |m: &Message| state(m).filter(|_| m.id != Id(20));
-        assert_eq!(fold_at(&msgs, 1, opened), Fold::No);
-        assert_eq!(fold_at(&msgs, 2, opened), Fold::First { count: 1, ignored: false });
-        assert_eq!(fold_label(1, false), "1 blocked message");
-        assert_eq!(fold_label(3, true), "3 ignored messages");
+        assert_eq!(at(7), Fold::First { count: 1, kind: Blocked });
+        assert_eq!(fold_label(1, Blocked), "1 blocked message");
+        assert_eq!(fold_label(3, Ignored), "3 ignored messages");
+        assert_eq!(fold_label(2, Mixed), "2 blocked or ignored messages");
+    }
+
+    #[test]
+    fn a_mixed_run_is_named_for_both_and_never_loses_a_message() {
+        let msg = |id: u64, author: u64| Message { id: Id(id), author: User { id: Id(author), ..Default::default() }, ..Default::default() };
+        // 2 blocked, 4 ignored: blocked, ignored, ignored, a friend, ignored, blocked.
+        let hider = |m: &Message| match m.author.id.0 {
+            2 => Some(false),
+            4 => Some(true),
+            _ => None,
+        };
+        let msgs: Vec<Message> = [(1, 2), (2, 4), (3, 4), (4, 1), (5, 4), (6, 2)].into_iter().map(|(i, a)| msg(i, a)).collect();
+        let at = |i, opened: &HashSet<Id>| fold_at(&msgs, i, hider, opened);
+        let none = HashSet::new();
+        assert_eq!(at(0, &none), Fold::First { count: 3, kind: FoldKind::Mixed });
+        assert_eq!((at(1, &none), at(2, &none)), (Fold::Rest, Fold::Rest));
+        assert_eq!(at(4, &none), Fold::First { count: 2, kind: FoldKind::Mixed });
+        // "Show" on the first run opens its three messages: Hide above the first, nothing else changes.
+        let opened: HashSet<Id> = [Id(1), Id(2), Id(3)].into();
+        assert_eq!(at(0, &opened), Fold::Open { count: 3, kind: FoldKind::Mixed });
+        assert_eq!((at(1, &opened), at(2, &opened)), (Fold::No, Fold::No));
+        assert_eq!(at(4, &opened), Fold::First { count: 2, kind: FoldKind::Mixed }, "the other run stays folded");
+        // An ignored message arriving after an opened blocked one starts its own folded run.
+        let opened: HashSet<Id> = [Id(1)].into();
+        assert_eq!(at(0, &opened), Fold::Open { count: 1, kind: FoldKind::Blocked });
+        assert_eq!(at(1, &opened), Fold::First { count: 2, kind: FoldKind::Ignored });
+        assert_eq!(at(2, &opened), Fold::Rest);
+        // Whatever is open: every message of a hiding author is behind a fold row or drawn.
+        for mask in 0u8..64 {
+            let opened: HashSet<Id> = (0..6).filter(|b| mask >> b & 1 == 1).map(|b| Id(b + 1)).collect();
+            let mut covered = 0;
+            for (i, m) in msgs.iter().enumerate() {
+                match at(i, &opened) {
+                    Fold::First { count, .. } => covered += count,
+                    Fold::Rest if hider(m).is_none() => panic!("a plain message is no fold"),
+                    _ => {}
+                }
+            }
+            let hidden = msgs.iter().filter(|m| hider(m).is_some() && !opened.contains(&m.id)).count();
+            assert_eq!(covered, hidden, "{opened:?}");
+        }
     }
 
     #[test]
