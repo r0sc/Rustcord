@@ -25,7 +25,7 @@ struct Wire {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct ProtoWire {
-    /// 1 = `PreloadedUserSettings` (2 = frecency, 3 = test settings: not used).
+    /// 1 = `PreloadedUserSettings`, 2 = frecency (favourite GIFs, emoji), 3 = test settings: not used.
     #[serde(rename = "type", deserialize_with = "null_default")]
     kind: u8,
     #[serde(deserialize_with = "null_default")]
@@ -38,9 +38,12 @@ pub(super) fn dispatch(t: &str, b: &[u8]) -> serde_json::Result<Option<GatewayEv
     let w: Wire = data(b)?;
     let user = w.user.filter(|u| !u.id.is_zero() && !w.guild_id.is_zero());
     Ok(match t {
-        "USER_SETTINGS_PROTO_UPDATE" => (w.settings.filter(|s| s.kind == 1))
-            .and_then(|s| settings(&s.proto))
-            .map(|settings| E::UserSettingsProto { settings, partial: w.partial }),
+        "USER_SETTINGS_PROTO_UPDATE" => w.settings.filter(|s| matches!(s.kind, 1 | 2)).and_then(|s| {
+            // Type 2 only fills its own `raw` fields (`FRECENCY` + n): always a partial update of the state's.
+            let (kind, partial) = (s.kind, w.partial || s.kind == 2);
+            let settings = if kind == 2 { frecency(&s.proto, w.partial) } else { settings(&s.proto) };
+            settings.map(|settings| E::UserSettingsProto { settings, partial })
+        }),
         "GUILD_BAN_ADD" => user.map(|user| E::GuildBanAdd { guild_id: w.guild_id, user }),
         "GUILD_BAN_REMOVE" => user.map(|u| E::GuildBanRemove { guild_id: w.guild_id, user_id: u.id }),
         _ => None,
@@ -50,6 +53,11 @@ pub(super) fn dispatch(t: &str, b: &[u8]) -> serde_json::Result<Option<GatewayEv
 /// A base64 `PreloadedUserSettings`, decoded; a bad one is logged and skipped.
 pub(super) fn settings(b64: &str) -> Option<UserSettingsProto> {
     settings_proto::decode(b64).inspect_err(|e| eprintln!("gateway: skipped the settings proto: {e}")).ok()
+}
+
+/// A base64 `FrecencyUserSettings`, decoded; a bad one is logged and skipped.
+fn frecency(b64: &str, partial: bool) -> Option<UserSettingsProto> {
+    settings_proto::decode_frecency(b64, partial).inspect_err(|e| eprintln!("gateway: skipped the frecency settings: {e}")).ok()
 }
 
 #[cfg(test)]
@@ -74,8 +82,26 @@ mod tests {
         }
         let full = ev("USER_SETTINGS_PROTO_UPDATE", r#"{"settings":{"type":1,"proto":""},"partial":false}"#);
         assert!(matches!(full, Some(GatewayEvent::UserSettingsProto { partial: false, .. })));
-        assert!(ev("USER_SETTINGS_PROTO_UPDATE", r#"{"settings":{"type":2,"proto":"WgcKBQoDZG5k"},"partial":true}"#).is_none());
+        assert!(ev("USER_SETTINGS_PROTO_UPDATE", r#"{"settings":{"type":3,"proto":"WgcKBQoDZG5k"},"partial":true}"#).is_none());
         assert!(ev("USER_SETTINGS_PROTO_UPDATE", r#"{"settings":{"type":1,"proto":"Wgc="},"partial":true}"#).is_none(), "bad blob skipped");
+    }
+
+    #[test]
+    fn frecency_update_fills_only_its_own_fields() {
+        use crate::api::settings_proto::{FAVORITE_GIFS, SettingValue, with_values};
+        let v = SettingValue::StrEntry { key: "https://t/a".into(), value: Some(vec![8, 1]) };
+        let blob = with_values("", 2, &[(vec![1], v)]).unwrap();
+        let d = format!(r#"{{"settings":{{"type":2,"proto":"{blob}"}},"partial":false}}"#);
+        match ev("USER_SETTINGS_PROTO_UPDATE", &d) {
+            // Always partial: a full frecency blob must not wipe the preloaded settings' fields.
+            Some(GatewayEvent::UserSettingsProto { settings, partial: true }) => {
+                assert_eq!(settings.raw.keys().copied().collect::<Vec<_>>(), [FAVORITE_GIFS, FAVORITE_GIFS + 4]);
+                assert!(settings.raw[&(FAVORITE_GIFS + 4)].is_empty(), "a full blob empties the field it lacks");
+                assert!(!settings.raw[&FAVORITE_GIFS].is_empty());
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(ev("USER_SETTINGS_PROTO_UPDATE", r#"{"settings":{"type":2,"proto":"!!"},"partial":true}"#).is_none());
     }
 
     #[test]

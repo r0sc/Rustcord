@@ -154,6 +154,7 @@ struct SlashView {
 /// (the channel's when neither).
 pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: bool) {
     let ctx = ui.ctx().clone();
+    pickers::tick(&ctx, cx);
     let pal = Pal::new(cx.theme);
     let r = pal.card_radius();
     // E1: `surface`, the container radius, ~56 px tall at one row; no border (High Contrast

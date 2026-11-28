@@ -28,6 +28,9 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+mod sync;
+pub(super) use sync::{queue_gif, tick};
+
 const CELL: f32 = 40.0;
 const RAIL_W: f32 = 48.0;
 const HEADER_H: f32 = 28.0;
@@ -47,6 +50,10 @@ const TONES: [Color32; 6] = [
     Color32::from_rgb(0xaf, 0x7e, 0x57),
     Color32::from_rgb(0x7c, 0x53, 0x3e),
 ];
+/// The star of a kept GIF (the picker's and chat's).
+pub(super) fn star_color() -> Color32 {
+    TONES[0]
+}
 /// Rail icons of `emoji::CATEGORIES`.
 const CATEGORY_ICONS: [Vector; 8] = [Vector::Smile, Vector::Leaf, Vector::Food, Vector::Ball, Vector::Car, Vector::Bulb, Vector::Heart, Vector::Flag];
 
@@ -466,7 +473,9 @@ pub(super) fn custom_text(e: &CustomEmoji) -> String {
 pub(super) fn record_use(cx: &mut UiCx<'_>, text: &str) {
     let Some(e) = parse_emoji(text.trim()) else { return };
     let key = if e.id.is_some() { text.trim().to_owned() } else { e.name.unwrap_or_default() };
-    bump(&mut cx.settings.frequent_emoji, key);
+    bump(&mut cx.settings.frequent_emoji, key.clone());
+    let count = cx.settings.frequent_emoji.iter().find(|(k, _)| *k == key).map_or(1, |(_, n)| *n);
+    sync::queue_use(&key, count);
     if let Err(err) = cx.settings.save() {
         cx.view.toast(format!("Could not save settings: {err}"), true);
     }
@@ -1008,7 +1017,9 @@ fn gif_grid(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut Mem, item
         });
     });
     if let Some(g) = toggle {
-        toggle_favorite(&mut cx.settings.favorite_gifs, g);
+        let url = g.url.clone();
+        let on = toggle_favorite(&mut cx.settings.favorite_gifs, g.clone());
+        queue_gif(&url, on.then_some(GifItem { category: None, ..g }));
         if let Err(e) = cx.settings.save() {
             cx.view.toast(format!("Could not save settings: {e}"), true);
         }
@@ -1016,15 +1027,17 @@ fn gif_grid(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut Mem, item
     pick
 }
 
-/// Adds `g` first (bounded) or removes it when it is already there.
-fn toggle_favorite(list: &mut Vec<GifItem>, g: GifItem) {
+/// Adds `g` first (bounded) or removes it when it is already there; true when it is a favourite now.
+pub(super) fn toggle_favorite(list: &mut Vec<GifItem>, g: GifItem) -> bool {
     match list.iter().position(|f| f.url == g.url) {
         Some(i) => {
             list.remove(i);
+            false
         }
         None => {
             list.insert(0, GifItem { category: None, ..g });
             list.truncate(MAX_FAVORITE_GIFS);
+            true
         }
     }
 }

@@ -1,6 +1,7 @@
 use super::*;
 
 mod audio;
+mod gif_star;
 pub(in crate::ui) mod filter;
 mod mosaic;
 mod spoiler;
@@ -407,7 +408,9 @@ fn embed(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e: &Embe
             if open {
                 open_viewer(ui.ctx(), cx, lc, msg, &item);
             }
-            targets::note(ui.ctx(), Rect::from_min_max(top, pos2(top.x + max.x, ui.cursor().min.y)), || Some(targets::Target::Media(Box::new(item))));
+            let shown = Rect::from_min_max(top, pos2(top.x + max.x, ui.cursor().min.y));
+            gif_star::show(ui, cx, shown, e, (msg.id, idx));
+            targets::note(ui.ctx(), shown, || Some(targets::Target::Media(Box::new(item))));
         }
         ("image" | "gifv", item) => {
             // Media-only embeds keep the picture in `thumbnail`; gifv without a proxied video has its still.
@@ -417,6 +420,7 @@ fn embed(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, e: &Embe
                 // Only proxied media is shown; third-party hosts are never contacted directly.
                 let Some(url) = cdn::embed_media_url(m, px.x.round() as u32, px.y.round() as u32) else { return };
                 let r = images::fit_image(ui, cx.images, &url, max, natural, kind == "gifv").on_hover_cursor(CursorIcon::PointingHand);
+                gif_star::show(ui, cx, r.rect, e, (msg.id, idx));
                 targets::note(ui.ctx(), r.rect, || item.clone().map(|i| targets::Target::Media(Box::new(i))));
                 if r.clicked()
                     && let Some(item) = item

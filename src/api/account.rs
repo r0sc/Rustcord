@@ -224,8 +224,13 @@ impl ApiClient {
 
     /// GET, `edit`, PATCH (only the edited top-level field); one retry on `out_of_date`.
     async fn edit_settings(&self, edit: impl Fn(&str) -> Result<String, String>) -> Result<(), ApiError> {
+        self.edit_proto("1", edit).await
+    }
+
+    /// `edit_settings` for settings-proto `kind` ("1" preloaded, "2" frecency).
+    async fn edit_proto(&self, kind: &str, edit: impl Fn(&str) -> Result<String, String>) -> Result<(), ApiError> {
         let _one_edit_at_a_time = self.settings_edit.lock().await;
-        let url = || Self::url(&["users", "@me", "settings-proto", "1"]);
+        let url = || Self::url(&["users", "@me", "settings-proto", kind]);
         for _ in 0..2 {
             let current: ProtoAnswer = self.send_json(Method::GET, url(), None).await?;
             let settings = edit(&current.settings).map_err(ApiError::Decode)?;
@@ -264,6 +269,14 @@ impl ApiClient {
     /// (`settings_proto::with_values`). Only Settings pages' own fields, never 14 or 11.1/11.2 (their
     /// own calls above keep their rules).
     pub async fn save_settings(&self, top: u32, values: &[(Vec<u32>, settings_proto::SettingValue)]) -> Result<(), ApiError> {
+        // Fields of the frecency proto (favourite GIFs 2, emoji frecency 6) travel as FRECENCY + n.
+        if top >= settings_proto::FRECENCY {
+            let n = top - settings_proto::FRECENCY;
+            if !matches!(n, 2 | 6) || values.is_empty() {
+                return Err(local("This setting cannot be saved here."));
+            }
+            return self.edit_proto("2", |cur| settings_proto::with_values(cur, n, values)).await;
+        }
         // Of field 11 (status) only 11.3 "Share detected activity" and a timed status (11.1 with
         // its end 11.4); the other status writes have their own calls.
         let status_field = top == 11 && !values.iter().all(|(path, _)| matches!(path.as_slice(), [3] | [1] | [4]));

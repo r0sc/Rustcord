@@ -23,6 +23,11 @@ use crate::model::{CustomStatus, Emoji, GuildFolder, Id, StatusSettings, UserSet
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
+mod frecency;
+pub use frecency::{
+    EMOJI_FRECENCY, FAVORITE_GIFS, FRECENCY, bumped_item, emoji_key, favorite_gif, next_order, read_favorite_gifs, read_item, read_map,
+};
+
 /// `PreloadedUserSettings.status`.
 const STATUS: u32 = 11;
 /// `PreloadedUserSettings.guild_folders`.
@@ -47,6 +52,27 @@ pub fn decode(b64: &str) -> Result<UserSettingsProto, String> {
     })
 }
 
+/// A base64 `FrecencyUserSettings` as a partial `UserSettingsProto` holding fields 2 and 6 under
+/// `FRECENCY + n` in `raw`. A full blob (`partial` false) also empties a field it does not
+/// carry (the last favourite was removed); a partial one leaves it alone.
+pub fn decode_frecency(b64: &str, partial: bool) -> Result<UserSettingsProto, String> {
+    let bytes = from_b64(b64)?;
+    let top = parse(&bytes)?;
+    let mut raw = std::collections::BTreeMap::new();
+    for n in [2, 6] {
+        match merged(&top, n) {
+            Some(b) => {
+                raw.insert(FRECENCY + n, b);
+            }
+            None if !partial => {
+                raw.insert(FRECENCY + n, Vec::new());
+            }
+            None => {}
+        }
+    }
+    Ok(UserSettingsProto { raw, ..Default::default() })
+}
+
 // ----- any other option (Settings pages, docs/SETTINGS_NOTES.md): one value at a path of 1-2
 // subfield numbers inside one top-level field, e.g. 6.17 compact mode or 6.29.2.
 
@@ -68,6 +94,10 @@ pub enum SettingValue {
     /// #8): `value` at `path` inside the value of the entry keyed `key`; the other entries are
     /// kept byte for byte, a missing entry is added.
     Entry { key: u64, path: Vec<u32>, value: Box<SettingValue> },
+    /// One entry of a `map<string, message>` (proto 2's favourite GIFs and emoji frecency, see
+    /// `frecency.rs`): `value` replaces the entry's value message, None removes the entry; the
+    /// other entries are kept byte for byte.
+    StrEntry { key: String, value: Option<Vec<u8>> },
 }
 
 /// The value message of the `map<fixed64, message>` entry `key` in field `num` of `msg`.
@@ -157,6 +187,19 @@ pub fn set_in(msg: &[u8], path: &[u32], value: &SettingValue) -> Result<Vec<u8>,
             put_fixed64(&mut entry, 1, *k);
             put_bytes(&mut entry, 2, &set_in(&old, inner, v)?);
             put_bytes(&mut out, num, &entry);
+        }
+        SettingValue::StrEntry { key: k, value } => {
+            for f in fields.iter().filter(|f| f.num == num) {
+                if !f.bytes().map(parse).transpose()?.is_some_and(|e| string(&e, 1).ok().flatten().as_deref() == Some(k.as_str())) {
+                    out.extend_from_slice(f.raw);
+                }
+            }
+            if let Some(v) = value {
+                let mut entry = Vec::new();
+                put_bytes(&mut entry, 1, k.as_bytes());
+                put_bytes(&mut entry, 2, v);
+                put_bytes(&mut out, num, &entry);
+            }
         }
     }
     Ok(out)
