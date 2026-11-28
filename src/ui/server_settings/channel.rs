@@ -1,6 +1,8 @@
 use super::*;
 use crate::ui::threads::ARCHIVE_AFTER;
 
+mod forum;
+
 /// Slowmode presets (seconds).
 pub(super) const SLOWMODE: [(u32, &str); 14] = [
     (0, "Off"),
@@ -90,6 +92,9 @@ pub(super) fn channel_overview(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: I
                 set(&mut s.channel.default_thread_slowmode, saved, v);
             }
             hint(ui, theme, &format!("How long members wait between messages in new {post}."));
+        }
+        if forum {
+            forum::rows(ui, &pal, theme, ch, state.guild(guild_id).map_or(&[][..], |g| &g.emojis), s, can);
         }
     }
     if !category {

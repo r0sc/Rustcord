@@ -234,6 +234,18 @@ pub struct ChannelPatch {
     pub default_thread_slowmode: Option<u32>,
     /// 0 text / 5 announcement: the announcement switch (servers with the NEWS feature).
     pub kind: Option<u8>,
+    // ----- forum and media channels
+    /// The whole tag list (≤ 20): kept tags carry their id, new ones a draft id
+    /// (`ForumTag::is_draft`) that is not sent.
+    pub available_tags: Option<Vec<crate::model::ForumTag>>,
+    /// The whole flags field (REQUIRE_TAG 1<<4, HIDE_MEDIA_DOWNLOAD_OPTIONS 1<<15): saved bits kept.
+    pub flags: Option<u64>,
+    /// `Some(None)` clears the emoji new posts get as a reaction suggestion.
+    pub default_reaction_emoji: Option<Option<crate::model::DefaultReaction>>,
+    /// 0 latest activity, 1 creation time.
+    pub default_sort_order: Option<u8>,
+    /// 0 not set, 1 list, 2 gallery (forums only).
+    pub default_forum_layout: Option<u8>,
 }
 
 /// One entry of `AccountCommand::ReorderChannels`.

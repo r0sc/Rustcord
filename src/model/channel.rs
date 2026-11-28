@@ -157,7 +157,7 @@ pub struct ThreadMember {
 }
 
 /// One of a forum channel's `available_tags`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ForumTag {
     pub id: Id,
@@ -170,8 +170,18 @@ pub struct ForumTag {
     pub emoji_name: Option<String>,
 }
 
+impl ForumTag {
+    /// Tag ids from this up are drafts of the tag editor (real ids are snowflakes below 2^63).
+    pub const DRAFT_BASE: u64 = 1 << 63;
+
+    /// A tag not saved yet.
+    pub fn is_draft(&self) -> bool {
+        self.id.0 >= Self::DRAFT_BASE
+    }
+}
+
 /// Forum `default_reaction_emoji`: custom (`emoji_id`) or unicode (`emoji_name`).
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DefaultReaction {
     pub emoji_id: Option<Id>,

@@ -31,6 +31,7 @@ const MAX_INVITE_AGE: u32 = 5_184_000;
 const MAX_INVITE_USES: u32 = 100;
 const MAX_SLOWMODE: u32 = 21_600;
 /// `auto_archive_duration` values (minutes): 1 hour, 24 hours, 3 days, 1 week.
+const MAX_FORUM_TAGS: usize = 20;
 const ARCHIVE_MINUTES: [u32; 4] = [60, 1440, 4320, 10_080];
 /// Channel types `POST /guilds/{g}/channels` takes: text, voice, category, announcement, stage, forum.
 const CHANNEL_KINDS: [u8; 6] = [0, 2, 4, 5, 13, 15];
@@ -637,7 +638,43 @@ fn channel_patch_body(p: &ChannelPatch) -> Result<Map<String, Value>, ApiError> 
         }
         m.insert("type".into(), k.into());
     }
+    if let Some(tags) = &p.available_tags {
+        m.insert("available_tags".into(), forum_tags_body(tags)?);
+    }
+    if let Some(f) = p.flags {
+        m.insert("flags".into(), f.into());
+    }
+    if let Some(r) = &p.default_reaction_emoji {
+        let body = r.as_ref().map(|r| json!({ "emoji_id": r.emoji_id, "emoji_name": r.emoji_name }));
+        m.insert("default_reaction_emoji".into(), json!(body));
+    }
+    if let Some(o) = p.default_sort_order {
+        m.insert("default_sort_order".into(), o.min(1).into());
+    }
+    if let Some(l) = p.default_forum_layout {
+        m.insert("default_forum_layout".into(), l.min(2).into());
+    }
     Ok(m)
+}
+
+/// A forum's tags: ≤ 20, names 1-20 characters; draft tags go without an id.
+fn forum_tags_body(tags: &[crate::model::ForumTag]) -> Result<Value, ApiError> {
+    if tags.len() > MAX_FORUM_TAGS {
+        return Err(local("A forum can have at most 20 tags."));
+    }
+    let mut out = Vec::new();
+    for t in tags {
+        let name = t.name.trim();
+        if name.is_empty() || name.chars().count() > 20 {
+            return Err(local("Tag names are 1-20 characters."));
+        }
+        let mut e = json!({ "name": name, "moderated": t.moderated, "emoji_id": t.emoji_id, "emoji_name": t.emoji_name });
+        if !t.is_draft() {
+            e["id"] = json!(t.id);
+        }
+        out.push(e);
+    }
+    Ok(Value::Array(out))
 }
 
 fn channel_positions_body(positions: &[ChannelPosition]) -> Value {
@@ -861,6 +898,31 @@ mod tests {
             Value::Object(channel_patch_body(&c).unwrap()),
             json!({"default_auto_archive_duration":1440,"default_thread_rate_limit_per_user":21600,"type":5})
         );
+        let tag = |id: u64, name: &str, emoji_name: Option<&str>| crate::model::ForumTag { id: Id(id), name: name.into(), emoji_name: emoji_name.map(Into::into), ..Default::default() };
+        let c = ChannelPatch {
+            available_tags: Some(vec![tag(7, " bug ", Some("x")), tag(crate::model::ForumTag::DRAFT_BASE + 1, "idea", None)]),
+            flags: Some(16),
+            default_reaction_emoji: Some(None),
+            default_sort_order: Some(1),
+            default_forum_layout: Some(2),
+            ..Default::default()
+        };
+        assert_eq!(
+            Value::Object(channel_patch_body(&c).unwrap()),
+            json!({
+                "available_tags": [
+                    {"id":"7","name":"bug","moderated":false,"emoji_id":null,"emoji_name":"x"},
+                    {"name":"idea","moderated":false,"emoji_id":null,"emoji_name":null}
+                ],
+                "flags": 16, "default_reaction_emoji": null, "default_sort_order": 1, "default_forum_layout": 2
+            })
+        );
+        let reaction = Some(Some(crate::model::DefaultReaction { emoji_id: Some(Id(5)), emoji_name: Some("party".into()) }));
+        let c = ChannelPatch { default_reaction_emoji: reaction, ..Default::default() };
+        assert_eq!(Value::Object(channel_patch_body(&c).unwrap()), json!({"default_reaction_emoji":{"emoji_id":"5","emoji_name":"party"}}));
+        assert!(channel_patch_body(&ChannelPatch { available_tags: Some(vec![tag(7, " ", None)]), ..Default::default() }).is_err());
+        assert!(channel_patch_body(&ChannelPatch { available_tags: Some(vec![tag(7, &"a".repeat(21), None)]), ..Default::default() }).is_err());
+        assert!(channel_patch_body(&ChannelPatch { available_tags: Some((1..=21).map(|i| tag(i, "t", None)).collect()), ..Default::default() }).is_err());
         assert!(channel_patch_body(&ChannelPatch { default_auto_archive_duration: Some(61), ..Default::default() }).is_err());
         assert!(channel_patch_body(&ChannelPatch { kind: Some(2), ..Default::default() }).is_err(), "only text and announcement switch");
 
