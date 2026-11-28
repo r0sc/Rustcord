@@ -638,6 +638,8 @@ impl AppState {
                 } else {
                     s.proto = settings.raw;
                 }
+                // The song is detected activity too (11.3).
+                crate::now_playing::spotify::allow(s.proto_varint(11, &[3], true).is_none_or(|v| v != 0));
                 if !partial || settings.status.is_some() {
                     s.status = settings.status.unwrap_or_default();
                 }
