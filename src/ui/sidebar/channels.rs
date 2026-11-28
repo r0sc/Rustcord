@@ -1,7 +1,7 @@
 use super::*;
 
 mod pills;
-mod reorder;
+pub(super) mod reorder;
 
 // Channel / DM list
 // ---------------------------------------------------------------------------
@@ -140,6 +140,7 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     demo_long_list(cx.state, guild_id);
     demo_unread(ui.ctx(), cx.state, guild_id);
     pills::demo(cx.state, guild_id);
+    super::lift::demo_owner(cx.state, guild_id);
     reorder::demo(ui.ctx(), cx.state, guild_id);
     let mut items = cx.state.sidebar_channels_with(guild_id, crate::plugins::sidebar::show_hidden());
     if cx.view.hide_muted.contains(&guild_id) {
@@ -542,7 +543,12 @@ fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, plate: &mut Plate, 
     if let (true, Some(drag)) = (voice, resp.dnd_release_payload::<server_menu::VoiceDrag>()) {
         server_menu::drop_voice(cx, &drag, id);
     }
-    resp.widget_info(|| WidgetInfo::selected(Role::Button, supported, selected || connected, &name));
+    let label = format!("{name}{}", lift::lifted_hint(ui.ctx(), id));
+    let was_lifted = lift::is_lifted(ui.ctx(), id);
+    if let Some(g) = guild_id {
+        lift::channel_keys(ui, cx, &resp, row, g, id);
+    }
+    resp.widget_info(|| WidgetInfo::selected(Role::Button, supported, selected || connected, &label));
     resp.context_menu(|ui| channel_menu(ui, cx, id, guild_id, voice.then_some(connected)));
     if !supported {
         resp.on_hover_text("Rustcord can't open this channel type yet.");
@@ -551,7 +557,7 @@ fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, plate: &mut Plate, 
         cx.view.settings_open = false;
         // The call view opens instead of the chat: show its chat column.
         cx.view.call_ui.chat |= connected;
-    } else if resp.clicked() {
+    } else if resp.clicked() && !was_lifted {
         open_channel(cx, id);
     } else if resp.middle_clicked() && !voice {
         super::super::tabs::open(ui.ctx(), cx, id);

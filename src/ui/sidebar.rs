@@ -347,7 +347,7 @@ fn demo_boost(state: &mut AppState) {
 /// (every vector icon over the window, `icons::sheet`), `no-tray` (Linux: the settings page as
 /// without a tray host, `user_settings/app.rs`), `press:<shortcut>` (that key combination,
 /// e.g. `Alt+Down`, pressed once at frame 14 where the focus is; `user_settings::parse` names),
-/// `pills` (with `long-list`, `scroll:<px>`: a mention above and an unread below the list's view: the pills), `channel-drag` (the second text channel is held in a drag: marker line and name at the pointer under `RUSTCORD_POINTER`), `voice-busy` (every voice channel holds the cached users: the server tooltip lists them), `dm-unread` (the first three DMs unread, with 1, 3 and 120 mentions: their tiles under Home), /// `join:<voice channel id>[,leave]` (the call island and the user panel's voice section: join at 2 s, connected at 3 s, muted at 4 s, leave at 6 s), `unread` (3 s after start the open server's last text channel turns unread), `ping-again` (a second `ping` mention 1.5 s later), `long-list` (40 local channels in the open server's first category), `scroll:<px>` (the channel list opens
+/// `pills` (with `long-list`, `scroll:<px>`: a mention above and an unread below the list's view: the pills), `channel-drag` (the second text channel is held in a drag: marker line and name at the pointer under `RUSTCORD_POINTER`), `channel-drag-owner` (I own the open server, for the move checks), `lift-server` / `lift-channel` (the second server / the channel help lifted with Ctrl+D and moved one place down, nothing dropped), `voice-busy` (every voice channel holds the cached users: the server tooltip lists them), `dm-unread` (the first three DMs unread, with 1, 3 and 120 mentions: their tiles under Home), /// `join:<voice channel id>[,leave]` (the call island and the user panel's voice section: join at 2 s, connected at 3 s, muted at 4 s, leave at 6 s), `unread` (3 s after start the open server's last text channel turns unread), `ping-again` (a second `ping` mention 1.5 s later), `long-list` (40 local channels in the open server's first category), `scroll:<px>` (the channel list opens
 /// scrolled by that much), `ping` (3 s after start one mention reaches a server that is not open), `collapsed` (the open server's first category folded at start; a click opens it), `music` / `music:paused` (the user panel's music row with a demo track; the real media session is
 /// not read; a click on Play / Pause flips it).
 pub(super) fn nav_demo(flag: &str) -> bool {
@@ -616,6 +616,9 @@ fn guild_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, badges: &HashMap<I
 
     // "Rust Workshop, boost level 2".
     let label = mark.map_or_else(|| name.clone(), |(_, what)| format!("{name}, {}", what.to_lowercase()));
+    let label = format!("{label}{}", lift::lifted_hint(ui.ctx(), id));
+    let was_lifted = lift::is_lifted(ui.ctx(), id);
+    lift::server_keys(ui, cx, &resp, icon, id);
     resp.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &label));
     if let Some(d) = drag {
         let merge = (d != id && matches!(slot, Slot::Top(_))).then_some(GuildDrop::NewFolder { with: id });
@@ -626,7 +629,7 @@ fn guild_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, badges: &HashMap<I
         let title = if unavailable { format!("{name} (unavailable)") } else { name.clone() };
         side_tooltip_with(&resp, &title, mark.map(|m| m.0), |ui| rail::voice_list(ui, cx, id));
     }
-    if resp.clicked() {
+    if resp.clicked() && !was_lifted {
         cx.state.select_guild(Some(id));
         cx.view.settings_open = false;
     }
@@ -1326,6 +1329,7 @@ pub(super) fn paint_status_text(
 
 mod channels;
 mod dms;
+mod lift;
 mod panel;
 mod rail;
 

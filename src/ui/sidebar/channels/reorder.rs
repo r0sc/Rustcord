@@ -90,6 +90,63 @@ pub(in crate::ui) fn plan_move(s: &AppState, ch: Id, at: At) -> Vec<ChannelPosit
         .collect()
 }
 
+/// Where a lifted channel goes one step up or down: before / after its neighbour of its kind in
+/// its category, or past the end into the neighbouring category with channels (the list's order,
+/// uncategorized channels first). None at the ends of the list.
+pub(in crate::ui) fn step(s: &AppState, ch: Id, up: bool) -> Option<At> {
+    let c = s.channels.get(&ch)?;
+    let guild_id = c.guild_id?;
+    let mine = bucket(c.kind);
+    let run: Vec<Id> = children(s, guild_id, c.parent_id).into_iter().filter(|(_, b)| *b == mine).map(|(id, _)| id).collect();
+    let k = run.iter().position(|id| *id == ch)?;
+    if up && k > 0 {
+        return Some(At::Before(run[k - 1]));
+    }
+    if !up && k + 1 < run.len() {
+        return Some(At::After(run[k + 1]));
+    }
+    // Next container: no category first, then the categories the list shows.
+    let mut cats: Vec<(i32, Id)> = s.channels.values().filter(|c| c.guild_id == Some(guild_id) && c.kind == ct::GUILD_CATEGORY).map(|c| (c.position, c.id)).collect();
+    cats.sort_unstable();
+    let filled = cats.into_iter().map(|(_, id)| Some(id)).filter(|p| !children(s, guild_id, *p).is_empty());
+    let order: Vec<Option<Id>> = std::iter::once(None).chain(filled).collect();
+    let here = order.iter().position(|p| *p == c.parent_id).unwrap_or(0);
+    if up { here.checked_sub(1).map(|i| At::End(order[i])) } else { order.get(here + 1).map(|p| At::Start(*p)) }
+}
+
+/// Every channel's place now: for `restore` and `diff`.
+pub(in crate::ui) fn snapshot(s: &AppState, guild_id: Id) -> Vec<(Id, i32, Option<Id>)> {
+    s.channels.values().filter(|c| c.guild_id == Some(guild_id)).map(|c| (c.id, c.position, c.parent_id)).collect()
+}
+
+/// Puts the channels back where `snapshot` found them.
+pub(in crate::ui) fn restore(s: &mut AppState, was: &[(Id, i32, Option<Id>)]) {
+    for (id, position, parent) in was {
+        if let Some(c) = s.channels.get_mut(id) {
+            (c.position, c.parent_id) = (*position, *parent);
+        }
+    }
+    s.dirty = true;
+}
+
+/// The `ReorderChannels` entries for what changed since `was`: the new numbers, and the new
+/// category of those that changed it.
+pub(in crate::ui) fn diff(s: &AppState, was: &[(Id, i32, Option<Id>)]) -> Vec<ChannelPosition> {
+    let mut out: Vec<_> = (was.iter())
+        .filter_map(|(id, position, parent)| {
+            let now = s.channels.get(id)?;
+            ((now.position, now.parent_id) != (*position, *parent)).then_some(ChannelPosition {
+                id: *id,
+                position: now.position,
+                parent_id: (now.parent_id != *parent).then_some(now.parent_id),
+                lock_permissions: false,
+            })
+        })
+        .collect();
+    out.sort_by_key(|p| p.id);
+    out
+}
+
 /// Shows a move at once (the gateway's channel updates confirm it, or an error says it failed).
 pub(in crate::ui) fn apply(s: &mut AppState, positions: &[ChannelPosition]) {
     for p in positions {
@@ -329,6 +386,34 @@ mod tests {
         moved(&mut s, 1, At::End(Some(Id(100))));
         assert_eq!(order(&s, Some(100)), [5, 2, 3, 1, 4]);
         assert!(plan_move(&s, Id(1), At::Before(Id(100))).is_empty(), "a category is not a spot");
+    }
+
+    #[test]
+    fn steps_cross_into_the_next_category_and_stop_at_the_ends() {
+        let s = state();
+        assert_eq!(step(&s, Id(2), true), Some(At::Before(Id(1))));
+        assert_eq!(step(&s, Id(2), false), Some(At::After(Id(3))));
+        assert_eq!(step(&s, Id(3), false), Some(At::Start(Some(Id(200)))), "last text of the first category: into the next");
+        assert_eq!(step(&s, Id(5), false), None, "the last category's last");
+        assert_eq!(step(&s, Id(5), true), Some(At::End(Some(Id(100)))));
+        assert_eq!(step(&s, Id(1), true), Some(At::End(None)), "first of the first category: out to no category");
+        assert_eq!(step(&s, Id(6), true), None);
+        assert_eq!(step(&s, Id(4), true), Some(At::End(None)), "voice: only voice neighbours count");
+    }
+
+    #[test]
+    fn the_net_move_is_what_diff_reports_and_restore_undoes() {
+        let mut s = state();
+        let was = snapshot(&s, G);
+        moved(&mut s, 1, At::After(Id(2)));
+        moved(&mut s, 1, At::Start(Some(Id(200))));
+        let d = diff(&s, &was);
+        let moved = d.iter().find(|p| p.id == Id(1)).unwrap();
+        assert_eq!((moved.position, moved.parent_id), (0, Some(Some(Id(200)))));
+        assert!(d.iter().all(|p| p.id == Id(1) || p.parent_id.is_none()));
+        restore(&mut s, &was);
+        assert!(diff(&s, &was).is_empty());
+        assert_eq!(order(&s, Some(100)), [1, 2, 3, 4]);
     }
 
     #[test]
