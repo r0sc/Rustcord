@@ -19,6 +19,7 @@ use super::icons::{self, Icon};
 use super::messages::{Pal, icon_button, menu_setup, small_button};
 use super::server_menu::radio_item;
 use super::threads::{self, ago, archive_combo, field_label};
+use super::markdown::{self, MdOpts};
 use super::{Modal, UiCx, bold, composer, dialog, dialog_buttons, images, one_line};
 use crate::api::cdn;
 use crate::backend::{Command, ConnState, ForumPost, SocialCommand, ThreadList, ThreadQuery, ThreadSort};
@@ -109,7 +110,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, forum: Id) {
     let bar = Frame::new().inner_margin(Margin { left: 16, right: 16, top: 12, bottom: 10 }).show(ui, |ui| {
         top_bar(ui, cx, &pal, forum, (default_sort, default_gallery), &available);
         if let Some(text) = &guidelines {
-            guidelines_box(ui, cx, &pal, text);
+            guidelines_box(ui, cx, &pal, forum, text);
         }
     });
     let r = bar.response.rect;
@@ -174,21 +175,9 @@ fn top_bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, forum: Id, defaults:
 /// Collapsed guidelines show this many lines.
 const GUIDELINE_ROWS: usize = 3;
 
-/// The guidelines (the channel's topic) as plain text: markers out, line breaks kept.
-fn guideline_text(topic: &str) -> String {
-    let lines: Vec<String> = topic
-        .trim()
-        .lines()
-        .map(|l| l.chars().filter(|c| !matches!(c, '*' | '_' | '`' | '~' | '|')).collect::<String>().trim().trim_start_matches('>').trim().to_owned())
-        .collect();
-    lines.join("\n")
-}
-
 /// The forum's guidelines under the search row: three lines, with Show more / Show less when
 /// the text is longer.
-fn guidelines_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, topic: &str) {
-    let text = guideline_text(topic);
-    let font = FontId::proportional(pal.meta());
+fn guidelines_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, forum: Id, topic: &str) {
     let open = cx.view.forum_ui.guidelines_open;
     let mut toggle = false;
     ui.add_space(8.0);
@@ -196,11 +185,19 @@ fn guidelines_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, topic: &str) 
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.add(Label::new(RichText::new("Guidelines").font(FontId::new(pal.meta(), bold_family())).color(pal.muted)).selectable(false));
-        let width = ui.available_width();
-        let long = ui.painter().layout(text.clone(), font.clone(), pal.text, width).rows.len() > GUIDELINE_ROWS;
-        let mut job = LayoutJob::single_section(text, TextFormat::simple(font, pal.text));
-        job.wrap = TextWrapping { max_width: width, max_rows: if open || !long { usize::MAX } else { GUIDELINE_ROWS }, break_anywhere: false, overflow_character: Some('…') };
-        ui.add(Label::new(job).selectable(true));
+        // Markdown like the chat's: the text is drawn in a clipped child and the box takes
+        // three rows of it, or all of it when open.
+        let (top, width) = (ui.cursor().min, ui.available_width());
+        let limit = GUIDELINE_ROWS as f32 * ui.fonts_mut(|f| f.row_height(&FontId::proportional(pal.size))) + 4.0;
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(top, vec2(width, 4000.0))));
+        if !open {
+            child.set_clip_rect(child.clip_rect().intersect(Rect::from_min_size(top, vec2(width, limit))));
+        }
+        let guild_id = cx.state.channels.get(&forum).and_then(|c| c.guild_id);
+        markdown::render(&mut child, cx, topic.trim(), &MdOpts { guild_id, mentions: &[], id_salt: forum, color: None, highlight: &[], bg: None });
+        let full = child.min_rect().height();
+        let long = full > limit + 1.0;
+        ui.allocate_rect(Rect::from_min_size(top, vec2(width, if open || !long { full } else { limit })), Sense::hover());
         if long && small_button(ui, pal, if open { "Show less" } else { "Show more" }, pal.text).clicked() {
             toggle = true;
         }
@@ -779,11 +776,6 @@ mod tests {
         assert!(same_query(&b, &ThreadQuery { offset: 50, ..b.clone() }), "pages of one search");
         fu.sort = Some(ThreadSort::LastActivity);
         assert_eq!(wanted_query(&fu, ThreadSort::Created).sort, ThreadSort::LastActivity);
-    }
-
-    #[test]
-    fn guidelines_lose_markers_and_keep_lines() {
-        assert_eq!(guideline_text("  **Be kind**\n> no _spam_\n\nUse tags "), "Be kind\nno spam\n\nUse tags");
     }
 
     #[test]
