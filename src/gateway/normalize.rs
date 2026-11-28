@@ -355,7 +355,10 @@ impl GuildWire {
             g.rules_channel_id = p.rules_channel_id;
         }
         // Only what the UI reads: a big guild lists ~40 features.
-        g.features.retain(|f| matches!(f.as_str(), "VERIFIED" | "PARTNERED" | "ROLE_ICONS" | "ENHANCED_ROLE_COLORS"));
+        // Server marks, role looks, Stage and Media channels (COMMUNITY), sticker and sound slots.
+        g.features.retain(|f| {
+            matches!(f.as_str(), "VERIFIED" | "PARTNERED" | "ROLE_ICONS" | "ENHANCED_ROLE_COLORS" | "COMMUNITY" | "MORE_STICKERS" | "MORE_SOUNDBOARD")
+        });
         // Channels and voice states inside guild dispatches may lack guild_id.
         for c in &mut g.channels {
             c.guild_id = Some(g.id);
@@ -1231,7 +1234,7 @@ mod tests {
               "properties":{"id":"10","name":"N","features":["VERIFIED","NEWS","COMMUNITY","ROLE_ICONS"],"premium_tier":2}}]}}"#,
         );
         let g = &r.data.guilds[0];
-        assert_eq!((g.features.as_slice(), g.premium_tier, g.premium_subscription_count), (&["VERIFIED".to_owned(), "ROLE_ICONS".to_owned()][..], 2, 9));
+        assert_eq!((g.features.as_slice(), g.premium_tier, g.premium_subscription_count), (&["VERIFIED".to_owned(), "COMMUNITY".to_owned(), "ROLE_ICONS".to_owned()][..], 2, 9));
         let out = ev("GUILD_UPDATE", r#"{"id":"10","name":"N","features":["PARTNERED","BANNER"],"premium_tier":1,"premium_subscription_count":3}"#);
         let [GatewayEvent::GuildUpdate(g)] = &out[..] else { panic!("{out:?}") };
         assert_eq!((g.features.as_slice(), g.premium_tier, g.premium_subscription_count), (&["PARTNERED".to_owned()][..], 1, 3));
