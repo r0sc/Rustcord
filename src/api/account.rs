@@ -309,25 +309,13 @@ impl ApiClient {
         self.send(Method::DELETE, Self::url(&["oauth2", "tokens", &token_id.to_string()]), None).await.map(drop)
     }
 
-    /// `GET /safety-hub/@me` -> `account_standing.state` (SETTINGS_NOTES §1 Account).
-    pub async fn account_standing(&self) -> Result<u16, ApiError> {
-        #[derive(Deserialize)]
-        struct Standing {
-            state: u16,
-        }
-        #[derive(Deserialize)]
-        struct Answer {
-            account_standing: Standing,
-        }
-        let a: Answer = self.send_json(Method::GET, Self::url(&["safety-hub", "@me"]), None).await?;
-        Ok(a.account_standing.state)
-    }
-
-    /// The active violations from the same `GET /safety-hub/@me` (UNCONFIRMED fields, see
-    /// `violations_from`); an answer without any gives an empty list.
-    pub async fn standing_violations(&self) -> Result<Vec<crate::model::Violation>, ApiError> {
+    /// `GET /safety-hub/@me` -> `account_standing.state` (SETTINGS_NOTES §1 Account) and the
+    /// active violations of the same answer (UNCONFIRMED fields, see `violations_from`).
+    pub async fn account_standing(&self) -> Result<(u16, Vec<crate::model::Violation>), ApiError> {
         let v: Value = self.send_json(Method::GET, Self::url(&["safety-hub", "@me"]), None).await?;
-        Ok(violations_from(&v))
+        let state = v.pointer("/account_standing/state").and_then(Value::as_u64).and_then(|s| u16::try_from(s).ok());
+        let state = state.ok_or_else(|| ApiError::Decode("no account_standing.state in the answer".into()))?;
+        Ok((state, violations_from(&v)))
     }
 
     /// `GET /users/@me/consent`.

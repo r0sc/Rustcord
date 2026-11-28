@@ -536,7 +536,7 @@ pub enum AccountEvent {
     ConsentsLoaded(Result<crate::model::Consents, String>),
     /// Account Standing: `account_standing.state` (100 all good, 200 limited, 300 very
     /// limited, 400 at risk, 500 suspended).
-    StandingLoaded(Result<u16, String>),
+    StandingLoaded(Result<(u16, Vec<crate::model::Violation>), String>),
     /// Security keys (after a fetch, rename or delete).
     SecurityKeysLoaded(Result<Vec<crate::api::account::SecurityKey>, String>),
     /// Backup codes to show once (`EnableTotp`, `ViewBackupCodes`); `op` as in `Done`.

@@ -323,7 +323,11 @@ impl AppState {
             E::SessionsLoaded(r) => self.account.sessions = Some(r),
             E::AuthorizedAppsLoaded(r) => self.account.authorized_apps = Some(r),
             E::ConsentsLoaded(r) => self.account.consents = Some(r),
-            E::StandingLoaded(r) => self.account.standing = Some(r),
+            E::StandingLoaded(r) => {
+                // One answer carries both: the state and the violations behind it.
+                self.social.standing_details = Some(r.as_ref().map(|(_, v)| v.clone()).map_err(Clone::clone));
+                self.account.standing = Some(r.map(|(state, _)| state));
+            }
             E::SecurityKeysLoaded(r) => self.account.security_keys = Some(r),
             E::Mfa(p) => self.account.mfa = p,
             E::BackupCodes { op, result } => {

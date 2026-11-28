@@ -14,7 +14,7 @@ use super::super::{field_label, finish_op, op_line, op_state};
 use super::open_account_page;
 use crate::api::account::{BackupCode, CodesNonce, MfaKind, otpauth_uri, totp_secret};
 use crate::auth::Secret;
-use crate::backend::{AccountCommand, Command, MfaPrompt, OpKind, SocialCommand};
+use crate::backend::{AccountCommand, Command, MfaPrompt, OpKind};
 use crate::model::{Id, Presence, User};
 use crate::state::account::OpState;
 use crate::ui::icons::Icon;
@@ -269,37 +269,21 @@ fn standing(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ok: Color32, warn: 
     }
 }
 
-/// What is behind a state above 100: the active violations (asked once, when this shows) with when
+/// What is behind a state above 100: the active violations (from the same answer) with when
 /// they end, and the link to Discord's page on the warning system. The fields are unconfirmed, so
 /// no list shows when none were read.
 fn violations(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
-    if !std::mem::replace(&mut cx.state.social.standing_details_asked, true) {
-        cx.cmd.send(Command::Social(SocialCommand::FetchStandingDetails));
-    }
     ui.add_space(8.0);
-    match cx.state.social.standing_details.clone() {
-        None => {
-            ui.add(egui::Spinner::new().size(16.0).color(pal.muted));
+    let list = cx.state.social.standing_details.clone().and_then(Result::ok).unwrap_or_default();
+    if !list.is_empty() {
+        ui.label(RichText::new("Active violations").font(crate::ui::semibold(pal.label())).color(pal.muted));
+    }
+    for v in &list {
+        ui.add(egui::Label::new(RichText::new(&v.description).color(pal.text)).wrap());
+        if let Some(until) = v.expires.as_deref().and_then(until_text) {
+            ui.label(RichText::new(until).size(pal.meta()).color(pal.muted));
         }
-        Some(Err(e)) => {
-            ui.add(egui::Label::new(RichText::new(e).size(pal.meta()).color(pal.danger)).wrap().selectable(true));
-            if button(ui, pal, Btn::Ghost, "Try again", true).clicked() {
-                cx.state.social.standing_details = None;
-                cx.state.social.standing_details_asked = false;
-            }
-        }
-        Some(Ok(list)) => {
-            if !list.is_empty() {
-                ui.label(RichText::new("Active violations").font(crate::ui::semibold(pal.label())).color(pal.muted));
-            }
-            for v in &list {
-                ui.add(egui::Label::new(RichText::new(&v.description).color(pal.text)).wrap());
-                if let Some(until) = v.expires.as_deref().and_then(until_text) {
-                    ui.label(RichText::new(until).size(pal.meta()).color(pal.muted));
-                }
-                ui.add_space(4.0);
-            }
-        }
+        ui.add_space(4.0);
     }
     let about = egui::Button::new(RichText::new("How account standing works").color(pal.link)).frame(false);
     if ui.add(about).on_hover_text("Opens Discord's help page in your browser").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -317,7 +301,6 @@ fn until_text(iso: &str) -> Option<String> {
 fn demo_violations(cx: &mut UiCx<'_>) {
     use crate::model::Violation;
     cx.state.account.standing = Some(Ok(200));
-    cx.state.social.standing_details_asked = true;
     cx.state.social.standing_details = Some(Ok(vec![
         Violation { description: "Spam or unwanted messages".into(), expires: Some("2026-12-24T10:00:00+00:00".into()) },
         Violation { description: "Sharing content that breaks the rules".into(), expires: None },
