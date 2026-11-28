@@ -141,7 +141,7 @@ fn reply_ping(ctx: &egui::Context, state: &AppState, ch: Id, mid: Id) -> bool {
     crate::plugins::chat::reply_ping(state, ch, mid) && !ctx.input(|i| i.modifiers.shift)
 }
 
-fn start_edit(cx: &mut UiCx<'_>, ch: Id, mid: Id, content: &str) {
+pub(super) fn start_edit(cx: &mut UiCx<'_>, ch: Id, mid: Id, content: &str) {
     cx.view.edit_text = content.to_owned();
     cx.view.editing = Some((ch, mid));
 }
@@ -334,7 +334,7 @@ fn msg_reacted(state: &AppState, ch: Id, mid: Id, e: &Emoji) -> bool {
 
 /// "Mark unread": my read position moves to just before `mid` (the NEW divider and the
 /// new-messages bar show there) and automatic acks pause until I leave or send.
-fn mark_unread(cx: &mut UiCx<'_>, ch: Id, mid: Id) {
+pub(super) fn mark_unread(cx: &mut UiCx<'_>, ch: Id, mid: Id) {
     let Some((target, mention_count)) = cx.state.mark_unread(ch, mid) else { return };
     // A queued read ack would undo it.
     cx.view.pending_acks.remove(&ch);
