@@ -134,7 +134,7 @@ pub(super) fn server_keys(ui: &mut egui::Ui, cx: &mut UiCx<'_>, resp: &egui::Res
     let loaded = cx.state.account.settings.loaded;
     if !matches!(current(&ctx), Some(Lifted::Server { id: l, .. }) if l == id) {
         if loaded && resp.has_focus() && lift_pressed(&ctx) {
-            let orig = whole_list(cx.state);
+            let orig = server_menu::whole_list(cx.state);
             ctx.data_mut(|d| d.insert_temp(lift_id(), Lifted::Server { id, orig }));
         } else {
             return;
@@ -154,7 +154,7 @@ pub(super) fn server_keys(ui: &mut egui::Ui, cx: &mut UiCx<'_>, resp: &egui::Res
         }
         Some(Press::Drop) => {
             ctx.data_mut(|d| d.remove::<Lifted>(lift_id()));
-            let now = whole_list(cx.state);
+            let now = server_menu::whole_list(cx.state);
             if now != orig {
                 cx.state.account.settings.folders = now.clone();
                 cx.cmd.send(Command::Account(AccountCommand::SetGuildFolders { folders: now }));
@@ -166,16 +166,6 @@ pub(super) fn server_keys(ui: &mut egui::Ui, cx: &mut UiCx<'_>, resp: &egui::Res
         }
         None => {}
     }
-}
-
-/// The bar as `SetGuildFolders` takes it (singles without an id).
-fn whole_list(s: &AppState) -> Vec<GuildFolder> {
-    (s.server_bar().into_iter())
-        .map(|i| match i {
-            ServerBarItem::Guild(id) => GuildFolder { guild_ids: vec![id], ..Default::default() },
-            ServerBarItem::Folder(f) => f,
-        })
-        .collect()
 }
 
 /// A channel row's keys, as `server_keys`; `row` is its rect.

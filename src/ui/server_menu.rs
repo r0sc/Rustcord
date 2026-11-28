@@ -45,6 +45,7 @@ mod moderation;
 mod rail_menu;
 
 pub use rail_menu::folder_menu;
+pub(in crate::ui) use rail_menu::whole_list;
 
 pub(super) use moderation::{VoiceDrag, can_drag_voice, can_drop_voice, drop_voice, voice_drag_ghost};
 

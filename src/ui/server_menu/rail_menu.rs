@@ -29,7 +29,7 @@ pub(super) fn folder_name(s: &AppState, f: &GuildFolder) -> String {
 }
 
 /// The whole list as the bar shows it (singles as folders without an id), for `SetGuildFolders`.
-fn whole_list(s: &AppState) -> Vec<GuildFolder> {
+pub(in crate::ui) fn whole_list(s: &AppState) -> Vec<GuildFolder> {
     (s.server_bar().into_iter())
         .map(|i| match i {
             ServerBarItem::Guild(id) => GuildFolder { guild_ids: vec![id], ..Default::default() },
