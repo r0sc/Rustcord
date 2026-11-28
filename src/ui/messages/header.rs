@@ -178,7 +178,7 @@ pub fn chat_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
                         // The first line with its markdown drawn, as one line; a click, also on a
                         // link, reads the whole topic (`topic_dialog`).
                         let look = markdown::oneline::Look { size: pal.ui(), color: pal.muted, link: pal.link, code_bg: pal.tk.selected };
-                        let text = markdown::oneline::job(cx.state, guild_id, first, look);
+                        let text = markdown::oneline::job(ui.ctx(), cx.state, guild_id, first, look);
                         let r = ui.add(Label::new(text).selectable(false).truncate().sense(Sense::click())).on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Read the whole topic");
                         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Channel topic"));
                         if r.clicked() {

@@ -21,12 +21,12 @@ pub(in crate::ui) struct Look {
 }
 
 /// The first line of `text` as a job. Empty when `text` has no text on its first line.
-pub(in crate::ui) fn job(state: &AppState, guild_id: Option<Id>, text: &str, look: Look) -> LayoutJob {
+pub(in crate::ui) fn job(ctx: &egui::Context, state: &AppState, guild_id: Option<Id>, text: &str, look: Look) -> LayoutJob {
     let first = text.lines().next().unwrap_or_default();
     let mut out = LayoutJob::default();
     let doc = parse(first);
     for b in &doc.blocks {
-        block(state, guild_id, b, look, false, &mut out);
+        block(ctx, state, guild_id, b, look, false, &mut out);
         // One line: the first block with text is all there is.
         if !out.text.is_empty() {
             break;
@@ -37,14 +37,14 @@ pub(in crate::ui) fn job(state: &AppState, guild_id: Option<Id>, text: &str, loo
     out
 }
 
-fn block(state: &AppState, g: Option<Id>, b: &Block, look: Look, bold: bool, out: &mut LayoutJob) {
+fn block(ctx: &egui::Context, state: &AppState, g: Option<Id>, b: &Block, look: Look, bold: bool, out: &mut LayoutJob) {
     match b {
-        Block::Paragraph(c) | Block::Subtext(c) => inlines(state, g, c, look, Style { bold, ..Style::default() }, None, out),
-        Block::Heading { content, .. } => inlines(state, g, content, look, Style { bold: true, ..Style::default() }, None, out),
+        Block::Paragraph(c) | Block::Subtext(c) => inlines(ctx, state, g, c, look, Style { bold, ..Style::default() }, None, out),
+        Block::Heading { content, .. } => inlines(ctx, state, g, content, look, Style { bold: true, ..Style::default() }, None, out),
         Block::CodeBlock { code, .. } => out.append(code.lines().next().unwrap_or_default(), 0.0, code_format(look)),
         Block::Quote(bs) | Block::ListItem { content: bs, .. } => {
             for b in bs {
-                block(state, g, b, look, bold, out);
+                block(ctx, state, g, b, look, bold, out);
                 if !out.text.is_empty() {
                     break;
                 }
@@ -69,7 +69,7 @@ fn token(look: Look) -> TextFormat {
     TextFormat { font_id: FontId::proportional(look.size), color: look.link, ..Default::default() }
 }
 
-fn inlines(state: &AppState, g: Option<Id>, items: &[Inline], look: Look, st: Style, link: Option<()>, out: &mut LayoutJob) {
+fn inlines(ctx: &egui::Context, state: &AppState, g: Option<Id>, items: &[Inline], look: Look, st: Style, link: Option<()>, out: &mut LayoutJob) {
     for it in items {
         match it {
             Inline::Text(t, s) => {
@@ -77,7 +77,7 @@ fn inlines(state: &AppState, g: Option<Id>, items: &[Inline], look: Look, st: St
                 out.append(t, 0.0, format(look, s, link.is_some()));
             }
             Inline::InlineCode(t) => out.append(t, 0.0, code_format(look)),
-            Inline::Link { label, .. } => inlines(state, g, label, look, st, Some(()), out),
+            Inline::Link { label, .. } => inlines(ctx, state, g, label, look, st, Some(()), out),
             Inline::Spoiler { .. } => out.append("▮▮▮", 0.0, token(look)),
             Inline::UserMention(id) => {
                 let name = state.users.get(id).map_or_else(|| "unknown-user".to_owned(), |u| state.member_display_name(g, u, None));
@@ -95,7 +95,16 @@ fn inlines(state: &AppState, g: Option<Id>, items: &[Inline], look: Look, st: St
             Inline::Here => out.append("@here", 0.0, token(look)),
             Inline::SlashCommand { name, .. } => out.append(&format!("/{name}"), 0.0, token(look)),
             Inline::CustomEmoji { name, .. } => out.append(&format!(":{name}:"), 0.0, token(look)),
-            Inline::Timestamp { .. } => {}
+            Inline::Timestamp { unix, style } => {
+                let now = chrono::Utc::now().timestamp();
+                let local = unix.checked_mul(1000).and_then(|ms| crate::ui::messages::local_at(ctx, ms));
+                let text = local.map_or_else(|| format!("<t:{unix}:{style}>"), |t| super::format_timestamp(t, *unix, *style, now).0);
+                out.append(&text, 0.0, token(look));
+                if *style == 'R' {
+                    let age = (now - unix).unsigned_abs();
+                    ctx.request_repaint_after(std::time::Duration::from_secs(if age < 60 { 1 } else if age < 3600 { 20 } else { 300 }));
+                }
+            }
             Inline::LineBreak => out.append(" ", 0.0, format(look, st, false)),
         }
     }
@@ -108,7 +117,7 @@ mod tests {
     const LOOK: Look = Look { size: 14.0, color: Color32::GRAY, link: Color32::BLUE, code_bg: Color32::BLACK };
 
     fn line(text: &str) -> LayoutJob {
-        job(&AppState::default(), None, text, LOOK)
+        job(&egui::Context::default(), &AppState::default(), None, text, LOOK)
     }
 
     #[test]
@@ -136,6 +145,8 @@ mod tests {
     #[test]
     fn tokens_read_as_names() {
         assert_eq!(line("hi @everyone, see :wave: and <:blob:12345> in </poll:9> ||secret||").text, "hi @everyone, see :wave: and :blob: in /poll ▮▮▮");
+        let stamp = line("at <t:1618953630:t>").text;
+        assert!(stamp.starts_with("at ") && !stamp.contains("<t:") && stamp.len() == 8, "{stamp}");
         assert_eq!(line("ask <@5> in <#7>").text, "ask @unknown-user in #unknown");
     }
 }
