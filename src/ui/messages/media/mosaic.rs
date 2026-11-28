@@ -120,6 +120,9 @@ pub(in crate::ui::messages) fn draw(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &L
                 ui.painter().rect_filled(rect, radius, ui.visuals().widgets.inactive.bg_fill);
             }
         }
+        if !tile.video {
+            super::apps::button(ui, cx, lc, msg, rect, tile.key.1);
+        }
         if tile.video {
             let d = Rect::from_center_size(rect.center(), Vec2::splat(44.0f32.min(rect.width().min(rect.height()) - 8.0)));
             ui.painter().circle_filled(d.center(), d.width() / 2.0, pal.tk.media_scrim);

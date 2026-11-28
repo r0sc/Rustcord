@@ -173,6 +173,7 @@ fn picture(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, m: &Em
         resp = resp.on_hover_text(a);
     }
     targets::note(ui.ctx(), resp.rect, || item().map(|i| targets::Target::Media(Box::new(i))));
+    media::apps::button(ui, cx, lc, msg, resp.rect, key.1);
     if resp.clicked()
         && let Some(i) = item()
     {

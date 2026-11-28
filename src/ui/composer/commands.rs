@@ -70,7 +70,7 @@ impl Place {
 
 /// One listed command with its app.
 #[derive(Debug, Clone)]
-pub(super) struct Hit {
+pub(in crate::ui) struct Hit {
     pub slash: Slash,
     pub app: Option<IndexApp>,
 }
@@ -369,7 +369,7 @@ pub(super) fn run(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, guild_id: Opti
         return Err("Not connected".into());
     }
     let nonce = crate::ui::composer::new_nonce();
-    let run = RunCommand { guild_id, channel_id: ch, session_id, nonce: nonce.clone(), command: c.slash.clone(), options, focused: None };
+    let run = RunCommand { guild_id, channel_id: ch, session_id, nonce: nonce.clone(), command: c.slash.clone(), options, focused: None, target: None };
     cx.cmd.send(Command::Chat(ChatCommand::RunCommand(run)));
     cx.state.start_run(CommandRun { nonce, channel_id: ch, name: c.slash.display(), app: c.app.clone(), status: RunStatus::Sending, since: std::time::Instant::now() });
     Ok(())
@@ -602,16 +602,49 @@ fn command_row(ui: &mut egui::Ui, pal: &Pal, h: &Hit, rect: Rect, name: &str) {
 }
 
 /// The index fetches this pass asks for: one request per scope the cache lacks.
-pub(super) fn fetch(cx: &mut UiCx<'_>, ch: Id, retry: bool) {
+pub(in crate::ui) fn fetch(cx: &mut UiCx<'_>, ch: Id, retry: bool) {
     let scopes = if retry { cx.state.retry_command_index(ch) } else { cx.state.want_command_index(ch) };
     for scope in scopes {
         cx.cmd.send(Command::Chat(ChatCommand::FetchCommandIndex { scope }));
     }
 }
 
+/// The message commands that may run on a message of `ch`, by app name then command name (the
+/// "Edit image with Apps" list).
+pub(in crate::ui) fn message_commands(state: &AppState, ch: Id) -> Vec<Hit> {
+    let place = Place::of(state, ch);
+    let mut out: Vec<Hit> = Vec::new();
+    for index in &state.channel_commands(ch).ready {
+        for c in &index.messages {
+            let app = index.app(c.app);
+            if place.allows(c, app) && !out.iter().any(|h| h.slash.id == c.id) {
+                out.push(Hit { slash: c.clone(), app: app.cloned() });
+            }
+        }
+    }
+    let name = |h: &Hit| (h.app.as_ref().map(|a| a.name.to_lowercase()), h.slash.shown[0].to_lowercase());
+    out.sort_by_key(name);
+    out
+}
+
+/// A click on a message command: one `POST /interactions` (type 2, command type 3) naming
+/// `message`, and a row under the messages that shows its progress. The app's answer is a new
+/// message.
+pub(in crate::ui) fn run_on_message(cx: &mut UiCx<'_>, ch: Id, guild_id: Option<Id>, hit: &Hit, message: Id) {
+    let session_id = cx.state.rpc.session_id.clone();
+    if session_id.is_empty() {
+        cx.view.toast("Not connected", true);
+        return;
+    }
+    let nonce = crate::ui::composer::new_nonce();
+    let run = RunCommand { guild_id, channel_id: ch, session_id, nonce: nonce.clone(), command: hit.slash.clone(), options: Vec::new(), focused: None, target: Some(message) };
+    cx.cmd.send(Command::Chat(ChatCommand::RunCommand(run)));
+    cx.state.start_run(CommandRun { nonce, channel_id: ch, name: hit.slash.shown[0].clone(), app: hit.app.clone(), status: RunStatus::Sending, since: std::time::Instant::now() });
+}
+
 /// Offline demo: an index with a few apps and commands for the open channel's server (the
 /// `slash*` hooks, test-only); `slash-loading` and `slash-failed` leave it unanswered or failed.
-pub(super) fn demo_index(state: &mut AppState, ch: Id, hook: &str) {
+pub(in crate::ui) fn demo_index(state: &mut AppState, ch: Id, hook: &str) {
     use crate::backend::{CommandIndex, IndexScope};
     use crate::api::apps::Choice;
     use crate::backend::{option_kind as k, CommandOption};
@@ -630,6 +663,7 @@ pub(super) fn demo_index(state: &mut AppState, ch: Id, hook: &str) {
     let mode = CommandOption { choices: ["Single", "Multiple"].iter().map(|n| Choice { name: (*n).into(), value: serde_json::json!(n.to_lowercase()) }).collect(), ..opt(k::STRING, "mode", false, "How many answers a vote may pick") };
     let days = CommandOption { min_value: Some(1.0), max_value: Some(10.0), ..opt(k::INTEGER, "days", false, "How long it runs (1 to 10)") };
     let when = CommandOption { autocomplete: true, ..opt(k::STRING, "when", true, "In 10 minutes, tomorrow, …") };
+    let message = |id: u64, app: u64, name: &str| Slash { id: Id(id), app: Id(app), path: vec![name.into()], shown: vec![name.into()], dm_permission: true, ..Default::default() };
     let app = |id: u64, name: &str| IndexApp { id: Id(id), name: name.into(), icon: None, bot_id: None };
     let index = CommandIndex {
         commands: vec![
@@ -641,6 +675,7 @@ pub(super) fn demo_index(state: &mut AppState, ch: Id, hook: &str) {
             cmd(6, 30, &["help"], "Show what this app can do", vec![]),
         ],
         apps: vec![app(10, "Guardian"), app(20, "Quickies"), app(30, "Helper")],
+        messages: vec![message(7, 20, "Make it sepia"), message(8, 20, "Add a caption"), message(9, 30, "Describe this image")],
     };
     if hook == "slash-mention" {
         // The newest message names two commands: a click on one fills it into the box.
@@ -711,8 +746,8 @@ mod tests {
         use crate::backend::CommandIndex;
         let mut joke = slash(3, 2, &["joke"]);
         joke.shown = vec!["witz".into()];
-        let a = std::sync::Arc::new(CommandIndex { commands: vec![slash(1, 1, &["role", "add"]), slash(2, 1, &["help"]), joke], apps: vec![] });
-        let b = std::sync::Arc::new(CommandIndex { commands: vec![slash(9, 5, &["help"])], apps: vec![] });
+        let a = std::sync::Arc::new(CommandIndex { commands: vec![slash(1, 1, &["role", "add"]), slash(2, 1, &["help"]), joke], apps: vec![], messages: vec![] });
+        let b = std::sync::Arc::new(CommandIndex { commands: vec![slash(9, 5, &["help"])], apps: vec![], messages: vec![] });
         let place = Place { guild: true, perms: perm::USE_APPLICATION_COMMANDS, ..Default::default() };
         let w = |s: &str| s.split(' ').map(str::to_owned).collect::<Vec<_>>();
         assert_eq!(by_words(std::slice::from_ref(&a), &place, &w("role add")).map(|c| c.0.id), Ok(Id(1)));
@@ -724,7 +759,7 @@ mod tests {
         assert!(by_words(&[a.clone(), b], &place, &w("help")).is_err_and(|many| many), "two apps: ask");
         assert!(by_words(&[a.clone(), a], &place, &w("help")).is_ok(), "the same command twice is one");
         let muted = Place { guild: true, perms: perm::SEND_MESSAGES, ..Default::default() };
-        assert!(by_words(&[std::sync::Arc::new(CommandIndex { commands: vec![slash(2, 1, &["help"])], apps: vec![] })], &muted, &w("help")).is_err(), "not allowed to use commands here");
+        assert!(by_words(&[std::sync::Arc::new(CommandIndex { commands: vec![slash(2, 1, &["help"])], apps: vec![], messages: vec![] })], &muted, &w("help")).is_err(), "not allowed to use commands here");
     }
 
     #[test]
@@ -732,7 +767,7 @@ mod tests {
         use crate::backend::CommandIndex;
         let mut ban = slash(7, 1, &["mod", "ban"]);
         ban.needs = Some(perm::BAN_MEMBERS);
-        let index = std::sync::Arc::new(CommandIndex { commands: vec![slash(5, 1, &["mod", "kick"]), ban], apps: vec![IndexApp { id: Id(1), name: "Mod".into(), ..Default::default() }] });
+        let index = std::sync::Arc::new(CommandIndex { commands: vec![slash(5, 1, &["mod", "kick"]), ban], apps: vec![IndexApp { id: Id(1), name: "Mod".into(), ..Default::default() }], messages: vec![] });
         let member = Place { guild: true, perms: perm::USE_APPLICATION_COMMANDS, ..Default::default() };
         let hit = resolve(std::slice::from_ref(&index), &member, Id(5), "mod kick").unwrap();
         assert_eq!((hit.0.display().as_str(), hit.1.map(|a| a.name)), ("/mod kick", Some("Mod".to_owned())));
@@ -740,6 +775,21 @@ mod tests {
         assert!(resolve(std::slice::from_ref(&index), &member, Id(7), "mod ban").is_none(), "a command I may not run is not picked");
         let mod_ = Place { perms: perm::USE_APPLICATION_COMMANDS | perm::BAN_MEMBERS, ..member };
         assert!(resolve(&[index], &mod_, Id(7), "mod ban").is_some());
+    }
+
+    #[test]
+    fn message_commands_are_listed_by_app_and_name_where_they_may_run() {
+        use crate::backend::{CommandIndex, IndexScope};
+        let mut s = AppState::default();
+        s.channels.insert(Id(5), crate::model::Channel { id: Id(5), guild_id: None, ..Default::default() });
+        let mut server_only = slash(3, 1, &["Server only"]);
+        server_only.contexts = Some(vec![0]);
+        let app = |id: u64, name: &str| IndexApp { id: Id(id), name: name.into(), ..Default::default() };
+        let index = CommandIndex { messages: vec![slash(1, 2, &["Zoom"]), slash(2, 1, &["Sepia"]), server_only, slash(4, 1, &["blur"])], apps: vec![app(1, "Pix"), app(2, "Alpha")], ..Default::default() };
+        s.apply_command_index(IndexScope::Channel(Id(5)), Ok(std::sync::Arc::new(index.clone())));
+        s.apply_command_index(IndexScope::User, Ok(std::sync::Arc::new(index)));
+        let names: Vec<String> = message_commands(&s, Id(5)).iter().map(|h| h.slash.shown[0].clone()).collect();
+        assert_eq!(names, ["Zoom", "blur", "Sepia"], "Alpha's first, then Pix's in name order; the server-only one and the copies are left out");
     }
 
     #[test]

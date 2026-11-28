@@ -3,6 +3,7 @@ use super::*;
 mod audio;
 mod gif_star;
 pub(in crate::ui) mod filter;
+pub(super) mod apps;
 pub(super) mod mosaic;
 mod spoiler;
 pub(super) mod super_react;
@@ -284,6 +285,7 @@ fn attachments(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
         let mut item = super::super::viewer::attachment_item(a);
         item.hide_save = super::super::viewer::no_download(cx.state, msg.channel_id);
         targets::note(ui.ctx(), r.rect, || Some(targets::Target::Media(Box::new(item.clone()))));
+        apps::button(ui, cx, lc, msg, r.rect, i);
         // ImageZoom: a held click shows the lens instead of opening the image.
         if crate::plugins::media::image_zoom(ui, cx.images, &r, &url) {
             continue;

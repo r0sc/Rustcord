@@ -19,6 +19,7 @@ use serde_json::Value;
 const MAX_COMMANDS: usize = 6000;
 /// Command and option kinds (Discord's numbers).
 const CHAT_INPUT: u8 = 1;
+const MESSAGE: u8 = 3;
 const SUB_COMMAND: u8 = 1;
 const SUB_COMMAND_GROUP: u8 = 2;
 
@@ -78,6 +79,9 @@ impl Slash {
 pub struct CommandIndex {
     pub commands: Vec<Slash>,
     pub apps: Vec<IndexApp>,
+    /// The message commands (type 3: "Apps" in a message's menu, and on an image): one entry
+    /// each, the name as the app wrote it (it may hold spaces), no options.
+    pub messages: Vec<Slash>,
 }
 
 impl CommandIndex {
@@ -92,14 +96,20 @@ impl CommandIndex {
         let list = |key: &str| obj.get(key).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
         let apps = list("applications").iter().filter_map(app_of).collect();
         let mut commands = Vec::new();
+        let mut messages = Vec::new();
         for c in list("application_commands") {
+            if c.get("type").and_then(Value::as_u64) == Some(u64::from(MESSAGE)) {
+                messages.extend(message_command(c));
+                messages.truncate(MAX_COMMANDS);
+                continue;
+            }
             flatten(c, &mut commands);
             if commands.len() >= MAX_COMMANDS {
                 commands.truncate(MAX_COMMANDS);
                 break;
             }
         }
-        Ok(Self { commands, apps })
+        Ok(Self { commands, apps, messages })
     }
 }
 
@@ -125,6 +135,33 @@ fn app_of(v: &Value) -> Option<IndexApp> {
     })
 }
 
+/// A message command: its own name (a space is fine, there is nothing to type), who may use it
+/// and where, like a slash command's.
+fn message_command(c: &Value) -> Option<Slash> {
+    let name = text(c, "name").filter(|n| !n.trim().is_empty() && n.chars().count() <= 32)?;
+    let shown = text(c, "name_localized").filter(|n| !n.trim().is_empty()).unwrap_or_else(|| name.clone());
+    let (version, needs, contexts, dm_permission, nsfw) = rules(c);
+    Some(Slash { id: id_of(c.get("id"))?, app: id_of(c.get("application_id"))?, version, path: vec![name], shown: vec![shown], needs, contexts, dm_permission, nsfw, ..Slash::default() })
+}
+
+/// The version, the permissions needed, the contexts, the DM flag and the age restriction of a
+/// command object (shared by slash and message commands).
+fn rules(c: &Value) -> (String, Option<u64>, Option<Vec<u8>>, bool, bool) {
+    let needs = match c.get("default_member_permissions") {
+        Some(Value::String(s)) => s.parse().ok(),
+        Some(Value::Number(n)) => n.as_u64(),
+        _ => None,
+    };
+    let contexts = c.get("contexts").and_then(Value::as_array).map(|a| a.iter().filter_map(|n| n.as_u64().map(|n| n as u8)).collect());
+    (
+        id_of(c.get("version")).map(|v| v.0.to_string()).unwrap_or_default(),
+        needs,
+        contexts,
+        c.get("dm_permission").and_then(Value::as_bool).unwrap_or(true),
+        c.get("nsfw").and_then(Value::as_bool).unwrap_or(false),
+    )
+}
+
 /// A name the picker may show: Discord's own rule is 1-32 lowercase letters, digits, `-`, `_`
 /// (and other scripts), no spaces; anything with a space or a slash would break the typed form.
 fn plain_name(n: &str) -> bool {
@@ -139,23 +176,18 @@ fn flatten(c: &Value, out: &mut Vec<Slash>) {
         return;
     }
     let shown = text(c, "name_localized").filter(|n| plain_name(n)).unwrap_or_else(|| name.clone());
-    let needs = match c.get("default_member_permissions") {
-        Some(Value::String(s)) => s.parse().ok(),
-        Some(Value::Number(n)) => n.as_u64(),
-        _ => None,
-    };
-    let contexts = c.get("contexts").and_then(Value::as_array).map(|a| a.iter().filter_map(|n| n.as_u64().map(|n| n as u8)).collect());
+    let (version, needs, contexts, dm_permission, nsfw) = rules(c);
     let base = Slash {
         id,
         app,
-        version: id_of(c.get("version")).map(|v| v.0.to_string()).unwrap_or_default(),
+        version,
         path: vec![name],
         shown: vec![shown],
         description: text(c, "description_localized").or_else(|| text(c, "description")).unwrap_or_default(),
         needs,
         contexts,
-        dm_permission: c.get("dm_permission").and_then(Value::as_bool).unwrap_or(true),
-        nsfw: c.get("nsfw").and_then(Value::as_bool).unwrap_or(false),
+        dm_permission,
+        nsfw,
         ..Slash::default()
     };
     let options = c.get("options").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
@@ -231,6 +263,7 @@ mod tests {
         let i = CommandIndex::parse(BODY.as_bytes()).unwrap();
         let names: Vec<String> = i.commands.iter().map(Slash::display).collect();
         assert_eq!(names, ["/ban", "/role add", "/role bulk clear", "/witz"], "user commands and bad names are left out");
+        assert!(i.messages.is_empty(), "type 2 is a user command, not a message one");
         let ban = &i.commands[0];
         assert_eq!((ban.id, ban.app, ban.needs), (Id(1), Id(10), Some(4)));
         assert_eq!(ban.required, ["user", "purge"]);
@@ -244,6 +277,21 @@ mod tests {
         assert!(!i.commands[3].dm_permission && i.commands[3].contexts == Some(vec![0]));
         assert_eq!(i.app(Id(10)).map(|a| (a.name.as_str(), a.icon.as_deref(), a.bot_id)), Some(("Mod Bot", Some("abc"), Some(Id(11)))));
         assert_eq!(i.app(Id(20)).and_then(|a| a.icon.clone()), None);
+    }
+
+    #[test]
+    fn message_commands_keep_their_own_names_and_rules() {
+        let body = r#"{"applications":[{"id":"10","name":"Pix"}],"application_commands":[
+            {"id":"1","application_id":"10","type":3,"name":"Make it sepia","default_member_permissions":"2048","contexts":[0,2],"version":"9"},
+            {"id":"2","application_id":"10","type":3,"name":"Rück","name_localized":"Back","nsfw":true},
+            {"id":"3","application_id":"10","type":3,"name":"  "},
+            {"id":"4","application_id":"10","type":1,"name":"slash"}]}"#;
+        let i = CommandIndex::parse(body.as_bytes()).unwrap();
+        assert_eq!(i.commands.len(), 1, "the slash command is still listed apart");
+        let m = &i.messages;
+        assert_eq!(m.iter().map(|c| c.shown[0].as_str()).collect::<Vec<_>>(), ["Make it sepia", "Back"]);
+        assert_eq!((m[0].id, m[0].app, m[0].needs, m[0].contexts.clone(), m[0].version.as_str()), (Id(1), Id(10), Some(2048), Some(vec![0, 2]), "9"));
+        assert_eq!((m[1].path[0].as_str(), m[1].nsfw), ("Rück", true), "the canonical name is what is sent");
     }
 
     #[test]

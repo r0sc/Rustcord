@@ -149,7 +149,7 @@ fn ask_app(cx: &mut UiCx<'_>, ch: Id, guild_id: Option<Id>, c: &ChosenCommand, e
         }
     }
     let nonce = crate::ui::composer::new_nonce();
-    let run = RunCommand { guild_id, channel_id: ch, session_id, nonce: nonce.clone(), command: c.slash.clone(), options, focused: Some(c.slash.options[i].name.clone()) };
+    let run = RunCommand { guild_id, channel_id: ch, session_id, nonce: nonce.clone(), command: c.slash.clone(), options, focused: Some(c.slash.options[i].name.clone()), target: None };
     cx.cmd.send(Command::Chat(ChatCommand::RunCommand(run)));
     cx.state.asked_suggestions(ch, i, entries[i].text.clone(), nonce);
 }

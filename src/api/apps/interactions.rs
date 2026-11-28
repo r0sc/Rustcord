@@ -49,12 +49,15 @@ pub struct RunCommand {
     pub options: Vec<OptionValue>,
     /// Asking the app for suggestions for this option (type 4) instead of running (type 2).
     pub focused: Option<String>,
+    /// A message command (type 3) run on this message; its name is its only text.
+    pub target: Option<Id>,
 }
 
 impl RunCommand {
     /// The request body.
     pub fn body(&self) -> Value {
         let c = &self.command;
+        let kind = if self.target.is_some() { 3 } else { 1 };
         let mut body = json!({
             "type": if self.focused.is_some() { 4 } else { 2 },
             "application_id": c.app,
@@ -65,18 +68,24 @@ impl RunCommand {
                 "version": c.version,
                 "id": c.id,
                 "name": c.path.first(),
-                "type": 1,
+                "type": kind,
                 "options": nest(&c.path, self.options.iter().map(|o| self.wire(o)).collect()),
                 "application_command": {
                     "id": c.id,
                     "application_id": c.app,
                     "version": c.version,
-                    "type": 1,
+                    "type": kind,
                     "name": c.path.first(),
                 },
                 "attachments": [],
             },
         });
+        if let Some(t) = self.target {
+            body["data"]["target_id"] = json!(t);
+            if let Some(d) = body["data"].as_object_mut() {
+                d.remove("options");
+            }
+        }
         if let Some(g) = self.guild_id {
             body["guild_id"] = json!(g);
         }
@@ -126,7 +135,20 @@ mod tests {
             command: Slash { id: Id(5), app: Id(7), version: "6".into(), shown: p.clone(), path: p, ..Default::default() },
             options,
             focused: None,
+            target: None,
         }
+    }
+
+    #[test]
+    fn a_message_command_names_its_message_and_has_no_options() {
+        let mut r = run(&["Make it sepia"], vec![]);
+        r.target = Some(Id(77));
+        let b = r.body();
+        assert_eq!(b["type"], 2);
+        let d = &b["data"];
+        assert_eq!((d["type"].as_u64(), d["target_id"].as_str(), d["name"].as_str()), (Some(3), Some("77"), Some("Make it sepia")));
+        assert!(d.get("options").is_none());
+        assert_eq!(d["application_command"]["type"], 3);
     }
 
     #[test]

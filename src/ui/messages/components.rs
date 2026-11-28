@@ -455,6 +455,7 @@ fn select_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
 /// `RUSTCORD_MSG_DEMO=components` (offline only): app messages with buttons in every style.
 pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
     v2::demo(cx, ch, &demo);
+    super::media::apps::demo(cx, ch, &demo);
     if !demo("components") || !crate::config::offline_mode() {
         return;
     }
