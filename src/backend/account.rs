@@ -1,14 +1,16 @@
 //! Account and server-administration requests, answers and the handler behind `Command::Account`.
 
 use super::*;
-use crate::api::guild_admin::{Extra, ExtraKind};
+use crate::api::auth::{CaptchaAnswer, CaptchaChallenge};
+use crate::api::guild_admin::{Extra, ExtraKind, Join};
+use crate::auth::Secret;
 
 /// Account, settings and server-administration requests (FEATURES_NOTES Part 3). Each is one
 /// user action; destructive ones (leave, delete channel/role/emoji/invite, kick, ban) are sent
 /// only after the UI's confirmation. Writes answer `AccountEvent::Done` keyed by `op()`; what
 /// changed arrives through the gateway (USER_UPDATE, GUILD_*, CHANNEL_*, GUILD_ROLE_*,
 /// GUILD_BAN_*, GUILD_EMOJIS_UPDATE, USER_SETTINGS_PROTO_UPDATE, USER_GUILD_SETTINGS_UPDATE).
-/// Never retried on 4xx; a captcha answer becomes "do it in the official app", 401/60003
+/// Never retried on 4xx (a join Discord wants a captcha for is retried once, with the user's answer); 401/60003
 /// (`ApiError::MfaRequired`) an error without logout. Images are files the user picked,
 /// size-checked and sent as data URIs (`api::account::image_data_uri`). Routes and bodies are
 /// in the `api/account.rs` / `api/guild_admin.rs` doc comments.
@@ -175,7 +177,7 @@ pub enum AccountCommand {
     /// invites on screen, gated by `AppState::request_invite`.
     ResolveInvite { code: String },
     /// `POST /invites/{code}` after the user confirmed -> `Done(Some(guild id))` (opened once
-    /// GUILD_CREATE arrives). Captcha -> "join in the official app" text with the invite link.
+    /// GUILD_CREATE arrives). A captcha demand -> `JoinCaptcha`; the answer comes back as `JoinWithCaptcha`.
     /// The ids come from the resolved preview (`X-Context-Properties`); None when unknown.
     AcceptInvite { code: String, guild_id: Option<Id>, channel_id: Option<Id>, channel_type: Option<u8> },
     /// `DELETE /invites/{code}` (confirm first).
@@ -193,7 +195,7 @@ pub enum AccountCommand {
     /// `AppState::request_guild_profile`.
     FetchGuildProfile { guild_id: Id },
     /// `PUT /guilds/{g}/members/@me?lurker=false` (discoverable servers) -> `Done(Some(guild))`
-    /// (opened once GUILD_CREATE arrives). Captcha -> "join in the official app" text.
+    /// (opened once GUILD_CREATE arrives). A captcha demand -> `JoinCaptcha`, as `AcceptInvite`.
     JoinGuild { guild_id: Id },
     /// `GET /guilds/{g}/member-verification` -> `VerificationLoaded`.
     FetchMemberVerification { guild_id: Id },
@@ -204,6 +206,12 @@ pub enum AccountCommand {
     /// `PUT /guilds/{g}/requests/@me` with every form field and its `response` -> `Done(Some(g))`
     /// when approved at once (rules only: I am in), `Done(None)` when it waits for review.
     SubmitJoinRequest { guild_id: Id, version: Option<String>, form_fields: Vec<serde_json::Value> },
+    /// A join Discord wanted a captcha for (`AccountEvent::JoinCaptcha`), sent again with the
+    /// widget's token the user got by solving it. `retry` is that join (`AcceptInvite` or
+    /// `JoinGuild`).
+    JoinWithCaptcha { retry: Box<AccountCommand>, key: Secret, challenge: CaptchaChallenge },
+    /// The captcha was cancelled, timed out or could not be shown: that join (`op`) fails.
+    CancelJoinCaptcha { op: AccountOp, unavailable: bool },
     // ----- the small server pages (Stickers, ...); no gateway event, so the page fetches again after a write.
     /// A page's own data -> `ServerExtra`.
     FetchServerExtra { guild_id: Id, kind: ExtraKind },
@@ -436,6 +444,8 @@ pub enum OpKind {
     FetchMemberVerification,
     FetchGuildConfig,
     SubmitJoinRequest,
+    JoinWithCaptcha,
+    CancelJoinCaptcha,
     FetchServerExtra,
     UploadSticker,
     UpdateSticker,
@@ -524,6 +534,8 @@ impl AccountCommand {
             C::FetchMemberVerification { guild_id } => (OpKind::FetchMemberVerification, Some(*guild_id)),
             C::FetchGuildConfig { guild_id } => (OpKind::FetchGuildConfig, Some(*guild_id)),
             C::SubmitJoinRequest { guild_id, .. } => (OpKind::SubmitJoinRequest, Some(*guild_id)),
+            C::JoinWithCaptcha { .. } => (OpKind::JoinWithCaptcha, None),
+            C::CancelJoinCaptcha { .. } => (OpKind::CancelJoinCaptcha, None),
             C::FetchServerExtra { guild_id, .. } => (OpKind::FetchServerExtra, Some(*guild_id)),
             C::UploadSticker { guild_id, .. } => (OpKind::UploadSticker, Some(*guild_id)),
             C::UpdateSticker { sticker_id, .. } => (OpKind::UpdateSticker, Some(*sticker_id)),
@@ -648,6 +660,11 @@ pub enum AccountEvent {
     VerificationLoaded { guild_id: Id, result: Result<crate::model::MemberVerification, String> },
     /// `FetchGuildConfig`.
     GuildConfigLoaded { guild_id: Id, result: Result<crate::model::GuildConfig, String> },
+    /// A join needs a captcha: the user solves it (`captcha::offer`) and `retry` goes out again
+    /// as `JoinWithCaptcha`. The join's progress entry stays `Pending` meanwhile.
+    JoinCaptcha { op: AccountOp, challenge: CaptchaChallenge, retry: Box<AccountCommand> },
+    /// The server just joined wants its rules accepted first (`show_verification_form`).
+    RulesFirst { guild_id: Id },
     /// `FetchServerExtra`.
     ServerExtra { guild_id: Id, kind: ExtraKind, result: Result<Extra, String> },
 }
@@ -1055,12 +1072,12 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
                 Some(ev(AccountEvent::InviteResolved { code, result }))
             });
         }
-        C::AcceptInvite { code, guild_id, channel_id, channel_type } => rest(
-            session,
-            sink,
-            move |api| async move { api.accept_invite(&code, guild_id, channel_id, channel_type).await },
-            created(op, "Could not join the server"),
-        ),
+        c @ (C::AcceptInvite { .. } | C::JoinGuild { .. }) => join(c, None, session, sink),
+        C::JoinWithCaptcha { retry, key, challenge } => join(*retry, Some(challenge.answer(key)), session, sink),
+        C::CancelJoinCaptcha { op: joining, unavailable } => {
+            let why = if unavailable { "Rustcord couldn't show the captcha. Join in the official app instead." } else { "The captcha wasn't finished, so you didn't join." };
+            sink.send(ev(AccountEvent::Done { op: joining, result: Err(why.into()) }));
+        }
         C::DeleteInvite { code } => {
             rest(session, sink, move |api| async move { api.delete_invite(&code).await }, done(op, "Could not delete the invite"));
         }
@@ -1084,12 +1101,6 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
         C::FetchGuildProfile { guild_id } => rest(session, sink, move |api| async move { api.guild_profile(guild_id).await }, move |result| {
             Some(ev(AccountEvent::GuildProfileLoaded { guild_id, result }))
         }),
-        C::JoinGuild { guild_id } => rest(
-            session,
-            sink,
-            move |api| async move { api.join_guild(guild_id).await.map(|()| guild_id) },
-            created(op, "Could not join the server"),
-        ),
         C::FetchMemberVerification { guild_id } => rest(session, sink, move |api| async move { api.member_verification(guild_id).await }, move |result| {
             Some(ev(AccountEvent::VerificationLoaded { guild_id, result }))
         }),
@@ -1158,9 +1169,69 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
     }
 }
 
+/// A join (`AcceptInvite`, `JoinGuild`), with Discord's captcha answer when it asked for one. Its
+/// answer is `Done`, or `JoinCaptcha` (the same join again once the user has solved it).
+fn join(cmd: AccountCommand, answer: Option<CaptchaAnswer>, session: &mut Option<Session>, sink: &EventSink) {
+    let op = cmd.op();
+    let (retry, events) = (cmd.clone(), sink.clone());
+    rest(
+        session,
+        sink,
+        move |api| async move {
+            match cmd {
+                AccountCommand::AcceptInvite { code, guild_id, channel_id, channel_type } => api.accept_invite(&code, guild_id, channel_id, channel_type, answer.as_ref()).await,
+                AccountCommand::JoinGuild { guild_id } => api.join_guild(guild_id, answer.as_ref()).await,
+                _ => Err(ApiError::Decode("not a join".into())),
+            }
+        },
+        move |r| {
+            let ev = match r {
+                Ok(Join::Joined { guild_id, rules_first }) => {
+                    if rules_first {
+                        events.send(BackendEvent::Account(AccountEvent::RulesFirst { guild_id }));
+                    }
+                    AccountEvent::Done { op, result: Ok(Some(guild_id)) }
+                }
+                Ok(Join::Captcha(challenge)) => AccountEvent::JoinCaptcha { op, challenge, retry: Box::new(retry) },
+                Err(e) => AccountEvent::Done { op, result: Err(format!("Could not join the server: {e}")) },
+            };
+            Some(BackendEvent::Account(ev))
+        },
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_join_answers_offline_and_a_given_up_captcha_fails_its_join() {
+        let (tx, rx) = mpsc::channel();
+        let sink = EventSink::new(tx, egui::Context::default());
+        let mut session = None;
+        let join = AccountCommand::JoinGuild { guild_id: Id(7) };
+        let accept = AccountCommand::AcceptInvite { code: "abc".into(), guild_id: None, channel_id: None, channel_type: None };
+        let (join_op, accept_op) = (join.op(), accept.op());
+        handle_account(join.clone(), &mut session, &sink, None);
+        handle_account(accept, &mut session, &sink, None);
+        // The answered retry of a join keeps that join's op.
+        let challenge = CaptchaChallenge { sitekey: "k".into(), rqdata: None, rqtoken: None, session_id: None };
+        handle_account(AccountCommand::JoinWithCaptcha { retry: Box::new(join), key: Secret::new("t".into()), challenge }, &mut session, &sink, None);
+        handle_account(AccountCommand::CancelJoinCaptcha { op: join_op, unavailable: false }, &mut session, &sink, None);
+        handle_account(AccountCommand::CancelJoinCaptcha { op: accept_op, unavailable: true }, &mut session, &sink, None);
+        let evs: Vec<BackendEvent> = rx.try_iter().collect();
+        let done = |i: usize| match &evs[i] {
+            BackendEvent::Account(AccountEvent::Done { op, result: Err(e) }) => (*op, e.clone()),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(evs.len(), 5);
+        assert_eq!(done(0).0, join_op);
+        assert!(done(0).1.starts_with("Could not join the server"));
+        assert_eq!(done(1).0, accept_op);
+        assert_eq!(done(2).0, join_op, "the retry is the same join");
+        assert_eq!((done(3).0, done(3).1.contains("wasn't finished")), (join_op, true));
+        assert_eq!((done(4).0, done(4).1.contains("official app")), (accept_op, true));
+    }
 
     #[test]
     fn moderation_and_server_edits_keep_a_retry_copy_and_reads_do_not() {

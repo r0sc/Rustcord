@@ -2,8 +2,8 @@
 //! (icon, name, how many are online and in it) with Join, or Joined when I am in it already.
 //! The invite is asked for when its card is drawn (`GET /invites/{code}`, cached 10 minutes by
 //! `AppState::request_invite`, what the official client does too); joining is one
-//! `AcceptInvite` per click, never retried, and a captcha answer says to join in the official
-//! app. A click on the link itself shows the same card in a popup (`link_popup`).
+//! `AcceptInvite` per click, never retried; a captcha Discord asks for is shown for the user to
+//! solve (`captcha`). A click on the link itself shows the same card in a popup (`link_popup`).
 
 use crate::api::cdn;
 use crate::backend::{AccountCommand, Command};

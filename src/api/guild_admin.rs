@@ -3,7 +3,8 @@
 //! notification settings. Called from `backend::handle_account` (answers `AccountEvent::Done`,
 //! `BansLoaded`, `InviteCreated`, `InviteResolved`, `InvitesLoaded`). Every call goes
 //! through `ApiClient::send_coded` (rate limiter, 401 handling, `MfaRequired` for guilds
-//! with 2FA moderation, captcha -> "do it in the official app"); none is retried on 4xx, and
+//! with 2FA moderation); none is retried on 4xx except a join that asked for a captcha (the user
+//! solves it, `captcha`, and the same join goes out again with the answer), and
 //! the error codes of §0.4 become plain text (`readable`). Results show through the gateway
 //! (GUILD_*, CHANNEL_*, GUILD_ROLE_*, GUILD_BAN_*, GUILD_EMOJIS_UPDATE, GUILD_MEMBER_UPDATE,
 //! USER_GUILD_SETTINGS_UPDATE), so writes only report success or the error. Destructive calls
@@ -14,6 +15,7 @@
 //! contract.
 
 use super::account::{ImageKind, image_data_uri};
+use super::auth::{CaptchaAnswer, CaptchaChallenge};
 use super::{ApiClient, ApiError, net_err};
 use crate::backend::{ChannelPatch, ChannelPosition, GuildPatch, NotificationPatch, RolePatch};
 use crate::model::{Ban, GuildProfile, Id, Invite, MemberVerification, Overwrite};
@@ -27,6 +29,8 @@ use std::path::PathBuf;
 
 mod extras;
 mod raw;
+
+use raw::{Failed, Payload};
 
 pub use extras::{EmojiInfo, Extra, ExtraKind, ServerExtras, Sticker, Template, Vanity, Widget, sticker_problem, sticker_slots, vanity_allowed, vanity_problem};
 
@@ -332,10 +336,10 @@ impl ApiClient {
     /// `POST /invites/{code} {}` with `X-Context-Properties` `{"location":"Accept Invite Page",
     /// "location_guild_id","location_channel_id","location_channel_type"}` (ids left out when
     /// None) -> the joined guild's id (`guild.id` / `guild_id` of the answer; a group DM
-    /// invite: the channel's id). A captcha answer -> "Join this server in the official app:
-    /// https://discord.com/invite/{code}" (never solved or retried); 40007 banned, 30001 too
-    /// many servers, `show_verification_form` (rules screening pending) -> "accept the rules in
-    /// the official app".
+    /// invite: the channel's id) and whether the server's rules come first
+    /// (`show_verification_form`). A captcha demand (a 400 without a `code`) -> `Join::Captcha`
+    /// where the app can show one, and the same request again with `answer`; 40007 banned, 30001
+    /// too many servers.
     // shortcut: no gateway `session_id` in the body (the backend does not know it); add it if
     // joins fail without it.
     pub async fn accept_invite(
@@ -344,19 +348,20 @@ impl ApiClient {
         guild_id: Option<Id>,
         channel_id: Option<Id>,
         channel_type: Option<u8>,
-    ) -> Result<Id, ApiError> {
+        answer: Option<&CaptchaAnswer>,
+    ) -> Result<Join, ApiError> {
         let url = invite_url(code)?;
         let ctx = [("x-context-properties", context(&accept_location(guild_id, channel_id, channel_type)))];
-        let resp = match self.send_coded(Method::POST, url, Some(json!({})), &ctx).await {
-            Ok(r) => r,
-            // Discord's own 400s carry a `code`; a captcha demand ("update your app", hCaptcha)
-            // has none (`error_from`).
-            Err((ApiError::Http { status: 400, .. }, None)) => {
-                return Err(local(&format!("Join this server in the official app: https://discord.com/invite/{code}")));
-            }
-            Err(e) => return Err(invite_readable(e)),
-        };
-        joined_id(json_of(resp).await?)
+        match self.send_raw(Method::POST, url, Payload::Json(json!({})), &ctx, answer).await {
+            Ok(resp) => joined(json_of(resp).await?),
+            Err(f) => match asks_captcha(&f, answer.is_some()) {
+                Some(Ok(ch)) => Ok(Join::Captcha(ch)),
+                Some(Err(e)) => Err(e),
+                // Where the app cannot show one: the old hand-off.
+                None if is_captcha(&f) => Err(local(&format!("Join this server in the official app: https://discord.com/invite/{code}"))),
+                None => Err(invite_readable((f.err, f.code))),
+            },
+        }
     }
 
     /// `DELETE /invites/{code}` (MANAGE_CHANNELS / MANAGE_GUILD).
@@ -382,13 +387,25 @@ impl ApiClient {
     }
 
     /// `PUT /guilds/{g}/members/@me?lurker=false {}` (discoverable servers): 200 with the guild,
-    /// or 204 when I am in it already. A captcha answer -> "join it in the official app".
+    /// or 204 when I am in it already. A captcha demand -> `Join::Captcha` (as `accept_invite`).
     // shortcut: no `X-Context-Properties` / discovery ids (like `accept_invite`); add them if
     // Discord asks for captchas more often without them.
-    pub async fn join_guild(&self, guild_id: Id) -> Result<(), ApiError> {
+    pub async fn join_guild(&self, guild_id: Id, answer: Option<&CaptchaAnswer>) -> Result<Join, ApiError> {
         let mut url = Self::url(&["guilds", &guild_id.to_string(), "members", "@me"]);
         url.query_pairs_mut().append_pair("lurker", "false");
-        self.send_coded(Method::PUT, url, Some(json!({})), &[]).await.map(drop).map_err(join_readable)
+        match self.send_raw(Method::PUT, url, Payload::Json(json!({})), &[], answer).await {
+            Ok(resp) => {
+                // 204: no body. 200: the guild, and maybe `show_verification_form`.
+                let bytes = resp.bytes().await.map_err(net_err)?;
+                let wire: JoinedWire = serde_json::from_slice(&bytes).unwrap_or_default();
+                Ok(Join::Joined { guild_id, rules_first: wire.show_verification_form == Some(true) })
+            }
+            Err(f) => match asks_captcha(&f, answer.is_some()) {
+                Some(Ok(ch)) => Ok(Join::Captcha(ch)),
+                Some(Err(e)) => Err(e),
+                None => Err(join_readable((f.err, f.code))),
+            },
+        }
     }
 
     /// `GET /guilds/{g}`: the guild object's settings (`GuildConfig`).
@@ -522,15 +539,43 @@ struct JoinedWire {
     show_verification_form: Option<bool>,
 }
 
-fn joined_id(w: JoinedWire) -> Result<Id, ApiError> {
-    if w.show_verification_form == Some(true) {
-        return Err(local("You joined, but this server wants you to accept its rules first. Do that in the official app."));
-    }
+fn joined(w: JoinedWire) -> Result<Join, ApiError> {
+    let rules_first = w.show_verification_form == Some(true);
     [w.guild_id, w.guild.map(|g| g.id), w.channel.map(|c| c.id)]
         .into_iter()
         .flatten()
         .find(|id| !id.is_zero())
+        .map(|guild_id| Join::Joined { guild_id, rules_first })
         .ok_or_else(|| ApiError::Decode("no server in the invite answer".into()))
+}
+
+/// What a join came to.
+#[derive(Debug)]
+pub enum Join {
+    /// In. `rules_first`: the server wants its rules accepted before I may talk
+    /// (`show_verification_form`); the app shows them.
+    Joined { guild_id: Id, rules_first: bool },
+    /// Discord wants a captcha first; the user solves it and the same request goes out again.
+    Captcha(CaptchaChallenge),
+}
+
+/// Discord's own 400s carry a `code`; a captcha demand has none but a `captcha_key` field.
+fn is_captcha(f: &Failed) -> bool {
+    matches!(f.err, ApiError::Http { status: 400, .. }) && f.code.is_none() && serde_json::from_slice::<Value>(&f.body).is_ok_and(|v| v.get("captcha_key").is_some())
+}
+
+/// A captcha demand for a join: Some(Ok(challenge)) when the app can show it and none was
+/// answered yet; Some(Err) when the answer was refused; None otherwise (not a captcha, or one the
+/// app cannot show: the caller words that).
+fn asks_captcha(f: &Failed, answered: bool) -> Option<Result<CaptchaChallenge, ApiError>> {
+    if !is_captcha(f) {
+        return None;
+    }
+    if answered {
+        return Some(Err(local("Discord didn't accept the captcha. Try joining again.")));
+    }
+    let challenge = crate::captcha::supported().then(|| serde_json::from_slice::<Value>(&f.body).ok().and_then(|v| super::auth::parse_captcha(&v))).flatten()?;
+    Some(Ok(challenge))
 }
 
 /// Invite codes are letters, digits and dashes (vanity codes included).
@@ -862,12 +907,32 @@ mod tests {
     #[test]
     fn join_answers() {
         let w = |s: &str| serde_json::from_str::<JoinedWire>(s).unwrap();
-        assert_eq!(joined_id(w(r#"{"code":"x","guild":{"id":"5","name":"G"},"new_member":true}"#)).unwrap(), Id(5));
-        assert_eq!(joined_id(w(r#"{"guild_id":"6","guild":null,"show_verification_form":null}"#)).unwrap(), Id(6));
-        assert_eq!(joined_id(w(r#"{"type":1,"channel":{"id":"7","type":3}}"#)).unwrap(), Id(7), "group DM invite");
-        let screening = joined_id(w(r#"{"guild":{"id":"5"},"show_verification_form":true}"#)).unwrap_err();
-        assert!(screening.to_string().contains("official app"));
-        assert!(joined_id(w("{}")).is_err());
+        let id = |w: JoinedWire| match joined(w).unwrap() {
+            Join::Joined { guild_id, .. } => guild_id,
+            Join::Captcha(_) => Id(0),
+        };
+        assert_eq!(id(w(r#"{"code":"x","guild":{"id":"5","name":"G"},"new_member":true}"#)), Id(5));
+        assert_eq!(id(w(r#"{"guild_id":"6","guild":null,"show_verification_form":null}"#)), Id(6));
+        assert_eq!(id(w(r#"{"type":1,"channel":{"id":"7","type":3}}"#)), Id(7), "group DM invite");
+        let screening = joined(w(r#"{"guild":{"id":"5"},"show_verification_form":true}"#)).unwrap();
+        assert!(matches!(screening, Join::Joined { guild_id: Id(5), rules_first: true }), "the rules come first, in the app");
+        assert!(joined(w("{}")).is_err());
+    }
+
+    #[test]
+    fn a_captcha_demand_is_told_from_other_400s() {
+        let failed = |status, code, body: &str| Failed { err: ApiError::Http { status, message: String::new() }, code, body: body.as_bytes().to_vec() };
+        let demand = br#"{"captcha_key":["captcha-required"],"captcha_sitekey":"10000000-ffff-ffff-ffff-000000000001","captcha_service":"hcaptcha","captcha_rqdata":"r","captcha_rqtoken":"t"}"#;
+        let f = failed(400, None, std::str::from_utf8(demand).unwrap());
+        assert!(is_captcha(&f));
+        assert!(!is_captcha(&failed(400, Some(30001), std::str::from_utf8(demand).unwrap())), "a coded error is Discord's own");
+        assert!(!is_captcha(&failed(400, None, r#"{"message":"Invalid Form Body"}"#)));
+        assert!(!is_captcha(&failed(403, None, std::str::from_utf8(demand).unwrap())));
+        // Answered once and asked again: refused for good, whatever the platform.
+        assert!(matches!(asks_captcha(&f, true), Some(Err(_))));
+        assert!(asks_captcha(&failed(400, Some(30001), "{}"), false).is_none());
+        // Whether the first demand becomes a challenge depends on the platform's webview.
+        assert_eq!(matches!(asks_captcha(&f, false), Some(Ok(ref c)) if c.rqdata.as_deref() == Some("r") && c.rqtoken.as_deref() == Some("t")), crate::captcha::supported());
     }
 
     #[test]

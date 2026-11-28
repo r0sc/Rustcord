@@ -12,7 +12,10 @@
 //! their app's host). The webview never contacts Discord; it talks to hCaptcha only, and it gets the
 //! sitekey and rqdata, never the password, a ticket, a cookie or the fingerprint.
 
+use crate::api::auth::CaptchaChallenge;
 use crate::auth::Secret;
+use crate::backend::{AccountCommand, AccountOp};
+use std::sync::{Mutex, PoisonError};
 
 /// What the captcha ended with (`Command::Captcha`).
 #[derive(Debug)]
@@ -25,6 +28,32 @@ pub enum CaptchaReply {
     /// No webview could be made (no WebView2 runtime).
     #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     Unavailable,
+}
+
+/// A join Discord wants a captcha for before it takes me in (`AccountEvent::JoinCaptcha`). The app
+/// shows the widget over whatever screen is up (`Inline::sync`) and, once the user solved it, sends
+/// `retry` again with the answer (`AccountCommand::JoinWithCaptcha`).
+#[derive(Debug)]
+pub struct JoinOffer {
+    /// The join's progress entry: it fails when the captcha is given up.
+    pub op: AccountOp,
+    pub challenge: CaptchaChallenge,
+    pub retry: AccountCommand,
+    /// The server it is for, when known.
+    pub server: Option<String>,
+}
+
+/// The offer waiting for `Inline::sync` (one at a time: a newer one replaces an older one there).
+static OFFER: Mutex<Option<JoinOffer>> = Mutex::new(None);
+
+/// Hands a join's captcha to the widget (the state calls this on `AccountEvent::JoinCaptcha`).
+pub fn offer(o: JoinOffer) {
+    *OFFER.lock().unwrap_or_else(PoisonError::into_inner) = Some(o);
+}
+
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // only the webview takes one
+fn take_offer() -> Option<JoinOffer> {
+    OFFER.lock().unwrap_or_else(PoisonError::into_inner).take()
 }
 
 /// True where the card can show the widget.
@@ -57,15 +86,15 @@ pub use imp::Inline;
 
 #[cfg(any(windows, target_os = "macos"))]
 mod imp {
-    use super::{CaptchaReply, Secret, profiles};
-    use crate::backend::{Command, CommandSender};
+    use super::{CaptchaReply, JoinOffer, Secret, profiles, take_offer};
+    use crate::backend::{AccountCommand, Command, CommandSender};
     use crate::theme::Theme;
     use crate::ui::ViewState;
     use serde_json::{Value, json};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Arc, Mutex, PoisonError};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     use wry::dpi::{PhysicalPosition, PhysicalSize};
 
     #[cfg(target_os = "macos")]
@@ -231,71 +260,157 @@ document.head.appendChild(s);
         }
     }
 
-    /// Discord's captcha inside the login card (`ViewState::login_captcha`).
+    /// A captcha nobody solves is given up after this (the join waits with its progress entry open).
+    const JOIN_TIMEOUT: Duration = Duration::from_secs(600);
+
+    /// What one pass of a webview came to.
+    enum Pump {
+        Waiting,
+        /// The widget's token.
+        Solved(String),
+        /// No webview could be made.
+        Unavailable,
+    }
+
+    /// Once per pass for one captcha: makes, moves, hides or closes the webview to match `slot` (where
+    /// the card drew it, and whether all of it is in view) and reads what the widget posted.
+    fn pump(shown: &mut Option<Shown>, ctx: &egui::Context, frame: &eframe::Frame, theme: &Theme, sitekey: &str, rqdata: Option<&str>, slot: Option<(egui::Rect, bool)>) -> Pump {
+        if shown.is_none() {
+            // Made where the card drew its slot, and only when all of it is in view.
+            let Some((at, true)) = slot else { return Pump::Waiting };
+            match Shown::new(ctx, frame, theme, sitekey, rqdata, at) {
+                Ok(s) => *shown = Some(s),
+                Err(e) => {
+                    eprintln!("rustcord: no captcha webview ({e})");
+                    return Pump::Unavailable;
+                }
+            }
+        }
+        let Some(s) = shown.as_mut() else { return Pump::Waiting };
+        let msgs = std::mem::take(&mut *s.msgs.lock().unwrap_or_else(PoisonError::into_inner));
+        for m in msgs {
+            if let Some(token) = token_from_json(&m) {
+                *shown = None;
+                return Pump::Solved(token);
+            }
+            if let Some(open) = serde_json::from_str::<Value>(&m).ok().and_then(|v| v.get("open")?.as_bool()) {
+                s.open = open;
+            }
+        }
+        if ctx.zoom_factor() != s.zoom {
+            s.zoom = ctx.zoom_factor();
+            let _ = s.webview.zoom(f64::from(s.zoom));
+        }
+        // Not drawn this pass (another screen), or the small widget partly scrolled out: hidden, still loaded.
+        let Some((slot, _)) = slot.filter(|&(_, whole)| whole || s.open) else {
+            if s.bounds.take().is_some() {
+                let _ = s.webview.set_visible(false);
+            }
+            return Pump::Waiting;
+        };
+        let page = ctx.content_rect();
+        let area = if s.open { egui::Rect::from_min_max(egui::pos2(page.min.x, page.min.y + crate::ui::TITLE_BAR_H), page.max) } else { slot };
+        // The widget stays over its slot while the webview covers the page.
+        let offset = slot.min - area.min;
+        let place = (offset.x.round() as i32, offset.y.round() as i32, s.open);
+        if place != s.place {
+            s.place = place;
+            let _ = s.webview.evaluate_script(&format!("place({},{},{})", place.0, place.1, place.2));
+        }
+        let at = physical(area, ctx.pixels_per_point());
+        if s.bounds != Some(at) {
+            if s.bounds.is_none() {
+                let _ = s.webview.set_visible(true);
+            }
+            s.bounds = Some(at);
+            let _ = s.webview.set_bounds(bounds(at));
+        }
+        Pump::Waiting
+    }
+
+    /// `RUSTCORD_JOIN_CAPTCHA_DEMO=1` (offline only): once, a join asks for a captcha (hCaptcha's test
+    /// sitekey, which never asks a challenge), so the card can be looked at. Nothing is sent to Discord.
+    fn demo_offer() {
+        static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if std::env::var_os("RUSTCORD_JOIN_CAPTCHA_DEMO").is_none() || !crate::config::offline_mode() || DONE.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let retry = AccountCommand::JoinGuild { guild_id: crate::model::Id(1) };
+        let challenge = crate::api::auth::CaptchaChallenge { sitekey: "10000000-ffff-ffff-ffff-000000000001".into(), rqdata: None, rqtoken: Some("demo".into()), session_id: Some("demo".into()) };
+        super::offer(JoinOffer { op: retry.op(), challenge, retry, server: Some("Rust Workshop".into()) });
+    }
+
+    /// A join's captcha on screen: the offer and when it started.
+    struct Joining {
+        offer: JoinOffer,
+        since: Instant,
+    }
+
+    /// Discord's captcha inside the login card (`ViewState::login_captcha`), or over the screen for a
+    /// join (`captcha::offer`).
     #[derive(Default)]
-    pub struct Inline(Option<Shown>);
+    pub struct Inline(Option<Shown>, Option<Joining>);
 
     impl Inline {
         /// Once per pass, after the screen drew: makes, moves, hides or closes the webview to match the
         /// card, and hands the widget's token (or a missing webview) to the backend.
         pub fn sync(&mut self, ctx: &egui::Context, frame: &eframe::Frame, view: &mut ViewState, theme: &Theme, cmd: &CommandSender) {
+            demo_offer();
+            if let Some(offer) = take_offer() {
+                // A newer join replaces the one on screen, which fails.
+                if let Some(old) = self.1.take() {
+                    cmd.send(Command::Account(AccountCommand::CancelJoinCaptcha { op: old.offer.op, unavailable: false }));
+                }
+                self.0 = None;
+                self.1 = Some(Joining { offer, since: Instant::now() });
+            }
+            if self.1.is_some() {
+                return self.sync_join(ctx, frame, theme, cmd);
+            }
             let slot = view.login_captcha_slot.take();
             let Some((sitekey, rqdata)) = &view.login_captcha else {
                 self.0 = None;
                 return;
             };
-            if self.0.is_none() {
-                // Made where the card drew its slot, and only when all of it is in view.
-                let Some((at, true)) = slot else { return };
-                match Shown::new(ctx, frame, theme, sitekey, rqdata.as_deref(), at) {
-                    Ok(s) => self.0 = Some(s),
-                    Err(e) => {
-                        eprintln!("rustcord: no captcha webview ({e})");
-                        view.login_captcha = None;
-                        return cmd.send(Command::Captcha(CaptchaReply::Unavailable));
-                    }
-                }
-            }
-            let Some(s) = self.0.as_mut() else { return };
-            let msgs = std::mem::take(&mut *s.msgs.lock().unwrap_or_else(PoisonError::into_inner));
-            for m in msgs {
-                if let Some(token) = token_from_json(&m) {
+            match pump(&mut self.0, ctx, frame, theme, sitekey, rqdata.as_deref(), slot) {
+                Pump::Waiting => {}
+                Pump::Solved(token) => {
                     view.login_captcha = None;
-                    self.0 = None;
-                    return cmd.send(Command::Captcha(CaptchaReply::Solved(Secret::new(token))));
+                    cmd.send(Command::Captcha(CaptchaReply::Solved(Secret::new(token))));
                 }
-                if let Some(open) = serde_json::from_str::<Value>(&m).ok().and_then(|v| v.get("open")?.as_bool()) {
-                    s.open = open;
+                Pump::Unavailable => {
+                    view.login_captcha = None;
+                    cmd.send(Command::Captcha(CaptchaReply::Unavailable));
                 }
             }
-            if ctx.zoom_factor() != s.zoom {
-                s.zoom = ctx.zoom_factor();
-                let _ = s.webview.zoom(f64::from(s.zoom));
-            }
-            // Not drawn this pass (another screen), or the small widget partly scrolled out: hidden, still loaded.
-            let Some((slot, _)) = slot.filter(|&(_, whole)| whole || s.open) else {
-                if s.bounds.take().is_some() {
-                    let _ = s.webview.set_visible(false);
+        }
+
+        /// The join's card and its widget; the answer goes back as `JoinWithCaptcha`, a way out as
+        /// `CancelJoinCaptcha`.
+        fn sync_join(&mut self, ctx: &egui::Context, frame: &eframe::Frame, theme: &Theme, cmd: &CommandSender) {
+            let Some(j) = self.1.as_mut() else { return };
+            let op = j.offer.op;
+            let card = crate::ui::guild_card::captcha::show(ctx, theme, j.offer.server.as_deref());
+            let waited = j.since.elapsed();
+            let outcome = if card.cancel || waited >= JOIN_TIMEOUT {
+                Some(Err(false))
+            } else {
+                match pump(&mut self.0, ctx, frame, theme, &j.offer.challenge.sitekey, j.offer.challenge.rqdata.as_deref(), card.slot) {
+                    Pump::Waiting => None,
+                    Pump::Solved(token) => Some(Ok(token)),
+                    Pump::Unavailable => Some(Err(true)),
                 }
+            };
+            let Some(outcome) = outcome else {
+                ctx.request_repaint_after(JOIN_TIMEOUT.saturating_sub(waited));
                 return;
             };
-            let page = ctx.content_rect();
-            let area = if s.open { egui::Rect::from_min_max(egui::pos2(page.min.x, page.min.y + crate::ui::TITLE_BAR_H), page.max) } else { slot };
-            // The widget stays over its slot while the webview covers the page.
-            let offset = slot.min - area.min;
-            let place = (offset.x.round() as i32, offset.y.round() as i32, s.open);
-            if place != s.place {
-                s.place = place;
-                let _ = s.webview.evaluate_script(&format!("place({},{},{})", place.0, place.1, place.2));
-            }
-            let at = physical(area, ctx.pixels_per_point());
-            if s.bounds != Some(at) {
-                if s.bounds.is_none() {
-                    let _ = s.webview.set_visible(true);
-                }
-                s.bounds = Some(at);
-                let _ = s.webview.set_bounds(bounds(at));
-            }
+            self.0 = None;
+            let Some(Joining { offer, .. }) = self.1.take() else { return };
+            cmd.send(Command::Account(match outcome {
+                Ok(token) => AccountCommand::JoinWithCaptcha { retry: Box::new(offer.retry), key: Secret::new(token), challenge: offer.challenge },
+                Err(unavailable) => AccountCommand::CancelJoinCaptcha { op, unavailable },
+            }));
         }
     }
 
@@ -355,5 +470,25 @@ document.head.appendChild(s);
             assert_eq!(at("discord://com/favicon.ico").status().as_u16(), 404);
             assert_eq!(at("discord://gg/x").status().as_u16(), 404);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The only test that touches the shared slot.
+    #[test]
+    fn a_newer_offer_replaces_the_older_and_is_taken_once() {
+        let make = |g: u64| {
+            let retry = AccountCommand::JoinGuild { guild_id: crate::model::Id(g) };
+            let challenge = CaptchaChallenge { sitekey: "k".into(), rqdata: None, rqtoken: None, session_id: None };
+            JoinOffer { op: retry.op(), challenge, retry, server: Some(format!("server {g}")) }
+        };
+        offer(make(1));
+        offer(make(2));
+        let taken = take_offer().expect("an offer");
+        assert_eq!(taken.server.as_deref(), Some("server 2"));
+        assert!(take_offer().is_none());
     }
 }

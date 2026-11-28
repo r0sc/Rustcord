@@ -396,6 +396,11 @@ impl AppState {
                     *v = Some(result);
                 }
             }
+            E::JoinCaptcha { op, challenge, retry } => {
+                let server = self.join_target_name(&retry);
+                crate::captcha::offer(crate::captcha::JoinOffer { op, challenge, retry: *retry, server });
+            }
+            E::RulesFirst { guild_id } => self.account.verify_after_join = Some(guild_id),
             E::ServerExtra { guild_id, kind, result } => self.account.extras.apply(guild_id, kind, result),
             E::BansLoaded { guild_id, after, result } => {
                 let v = self.account.bans.as_mut().filter(|v| v.guild_id == guild_id && v.loading)?;
@@ -424,6 +429,16 @@ impl AppState {
             }
         }
         None
+    }
+
+    /// The name of the server a join is for (its invite or tag card), for the captcha's words.
+    fn join_target_name(&self, join: &crate::backend::AccountCommand) -> Option<String> {
+        use crate::backend::AccountCommand as C;
+        match join {
+            C::AcceptInvite { code, .. } => self.invite_preview(code)?.result.as_ref()?.as_ref().ok()?.guild.as_ref().map(|g| g.name.clone()),
+            C::JoinGuild { guild_id } => self.guild_profile(*guild_id).map(|p| p.name.clone()),
+            _ => None,
+        }
     }
 
     /// Call when an invite embed / join dialog shows `code`. Returns whether to send
@@ -885,6 +900,27 @@ mod tests {
             s.request_invite(&format!("c{i}"), t0);
         }
         assert_eq!(s.account.invite_previews.len(), INVITE_CACHE);
+    }
+
+    #[test]
+    fn a_join_that_wants_the_rules_first_opens_them() {
+        let mut s = state(&[]);
+        assert_eq!(s.account.verify_after_join, None);
+        s.apply_account(AccountEvent::RulesFirst { guild_id: G1 });
+        assert_eq!(s.account.verify_after_join, Some(G1));
+    }
+
+    #[test]
+    fn the_captcha_names_the_server_it_is_for() {
+        let mut s = state(&[]);
+        let accept = AccountCommand::AcceptInvite { code: "abc".into(), guild_id: None, channel_id: None, channel_type: None };
+        assert_eq!(s.join_target_name(&accept), None, "no preview yet");
+        let join = AccountCommand::JoinGuild { guild_id: G1 };
+        assert_eq!(s.join_target_name(&join), None);
+        s.request_guild_profile(G1, Instant::now());
+        s.apply_account(AccountEvent::GuildProfileLoaded { guild_id: G1, result: Ok(Some(GuildProfile { id: G1, name: "Crab Club".into(), ..Default::default() })) });
+        assert_eq!(s.join_target_name(&join).as_deref(), Some("Crab Club"));
+        assert_eq!(s.join_target_name(&AccountCommand::DisableTotp), None);
     }
 
     #[test]

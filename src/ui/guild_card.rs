@@ -4,9 +4,11 @@
 //! member counts, description, traits and one action (`cta`): Go to server (I am in it), Join
 //! server (discoverable), Apply to join (applications open; the form is
 //! `server_menu::join_application_modal`), or none (invite only, private). Join and apply are
-//! sent only on their click; a captcha answer says to join in the official app, never solved.
+//! sent only on their click; a captcha Discord asks for is shown for the user to solve (`captcha`), never solved
+//! or skipped by Rustcord.
 //! OWNERSHIP: profile engineer.
 
+pub mod captcha;
 pub mod invite;
 
 use super::icons;

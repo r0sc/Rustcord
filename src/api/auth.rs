@@ -65,7 +65,7 @@ impl CaptchaChallenge {
 
 /// hCaptcha only, with a sitekey that is safe to put into the captcha page (reCAPTCHA and
 /// anything odd fall back to the plain text).
-fn parse_captcha(v: &Value) -> Option<CaptchaChallenge> {
+pub(crate) fn parse_captcha(v: &Value) -> Option<CaptchaChallenge> {
     let text = |k: &str| v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
     let sitekey = text("captcha_sitekey").filter(|k| k.len() <= 64 && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))?;
     (v.get("captcha_service").and_then(Value::as_str) == Some("hcaptcha")).then(|| CaptchaChallenge {
