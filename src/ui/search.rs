@@ -4,6 +4,8 @@
 //! relevant, the "still indexing" state with a retry, click = jump.
 //! OWNERSHIP: ui-messages implementer.
 
+mod recent;
+
 use super::messages::{channel_prefix, icon_button, jump_to, menu_item, menu_setup, message_card, small_button, MenuIcon, Pal};
 use super::{UiCx, MEMBER_LIST_MIN_WINDOW_W};
 use crate::backend::{ChatCommand, Command, SearchOutcome, SearchQuery, SearchScope, SearchSort};
@@ -60,17 +62,43 @@ pub(super) fn search_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, width:
     if focused {
         super::messages::focus_ring(ui, pal, rect.shrink(2.0), f32::from(pal.radius.saturating_sub(2)));
     }
+    let was_empty = text.is_empty();
     let edit = TextEdit::singleline(&mut text)
         .id(edit_id)
         .hint_text(RichText::new("Search").color(pal.muted))
         .font(FontId::proportional(pal.meta()))
         .frame(Frame::NONE)
         .align(Align2::LEFT_CENTER);
+    // Focused and empty: the recent searches list under the box. A click on the list must not take
+    // the focus from the box (the list would be gone before the click lands).
+    let ctx = ui.ctx().clone();
+    let show_recent = focused && was_empty && !cx.settings.recent_searches.is_empty();
+    let sel = if show_recent { recent::step(&ctx, cx.settings.recent_searches.len()) } else { None };
+    let on_list = show_recent && ctx.pointer_interact_pos().and_then(|p| ctx.layer_id_at(p)) == Some(recent::layer());
+    let surrender = ctx.options(|o| o.input_options.surrender_focus_on);
+    if on_list {
+        ctx.options_mut(|o| o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Never);
+    }
     let resp = ui.put(Rect::from_min_max(rect.min + vec2(8.0, 0.0), rect.max - vec2(26.0, 0.0)), edit);
+    ctx.options_mut(|o| o.input_options.surrender_focus_on = surrender);
     if focus {
         resp.request_focus();
     }
     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    // What the list asked for: a row clicked, or Enter on the row the arrow keys are on.
+    let listed = if show_recent { recent::popup(&ctx, cx, pal, rect, sel) } else { None };
+    let again = match listed {
+        Some(recent::Action::Pick(q)) => Some(q),
+        Some(recent::Action::Clear) => {
+            cx.settings.recent_searches.clear();
+            if let Err(e) = cx.settings.save() {
+                cx.view.toast(format!("Could not save settings: {e}"), true);
+            }
+            resp.request_focus();
+            None
+        }
+        None => sel.filter(|_| enter).and_then(|i| cx.settings.recent_searches.get(i).cloned()),
+    };
     let icon = Rect::from_center_size(pos2(rect.right() - 14.0, rect.center().y), Vec2::splat(22.0));
     if !text.is_empty() || is_open(cx.state) {
         // A child ui: the row's cursor must stay left of the whole box.
@@ -82,11 +110,15 @@ pub(super) fn search_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, width:
     } else {
         super::icons::paint(ui.painter(), super::icons::Icon::Search, Rect::from_center_size(icon.center(), Vec2::splat(16.0)), pal.muted, Color32::TRANSPARENT);
     }
-    let content = text.trim();
-    if enter && !content.is_empty() && let Some(scope) = scope(cx.state) {
+    let go = again.or_else(|| (enter && !text.trim().is_empty()).then(|| text.trim().to_owned()));
+    if let Some(q) = go && let Some(scope) = scope(cx.state) {
         let sort = cx.state.chat.search.as_ref().map_or(SearchSort::Newest, |v| v.query.sort);
-        let content = Some(content.chars().take(1024).collect());
-        run(cx, scope, SearchQuery { content, sort, ..Default::default() });
+        let content: String = q.chars().take(1024).collect();
+        text.clone_from(&content);
+        if recent::remember(&mut cx.settings.recent_searches, &content) && let Err(e) = cx.settings.save() {
+            cx.view.toast(format!("Could not save settings: {e}"), true);
+        }
+        run(cx, scope, SearchQuery { content: Some(content), sort, ..Default::default() });
     }
     ui.data_mut(|d| d.insert_temp(text_id(), text));
 }

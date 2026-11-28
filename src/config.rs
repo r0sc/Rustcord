@@ -215,6 +215,8 @@ pub struct Settings {
     pub mention_suggestions: bool,
     /// Accessibility > Chat box: a Send button at the end of the box (off: Enter only).
     pub show_send_button: bool,
+    /// The search box's recent searches (local only), newest first, at most `MAX_RECENT_SEARCHES`.
+    pub recent_searches: Vec<String>,
     /// Accessibility > Text-to-speech: which `/tts` messages are read aloud.
     pub tts_scope: TtsScope,
     /// Accessibility > Text-to-speech rate, -10 (slow) to 10 (fast), 0 = the voice's own.
@@ -409,6 +411,8 @@ pub struct StatusPreset {
     pub clear: String,
 }
 
+/// Bound of `Settings::recent_searches`.
+pub const MAX_RECENT_SEARCHES: usize = 8;
 /// Bound of `Settings::favorite_gifs`.
 pub const MAX_FAVORITE_GIFS: usize = 100;
 /// Bound of `Settings::favorite_sounds`.
@@ -465,6 +469,7 @@ impl Default for Settings {
             flash_taskbar: true,
             mention_suggestions: true,
             show_send_button: false,
+            recent_searches: Vec::new(),
             tts_scope: TtsScope::default(),
             tts_rate: 0,
             auto_update: true,
