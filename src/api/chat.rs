@@ -6,7 +6,7 @@
 //! OWNERSHIP: REST engineer (docs/CHAT_ESSENTIALS_DESIGN.md). The signatures are the contract.
 
 use super::{ApiClient, ApiError, net_err, reaction_path_emoji, send_body};
-use crate::backend::{PollDraft, SearchOutcome, SearchQuery, SearchScope, SearchSort};
+use crate::backend::{ComponentClick, PollDraft, SearchOutcome, SearchQuery, SearchScope, SearchSort};
 use crate::model::{Channel, Emoji, GifItem, Id, Message, PinsPage, SearchPage, User, null_default};
 use reqwest::{Method, Url};
 use serde::Deserialize;
@@ -157,6 +157,12 @@ impl ApiClient {
         self.send(Method::POST, url, Some(forward_body(dest, nonce, src_ch, src_mid, src_guild))).await.map(drop)
     }
 
+    /// A click on an app's button or menu: `POST /interactions` (type 3), once, never retried.
+    /// 204 when Discord took it; the app answers with an edit or a new message.
+    pub async fn component_interaction(&self, click: &ComponentClick) -> Result<(), ApiError> {
+        self.send(Method::POST, Self::url(&["interactions"]), Some(click.body())).await.map(drop)
+    }
+
     /// Create a poll: `POST /channels/{c}/messages` with `poll`, no content. MESSAGE_CREATE
     /// brings the poll.
     pub async fn send_poll(&self, channel_id: Id, nonce: &str, draft: &PollDraft) -> Result<(), ApiError> {
@@ -175,6 +181,31 @@ impl ApiClient {
     pub async fn poll_voters(&self, channel_id: Id, message_id: Id, answer_id: u32, after: Option<Id>) -> Result<Vec<User>, ApiError> {
         let resp = self.send(Method::GET, voters_url(channel_id, message_id, answer_id, after), None).await?;
         voters(&resp.bytes().await.map_err(net_err)?)
+    }
+}
+
+impl ComponentClick {
+    /// The request body as the web client posts it. UNVERIFIED against a live capture: a
+    /// refusal reaches the user in Discord's own words.
+    pub fn body(&self) -> Value {
+        let mut data = json!({ "component_type": self.component_type, "custom_id": self.custom_id });
+        if let Some(v) = &self.values {
+            data["values"] = json!(v);
+        }
+        let mut body = json!({
+            "type": 3,
+            "nonce": self.nonce,
+            "channel_id": self.channel_id,
+            "message_id": self.message_id,
+            "message_flags": self.message_flags,
+            "application_id": self.application_id,
+            "session_id": self.session_id,
+            "data": data,
+        });
+        if let Some(g) = self.guild_id {
+            body["guild_id"] = json!(g);
+        }
+        body
     }
 }
 

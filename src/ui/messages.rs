@@ -1357,6 +1357,8 @@ fn demo_setup(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, newest: Option<Id>
         super::forward::demo(cx, ch, demo);
         // Polls (ui/polls.rs): `poll`.
         super::polls::demo(cx, ch, demo);
+        // An app's buttons and menus (messages/components.rs): `components`.
+        components::demo(cx, ch, demo);
         // Rows of the message-row lane (messages/rows.rs): `command`.
         rows::demo(cx, ch, demo);
         if demo("emoji") {
@@ -2435,6 +2437,7 @@ fn body(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg: &M
     invite(ui, cx, lc, msg);
     forwarded(ui, cx, lc, msg);
     media_parts(ui, cx, lc, msg);
+    components::show(ui, cx, lc, msg);
     // Plugins (MessageLinkEmbeds): previews of linked messages; a click jumps there.
     if let Some((ch, mid)) = crate::plugins::link_embeds::show(ui, cx, msg) {
         jump_to(ui.ctx(), cx, ch, mid);
@@ -2990,6 +2993,7 @@ fn fingerprint(m: &Message, layout: impl Hash) -> u64 {
     m.message_snapshots.first().map(|s| (s.message.content.len(), s.message.attachments.len(), s.message.embeds.len())).hash(&mut h);
     // A vote of mine flips the card between its views; the answers and the end change its height.
     m.poll.as_ref().map(|p| (p.answers.len(), p.results.as_ref().map(|r| (r.is_finalized, r.answer_counts.iter().any(|c| c.me_voted))))).hash(&mut h);
+    components::height_key(m).hash(&mut h);
     m.activity.as_ref().map(|a| a.kind).hash(&mut h);
     m.call.as_ref().map(|c| (c.ended_timestamp.is_some(), c.participants.len())).hash(&mut h);
     m.command().map(|c| c.1).hash(&mut h);
@@ -3335,6 +3339,7 @@ fn local_format(iso: &str, fmt: &str) -> String {
 }
 
 mod automod;
+mod components;
 mod edit_mentions;
 pub(super) mod gate;
 mod header;

@@ -266,6 +266,9 @@ pub struct Message {
     /// The thread started from this message (same id as the message). Boxed: rare.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub thread: Option<Box<Channel>>,
+    /// An app's buttons and select menus (`ui/messages/components.rs`).
+    #[serde(deserialize_with = "lenient_components", skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<Component>,
 }
 
 /// `call` of a kind 3 message; `ended_timestamp` is null while the call goes on.
@@ -418,6 +421,92 @@ impl Message {
     }
 }
 
+/// One component of an app's message (`components`): an action row (type 1) holding buttons
+/// (2) or one select menu (3 string, 5 user, 6 role, 7 mentionable, 8 channel). The newer
+/// layout types (9 and up) parse into the same shape and are ignored by the row drawing.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Component {
+    #[serde(rename = "type", deserialize_with = "null_default")]
+    pub kind: u8,
+    pub custom_id: Option<String>,
+    /// Buttons: 1 primary, 2 secondary, 3 success, 4 danger, 5 link, 6 premium.
+    #[serde(deserialize_with = "null_default")]
+    pub style: u8,
+    pub label: Option<String>,
+    #[serde(deserialize_with = "lenient")]
+    pub emoji: Option<Emoji>,
+    pub url: Option<String>,
+    /// A premium button's product.
+    #[serde(deserialize_with = "nonzero_id")]
+    pub sku_id: Option<Id>,
+    #[serde(deserialize_with = "null_default")]
+    pub disabled: bool,
+    pub placeholder: Option<String>,
+    pub min_values: Option<u32>,
+    pub max_values: Option<u32>,
+    #[serde(deserialize_with = "null_default")]
+    pub options: Vec<SelectOption>,
+    /// Channel selects: the channel types they list (empty: all).
+    #[serde(deserialize_with = "null_default")]
+    pub channel_types: Vec<u8>,
+    /// User, role, mentionable and channel selects: what is chosen from the start.
+    #[serde(deserialize_with = "null_default")]
+    pub default_values: Vec<DefaultValue>,
+    /// An action row's children.
+    #[serde(deserialize_with = "null_default")]
+    pub components: Vec<Component>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SelectOption {
+    #[serde(deserialize_with = "null_default")]
+    pub label: String,
+    #[serde(deserialize_with = "null_default")]
+    pub value: String,
+    pub description: Option<String>,
+    #[serde(deserialize_with = "lenient")]
+    pub emoji: Option<Emoji>,
+    /// Chosen from the start.
+    #[serde(deserialize_with = "null_default")]
+    pub default: bool,
+}
+
+/// `default_values` entry of an entity select: `type` is "user", "role" or "channel".
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DefaultValue {
+    pub id: Id,
+    #[serde(rename = "type", deserialize_with = "null_default")]
+    pub kind: String,
+}
+
+/// Kinds of `Component::kind`.
+pub mod component_type {
+    pub const ACTION_ROW: u8 = 1;
+    pub const BUTTON: u8 = 2;
+}
+
+/// The message flags that matter to app replies.
+pub mod message_flag {
+    pub const IS_COMPONENTS_V2: u64 = 1 << 15;
+}
+
+/// A `components` of the wrong shape is none rather than a failed message.
+fn lenient_components<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Component>, D::Error> {
+    Ok(lenient::<D, Vec<Component>>(d)?.unwrap_or_default())
+}
+
+impl Message {
+    /// The rows of buttons and selects under the text: classic action rows only (the newer
+    /// layout messages are not drawn), each with something to show.
+    pub fn component_rows(&self) -> impl Iterator<Item = &Component> {
+        let drawn = self.flags & message_flag::IS_COMPONENTS_V2 == 0;
+        self.components.iter().filter(move |c| drawn && c.kind == component_type::ACTION_ROW && !c.components.is_empty())
+    }
+}
+
 /// MESSAGE_UPDATE is partial: only `id`/`channel_id` are guaranteed.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -438,6 +527,9 @@ pub struct MessageUpdate {
     /// A call message's end and participants arrive here, after the call.
     #[serde(deserialize_with = "lenient")]
     pub call: Option<MessageCall>,
+    /// An app edits its buttons and menus in place; the merge is `AppState::on_message_update`.
+    #[serde(deserialize_with = "lenient")]
+    pub components: Option<Vec<Component>>,
 }
 
 /// One entry of `GET /channels/{c}/messages/pins` (pinned messages carry no reactions).
@@ -680,5 +772,30 @@ mod tests {
         assert_eq!((t.name.as_deref(), t.message_count, t.last_message_id), (Some("plans"), Some(7), Some(Id(90))));
         let m: Message = serde_json::from_str(r#"{"id":"5","thread":7}"#).unwrap();
         assert!(m.thread.is_none(), "a wrong shape is no thread, not a lost message");
+    }
+
+    #[test]
+    fn buttons_and_menus_parse_and_a_bad_shape_loses_nothing() {
+        let m: Message = serde_json::from_str(
+            r#"{"id":"5","flags":0,"components":[{"type":1,"components":[
+              {"type":2,"style":1,"label":"Go","custom_id":"go","emoji":{"name":"x"}},
+              {"type":2,"style":5,"label":"Docs","url":"https://e.com","disabled":null}]},
+              {"type":1,"components":[{"type":3,"custom_id":"pick","min_values":1,"max_values":3,
+                "options":[{"label":"A","value":"a","default":true},{"label":"B","value":"b","description":"second"}]}]},
+              {"type":1,"components":[]}]}"#,
+        )
+        .unwrap();
+        let rows: Vec<_> = m.component_rows().collect();
+        assert_eq!(rows.len(), 2, "an empty row is not drawn");
+        assert_eq!((rows[0].components[0].style, rows[0].components[0].custom_id.as_deref()), (1, Some("go")));
+        assert!(!rows[0].components[1].disabled && rows[0].components[1].url.is_some());
+        let menu = &rows[1].components[0];
+        assert!(menu.kind == 3 && menu.options.len() == 2 && menu.options[0].default && menu.options[1].description.as_deref() == Some("second"));
+        let m: Message = serde_json::from_str(r#"{"id":"5","components":"nope"}"#).unwrap();
+        assert!(m.components.is_empty(), "a wrong shape is no components, not a lost message");
+        let v2: Message = serde_json::from_str(r#"{"id":"5","flags":32768,"components":[{"type":1,"components":[{"type":2,"style":2}]}]}"#).unwrap();
+        assert_eq!(v2.component_rows().count(), 0, "the newer layouts are not drawn as rows");
+        let u: MessageUpdate = serde_json::from_str(r#"{"id":"5","channel_id":"2","components":[]}"#).unwrap();
+        assert_eq!(u.components, Some(Vec::new()));
     }
 }

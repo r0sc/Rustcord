@@ -1,0 +1,88 @@
+//! Clicks on an app's buttons and menus.
+//!
+//! A click is one `POST /interactions` on the user's click (`ChatCommand::ComponentClick`); it
+//! is never repeated. The control stays dimmed for `CLICK_WAIT` (Discord's window for an app
+//! to answer) and a refusal comes back as a toast. The app's own answer is a message edit or a
+//! new message.
+
+use super::AppState;
+use crate::model::Id;
+use std::time::{Duration, Instant};
+
+/// How long a clicked control waits for the app (Discord gives apps three seconds).
+pub const CLICK_WAIT: Duration = Duration::from_secs(3);
+/// Clicks kept at once.
+const MAX_CLICKS: usize = 8;
+
+/// One click that went out.
+#[derive(Debug, Clone)]
+pub struct Click {
+    pub nonce: String,
+    pub message_id: Id,
+    pub custom_id: String,
+    pub since: Instant,
+}
+
+#[derive(Debug, Default)]
+pub struct ComponentState {
+    pub clicks: Vec<Click>,
+}
+
+impl AppState {
+    /// A click went out: its control waits.
+    pub fn start_click(&mut self, click: Click) {
+        let clicks = &mut self.chat.components.clicks;
+        clicks.retain(|c| c.since.elapsed() < CLICK_WAIT);
+        if clicks.len() >= MAX_CLICKS {
+            clicks.remove(0);
+        }
+        clicks.push(click);
+    }
+
+    /// Time left of the wait of this control, if it was clicked just now.
+    pub fn click_wait_left(&self, message_id: Id, custom_id: &str) -> Option<Duration> {
+        self.chat.components.clicks.iter().find(|c| c.message_id == message_id && c.custom_id == custom_id).and_then(|c| CLICK_WAIT.checked_sub(c.since.elapsed()))
+    }
+
+    /// The answer of `POST /interactions` for `nonce`: a refusal ends the wait and is returned
+    /// for a toast. None when the nonce was no click of a component.
+    pub(super) fn click_sent(&mut self, nonce: &str, result: &Result<(), String>) -> Option<String> {
+        let clicks = &mut self.chat.components.clicks;
+        let at = clicks.iter().position(|c| c.nonce == nonce)?;
+        let error = result.as_ref().err()?;
+        clicks.remove(at);
+        Some(format!("The app did not take that: {error}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn click(nonce: &str, msg: u64, custom: &str) -> Click {
+        Click { nonce: nonce.into(), message_id: Id(msg), custom_id: custom.into(), since: Instant::now() }
+    }
+
+    #[test]
+    fn a_clicked_control_waits_and_a_refusal_ends_it() {
+        let mut s = AppState::default();
+        s.start_click(click("a", 5, "ok"));
+        assert!(s.click_wait_left(Id(5), "ok").is_some());
+        assert!(s.click_wait_left(Id(5), "no").is_none());
+        assert!(s.click_wait_left(Id(6), "ok").is_none());
+        assert_eq!(s.click_sent("a", &Ok(())), None, "a taken click waits for the app");
+        assert!(s.click_wait_left(Id(5), "ok").is_some());
+        assert_eq!(s.click_sent("zzz", &Err("x".into())), None, "no click of a component");
+        assert!(s.click_sent("a", &Err("Unknown interaction".into())).is_some_and(|t| t.contains("Unknown interaction")));
+        assert!(s.click_wait_left(Id(5), "ok").is_none());
+    }
+
+    #[test]
+    fn clicks_are_bounded() {
+        let mut s = AppState::default();
+        for i in 0..20 {
+            s.start_click(click(&i.to_string(), i, "x"));
+        }
+        assert_eq!(s.chat.components.clicks.len(), MAX_CLICKS);
+    }
+}

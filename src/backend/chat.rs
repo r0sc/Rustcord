@@ -87,6 +87,28 @@ pub enum ChatCommand {
     /// The popout of a custom emoji from a server I am not in opened: `GET /emojis/{id}/source`
     /// -> `EmojiSource`. Sent once per emoji per session (`AppState::want_emoji_source`).
     EmojiSource { id: Id },
+    /// The user clicked an app's button or chose in its menu: `POST /interactions` (type 3), once,
+    /// no retry -> `InteractionSent` with the click's nonce.
+    ComponentClick(ComponentClick),
+}
+
+/// One click on a component of an app's message.
+#[derive(Debug, Clone)]
+pub struct ComponentClick {
+    pub guild_id: Option<Id>,
+    pub channel_id: Id,
+    pub message_id: Id,
+    /// The message's flags, as the web client echoes them.
+    pub message_flags: u64,
+    pub application_id: Id,
+    /// The gateway `session_id` of this login.
+    pub session_id: String,
+    pub nonce: String,
+    pub custom_id: String,
+    /// 2 button, 3 string select, 5 user, 6 role, 7 mentionable, 8 channel select.
+    pub component_type: u8,
+    /// A menu's chosen values (option values or ids); none for a button.
+    pub values: Option<Vec<String>>,
 }
 
 /// A poll as the create dialog sends it: trimmed, empty answers dropped.
@@ -410,6 +432,10 @@ pub(super) fn handle_chat(cmd: ChatCommand, session: &mut Option<Session>, sink:
             Some(chat_ev(ChatEvent::CommandIndex { scope, result: result.map(std::sync::Arc::new) }))
         }),
         C::EmojiSource { id } => rest(session, sink, move |api| async move { api.emoji_source(id).await }, move |result| Some(chat_ev(ChatEvent::EmojiSource { id, result }))),
+        C::ComponentClick(click) => {
+            let nonce = click.nonce.clone();
+            rest(session, sink, move |api| async move { api.component_interaction(&click).await }, move |result| Some(chat_ev(ChatEvent::InteractionSent { nonce, result })));
+        }
         C::RunCommand(run) => {
             let nonce = run.nonce.clone();
             rest(session, sink, move |api| async move { api.interaction(&run).await }, move |result| Some(chat_ev(ChatEvent::InteractionSent { nonce, result })));

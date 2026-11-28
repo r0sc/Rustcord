@@ -13,6 +13,8 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 mod commands;
+mod components;
+pub use components::{Click, ComponentState};
 pub use commands::{ChosenCommand, CommandRun, CommandState, RunStatus, RESPOND_AFTER};
 
 /// A typing indicator lasts this long after the last TYPING_START (UD).
@@ -57,6 +59,8 @@ pub struct ChatState {
     pub commands: CommandState,
     /// Where custom emoji come from, asked when a popout opens: one lookup per emoji.
     pub emoji_sources: HashMap<Id, EmojiLookup>,
+    /// Clicks on an app's buttons and menus (`chat/components.rs`).
+    pub components: ComponentState,
 }
 
 /// A source lookup of one custom emoji (the popout in `ui/markdown/emoji_card.rs`).
@@ -279,7 +283,12 @@ impl AppState {
                 return Some(format!("Could not vote: {error}"));
             }
             E::CommandIndex { scope, result } => self.apply_command_index(scope, result),
-            E::InteractionSent { nonce, result } => self.on_interaction_sent(&nonce, result),
+            E::InteractionSent { nonce, result } => {
+                if let Some(toast) = self.click_sent(&nonce, &result) {
+                    return Some(toast);
+                }
+                self.on_interaction_sent(&nonce, result)
+            }
             E::EmojiSource { id, result } => {
                 self.chat.emoji_sources.insert(id, result.map_or(EmojiLookup::Failed, EmojiLookup::Answered));
             }
