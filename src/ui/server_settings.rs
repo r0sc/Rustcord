@@ -42,6 +42,8 @@ pub enum Page {
     Roles,
     Emoji,
     Stickers,
+    /// The server widget's switch and invite channel.
+    Widget,
     Members,
     Invites,
     Bans,
@@ -55,7 +57,7 @@ pub enum Page {
 
 impl Page {
     /// Nav groups: the server's own pages, then User Management.
-    const SERVER: [Page; 4] = [Page::Overview, Page::Roles, Page::Emoji, Page::Stickers];
+    const SERVER: [Page; 5] = [Page::Overview, Page::Roles, Page::Emoji, Page::Stickers, Page::Widget];
     const PEOPLE: [Page; 3] = [Page::Members, Page::Invites, Page::Bans];
     const MODERATION: [Page; 1] = [Page::Safety];
 
@@ -65,6 +67,7 @@ impl Page {
             Page::Roles | Page::Role(_) => "Roles",
             Page::Emoji => "Emoji",
             Page::Stickers => "Stickers",
+            Page::Widget => "Widget",
             Page::Members => "Members",
             Page::Invites => "Invites",
             Page::Bans => "Bans",
@@ -79,6 +82,7 @@ impl Page {
             Page::Roles | Page::Role(_) => Icon::Shield,
             Page::Emoji => Icon::Smile,
             Page::Stickers => Icon::Star,
+            Page::Widget => Icon::Puzzle,
             Page::Members => Icon::Members,
             Page::Invites => Icon::Link,
             Page::Bans => Icon::Ban,
@@ -86,7 +90,7 @@ impl Page {
         }
     }
 
-    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, roles, emoji, stickers, members, invites, bans, safety,
+    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, roles, emoji, stickers, widget, members, invites, bans, safety,
     /// `role-<id>` (Edit Role), `channel-<id>` (Edit Channel).
     pub fn from_name(name: &str) -> Option<Page> {
         let id = |prefix: &str| name.strip_prefix(prefix)?.parse().ok().map(Id);
@@ -104,6 +108,7 @@ impl Page {
             Page::Roles | Page::Role(_) => ok(AccountCommand::CreateRole { guild_id, role: RolePatch::default() }),
             Page::Emoji => ok(AccountCommand::UploadEmoji { guild_id, name: String::new(), path: PathBuf::new() }),
             Page::Stickers => ok(AccountCommand::UploadSticker { guild_id, name: String::new(), description: String::new(), tags: String::new(), path: PathBuf::new() }),
+            Page::Widget => ok(AccountCommand::SetWidget { guild_id, enabled: false, channel_id: None }),
             Page::Members => state.guild_permissions(guild_id) & (perm::KICK_MEMBERS | perm::BAN_MEMBERS | perm::MANAGE_ROLES | perm::MANAGE_NICKNAMES) != 0,
             Page::Invites => ok(AccountCommand::FetchGuildInvites { guild_id }),
             Page::Bans => ok(AccountCommand::FetchBans { guild_id, after: None }),
@@ -146,6 +151,8 @@ pub struct ServerSettingsUi {
     vanity_asked: bool,
     /// Stickers: the one being added or edited.
     sticker: stickers::Draft,
+    /// Widget: the unsaved edits.
+    widget: widget::Draft,
     /// Roles: the role being dragged.
     drag: Option<Id>,
     /// The write this page waits on (save bar, emoji upload, revoke).
@@ -220,6 +227,7 @@ fn enter(cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
         Page::Overview | Page::Safety => fetch_config(cx, guild_id),
         Page::Stickers => stickers::fetch(cx, guild_id),
         Page::Emoji => fetch_emoji_roles(cx, guild_id),
+        Page::Widget => widget::fetch(cx, guild_id),
         _ => {}
     }
 }
@@ -374,6 +382,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
             Page::Role(r) => role_editor(ui, cx, guild_id, r),
             Page::Emoji => emoji(ui, cx, guild_id),
             Page::Stickers => stickers::stickers(ui, cx, guild_id),
+            Page::Widget => widget::widget(ui, cx, guild_id),
             Page::Members => members(ui, cx, guild_id),
             Page::Invites => invites(ui, cx, guild_id),
             Page::Bans => bans(ui, cx, guild_id),
@@ -572,6 +581,7 @@ mod members;
 mod overview;
 mod roles;
 mod stickers;
+mod widget;
 
 pub(in crate::ui) use channel::SLOWMODE;
 use channel::{channel_overview, channel_permissions};

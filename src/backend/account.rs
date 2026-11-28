@@ -217,6 +217,8 @@ pub enum AccountCommand {
     /// `PATCH /guilds/{g}/vanity-url {"code"}` (lowercase letters, digits, dashes; None removes
     /// the link). Boost level 3 or the VANITY_URL feature; the page asks `FetchServerExtra` again.
     SetVanity { guild_id: Id, code: Option<String> },
+    /// `PATCH /guilds/{g}/widget {"enabled","channel_id"}` (Manage Server).
+    SetWidget { guild_id: Id, enabled: bool, channel_id: Option<Id> },
 }
 
 /// Fields of `AccountCommand::UpdateGuild`; None = unchanged.
@@ -432,6 +434,7 @@ pub enum OpKind {
     UpdateSticker,
     DeleteSticker,
     SetVanity,
+    SetWidget,
 }
 
 impl AccountCommand {
@@ -516,6 +519,7 @@ impl AccountCommand {
             C::UpdateSticker { sticker_id, .. } => (OpKind::UpdateSticker, Some(*sticker_id)),
             C::DeleteSticker { sticker_id, .. } => (OpKind::DeleteSticker, Some(*sticker_id)),
             C::SetVanity { guild_id, .. } => (OpKind::SetVanity, Some(*guild_id)),
+            C::SetWidget { guild_id, .. } => (OpKind::SetWidget, Some(*guild_id)),
         };
         AccountOp { kind, target }
     }
@@ -563,6 +567,7 @@ impl AccountCommand {
                 | C::UpdateSticker { .. }
                 | C::DeleteSticker { .. }
                 | C::SetVanity { .. }
+                | C::SetWidget { .. }
                 | C::DeleteInvite { .. }
                 | C::SyncChannelPermissions { .. }
                 | C::SetPermissionOverwrite { .. }
@@ -1101,6 +1106,12 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
             move |api| async move { api.set_vanity(guild_id, code.as_deref()).await },
             done(op, "Could not save the invite link"),
         ),
+        C::SetWidget { guild_id, enabled, channel_id } => rest(
+            session,
+            sink,
+            move |api| async move { api.set_widget(guild_id, enabled, channel_id).await },
+            done(op, "Could not save the widget"),
+        ),
         C::SubmitJoinRequest { guild_id, version, form_fields } => rest(
             session,
             sink,
@@ -1136,6 +1147,7 @@ mod tests {
             AccountCommand::UploadEmoji { guild_id: g, name: "a".into(), path: PathBuf::new() },
             AccountCommand::DeleteEmoji { guild_id: g, emoji_id: u },
             AccountCommand::SetVanity { guild_id: g, code: None },
+            AccountCommand::SetWidget { guild_id: g, enabled: false, channel_id: None },
             AccountCommand::UpdateEmoji { guild_id: g, emoji_id: u, name: "a".into(), roles: Vec::new() },
             AccountCommand::DeleteInvite { code: "x".into() },
         ] {

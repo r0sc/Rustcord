@@ -22,6 +22,7 @@ pub enum ExtraKind {
     Stickers,
     Emojis,
     Vanity,
+    Widget,
 }
 
 /// One emoji with the roles that may use it (empty = everyone).
@@ -42,6 +43,14 @@ pub struct Vanity {
     pub uses: u32,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Widget {
+    pub enabled: bool,
+    /// The channel its invite button leads to (None = no invite).
+    pub channel_id: Option<Id>,
+}
+
 /// A custom sticker of the server (`GET /guilds/{g}/stickers`).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
@@ -60,6 +69,7 @@ pub enum Extra {
     Stickers(Vec<Sticker>),
     Emojis(Vec<EmojiInfo>),
     Vanity(Vanity),
+    Widget(Widget),
 }
 
 /// The answers of the open server's small pages (None = not asked yet or loading).
@@ -69,6 +79,7 @@ pub struct ServerExtras {
     pub stickers: Option<Result<Vec<Sticker>, String>>,
     pub emojis: Option<Result<Vec<EmojiInfo>, String>>,
     pub vanity: Option<Result<Vanity, String>>,
+    pub widget: Option<Result<Widget, String>>,
 }
 
 impl ServerExtras {
@@ -79,9 +90,11 @@ impl ServerExtras {
             (_, Ok(Extra::Stickers(v))) => self.stickers = Some(Ok(v)),
             (_, Ok(Extra::Emojis(v))) => self.emojis = Some(Ok(v)),
             (_, Ok(Extra::Vanity(v))) => self.vanity = Some(Ok(v)),
+            (_, Ok(Extra::Widget(v))) => self.widget = Some(Ok(v)),
             (ExtraKind::Stickers, Err(e)) => self.stickers = Some(Err(e)),
             (ExtraKind::Emojis, Err(e)) => self.emojis = Some(Err(e)),
             (ExtraKind::Vanity, Err(e)) => self.vanity = Some(Err(e)),
+            (ExtraKind::Widget, Err(e)) => self.widget = Some(Err(e)),
         }
     }
 
@@ -92,6 +105,7 @@ impl ServerExtras {
             ExtraKind::Stickers => self.stickers = None,
             ExtraKind::Emojis => self.emojis = None,
             ExtraKind::Vanity => self.vanity = None,
+            ExtraKind::Widget => self.widget = None,
         }
     }
 
@@ -170,12 +184,14 @@ impl ApiClient {
             ExtraKind::Stickers => "stickers",
             ExtraKind::Emojis => "emojis",
             ExtraKind::Vanity => "vanity-url",
+            ExtraKind::Widget => "widget",
         };
         let resp = self.send_admin(Method::GET, Self::url(&["guilds", &g, path]), None, &[]).await?;
         Ok(match kind {
             ExtraKind::Stickers => Extra::Stickers(json_of(resp).await?),
             ExtraKind::Emojis => Extra::Emojis(json_of(resp).await?),
             ExtraKind::Vanity => Extra::Vanity(json_of(resp).await?),
+            ExtraKind::Widget => Extra::Widget(json_of(resp).await?),
         })
     }
 
@@ -219,6 +235,13 @@ impl ApiClient {
         }
         let url = Self::url(&["guilds", &guild_id.to_string(), "vanity-url"]);
         self.send_admin(Method::PATCH, url, Some(json!({ "code": code })), &[]).await.map(drop)
+    }
+
+    /// `PATCH /guilds/{g}/widget {"enabled","channel_id"}` (MANAGE_GUILD).
+    pub async fn set_widget(&self, guild_id: Id, enabled: bool, channel_id: Option<Id>) -> Result<(), ApiError> {
+        let url = Self::url(&["guilds", &guild_id.to_string(), "widget"]);
+        let body = json!({ "enabled": enabled, "channel_id": channel_id.map(|c| c.to_string()) });
+        self.send_admin(Method::PATCH, url, Some(body), &[]).await.map(drop)
     }
 
     /// `PATCH /guilds/{g}/emojis/{e} {"name","roles"}` (`roles` empty = everyone).
@@ -280,6 +303,13 @@ mod tests {
         assert!(!vanity_allowed(&["COMMUNITY".to_owned()], 1));
         assert_eq!(serde_json::from_str::<Vanity>(r#"{"code":null,"uses":0}"#).unwrap(), Vanity::default());
         assert_eq!(serde_json::from_str::<Vanity>(r#"{"code":"rw","uses":4}"#).unwrap().code.as_deref(), Some("rw"));
+    }
+
+    #[test]
+    fn the_widget_settings_parse() {
+        let w: Widget = serde_json::from_str(r#"{"enabled":true,"channel_id":"42"}"#).unwrap();
+        assert_eq!((w.enabled, w.channel_id), (true, Some(Id(42))));
+        assert_eq!(serde_json::from_str::<Widget>(r#"{"enabled":false,"channel_id":null}"#).unwrap(), Widget::default());
     }
 
     #[test]

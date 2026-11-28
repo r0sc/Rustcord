@@ -22,7 +22,7 @@ pub(super) fn with_message(flags: u64, bit: u64, on: bool) -> u64 {
 }
 
 /// The channel picker of one setting: Some(new) when another entry is chosen.
-fn channel_combo(ui: &mut egui::Ui, salt: &str, now: Option<Id>, options: &[(Id, String)], none: &str, enabled: bool) -> Option<Option<Id>> {
+pub(in crate::ui::server_settings) fn channel_combo(ui: &mut egui::Ui, salt: &str, now: Option<Id>, options: &[(Id, String)], none: &str, enabled: bool) -> Option<Option<Id>> {
     let name = |c: Option<Id>| c.map_or_else(|| none.to_owned(), |c| options.iter().find(|o| o.0 == c).map_or_else(|| "Unknown channel".to_owned(), |o| o.1.clone()));
     let mut picked = None;
     ui.add_enabled_ui(enabled, |ui| {
@@ -38,7 +38,7 @@ fn channel_combo(ui: &mut egui::Ui, salt: &str, now: Option<Id>, options: &[(Id,
 }
 
 /// The channels of `guild_id` of these kinds, in sidebar order, as (id, "# name") options.
-fn channels_of(state: &AppState, guild_id: Id, kinds: &[u8]) -> Vec<(Id, String)> {
+pub(in crate::ui::server_settings) fn channels_of(state: &AppState, guild_id: Id, kinds: &[u8]) -> Vec<(Id, String)> {
     let mut v: Vec<_> = state.channels.values().filter(|c| c.guild_id == Some(guild_id) && kinds.contains(&c.kind)).collect();
     v.sort_by_key(|c| (c.position, c.id));
     v.into_iter().map(|c| (c.id, state.channel_name(c.id))).collect()

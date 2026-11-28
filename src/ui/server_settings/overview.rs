@@ -9,7 +9,7 @@ mod system;
 pub(super) use danger::{delete_dialog, delete_open, open_delete};
 pub(super) use emoji_edit::{Edit as EmojiEdit, fetch as fetch_emoji_roles};
 pub(super) use safety::safety;
-pub(super) use system::demo_config;
+pub(super) use system::{channel_combo, channels_of, demo_config};
 
 pub(super) fn overview(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     // Saved: the gateway's GUILD_UPDATE carries only what the cache keeps, so read the rest again.
