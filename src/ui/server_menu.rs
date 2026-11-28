@@ -685,7 +685,7 @@ pub(super) fn assignable_roles(state: &AppState, guild_id: Id, user_id: Id) -> V
         return Vec::new();
     }
     let mut roles: Vec<_> = (g.roles.iter())
-        .filter(|r| state.account_check(&AccountCommand::AddMemberRole { guild_id, user_id, role_id: r.id }).is_ok())
+        .filter(|r| !r.managed && state.account_check(&AccountCommand::AddMemberRole { guild_id, user_id, role_id: r.id }).is_ok())
         .map(|r| (r.position, r.id, r.name.clone(), r.color, member.roles.contains(&r.id)))
         .collect();
     roles.sort_by_key(|r| (std::cmp::Reverse(r.0), r.1));
@@ -1285,6 +1285,19 @@ mod tests {
         assert_eq!(mark_tip((Icon::BoostTier1, "Boost level 1"), 1), "Boost level 1, 1 boost");
         assert_eq!(mark_tip((Icon::BoostTier1, "Boost level 1"), 0), "Boost level 1");
         assert_eq!(mark_tip((Icon::Verified, "Verified server"), 14), "Verified server");
+    }
+
+    #[test]
+    fn managed_roles_are_never_offered_to_give() {
+        use crate::model::{Member, Role};
+        let mut state = AppState::default();
+        let me = User { id: Id(1), ..Default::default() };
+        state.me = Some(me.clone());
+        let role = |id, name: &str, managed| Role { id: Id(id), name: name.into(), position: 1, managed, ..Default::default() };
+        state.guilds.push(Guild { id: Id(5), owner_id: Id(1), roles: vec![role(5, "@everyone", false), role(6, "Helpers", false), role(7, "Bot role", true)], ..Default::default() });
+        state.my_members.insert(Id(5), Member { user: Some(me), ..Default::default() });
+        let names: Vec<String> = assignable_roles(&state, Id(5), Id(1)).into_iter().map(|r| r.1).collect();
+        assert_eq!(names, ["Helpers"]);
     }
 
     #[test]

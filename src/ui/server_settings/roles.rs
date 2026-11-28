@@ -18,6 +18,7 @@ pub(super) fn reorder(order: &[(Id, i32)], from: usize, to: usize) -> Vec<(Id, i
 }
 
 pub(super) fn roles(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
+    demo_managed(cx.state);
     // Create Role answered: edit the new role once its GUILD_ROLE_CREATE is in.
     if let Some(OpState::Done(Some(id))) = op_state(cx.state, cx.view.server_settings_ui.op)
         && cx.state.guild(guild_id).is_some_and(|g| g.roles.iter().any(|r| r.id == *id))
@@ -85,7 +86,10 @@ pub(super) fn roles(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         }
         // Shield-ish dot in the role colour.
         paint_dot(ui.painter(), pos2(row.left() + 30.0, row.center().y), 6.0, &style_colors(r.color, r.extra_colors(), pal.muted));
-        let name = one_line(ui, r.name.clone(), FontId::new(pal.body(), crate::theme::medium_family()), pal.text, row.width() - 160.0);
+        let name = one_line(ui, r.name.clone(), FontId::new(pal.body(), crate::theme::medium_family()), pal.text, row.width() - if r.managed { 250.0 } else { 160.0 });
+        if r.managed {
+            ui.painter().text(pos2(row.right() - 112.0, row.center().y), Align2::RIGHT_CENTER, "Managed", FontId::proportional(pal.meta()), pal.muted);
+        }
         ui.painter().galley(pos2(row.left() + 46.0, row.center().y - name.size().y / 2.0), name, pal.text);
         if let Some(n) = counts.as_ref().map(|c| c.get(&r.id).copied().unwrap_or(0)) {
             let count = ui.painter().text(pos2(row.right() - 48.0, row.center().y), Align2::RIGHT_CENTER, n.to_string(), FontId::proportional(pal.meta()), pal.muted);
@@ -139,7 +143,8 @@ pub(super) fn roles(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                 acts.push(Act::Go(Page::Role(role_id)));
             }
             let delete = AccountCommand::DeleteRole { guild_id, role_id };
-            if state.account_check(&delete).is_ok() && menu_item(ui, "Delete role", MenuIcon::Icon(Icon::Trash), pal.danger) {
+            let managed = list.iter().any(|r| r.id == role_id && r.managed);
+            if !managed && state.account_check(&delete).is_ok() && menu_item(ui, "Delete role", MenuIcon::Icon(Icon::Trash), pal.danger) {
                 let body = "Members lose it and its permissions. You can't undo this.".to_owned();
                 acts.push(Act::Ask { title: format!("Delete {name}?"), body, button: "Delete role", then: delete, danger: true, watch: false });
             }
@@ -154,6 +159,28 @@ pub(super) fn roles(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         });
     }
     apply(cx, guild_id, acts);
+}
+
+/// Test hook `RUSTCORD_ROLE_DEMO=managed` (offline only): the role named Contributors is managed.
+fn demo_managed(state: &mut AppState) {
+    if crate::config::offline_mode() && std::env::var("RUSTCORD_ROLE_DEMO").is_ok_and(|v| v == "managed") {
+        for r in state.guilds.iter_mut().flat_map(|g| g.roles.iter_mut()).filter(|r| r.name == "Contributors") {
+            r.managed = true;
+        }
+    }
+}
+
+/// Why a managed role can't be handed out or deleted.
+pub(super) const MANAGED_WHY: &str = "This role is managed by an app or integration, so it can't be given to people by hand, taken away or deleted.";
+
+/// The editor's note on a managed role: who manages it when a loaded bot holds it.
+fn managed_note(state: &AppState, guild_id: Id, role_id: Id) -> String {
+    let bot = (state.member_lists.get(&guild_id).into_iter().flat_map(|l| &l.items)).find_map(|it| match it {
+        MemberListItem::Member { member, .. } if member.roles.contains(&role_id) => member.user.as_ref().filter(|u| u.bot),
+        _ => None,
+    });
+    let by = bot.map_or_else(|| "an app, an integration or Server Boosts".to_owned(), |u| u.global_name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| u.username.clone()));
+    format!("Managed by {by}. It can't be given to people by hand, taken away or deleted. Its name, colour and permissions can still be edited.")
 }
 
 /// Members per role, only while the member list holds every member (small servers): a count
@@ -268,6 +295,7 @@ pub(super) const PERMS: &[(&str, &[PermRow])] = &[
 ];
 
 pub(super) fn role_editor(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, role_id: Id) {
+    demo_managed(cx.state);
     let saved = settled(cx).is_some();
     let pal = Pal::new(cx.theme);
     let theme = &*cx.theme;
@@ -294,6 +322,9 @@ pub(super) fn role_editor(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, ro
     page_title(ui, theme, &format!("Edit {}", if everyone { "@everyone" } else { &role.name }));
     if let Err(why) = check {
         hint(ui, theme, why);
+    }
+    if role.managed {
+        hint(ui, theme, &managed_note(state, guild_id, role_id));
     }
     if !everyone {
         // Display | Permissions | Manage members: the shared segmented control (§9), never an accent underline.
@@ -402,7 +433,7 @@ pub(super) fn role_editor(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, ro
             ui.add_space(8.0);
         }
         let delete = AccountCommand::DeleteRole { guild_id, role_id };
-        if state.account_check(&delete).is_ok() && danger_button(ui, &pal, "Delete role", true).clicked() {
+        if !role.managed && state.account_check(&delete).is_ok() && danger_button(ui, &pal, "Delete role", true).clicked() {
             let body = "Members lose it and its permissions. You can't undo this.".to_owned();
             acts.push(Act::Ask { title: format!("Delete {}?", role.name), body, button: "Delete role", then: delete, danger: true, watch: false });
         }

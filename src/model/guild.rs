@@ -32,6 +32,10 @@ pub struct Role {
     /// Managed roles and linked roles carry `tags`.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_tags")]
     pub tags: Option<RoleTags>,
+    /// Managed by an app, an integration or Server Boosts: it can't be given by hand, taken
+    /// away or deleted (its permissions can still be edited).
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "std::ops::Not::not")]
+    pub managed: bool,
 }
 
 /// `tags` of a role: the part the UI reads.

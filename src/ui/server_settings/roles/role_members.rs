@@ -123,8 +123,9 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, role_id: 
     demo(cx.state, guild_id, role_id);
     // Whether I may hand this role out at all (Manage Roles, a role below mine); the editor's own
     // hint above says why not.
+    let managed = cx.state.guild(guild_id).and_then(|g| g.roles.iter().find(|r| r.id == role_id)).is_some_and(|r| r.managed);
     let probe = AccountCommand::AddMemberRole { guild_id, user_id: Id(0), role_id };
-    let why_not = cx.state.account_check(&probe).err();
+    let why_not = if managed { Some(super::MANAGED_WHY) } else { cx.state.account_check(&probe).err() };
     let can = why_not.is_none();
     ui.horizontal(|ui| {
         let label = if mem.adding { "Done" } else { "Add members" };
@@ -171,7 +172,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, role_id: 
     }
     for m in shown {
         let remove = AccountCommand::RemoveMemberRole { guild_id, user_id: m.user.as_ref().map_or(Id(0), |u| u.id), role_id };
-        let allowed = cx.state.account_check(&remove).is_ok();
+        let allowed = !managed && cx.state.account_check(&remove).is_ok();
         if let Some(id) = member_row(ui, (&*cx.state, &mut *cx.images), &pal, guild_id, m, allowed.then_some("Remove")) {
             toggle = Some((id, true));
         }
