@@ -56,7 +56,8 @@ pub fn read_aloud(state: &AppState, settings: &Settings, ev: &GatewayEvent, open
         return None;
     }
     let hidden = state.is_hidden_author(msg.author.id);
-    let muted = state.is_channel_muted(msg.channel_id);
+    let guild = state.channels.get(&msg.channel_id).and_then(|c| c.guild_id);
+    let muted = state.is_channel_muted(msg.channel_id) || guild.is_some_and(|g| state.is_guild_muted(g));
     wanted(allowed(state), settings.tts_scope, open == Some(msg.channel_id), settings.streamer.enabled, hidden, muted).then(|| spoken(state, msg))
 }
 

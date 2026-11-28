@@ -110,8 +110,8 @@ pub enum AnimateMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum TtsScope {
-    #[default]
     All,
+    #[default]
     Current,
     Never,
 }
@@ -601,7 +601,7 @@ mod tests {
     fn chat_box_and_speech_options_default_on_for_old_files() {
         let old: Settings = toml::from_str("theme = \"Ember Dark\"").unwrap();
         assert!(old.mention_suggestions);
-        assert_eq!((old.tts_scope, old.tts_rate), (TtsScope::All, 0));
+        assert_eq!((old.tts_scope, old.tts_rate), (TtsScope::Current, 0));
         let off: Settings = toml::from_str("mention_suggestions = false\ntts_scope = \"current\"\ntts_rate = -3").unwrap();
         assert!(!off.mention_suggestions);
         assert_eq!((off.tts_scope, off.tts_rate), (TtsScope::Current, -3));
