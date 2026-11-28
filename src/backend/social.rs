@@ -62,6 +62,9 @@ pub enum SocialCommand {
     /// `PUT /channels/{c}/recipients/{u}`. On a group: CHANNEL_RECIPIENT_ADD. On a 1:1 DM this
     /// creates a new group -> `ChannelOpened`.
     AddRecipient { channel_id: Id, user_id: Id },
+    /// The Wave button of a new friend's DM: one `POST /channels/{c}/messages` with the Wave
+    /// sticker. MESSAGE_CREATE carries it back; only a failure is reported.
+    SendWave { channel_id: Id },
     /// `DELETE /channels/{c}/recipients/{u}` (group owner).
     RemoveRecipient { channel_id: Id, user_id: Id },
     /// `PATCH /channels/{c} {"icon"}`: the picked image (None removes the icon).
@@ -344,6 +347,7 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
                 Err(e) => Some(BackendEvent::ActionFailed(format!("Could not add the member: {e}"))),
             });
         }
+        C::SendWave { channel_id } => rest(session, sink, move |api| async move { api.send_wave(channel_id).await }, failed("Could not send the wave")),
         C::RemoveRecipient { channel_id, user_id } => rest(
             session,
             sink,

@@ -222,6 +222,14 @@ impl ApiClient {
         self.send(Method::PATCH, relationship_url(user_id), Some(json!({ "nickname": nickname }))).await.map(drop)
     }
 
+    /// One wave: `POST /channels/{c}/messages` carrying the Wave sticker and no text. The message
+    /// comes back through MESSAGE_CREATE. UNCONFIRMED against a live account (the sticker id is the
+    /// one Discord's docs show for the Wumpus "Wave" sticker).
+    pub async fn send_wave(&self, channel_id: Id) -> Result<(), ApiError> {
+        let url = Self::url(&["channels", &channel_id.to_string(), "messages"]);
+        self.send(Method::POST, url, Some(wave_body(unix_ms()))).await.map(drop)
+    }
+
     /// `PUT /users/@me/notes/{u} {"note"}` (≤ 256 chars, `""` clears) -> 204.
     pub async fn set_note(&self, user_id: Id, note: &str) -> Result<(), ApiError> {
         if note.chars().count() > MAX_NOTE_CHARS {
@@ -299,6 +307,20 @@ fn friend_request_body(input: &str, note: Option<&str>) -> Result<Value, ApiErro
         map.insert("note".into(), json!(note));
     }
     Ok(body)
+}
+
+/// The Wave sticker of the Wumpus pack.
+pub const WAVE_STICKER: u64 = 749_054_660_769_218_631;
+
+/// Body of one wave: only the sticker, a snowflake-shaped nonce from `now_ms`.
+fn wave_body(now_ms: u64) -> Value {
+    const DISCORD_EPOCH_MS: u64 = 1_420_070_400_000;
+    let nonce = (now_ms.saturating_sub(DISCORD_EPOCH_MS) << 22).to_string();
+    json!({ "mobile_network_type": "unknown", "content": "", "nonce": nonce, "tts": false, "flags": 0, "sticker_ids": [WAVE_STICKER.to_string()] })
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 fn relationship_url(user_id: Id) -> Url {
@@ -459,6 +481,13 @@ mod tests {
         );
         let acks: Vec<(Id, Id)> = (0..250).map(|i| (Id(i), Id(i))).collect();
         assert_eq!(acks.chunks(ACK_CHUNK).map(<[_]>::len).collect::<Vec<_>>(), [100, 100, 50]);
+    }
+
+    #[test]
+    fn a_wave_is_the_sticker_alone() {
+        let b = wave_body(1_420_070_400_000 + 1000);
+        assert_eq!(b["sticker_ids"], json!(["749054660769218631"]));
+        assert_eq!((b["content"].as_str(), b["nonce"].as_str()), (Some(""), Some((1000u64 << 22).to_string().as_str())));
     }
 
     #[test]

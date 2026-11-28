@@ -597,6 +597,55 @@ pub fn message_user(cx: &mut UiCx<'_>, user: Id) {
     cx.view.modal = None;
 }
 
+/// A friendship younger than this (days) still gets a Wave in its empty DM.
+const WAVE_DAYS: i64 = 7;
+
+/// Whether `since` (ISO-8601 start of a friendship) is within `WAVE_DAYS` of `now`.
+fn is_new_friend(since: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> bool {
+    since.and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).is_some_and(|t| {
+        let age = now.signed_duration_since(t);
+        age >= chrono::Duration::zero() - chrono::Duration::days(1) && age < chrono::Duration::days(WAVE_DAYS)
+    })
+}
+
+/// The friend `ch` (a 1:1 DM without a single message) is with while the friendship is new:
+/// the person the Wave button greets.
+fn wave_target(state: &AppState, ch: Id, now: chrono::DateTime<chrono::Utc>) -> Option<Id> {
+    let c = state.channels.get(&ch).filter(|c| c.kind == channel_type::DM && c.last_message_id.is_none())?;
+    let user = *c.recipient_ids.first().filter(|_| c.recipient_ids.len() == 1)?;
+    let rel = state.social.relationships.get(&user).filter(|r| r.kind == relationship_type::FRIEND)?;
+    is_new_friend(rel.since.as_deref(), now).then_some(user)
+}
+
+/// Width of `wave_button` in the DM header (0 while it is hidden).
+pub(super) fn wave_w(ctx: &egui::Context, state: &AppState, ch: Id) -> f32 {
+    if wave_target(state, ch, chrono::Utc::now()).is_some() && !waved(ctx, ch) { 40.0 } else { 0.0 }
+}
+
+fn waved_id(ch: Id) -> egui::Id {
+    egui::Id::unique("rc_waved").with(ch.0)
+}
+
+/// Whether this session already waved in `ch` (the message itself shows once it arrives).
+fn waved(ctx: &egui::Context, ch: Id) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(waved_id(ch))).unwrap_or(false)
+}
+
+/// The Wave button of the DM header: in an empty DM with a friend made this week, one click
+/// sends one wave (the Wave sticker). Gone after the click.
+pub(super) fn wave_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id) {
+    let Some(user) = wave_target(cx.state, ch, chrono::Utc::now()) else { return };
+    if waved(ui.ctx(), ch) {
+        return;
+    }
+    let tip = format!("Wave to {}", cx.state.friend_name(user));
+    if super::messages::icon_button(ui, pal, "👋", &tip, 32.0, false, pal.text).clicked() {
+        cx.cmd.send(Command::Social(SocialCommand::SendWave { channel_id: ch }));
+        ui.ctx().data_mut(|d| d.insert_temp(waved_id(ch), true));
+        ui.ctx().request_repaint();
+    }
+}
+
 /// Whether "Add Friend" makes sense for `user`: not me, not a bot, not already a friend,
 /// requested or blocked (an incoming request: the same call accepts it).
 pub fn can_add_friend(state: &AppState, user: Id) -> bool {
@@ -1204,6 +1253,21 @@ fn demo_tab(cx: &mut UiCx<'_>) {
     });
 }
 
+/// `RUSTCORD_NAV_DEMO=wave:1` (the chat header, with `RUSTCORD_OPEN=channel:<a 1:1 DM>`): that DM's
+/// person became a friend yesterday and no message was written yet, so the Wave button shows.
+pub(super) fn demo_wave(state: &mut AppState, ch: Id) {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if sidebar::nav_demo_value("wave").is_none() || DONE.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let Some(c) = state.channels.get_mut(&ch).filter(|c| c.kind == channel_type::DM) else { return };
+    c.last_message_id = None;
+    let Some(&id) = c.recipient_ids.first() else { return };
+    let since = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339();
+    state.social.relationships.insert(id, Relationship { id, kind: relationship_type::FRIEND, since: Some(since), ..Default::default() });
+    DONE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// `RUSTCORD_NAV_DEMO=ask:<block|leave|remove|owner|crown>` (sidebar::nav_demo): the Block question
 /// for the first friend, or Leave Group for the first group DM; `remove` and `owner` make me the
 /// group's owner and ask about its first other member, `crown` only makes me the owner.
@@ -1256,6 +1320,26 @@ mod tests {
         assert_eq!(owned_group_with(&s, Id(9)), None, "not a member");
         s.channels.insert(Id(50), group(2));
         assert_eq!(owned_group_with(&s, Id(3)), None, "someone else owns it");
+    }
+
+    #[test]
+    fn wave_only_greets_a_new_friend_in_an_empty_dm() {
+        use chrono::TimeZone;
+        let now = chrono::Utc.with_ymd_and_hms(2026, 11, 28, 12, 0, 0).unwrap();
+        let friend = |since: &str| Relationship { id: Id(2), kind: relationship_type::FRIEND, since: Some(since.into()), ..Default::default() };
+        let dm = |last| crate::model::Channel { id: Id(50), kind: channel_type::DM, recipient_ids: vec![Id(2)], last_message_id: last, ..Default::default() };
+        let mut s = state_with(vec![friend("2026-11-26T12:00:00+00:00")]);
+        s.channels.insert(Id(50), dm(None));
+        assert_eq!(wave_target(&s, Id(50), now), Some(Id(2)));
+        s.channels.insert(Id(50), dm(Some(Id(7))));
+        assert_eq!(wave_target(&s, Id(50), now), None, "someone already wrote");
+        s.channels.insert(Id(50), dm(None));
+        s.social.relationships.insert(Id(2), friend("2026-11-01T00:00:00+00:00"));
+        assert_eq!(wave_target(&s, Id(50), now), None, "an old friendship");
+        s.social.relationships.insert(Id(2), Relationship { since: None, ..friend("") });
+        assert_eq!(wave_target(&s, Id(50), now), None, "no date");
+        s.social.relationships.insert(Id(2), Relationship { kind: relationship_type::INCOMING, ..friend("2026-11-27T00:00:00+00:00") });
+        assert_eq!(wave_target(&s, Id(50), now), None, "not a friend yet");
     }
 
     #[test]
