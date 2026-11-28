@@ -487,6 +487,13 @@ pub(super) fn demo_index(state: &mut AppState, ch: Id, hook: &str) {
     if hook == "slash-chosen" {
         state.choose_command(ch, ChosenCommand { slash: index.commands[0].clone(), app: Some(index.apps[0].clone()) });
     }
+    // The fixture's roles predate Use Application Commands: the demo lists what a member sees.
+    let guild = state.channels.get(&ch).and_then(|c| c.guild_id);
+    if let Some(g) = guild.and_then(|g| state.guilds.iter_mut().find(|x| x.id == g)) {
+        for r in &mut g.roles {
+            r.permissions.0 |= crate::model::perm::USE_APPLICATION_COMMANDS;
+        }
+    }
     for scope in state.command_scopes(ch) {
         match hook {
             "slash-loading" => drop(state.want_command_index(ch)),
