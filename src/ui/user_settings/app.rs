@@ -104,10 +104,37 @@ pub(super) fn accessibility(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     changed
 }
 
-/// Chat > "Show suggestions for user mentions".
+/// Chat > "Show suggestions for user mentions", then the trusted domains (once there are any).
 pub(super) fn mention_suggestions(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     section(ui, cx.theme, "Chat box");
-    switch_row(ui, cx.theme, "Show suggestions for user mentions", Some("Off: typing @ opens no member list; a mention still works when typed out."), &mut cx.settings.mention_suggestions)
+    let changed = switch_row(ui, cx.theme, "Show suggestions for user mentions", Some("Off: typing @ opens no member list; a mention still works when typed out."), &mut cx.settings.mention_suggestions);
+    trusted_domains(ui, cx) | changed
+}
+
+/// "Trust this domain" answers of the link question (ui/markdown/link_guard.rs), each with Remove.
+/// Nothing is shown until one exists.
+fn trusted_domains(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
+    if cx.settings.trusted_domains.is_empty() {
+        return false;
+    }
+    section(ui, cx.theme, "Trusted domains");
+    hint(ui, cx.theme, "Links in messages that hide their address open at once for these domains. Remove one to be asked again.");
+    let pal = Pal::new(cx.theme);
+    let mut remove = None;
+    for (i, domain) in cx.settings.trusted_domains.iter().enumerate() {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(domain).color(pal.text));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if super::super::messages::small_button(ui, &pal, "Remove", pal.text).on_hover_text(format!("Ask again before opening links to {domain}")).clicked() {
+                    remove = Some(i);
+                }
+            });
+        });
+    }
+    remove.is_some_and(|i| {
+        cx.settings.trusted_domains.remove(i);
+        true
+    })
 }
 
 /// Under "Allow the /tts command": "Read /tts messages from" (all channels, the open channel,

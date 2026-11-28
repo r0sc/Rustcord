@@ -215,6 +215,9 @@ pub struct Settings {
     pub mention_suggestions: bool,
     /// Accessibility > Chat box: a Send button at the end of the box (off: Enter only).
     pub show_send_button: bool,
+    /// Domains whose masked links open without the question (`ui/markdown/link_guard.rs`), at most
+    /// `MAX_TRUSTED_DOMAINS`. Local only.
+    pub trusted_domains: Vec<String>,
     /// The search box's recent searches (local only), newest first, at most `MAX_RECENT_SEARCHES`.
     pub recent_searches: Vec<String>,
     /// Accessibility > Text-to-speech: which `/tts` messages are read aloud.
@@ -411,6 +414,8 @@ pub struct StatusPreset {
     pub clear: String,
 }
 
+/// Bound of `Settings::trusted_domains`.
+pub const MAX_TRUSTED_DOMAINS: usize = 200;
 /// Bound of `Settings::recent_searches`.
 pub const MAX_RECENT_SEARCHES: usize = 8;
 /// Bound of `Settings::favorite_gifs`.
@@ -470,6 +475,7 @@ impl Default for Settings {
             mention_suggestions: true,
             show_send_button: false,
             recent_searches: Vec::new(),
+            trusted_domains: Vec::new(),
             tts_scope: TtsScope::default(),
             tts_rate: 0,
             auto_update: true,

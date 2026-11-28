@@ -6,6 +6,7 @@
 
 mod emoji_card;
 mod highlight;
+mod link_guard;
 pub(in crate::ui) mod oneline;
 mod parse;
 
@@ -518,9 +519,12 @@ fn flush(ui: &mut Ui, cx: &mut UiCx<'_>, job: &mut LayoutJob, look: Look<'_>) {
                         cx.state.select_channel(ch);
                         cx.view.settings_open = false;
                     }
+                    // A masked link shows a text that is not its address: ask first (a trusted domain skips it).
+                    None if masked && !link_guard::trusted(&cx.settings.trusted_domains, url) => link_guard::ask(ui.ctx(), url),
                     None => ui.ctx().open_url(egui::OpenUrl::new_tab(url)),
                 }
             }
+            link_guard::dialog(ui.ctx(), cx);
         }
     }
 }
