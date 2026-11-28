@@ -16,11 +16,15 @@ use std::borrow::Cow;
 /// display-name styles draw), for the member list and the chat's author lines. None: a solid
 /// role, no role colour, a server without ENHANCED_ROLE_COLORS, role colours off in Accessibility,
 /// or a colour given with Edit name (which wins). A display-name style of their own wins over it.
-pub(in crate::ui) fn role_name_style(state: &AppState, guild_id: Option<Id>, user: Id, member: Option<&Member>) -> Option<crate::model::NameStyle> {
+pub(in crate::ui) fn role_name_style(cx: &UiCx<'_>, guild_id: Option<Id>, user: Id, member: Option<&Member>, bg: Color32) -> Option<crate::model::NameStyle> {
     if crate::names::color(user).is_some() {
         return None;
     }
-    let colors = state.role_gradient(guild_id?, &member?.roles)?;
+    // Each colour reads on the pane like the flat role colour (4.5:1), not only the 3:1 of `cosmetics::readable`.
+    let colors = cx.state.role_gradient(guild_id?, &member?.roles)?.into_iter().map(|c| {
+        let c = cx.theme.readable_on_pane(rgb(c), bg);
+        u32::from(c.r()) << 16 | u32::from(c.g()) << 8 | u32::from(c.b())
+    }).collect();
     Some(crate::model::NameStyle { font_id: None, effect_id: Some(2), colors })
 }
 
@@ -268,7 +272,7 @@ fn member_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, user: 
     let icon_w = if role_icon.is_some() { 20.0 } else { 0.0 };
     // Plugin tags after the name get their room first: the name is cut with "…" instead.
     let plug_w = crate::plugins::people::member_row_width(ui, cx, guild_id, user, member);
-    let role_style = role_name_style(cx.state, guild_id, user.id, member);
+    let role_style = role_name_style(cx, guild_id, user.id, member, ring);
     let style = fx.name_style.as_ref().or(role_style.as_ref()).filter(|_| !offline);
     // Body 15/500 (docs/DESIGN.md §10.4).
     let g = cosmetics::name_galley(ui, &name, FontId::new(size, crate::theme::medium_family()), style, color, (max_w - chip_w - icon_w - plug_w).max(24.0));
