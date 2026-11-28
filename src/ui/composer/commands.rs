@@ -133,6 +133,11 @@ pub(super) fn hits(state: &AppState, ch: Id, typed: &str, only: Option<Id>) -> (
             }
         }
     }
+    for c in super::builtin::all().iter().filter(|c| super::builtin::listed(place.guild, place.perms, c)) {
+        if let Some(score) = fit(c, &words, trailing) {
+            found.push((score, c, Some(super::builtin::app())));
+        }
+    }
     found.sort_by_cached_key(|(score, c, _)| (*score, c.path.len(), c.display()));
     let mut order: Vec<Id> = Vec::new();
     for (_, c, _) in &found {
@@ -232,6 +237,9 @@ fn by_words(indexes: &[std::sync::Arc<crate::backend::CommandIndex>], place: &Pl
             }
         }
     }
+    for c in super::builtin::all().iter().filter(|c| c.path == words && super::builtin::listed(place.guild, place.perms, c)) {
+        found.push((c.clone(), Some(super::builtin::app().clone())));
+    }
     match found.len() {
         1 => Ok(found.remove(0)),
         n => Err(n > 1),
@@ -251,10 +259,13 @@ pub(super) fn typed_command(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, edit
     // The user's own Enter is what asks for the commands after a restart.
     fetch(cx, ch, false);
     let c = cx.state.channel_commands(ch);
-    if c.ready.is_empty() {
+    let place = Place::of(cx.state, ch);
+    // The built-in commands need no index: only an app's name waits for it.
+    let builtin = super::builtin::all().iter().any(|b| b.path == words && super::builtin::listed(place.guild, place.perms, b));
+    if c.ready.is_empty() && !builtin {
         return c.loading.then_some(Typed::Loading);
     }
-    match by_words(&c.ready, &Place::of(cx.state, ch), &words) {
+    match by_words(&c.ready, &place, &words) {
         Ok((slash, app)) => {
             let hit = Hit { slash, app };
             accept(ctx, cx, ch, edit_id, &hit);
@@ -349,6 +360,9 @@ pub(super) fn run(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, guild_id: Opti
             return Err(format!("{}: {why}", c.slash.options[i].shown));
         }
     };
+    if c.slash.app == super::builtin::APP {
+        return super::builtin::run(cx, ch, guild_id, &c.slash.path[0], &options);
+    }
     let session_id = cx.state.rpc.session_id.clone();
     if session_id.is_empty() {
         return Err("Not connected".into());
@@ -640,6 +654,10 @@ pub(super) fn demo_index(state: &mut AppState, ch: Id, hook: &str) {
         state.start_run(run("2", "/poll", RunStatus::NoResponse));
         state.start_run(run("3", "/warn", RunStatus::Refused("Unknown Integration".into())));
     }
+    if hook == "slash-builtin-chosen" {
+        let timeout = super::builtin::all().iter().find(|c| c.path[0] == "timeout").expect("built in").clone();
+        state.choose_command(ch, ChosenCommand::new(timeout, Some(super::builtin::app().clone())));
+    }
     if hook == "slash-chosen" || hook == "slash-options" || hook == "slash-pick" {
         let (at, app) = match hook {
             "slash-options" => (3, 1),
@@ -664,6 +682,9 @@ pub(super) fn demo_index(state: &mut AppState, ch: Id, hook: &str) {
     if let Some(g) = guild.and_then(|g| state.guilds.iter_mut().find(|x| x.id == g)) {
         for r in &mut g.roles {
             r.permissions.0 |= crate::model::perm::USE_APPLICATION_COMMANDS;
+            if hook.starts_with("slash-builtin") {
+                r.permissions.0 |= perm::KICK_MEMBERS | perm::BAN_MEMBERS | perm::MODERATE_MEMBERS | perm::MANAGE_NICKNAMES | perm::CREATE_PUBLIC_THREADS;
+            }
         }
     }
     for scope in state.command_scopes(ch) {
@@ -697,7 +718,8 @@ mod tests {
         assert_eq!(by_words(std::slice::from_ref(&a), &place, &w("witz")).map(|c| c.0.id), Ok(Id(3)), "the translated name");
         assert_eq!(by_words(std::slice::from_ref(&a), &place, &w("joke")).map(|c| c.0.id), Ok(Id(3)), "and the canonical one");
         assert!(by_words(std::slice::from_ref(&a), &place, &w("role")).is_err(), "only part of a path");
-        assert!(by_words(std::slice::from_ref(&a), &place, &w("shrug")).is_err_and(|many| !many), "not a command: text");
+        assert!(by_words(std::slice::from_ref(&a), &place, &w("zzz")).is_err_and(|many| !many), "not a command: text");
+        assert!(by_words(std::slice::from_ref(&a), &place, &w("shrug")).is_ok(), "a built-in command, with no app involved");
         assert!(by_words(&[a.clone(), b], &place, &w("help")).is_err_and(|many| many), "two apps: ask");
         assert!(by_words(&[a.clone(), a], &place, &w("help")).is_ok(), "the same command twice is one");
         let muted = Place { guild: true, perms: perm::SEND_MESSAGES, ..Default::default() };
@@ -810,5 +832,19 @@ mod tests {
         assert!(Place::default().allows(&d, None), "context 2: any DM");
         d.nsfw = true;
         assert!(!dm.allows(&d, None) && Place { nsfw_in_dms: true, ..dm }.allows(&d, None), "age-restricted in DMs follows the setting");
+    }
+
+    #[test]
+    fn built_in_commands_are_listed_without_any_app_and_run_by_name() {
+        let snapshot = serde_json::from_str(include_str!("../../../tests/fixtures/home/cache/snapshot.json")).unwrap();
+        let state = AppState::from_snapshot(snapshot);
+        let ch = state.selected_channel.unwrap();
+        let (found, rail) = hits(&state, ch, "shr", None);
+        assert_eq!(found.iter().map(|h| h.slash.display()).collect::<Vec<_>>(), ["/shrug"]);
+        assert_eq!(rail.iter().map(|a| a.id).collect::<Vec<_>>(), [super::super::builtin::APP]);
+        assert!(found[0].app.as_ref().is_some_and(|a| a.name == "Built-in"));
+        // A fully typed name with its space is picked as if clicked.
+        let (all, _) = hits(&state, ch, "me", None);
+        assert_eq!(exact(&all, "me ", false).map(|i| all[i].slash.display()).as_deref(), Some("/me"));
     }
 }
