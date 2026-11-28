@@ -880,7 +880,7 @@ pub fn owned_group_with(state: &AppState, user: Id) -> Option<Id> {
 fn group_owner_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id) {
     let Some(channel) = owned_group_with(cx.state, user) else { return };
     let (text, danger) = (cx.theme.colors.text.to_color32(), cx.theme.colors.danger.to_color32());
-    if menu_item(ui, "Make group owner", MenuIcon::Icon(Icon::Star), text) {
+    if menu_item(ui, "Make group owner", MenuIcon::Icon(Icon::Crown), text) {
         open_ask(cx, Ask::MakeOwner { channel, user });
     }
     if menu_item(ui, "Remove from group", MenuIcon::Icon(Icon::PersonRemove), danger) {

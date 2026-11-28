@@ -99,6 +99,8 @@ pub(crate) enum Icon {
     Boost,
     Clock,
     Star,
+    /// A group DM's owner (members list, "Make group owner").
+    Crown,
     Globe,
     Info,
     Poll,
@@ -156,13 +158,13 @@ pub(crate) enum Badge {
 
 impl Icon {
     /// Every icon, in declaration order (the icon sheet hook, tests).
-    pub(crate) const ALL: [Icon; 112] = {
+    pub(crate) const ALL: [Icon; 113] = {
         use Icon::*;
         [
             Text, Voice, Announcement, Stage, Forum, Media, Thread, Rules, Directory, Playing, Listening, Streaming, Watching, Competing, Mic, MicOff, Headphones,
             Deafened, Camera, CameraOff, Screen, Hangup, Phone, Gear, NoiseSuppression, Person, PersonAdd, PersonRemove, Members, At, IdCard, Close, Plus, Minus, Check, Search, Edit,
             Trash, Reply, Forward, Copy, Link, External, Leave, Block, Shield, Ban, Refresh, Reset, Sort, Grip, More, Inbox, Pin, Message, Bell, BellOff, Archive, Envelope,
-            SplitView, File, Attach, Hourglass, Key, Desktop, Card, Video, Eye, EyeOff, Lock, Unlock, Boost, Clock, Star, Globe, Info, Poll, Quest, Orb, Gift, Verified, Partnered, BoostTier1, BoostTier2, BoostTier3, Play, Pause, Next, Download, VoiceOff, Expand, Collapse, ArrowLeft, ArrowRight, ChevronUp,
+            SplitView, File, Attach, Hourglass, Key, Desktop, Card, Video, Eye, EyeOff, Lock, Unlock, Boost, Clock, Star, Crown, Globe, Info, Poll, Quest, Orb, Gift, Verified, Partnered, BoostTier1, BoostTier2, BoostTier3, Play, Pause, Next, Download, VoiceOff, Expand, Collapse, ArrowLeft, ArrowRight, ChevronUp,
             ChevronDown,
             ChevronLeft, ChevronRight, Smile, Leaf, Food, Ball, Car, Bulb, Heart, Flag,
             Palette, Accessibility, Keyboard, Puzzle, Bug, Code,
@@ -1063,6 +1065,14 @@ fn draw(k: &mut Pen, icon: Icon, locked: bool) {
         Clock => {
             k.ring(12.0, 12.0, 9.0);
             k.line(&[(12.0, 6.5), (12.0, 12.0), (16.0, 14.0)]);
+        }
+        Crown => {
+            // Convex pieces that overlap (edges that only meet show seams): the band, then the
+            // left, middle and right points.
+            k.fill(&[(3.4, 12.0), (20.6, 12.0), (20.0, 18.5), (4.0, 18.5)]);
+            k.fill(&[(3.0, 7.5), (3.45, 12.5), (8.6, 12.5)]);
+            k.fill(&[(12.0, 5.0), (7.6, 12.5), (16.4, 12.5)]);
+            k.fill(&[(21.0, 7.5), (20.55, 12.5), (15.4, 12.5)]);
         }
         Star => {
             let pt = |i: usize| {
