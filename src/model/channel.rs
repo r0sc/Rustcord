@@ -194,9 +194,10 @@ pub const SPOILER_FLAG: u64 = 1 << 18;
 impl Channel {
     /// A spoiler channel: members get a notice with its name and topic before they enter. UNVERIFIED:
     /// the flag is not in the public docs and no payload was captured, so `SPOILER_FLAG` is a
-    /// placeholder bit; read one real channel's `flags` and correct it in this one place.
+    /// placeholder bit. The notice is dormant outside the offline demo until one real channel's `flags`
+    /// confirm the bit (then correct it in this one place and drop the `offline_mode` guard).
     pub fn is_spoiler(&self) -> bool {
-        self.flags & SPOILER_FLAG != 0
+        self.flags & SPOILER_FLAG != 0 && (cfg!(test) || crate::config::offline_mode())
     }
 
     pub fn is_dm_like(&self) -> bool {
