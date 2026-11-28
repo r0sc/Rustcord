@@ -1359,8 +1359,9 @@ fn demo_setup(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, newest: Option<Id>
         super::polls::demo(cx, ch, demo);
         // An app's buttons and menus (messages/components.rs): `components`.
         components::demo(cx, ch, demo);
-        // App replies (messages/app_reply.rs): `thinking`.
+        // App replies (messages/app_reply.rs): `thinking`, `ephemeral`.
         app_reply::demo(cx, ch, demo);
+        app_reply::demo_ephemeral(cx, ch, demo);
         // Rows of the message-row lane (messages/rows.rs): `command`.
         rows::demo(cx, ch, demo);
         if demo("emoji") {
@@ -2441,6 +2442,7 @@ fn body(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg: &M
     forwarded(ui, cx, lc, msg);
     media_parts(ui, cx, lc, msg);
     components::show(ui, cx, lc, msg);
+    app_reply::ephemeral(ui, cx, lc, msg);
     // Plugins (MessageLinkEmbeds): previews of linked messages; a click jumps there.
     if let Some((ch, mid)) = crate::plugins::link_embeds::show(ui, cx, msg) {
         jump_to(ui.ctx(), cx, ch, mid);

@@ -495,6 +495,8 @@ pub mod component_type {
 
 /// The message flags that matter to app replies.
 pub mod message_flag {
+    /// Only the user who ran the command sees it.
+    pub const EPHEMERAL: u64 = 1 << 6;
     /// The app is still working on its answer.
     pub const LOADING: u64 = 1 << 7;
     pub const IS_COMPONENTS_V2: u64 = 1 << 15;
@@ -509,6 +511,11 @@ impl Message {
     /// A deferred app reply: "<app> is thinking" until the app edits it.
     pub fn is_loading(&self) -> bool {
         self.flags & message_flag::LOADING != 0
+    }
+
+    /// An app reply only I see.
+    pub fn is_ephemeral(&self) -> bool {
+        self.flags & message_flag::EPHEMERAL != 0
     }
 
     /// The rows of buttons and selects under the text: classic action rows only (the newer
@@ -790,6 +797,7 @@ mod tests {
     fn a_deferred_reply_is_loading() {
         let m = |flags| Message { flags, ..Default::default() };
         assert!(m(128).is_loading() && m(128 | 64).is_loading() && !m(64).is_loading());
+        assert!(m(64).is_ephemeral() && !m(128).is_ephemeral());
     }
 
     #[test]

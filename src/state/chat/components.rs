@@ -1,4 +1,4 @@
-//! Clicks on an app's buttons and menus.
+//! Clicks on an app's buttons and menus, and the local dismissal of an app reply only I see.
 //!
 //! A click is one `POST /interactions` on the user's click (`ChatCommand::ComponentClick`); it
 //! is never repeated. The control stays dimmed for `CLICK_WAIT` (Discord's window for an app
@@ -53,6 +53,13 @@ impl AppState {
         clicks.remove(at);
         Some(format!("The app did not take that: {error}"))
     }
+
+    /// "Dismiss message" on an app reply only I see: gone from my view, nothing is sent.
+    pub fn dismiss_message(&mut self, channel_id: Id, message_id: Id) {
+        if let Some(e) = self.messages.get_mut(&channel_id) {
+            e.msgs.retain(|m| m.id != message_id || !m.is_ephemeral());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -75,6 +82,17 @@ mod tests {
         assert_eq!(s.click_sent("zzz", &Err("x".into())), None, "no click of a component");
         assert!(s.click_sent("a", &Err("Unknown interaction".into())).is_some_and(|t| t.contains("Unknown interaction")));
         assert!(s.click_wait_left(Id(5), "ok").is_none());
+    }
+
+    #[test]
+    fn dismissing_drops_only_an_ephemeral_message() {
+        let mut s = AppState::default();
+        let m = |id, flags| crate::model::Message { id: Id(id), channel_id: Id(1), flags, ..Default::default() };
+        s.messages.entry(Id(1)).or_default().msgs = vec![m(10, 64), m(11, 0)];
+        s.dismiss_message(Id(1), Id(11));
+        assert_eq!(s.messages[&Id(1)].msgs.len(), 2, "a public message stays");
+        s.dismiss_message(Id(1), Id(10));
+        assert_eq!(s.messages[&Id(1)].msgs.iter().map(|m| m.id).collect::<Vec<_>>(), vec![Id(11)]);
     }
 
     #[test]
