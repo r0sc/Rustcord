@@ -679,6 +679,8 @@ pub(super) fn mark_read(cx: &mut UiCx<'_>, channels: impl IntoIterator<Item = Id
 /// on its own rows only (a submenu's rows keep theirs, as before).
 pub(super) fn user_context_menu(resp: &egui::Response, cx: &mut UiCx<'_>, user: Id, guild_id: Option<Id>, at: (egui::Pos2, Align2)) {
     egui::Popup::context_menu(resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        // Discord's voice rows are in it at the top level: about 570 px for a moderator of a member in
+        // voice, which the popup's on-screen constraint shows whole in a 700 px window.
         dark::menu(ui, cx, |ui, cx| user_menu(ui, cx, user, guild_id, at));
         let clicked = ui.ctx().data_mut(|d| d.remove_temp::<Option<egui::LayerId>>(super::messages::menu_click_id())).flatten();
         if clicked == Some(ui.layer_id()) {
