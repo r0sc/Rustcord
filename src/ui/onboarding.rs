@@ -284,6 +284,7 @@ fn questions_page(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, d: &mut Dialo
     }
     // Answers I could not load are not replaced blindly: saving stays off (a new member has none).
     let blind = d.mode == Mode::Settings && d.saved.is_none();
+    let loading = blind && d.answers_error.is_none();
     if blind && let Some(e) = &d.answers_error {
         crate::ui::server_menu::error_text(ui, &theme, &format!("Your earlier answers could not be loaded, so saving is off. {e}"));
     }
@@ -301,7 +302,8 @@ fn questions_page(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, d: &mut Dialo
         for c in &p.options {
             let on = d.picks.contains(&c.id);
             let tip = effects(cx, d.guild_id, c);
-            if option_row(ui, cx.images, pal, c, on, p.single_select, &tip) {
+            // Earlier answers still on their way would overwrite a tick: clicks wait for them.
+            if option_row(ui, cx.images, pal, c, on, p.single_select, &tip) && !loading {
                 if p.single_select {
                     for other in &p.options {
                         d.picks.remove(&other.id);
@@ -470,7 +472,7 @@ fn browse_page(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, d: &Dialog, o: &
         }
     }
     if let Some(id) = go {
-        super::sidebar::open_channel(cx, id);
+        open_chat(cx, id);
         return Some(Act::Close);
     }
     ui.add_space(8.0);
@@ -513,6 +515,12 @@ fn channel_row(ui: &mut egui::Ui, cx: &UiCx<'_>, pal: &Pal, id: Id, why: &Why) -
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, can, &name));
     let resp = if can { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp.on_hover_text("You can't see this channel yet.") };
     can && resp.clicked()
+}
+
+/// Opens a channel's chat. Never joins a call: a voice or stage row shows its text chat.
+pub(super) fn open_chat(cx: &mut UiCx<'_>, id: Id) {
+    cx.state.select_channel(id);
+    cx.view.settings_open = false;
 }
 
 /// Fixture questions for the offline hooks (nothing is sent).

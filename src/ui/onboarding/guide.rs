@@ -85,7 +85,7 @@ pub fn show_guide(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         return;
     }
     if let Some(ch) = go {
-        crate::ui::sidebar::open_channel(cx, ch);
+        super::open_chat(cx, ch);
         return;
     }
     if !resp.should_close() {
