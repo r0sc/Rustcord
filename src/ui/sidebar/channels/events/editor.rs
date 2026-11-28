@@ -15,6 +15,8 @@ struct Editor {
     guild_id: Id,
     /// The event being edited; None = a new one.
     event_id: Option<Id>,
+    /// The event as it was when the form opened: an edit sends only what differs.
+    old: Option<ScheduledEvent>,
     kind: u8,
     channel: Option<Id>,
     location: String,
@@ -66,6 +68,7 @@ impl Editor {
         let mut e = Self {
             guild_id,
             event_id: None,
+            old: None,
             kind: event_entity::VOICE,
             channel: None,
             location: String::new(),
@@ -93,6 +96,7 @@ impl Editor {
         }
         if let Some(ev) = event {
             e.event_id = Some(ev.id);
+            e.old = Some(ev.clone());
             e.kind = if ev.entity_type == 0 { event_entity::VOICE } else { ev.entity_type };
             e.channel = ev.channel_id;
             e.location = ev.location().unwrap_or_default().to_owned();
@@ -192,7 +196,7 @@ pub(super) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             Err(e) => ed.error = Some(e),
             Ok(draft) => {
                 let reply = Reply::default();
-                let cmd = CommunityCommand::SaveEvent { guild_id: ed.guild_id, event_id: ed.event_id, draft: Box::new(draft), reply: reply.clone() };
+                let cmd = CommunityCommand::SaveEvent { guild_id: ed.guild_id, old: ed.old.clone().map(Box::new), draft: Box::new(draft), reply: reply.clone() };
                 match cmd.check(cx.state) {
                     Err(why) => ed.error = Some(why.to_owned()),
                     Ok(()) => {

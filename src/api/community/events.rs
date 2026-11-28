@@ -75,20 +75,26 @@ impl ApiClient {
         self.event_send(method, url, body).await.map(drop)
     }
 
-    /// `POST /guilds/{g}/scheduled-events` (`event_id` None) or `PATCH .../{e}`: the whole form. A
-    /// cover the user picked is shrunk and sent with it.
-    pub async fn save_event(&self, guild_id: Id, event_id: Option<Id>, draft: &EventDraft) -> Result<(), ApiError> {
-        let mut body = event_body(draft, event_id.is_none(), Utc::now())?;
+    /// `POST /guilds/{g}/scheduled-events` (`old` None: a new event) or `PATCH .../{e}` with only what
+    /// differs from `old`. A cover the user picked is shrunk and sent with it. Answers with the event.
+    pub async fn save_event(&self, guild_id: Id, old: Option<&ScheduledEvent>, draft: &EventDraft) -> Result<ScheduledEvent, ApiError> {
+        let mut body = event_body(draft, old.is_none(), Utc::now())?;
+        if let Some(old) = old {
+            only_changes(&mut body, old);
+        }
         match &draft.cover {
             Cover::Keep => {}
             Cover::Remove => body["image"] = Value::Null,
             Cover::Set(path) => body["image"] = cover_data_uri(path.clone()).await?.into(),
         }
-        let (method, url) = match event_id {
+        let (method, url) = match old {
             None => (Method::POST, events_url(guild_id, &[])),
-            Some(e) => (Method::PATCH, events_url(guild_id, &[&e.to_string()])),
+            Some(e) => (Method::PATCH, events_url(guild_id, &[&e.id.to_string()])),
         };
-        self.event_send(method, url, Some(body)).await.map(drop)
+        let bytes = self.event_send(method, url, Some(body)).await?.bytes().await.map_err(super::net_err)?;
+        let mut ev: ScheduledEvent = serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))?;
+        ev.guild_id = guild_id;
+        Ok(ev)
     }
 
     /// `PATCH .../{e} {"status": 2 | 3}`: start a scheduled event, end a running one.
@@ -152,6 +158,30 @@ fn event_body(d: &EventDraft, creating: bool, now: DateTime<Utc>) -> Result<Valu
     put("description", (!description.is_empty()).then(|| json!(description)));
     put("recurrence_rule", d.repeat.as_ref().and_then(|r| serde_json::to_value(r).ok()));
     Ok(body)
+}
+
+/// Takes out of an edit what `old` already has: a running or late event keeps its past start, and
+/// Discord has less to refuse. A new kind of event keeps its end (somewhere else needs one).
+fn only_changes(body: &mut Value, old: &ScheduledEvent) {
+    let time = |t: Option<DateTime<Utc>>| t.map_or(Value::Null, |t| json!(t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)));
+    let text = |t: Option<&str>| t.map(str::trim).filter(|t| !t.is_empty()).map_or(Value::Null, |t| json!(t));
+    let kind_changed = body["entity_type"] != json!(old.entity_type);
+    let same = [
+        ("entity_type", json!(old.entity_type)),
+        ("privacy_level", json!(2)),
+        ("name", json!(old.name.trim())),
+        ("scheduled_start_time", time(old.start())),
+        ("scheduled_end_time", time(old.end())),
+        ("channel_id", old.channel_id.map_or(Value::Null, |c| json!(c))),
+        ("entity_metadata", old.location().map_or(Value::Null, |l| json!({ "location": l.trim() }))),
+        ("description", text(old.description.as_deref())),
+        ("recurrence_rule", old.recurrence_rule.as_ref().and_then(|r| serde_json::to_value(r).ok()).unwrap_or(Value::Null)),
+    ];
+    for (key, was) in same {
+        if body[key] == was && !(kind_changed && key == "scheduled_end_time") {
+            body.as_object_mut().map(|o| o.remove(key));
+        }
+    }
 }
 
 /// A picked picture as a data URI: read (at most 10 MB), scaled to fit 1920 x 1080, JPEG, or PNG
@@ -257,6 +287,27 @@ mod tests {
         }
         // An edit may keep a start that has passed (a late event being renamed).
         assert!(event_body(&draft(), false, at(23)).is_ok());
+    }
+
+    #[test]
+    fn an_edit_sends_only_what_changed() {
+        let old = ScheduledEvent {
+            id: Id(5),
+            name: "Game night".into(),
+            entity_type: event_entity::VOICE,
+            channel_id: Some(Id(20)),
+            scheduled_start_time: at(19).to_rfc3339(),
+            ..Default::default()
+        };
+        let mut b = event_body(&draft(), false, at(23)).unwrap();
+        only_changes(&mut b, &old);
+        assert_eq!(b, json!({}), "a late event nobody changed sends nothing");
+        let mut b = event_body(&EventDraft { name: "Board games".into(), description: "Snacks".into(), ..draft() }, false, at(23)).unwrap();
+        only_changes(&mut b, &old);
+        assert_eq!(b, json!({ "name": "Board games", "description": "Snacks" }));
+        let mut b = event_body(&EventDraft { start: at(20), ..draft() }, false, at(9)).unwrap();
+        only_changes(&mut b, &old);
+        assert_eq!(b, json!({ "scheduled_start_time": "2026-12-05T20:00:00Z" }));
     }
 
     #[test]

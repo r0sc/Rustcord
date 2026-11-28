@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::api::community::{EventDraft, ModMember};
-use crate::model::{Member, event_status, perm};
+use crate::model::{GatewayEvent, Member, ScheduledEvent, event_status, perm};
 use crate::state::AppState;
 use std::sync::{Mutex, PoisonError};
 
@@ -74,22 +74,13 @@ pub enum CommunityCommand {
     Events { guild_id: Id, slot: EventsSlot },
     /// Interested on or off for one event; `reply` says how it ended.
     Interested { guild_id: Id, event_id: Id, on: bool, reply: Reply },
-    /// Create an event (`event_id` None) or edit one from the form.
-    SaveEvent { guild_id: Id, event_id: Option<Id>, draft: Box<EventDraft>, reply: Reply },
+    /// Create an event (`old` None) or edit `old` from the form.
+    SaveEvent { guild_id: Id, old: Option<Box<ScheduledEvent>>, draft: Box<EventDraft>, reply: Reply },
     /// Start, end or cancel an event; it shows through the gateway, a failure as a toast.
     ChangeEvent { guild_id: Id, event_id: Id, change: EventChange },
 }
 
 /// Writes the answer of a request into the `reply` the UI waits on and wakes it.
-fn answered(reply: Reply, sink: &EventSink) -> impl FnOnce(Result<(), String>) -> Option<BackendEvent> + Send + 'static {
-    let wake = sink.clone();
-    move |r| {
-        put(&reply, |slot| *slot = Some(r));
-        wake.wake();
-        None
-    }
-}
-
 fn put<T>(slot: &Mutex<T>, f: impl FnOnce(&mut T)) {
     f(&mut slot.lock().unwrap_or_else(PoisonError::into_inner));
 }
@@ -172,8 +163,14 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
                 None
             });
         }
-        C::SaveEvent { guild_id, event_id, draft, reply } => {
-            rest(session, sink, move |api| async move { api.save_event(guild_id, event_id, &draft).await }, answered(reply, sink));
+        C::SaveEvent { guild_id, old, draft, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.save_event(guild_id, old.as_deref(), &draft).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r.as_ref().map(drop).map_err(Clone::clone)));
+                wake.wake();
+                // The answer carries the event: the list updates without waiting for the gateway.
+                r.ok().map(|e| BackendEvent::Gateway(GatewayEvent::ScheduledEventUpsert(Box::new(e))))
+            });
         }
         C::ChangeEvent { guild_id, event_id, change } => match change {
             EventChange::Start => rest(session, sink, move |api| async move { api.set_event_status(guild_id, event_id, event_status::ACTIVE).await }, failed("Could not start the event")),
@@ -280,7 +277,7 @@ impl CommunityCommand {
                 ok(have & perm::MANAGE_CHANNELS != 0, CHANNELS)
             }
             C::ModView { guild_id, .. } => can_mod_view(s, *guild_id),
-            C::SaveEvent { guild_id, event_id, .. } => events::can_save(s, *guild_id, *event_id),
+            C::SaveEvent { guild_id, old, .. } => events::can_save(s, *guild_id, old.as_ref().map(|e| e.id)),
             C::ChangeEvent { guild_id, event_id, .. } => events::can_save(s, *guild_id, Some(*event_id)),
             C::InviteFriend { .. } | C::Events { .. } | C::Interested { .. } => Ok(()),
         }
