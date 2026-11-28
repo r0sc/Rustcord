@@ -17,7 +17,8 @@ use std::time::Instant;
 /// `stream:<picture>` (with `people`: the third user's stream, watched, showing that local PNG /
 /// JPEG instead of `video`'s test desktop; README screenshots), `connect` (joining for the first
 /// 2 s after start, then connected: the island's dot and width; local state only), `speak` (with
-/// `people`: the first person speaks from 2 s to 4 s, `demo_speak`).
+/// `people`: the first person speaks from 2 s to 4 s, `demo_speak`), `verify` (everyone has keys:
+/// View verification code in their menus; `verify-open` also opens the first person's dialog).
 /// `RUSTCORD_CALL_DEMO` lists `flag` (offline demos only).
 pub(in crate::ui) fn demo_wants(flag: &str) -> bool {
     std::env::var_os("RUSTCORD_OFFLINE").is_some() && std::env::var("RUSTCORD_CALL_DEMO").is_ok_and(|f| f.split(',').any(|x| x.trim() == flag))
@@ -80,6 +81,7 @@ pub(in crate::ui) fn demo(cx: &mut UiCx<'_>) {
             }
             "focus" => cx.view.call_ui.focus = tiles(cx, ch).first().map(|t| t.key.clone()),
             "chat" => cx.view.call_ui.chat = true,
+            "verify" => crate::voice::dave::demo_peers(me, &others),
             // The "Always preview video" dialog with a synthetic picture (no camera is opened).
             "camtest" => demo_frame(&frames, VideoKey::User(me), (1280, 720), false),
             "campreview" => {

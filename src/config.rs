@@ -238,6 +238,8 @@ pub struct Settings {
     pub custom_names: Vec<crate::names::CustomName>,
     /// A person's User volume and Mute for you only, and a stream's volume and mute (crate::voice::levels): this device only.
     pub user_audio: Vec<crate::voice::levels::Entry>,
+    /// Calls > View verification code > Mark as verified (crate::voice::dave): the code compared with that person, this device only.
+    pub verified_codes: Vec<crate::voice::dave::Verified>,
 }
 
 /// Notifications > Sounds (`src/sounds.rs`): Rustcord's own sounds.
@@ -464,6 +466,7 @@ impl Default for Settings {
             saved: Vec::new(),
             custom_names: Vec::new(),
             user_audio: Vec::new(),
+            verified_codes: Vec::new(),
         }
     }
 }

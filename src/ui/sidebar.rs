@@ -717,6 +717,7 @@ fn user_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id, guild_id: Option<Id
         super::call::toggle_video(cx, user);
     }
     levels::user_rows(ui, cx, user);
+    verify::menu_row(ui, cx, user);
     // Message, Add Friend (friends.rs); Kick / Ban (server_menu.rs).
     super::friends::user_menu_items(ui, cx, user);
     if let Some(g) = guild_id {
@@ -1349,6 +1350,7 @@ mod channels;
 mod dark;
 mod dms;
 pub(in crate::ui) mod levels;
+mod verify;
 mod lift;
 mod panel;
 mod rail;
@@ -1361,6 +1363,8 @@ pub fn channel_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
 /// The floating user panel (`panel::user_panel`), likewise.
 pub fn user_panel(ctx: &egui::Context, cx: &mut UiCx<'_>, width: f32, shift: f32) {
     dark::panel(ctx, cx, |cx| panel::user_panel(ctx, cx, width, shift));
+    // A dialog is drawn with the real theme, outside the rail's dark scope.
+    verify::show(ctx, cx);
 }
 pub(crate) use panel::pill_fill;
 pub(super) use channels::{folding, listed_channels, open_channel, reveal, row_fills};

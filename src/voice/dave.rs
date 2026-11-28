@@ -22,6 +22,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::error::Error;
 use std::num::NonZeroU16;
+use std::sync::{LazyLock, Mutex};
 
 /// Voice Identify `max_dave_protocol_version`.
 pub const MAX_PROTOCOL_VERSION: u16 = 1;
@@ -329,6 +330,7 @@ impl Dave {
             s.set_passthrough_mode(false, Some(UPGRADE_PASSTHROUGH_SECS));
         }
         self.protocol_version = pv;
+        self.publish_peers();
     }
 }
 
@@ -354,6 +356,140 @@ fn transition_ready(tid: u16) -> Vec<Reply> {
 fn group_digits(code: &str) -> String {
     let groups: Vec<&str> = code.as_bytes().chunks(5).filter_map(|c| std::str::from_utf8(c).ok()).collect();
     groups.join(" ")
+}
+
+
+// ---------------------------------------------------------------------------
+// Verification codes
+// ---------------------------------------------------------------------------
+
+/// The two key fingerprints (mine, theirs) a pairwise code is made of.
+type Pair = [Vec<u8>; 2];
+
+/// The people of the call I am in, as far as their keys are known: filled while a DAVE group is
+/// established, emptied when the connection ends.
+struct Peers {
+    group: Id,
+    pairs: HashMap<Id, Pair>,
+}
+
+static PEERS: Mutex<Option<Peers>> = Mutex::new(None);
+
+enum Cached {
+    Pending,
+    Ready(String),
+    Failed,
+}
+
+/// Codes worked out (the key stretching takes about 100 ms, so off the UI thread), by person; a
+/// changed pair of fingerprints means a new code.
+static CODES: LazyLock<Mutex<HashMap<Id, (Pair, Cached)>>> = LazyLock::new(Default::default);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What "View verification code" can show for a person.
+#[derive(Debug, PartialEq)]
+pub enum Code {
+    /// Not in an end-to-end encrypted call with me (yet).
+    Unavailable,
+    Pending,
+    Failed,
+    /// 45 digits in nine groups of five, as Discord shows them.
+    Ready(String),
+}
+
+/// The person's keys are known: the call is end-to-end encrypted with them.
+pub fn can_verify(user: Id) -> bool {
+    lock(&PEERS).as_ref().is_some_and(|p| p.pairs.contains_key(&user))
+}
+
+/// The code to compare with `user`; the first call starts working it out and answers `Pending`.
+pub fn verification_code(user: Id) -> Code {
+    let Some(pair) = lock(&PEERS).as_ref().and_then(|p| p.pairs.get(&user).cloned()) else { return Code::Unavailable };
+    let mut codes = lock(&CODES);
+    match codes.get(&user) {
+        Some((p, Cached::Ready(c))) if *p == pair => return Code::Ready(c.clone()),
+        Some((p, Cached::Pending)) if *p == pair => return Code::Pending,
+        Some((p, Cached::Failed)) if *p == pair => return Code::Failed,
+        _ => {}
+    }
+    codes.insert(user, (pair.clone(), Cached::Pending));
+    std::thread::spawn(move || {
+        let done = code_of(pair.clone()).map_or(Cached::Failed, Cached::Ready);
+        lock(&CODES).insert(user, (pair, done));
+    });
+    Code::Pending
+}
+
+/// `generateDisplayableCode(getPairwiseFingerprint(0, userId), 45, 5)` of the DAVE whitepaper,
+/// from the two fingerprints (davey's `get_verification_code`, which needs the live session).
+fn code_of(pair: Pair) -> Option<String> {
+    let out = davey::pairwise_fingerprints_internal(pair).ok()?;
+    Some(group_digits(&davey::generate_displayable_code_internal(&out, 45, 5).ok()?))
+}
+
+/// A code the user compared and marked, kept on this device (`Settings::verified_codes`): it
+/// holds while the code is the same, so a new key on either side asks again.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Verified {
+    pub id: Id,
+    pub code: String,
+}
+
+/// Bound of `Settings::verified_codes`.
+pub const MAX_VERIFIED: usize = 500;
+
+pub fn is_verified(list: &[Verified], user: Id, code: &str) -> bool {
+    list.iter().any(|v| v.id == user && v.code == code)
+}
+
+/// The mark of `user` is the one the person just compared (`code`), or gone (None); false when the
+/// list is full.
+pub fn set_verified(list: &mut Vec<Verified>, user: Id, code: Option<&str>) -> bool {
+    list.retain(|v| v.id != user);
+    match code {
+        Some(_) if list.len() >= MAX_VERIFIED => return false,
+        Some(code) => list.push(Verified { id: user, code: code.to_owned() }),
+        None => {}
+    }
+    true
+}
+
+/// The lowest id with keys (the verify demo opens its dialog).
+pub fn first_peer() -> Option<Id> {
+    lock(&PEERS).as_ref()?.pairs.keys().min().copied()
+}
+
+/// Test hook (`RUSTCORD_CALL_DEMO=verify`, offline only): these people have keys, so their menus
+/// offer View verification code (made-up fingerprints; the real ones come from a DAVE group).
+pub fn demo_peers(me: Id, users: &[Id]) {
+    let pairs = users.iter().map(|&u| (u, [vec![me.0 as u8; 32], vec![u.0 as u8; 32]])).collect();
+    *lock(&PEERS) = Some(Peers { group: Id(0), pairs });
+}
+
+impl Dave {
+    /// After a transition: who is in the group now, for `verification_code`.
+    fn publish_peers(&self) {
+        let pairs = match &self.session {
+            Some(s) if self.protocol_version != 0 => {
+                self.recognized.iter().filter(|&&u| u != self.user_id.0).filter_map(|&u| Some((Id(u), s.get_key_fingerprint_pair(0, u).ok()?))).collect()
+            }
+            _ => HashMap::new(),
+        };
+        *lock(&PEERS) = Some(Peers { group: self.group_id, pairs });
+    }
+}
+
+impl Drop for Dave {
+    fn drop(&mut self) {
+        let mut peers = lock(&PEERS);
+        if peers.as_ref().is_some_and(|p| p.group == self.group_id) {
+            *peers = None;
+            lock(&CODES).clear();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -563,6 +699,41 @@ mod tests {
         d.on_client_disconnect(Id(5));
         d.on_client_disconnect(ME);
         assert_eq!(d.recognized, vec![1, 6]);
+    }
+
+    #[test]
+    fn the_verification_code_is_the_same_on_both_sides_and_has_nine_groups() {
+        let (mine, theirs) = (vec![1u8; 32], vec![2u8; 32]);
+        let a = code_of([mine.clone(), theirs.clone()]).unwrap();
+        // Each side sorts the two, so the order they were made in does not matter.
+        assert_eq!(code_of([theirs, mine.clone()]).unwrap(), a);
+        let groups: Vec<&str> = a.split(' ').collect();
+        assert_eq!(groups.len(), 9);
+        assert!(groups.iter().all(|g| g.len() == 5 && g.bytes().all(|b| b.is_ascii_digit())));
+        assert_ne!(code_of([mine, vec![3u8; 32]]).unwrap(), a, "another key, another code");
+    }
+
+    #[test]
+    fn a_mark_holds_for_the_same_code_only() {
+        let mut list = Vec::new();
+        assert!(set_verified(&mut list, Id(1), Some("11111")));
+        assert!(is_verified(&list, Id(1), "11111"));
+        assert!(!is_verified(&list, Id(1), "22222"), "the code changed");
+        assert!(set_verified(&mut list, Id(1), Some("22222")));
+        assert_eq!(list.len(), 1, "marking again replaces");
+        assert!(set_verified(&mut list, Id(1), None));
+        assert!(list.is_empty());
+        let mut full: Vec<Verified> = (1..=MAX_VERIFIED as u64).map(|i| Verified { id: Id(i), code: "1".into() }).collect();
+        assert!(!set_verified(&mut full, Id(9999), Some("1")));
+    }
+
+    #[test]
+    fn nobody_is_verifiable_without_an_encrypted_group() {
+        let mut d = Dave::new(Id(1), Id(4242));
+        d.on_clients_connect(&[Id(5)]);
+        d.publish_peers();
+        // DAVE off: no keys, so no code for anyone in this group.
+        assert!(lock(&PEERS).as_ref().is_none_or(|p| p.group != Id(4242) || p.pairs.is_empty()));
     }
 
     #[test]
