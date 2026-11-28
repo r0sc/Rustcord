@@ -78,6 +78,21 @@ fn substitution(content: &str, old: &str, new: &str, max: usize, text_only: bool
     Ok(out)
 }
 
+/// Whether I may react: in a server Read Message History is needed, and Add Reactions only for an
+/// emoji nobody used on that message yet (`there`); DMs (`dm`) always.
+fn react_allowed(dm: bool, perms: u64, there: bool) -> Result<(), String> {
+    if dm {
+        return Ok(());
+    }
+    if perms & perm::READ_MESSAGE_HISTORY == 0 {
+        return Err("You can't react here: Read Message History is missing".into());
+    }
+    if !there && perms & perm::ADD_REACTIONS == 0 {
+        return Err("You can't add reactions here".into());
+    }
+    Ok(())
+}
+
 /// The reaction for `token` of `+token`: a unicode emoji, a `:shortcode:` (unicode first, then
 /// `custom(name)`: the wire text of a custom emoji I can use here) or a custom emoji's wire text.
 pub(super) fn react_emoji(token: &str, custom: impl Fn(&str) -> Option<String>, usable_id: impl Fn(Id) -> bool) -> Option<Emoji> {
@@ -216,17 +231,17 @@ pub(super) fn run_quick(cx: &mut UiCx<'_>, ch: Id, quick: Quick) -> Result<(), S
     match quick {
         Quick::React(token) => {
             let dm = cx.state.channels.get(&ch).is_some_and(|c| c.guild_id.is_none());
-            if !dm && cx.state.channel_permissions(ch) & perm::ADD_REACTIONS == 0 {
-                return Err("You can't add reactions here".into());
-            }
-            let last = cx.state.messages.get(&ch).and_then(|c| c.msgs.last()).map(|m| m.id).ok_or_else(|| "There is no message to react to".to_owned())?;
+            // The newest message on screen: the jump window while one is open, else the history.
+            let last = super::super::messages::shown(cx.state, ch).last().ok_or_else(|| "There is no message to react to".to_owned())?;
             let state = &*cx.state;
             let custom = |name: &str| {
                 pickers::custom_emoji(state, ch).into_iter().flat_map(|(_, _, list)| list).find(|(e, usable)| *usable && e.name == name).map(|(e, _)| pickers::custom_text(e))
             };
             let usable_id = |id: Id| pickers::custom_emoji(state, ch).into_iter().flat_map(|(_, _, list)| list).any(|(e, usable)| usable && e.id == id);
             let emoji = react_emoji(&token, custom, usable_id).ok_or_else(|| format!("{token} is not an emoji you can use here"))?;
-            cx.cmd.send(Command::AddReaction { channel_id: ch, message_id: last, emoji });
+            let there = last.reactions.iter().any(|r| super::super::messages::same_emoji(&r.emoji, &emoji));
+            react_allowed(dm, state.channel_permissions(ch), there)?;
+            cx.cmd.send(Command::AddReaction { channel_id: ch, message_id: last.id, emoji });
         }
         Quick::Substitute { old, new } => {
             let me = cx.state.me.as_ref().map(|u| u.id);
@@ -310,6 +325,16 @@ mod tests {
         assert_eq!(substitution("ab", "a", "xxx", 5, true, id).as_deref(), Ok("xxxb"), "exactly at the limit is fine");
         // ClearURLs may shorten it back under the limit.
         assert!(substitution("ab", "a", "xxxxxxxxxx", 5, true, |s| s.replace('x', "")).is_ok());
+    }
+
+    #[test]
+    fn reacting_needs_history_and_a_new_emoji_needs_add_reactions() {
+        let (h, a) = (perm::READ_MESSAGE_HISTORY, perm::ADD_REACTIONS);
+        assert!(react_allowed(false, h | a, false).is_ok());
+        assert!(react_allowed(false, h, true).is_ok(), "joining an existing reaction needs no Add Reactions");
+        assert_eq!(react_allowed(false, h, false), Err("You can't add reactions here".into()));
+        assert!(react_allowed(false, a, true).unwrap_err().contains("Read Message History"));
+        assert!(react_allowed(true, 0, false).is_ok(), "DMs");
     }
 
     #[test]

@@ -1148,7 +1148,7 @@ fn detached(state: &AppState, ch: Id) -> Option<&[Message]> {
 }
 
 /// The messages on screen: the jump window while detached, else the channel history.
-fn shown(state: &AppState, ch: Id) -> &[Message] {
+pub(super) fn shown(state: &AppState, ch: Id) -> &[Message] {
     detached(state, ch).unwrap_or_else(|| state.messages.get(&ch).map_or(&[], |c| &c.msgs))
 }
 
@@ -2752,7 +2752,7 @@ fn quick_reactions(ctx: &egui::Context, usable: impl Fn(Id) -> bool) -> Vec<Emoj
     out
 }
 
-fn same_emoji(a: &Emoji, b: &Emoji) -> bool {
+pub(super) fn same_emoji(a: &Emoji, b: &Emoji) -> bool {
     a.id == b.id && (a.id.is_some() || a.name == b.name)
 }
 
