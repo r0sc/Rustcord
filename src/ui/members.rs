@@ -279,12 +279,15 @@ fn member_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, user: 
     // Discord's role icon: after the name and tag, not on offline rows.
     let role_icon = (!offline).then(|| super::messages::role_icon_of(ui, cx, guild_id, member)).flatten();
     let icon_w = if role_icon.is_some() { 20.0 } else { 0.0 };
+    // A server's or a group's owner wears a crown after the name (the owner menu items live in `friends`).
+    let owner_label = owner_label(cx.state, guild_id, user.id);
+    let owner_w = if owner_label.is_some() { 18.0 } else { 0.0 };
     // Plugin tags after the name get their room first: the name is cut with "…" instead.
     let plug_w = crate::plugins::people::member_row_width(ui, cx, guild_id, user, member);
     let role_style = role_name_style(cx, guild_id, user.id, member, ring);
     let style = fx.name_style.as_ref().or(role_style.as_ref()).filter(|_| !offline);
     // Body 15/500 (docs/DESIGN.md §10.4).
-    let g = cosmetics::name_galley(ui, &name, FontId::new(size, crate::theme::medium_family()), style, color, (max_w - chip_w - icon_w - plug_w).max(24.0));
+    let g = cosmetics::name_galley(ui, &name, FontId::new(size, crate::theme::medium_family()), style, color, (max_w - chip_w - icon_w - owner_w - plug_w).max(24.0));
     let status = user_status_text(cx.state, user.id).filter(|_| !offline);
     let tip = art_tip.or_else(|| status.as_ref().and_then(|st| status_tooltip(ui, st)));
     let under = ui.painter().add(Shape::Noop);
@@ -311,14 +314,11 @@ fn member_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, user: 
         let at = pos2(name_rect.right() + 4.0 + chip_w, name_rect.center().y - 8.0);
         super::messages::paint_role_icon(ui, cx.images, role, Rect::from_min_size(at, Vec2::splat(16.0)), chip_color);
     }
-    // A server's or a group's owner wears a crown after the name (the owner menu items live in `friends`).
-    let owner_label = owner_label(cx.state, guild_id, user.id);
-    let owner_mark = owner_label.is_some();
-    let owner_rect = owner_mark.then(|| Rect::from_center_size(pos2(name_rect.right() + 4.0 + chip_w + icon_w + 7.0, name_rect.center().y), Vec2::splat(14.0)));
+    let owner_rect = owner_label.map(|_| Rect::from_center_size(pos2(name_rect.right() + 4.0 + chip_w + icon_w + 7.0, name_rect.center().y), Vec2::splat(14.0)));
     if let Some(r) = owner_rect {
         super::icons::paint(ui.painter(), super::icons::Icon::Crown, r, chip_color, ring);
     }
-    let icon_w = icon_w + if owner_mark { 18.0 } else { 0.0 };
+    let icon_w = icon_w + owner_w;
     // Plugins: tags, platforms, voice, timeout after the name.
     let plug_w = crate::plugins::people::member_row(ui, cx, guild_id, user, member, pos2(name_rect.right() + 4.0 + chip_w + icon_w, name_rect.center().y), surface);
     if let Some(np) = &fx.nameplate {
