@@ -9,7 +9,7 @@
 //! OWNERSHIP: user-settings engineer.
 
 use super::Page;
-use super::super::messages::Pal;
+use super::super::messages::{Btn, Pal, button};
 use super::super::{UiCx, section};
 use crate::api::settings_proto::SettingValue;
 use crate::backend::{AccountCommand, AccountOp, Command, OpKind};
@@ -119,7 +119,7 @@ const CONTENT_SOCIAL: &[Group] = &[
                 2,
                 &[(1, "Don't filter"), (2, "From non-friends"), (3, "From everyone")],
             ),
-            Row::inv("Allow DMs from members of new servers", "", &[p(8, &[4]), w(8, &[27])], true),
+            Row::inv(DM_NEW_SERVERS, "", &[p(8, &[4]), w(8, &[27])], true),
             Row::inv("Allow message requests from server members", "", &[w(8, &[17])], true),
             Row::on("Warn me about risky conversations", "Safety alerts in DMs with people you may not know.", &[w(8, &[23])], true),
         ],
@@ -140,6 +140,11 @@ const CONTENT_SOCIAL: &[Group] = &[
         ],
     },
 ];
+
+/// The DM switch for servers joined later (8.4 and 8.27); flipping it offers the same for the
+/// servers already joined (8.3 `restricted_guilds`, the list the per-server Privacy dialog edits).
+const DM_NEW_SERVERS: &str = "Allow DMs from members of new servers";
+const DM_RESTRICTED: u32 = 3;
 
 /// 8.11 friend source flags: 2 friends of friends, 4 server members, 8 everyone (needs 2 | 4).
 const FRIEND_SOURCES: At = w(8, &[11]);
@@ -390,7 +395,15 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, groups: &'static [Group
         section(ui, cx.theme, g.title);
         for row in g.rows {
             if let Some(w) = row_ui(ui, cx, row) {
+                if row.label == DM_NEW_SERVERS {
+                    // Plain 1 = DMs off.
+                    let off = w.1.first().is_some_and(|(_, v)| *v == SettingValue::Plain(1));
+                    ui.ctx().data_mut(|d| d.insert_temp(dm_offer_id(), !off));
+                }
                 write = Some(w);
+            }
+            if row.label == DM_NEW_SERVERS {
+                write = dm_offer(ui, cx).or(write);
             }
         }
         // This device's switch for the game connection sits under "Share detected activity", the last row of this group.
@@ -405,6 +418,64 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, groups: &'static [Group
         save(cx, top, values);
     }
     changed
+}
+
+fn dm_offer_id() -> egui::Id {
+    egui::Id::unique("rc_dm_apply_offer")
+}
+
+/// The 8.3 list that applies the new-server DM switch to every joined server: nobody restricted
+/// when DMs are allowed, every server when they are not.
+fn dm_apply_list(allowed: bool, guilds: &[u64]) -> Vec<u64> {
+    if allowed { Vec::new() } else { guilds.to_vec() }
+}
+
+/// Whether `have` (8.3 now) already is `want`, whatever the order.
+fn same_set(have: &[u64], want: &[u64]) -> bool {
+    let (mut a, mut b) = (have.to_vec(), want.to_vec());
+    a.sort_unstable();
+    b.sort_unstable();
+    a == b
+}
+
+/// Under the switch, right after it was flipped: "Do the same in your N servers?". Gone once
+/// answered, or when the servers already match.
+fn dm_offer(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> Option<Write> {
+    let id = dm_offer_id();
+    // Test hook (offline only): `RUSTCORD_DM_OFFER=off|on` flips the switch here once, as a click that saved would.
+    static DEMO: std::sync::Once = std::sync::Once::new();
+    if let (true, Some(off)) = (crate::config::offline_mode(), std::env::var("RUSTCORD_DM_OFFER").ok().map(|v| v == "off")) {
+        DEMO.call_once(|| {
+            cx.state.account.settings.set_local(8, &[(vec![4], SettingValue::Plain(u64::from(off)))]);
+            ui.ctx().data_mut(|d| d.insert_temp(id, !off));
+        });
+    }
+    let allowed = ui.ctx().data(|d| d.get_temp::<bool>(id))?;
+    let guilds: Vec<u64> = cx.state.guilds.iter().map(|g| g.id.0).collect();
+    let list = dm_apply_list(allowed, &guilds);
+    let stale = read(cx, p(8, &[4])).is_some_and(|v| v != 0) == allowed || guilds.is_empty() || same_set(&cx.state.account.settings.proto_ids(8, &[DM_RESTRICTED]), &list);
+    if stale {
+        ui.ctx().data_mut(|d| d.remove_temp::<bool>(id));
+        return None;
+    }
+    let pal = Pal::new(cx.theme);
+    let (n, enabled) = (guilds.len(), !busy(cx, 8));
+    let (mut apply, mut skip) = (false, false);
+    egui::Frame::new().fill(pal.bg).corner_radius(pal.radius).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let servers = if n == 1 { "your server".to_owned() } else { format!("all {n} of your servers") };
+        let text = if allowed { format!("Allow direct messages from members of {servers} too?") } else { format!("Turn off direct messages from members of {servers} too?") };
+        ui.label(egui::RichText::new(text).color(pal.text));
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            apply = button(ui, &pal, Btn::Primary, if n == 1 { "Apply to this server" } else { "Apply to all servers" }, enabled).clicked();
+            skip = button(ui, &pal, Btn::Ghost, "Only new servers", true).clicked();
+        });
+    });
+    if apply || skip {
+        ui.ctx().data_mut(|d| d.remove_temp::<bool>(id));
+    }
+    apply.then(|| (8, vec![(vec![DM_RESTRICTED], SettingValue::Ids(list))]))
 }
 
 /// Let games show their activity (`Settings::game_connection`): not in Discord's proto.
@@ -566,6 +637,19 @@ mod tests {
                 Ctl::Flag { bit, .. } => assert!(bit.is_power_of_two()),
             }
         }
+    }
+
+    #[test]
+    fn the_dm_switch_applies_to_every_server() {
+        assert_eq!(dm_apply_list(false, &[5, 9]), [5, 9]);
+        assert!(dm_apply_list(true, &[5, 9]).is_empty());
+        assert!(same_set(&[9, 5], &[5, 9]) && !same_set(&[5], &[5, 9]) && same_set(&[], &[]));
+        // The whole list goes out as one 8.3 write, keeping 8.4 as it is.
+        let cur = with_values("", 8, &[(vec![4], SettingValue::Plain(1))]).unwrap();
+        let out = with_values(&cur, 8, &[(vec![DM_RESTRICTED], SettingValue::Ids(dm_apply_list(false, &[5, 1 << 40])))]).unwrap();
+        let f = &decode(&out).unwrap().raw[&8];
+        assert_eq!(crate::api::settings_proto::read_ids(f, &[DM_RESTRICTED]), [5, 1 << 40]);
+        assert_eq!(read_varint(f, &[4], false), Some(1));
     }
 
     #[test]
