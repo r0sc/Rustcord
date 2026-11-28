@@ -2570,6 +2570,8 @@ fn edit_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg
         ui.painter().rect_stroke(out.response.rect, pal.radius, Stroke::new(2.0, pal.tk.focus), egui::StrokeKind::Inside);
     }
     let resp = out.inner;
+    // Right-click: Cut, Copy, Paste, Select all, like the chat box.
+    super::composer::text_menu(ui, &resp, &mut cx.view.edit_text);
     if memo.edit_focus != Some(msg.id) {
         resp.request_focus();
         memo.edit_focus = Some(msg.id);
