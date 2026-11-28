@@ -64,6 +64,7 @@ static NOTIFY: Mutex<Option<TtsScope>> = Mutex::new(None);
 /// Sets the scope for this run and saves it.
 pub fn set_notify_scope(scope: TtsScope) -> Result<(), String> {
     *NOTIFY.lock().unwrap_or_else(|e| e.into_inner()) = Some(scope);
+    super::drop_pending();
     crate::config::write_atomic(&notify_file(), scope_name(scope).as_bytes())
 }
 
@@ -105,12 +106,14 @@ pub fn read_every_message(state: &AppState, settings: &Settings, ev: &GatewayEve
     let muted = state.is_channel_muted(msg.channel_id) || guild.is_some_and(|g| state.is_guild_muted(g));
     let (mine, hidden) = (state.is_me(msg.author.id), state.is_hidden_author(msg.author.id));
     let quiet = settings.quiet_hours.quiet_now();
+    if settings.streamer.enabled {
+        super::drop_pending();
+    }
     let here = open == Some(msg.channel_id);
     if !every_message_wanted(scope, here, mine, hidden, muted, settings.streamer.enabled, quiet) {
         return None;
     }
-    let text = spoken(state, msg);
-    Some(if here || guild.is_none() { text } else { text.replacen(" says ", &format!(" in {} says ", state.channel_name(msg.channel_id)), 1) })
+    Some(spoken_in(state, msg, (!here && guild.is_some()).then(|| state.channel_name(msg.channel_id))))
 }
 
 /// What to say for a message created now: "<name> says <text>", or None to stay quiet. Called
@@ -128,9 +131,18 @@ pub fn read_aloud(state: &AppState, settings: &Settings, ev: &GatewayEvent, open
 
 /// "<name> says <text>" for the speech engine: mentions by name, at most 200 characters.
 pub fn spoken(state: &AppState, msg: &Message) -> String {
+    spoken_in(state, msg, None::<String>)
+}
+
+/// `spoken`, naming the channel ("<name> in #general says <text>") when `channel` is given.
+fn spoken_in(state: &AppState, msg: &Message, channel: Option<impl std::fmt::Display>) -> String {
     let guild = state.channels.get(&msg.channel_id).and_then(|c| c.guild_id);
     let name = state.member_display_name(guild, &msg.author, msg.member.as_ref());
-    format!("{name} says {}", crate::state::notification_body(msg))
+    let body = crate::state::notification_body(msg);
+    match channel {
+        Some(c) => format!("{name} in {c} says {body}"),
+        None => format!("{name} says {body}"),
+    }
 }
 
 #[cfg(test)]

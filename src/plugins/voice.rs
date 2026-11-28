@@ -11,6 +11,7 @@ use crate::model::{GatewayEvent, Id, channel_type};
 use crate::state::AppState;
 use std::collections::HashMap;
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 // ---------------------------------------------------------------------------
 // VolumeBooster
@@ -147,12 +148,33 @@ pub fn narrate(state: &AppState, settings: &crate::config::Settings, ev: &Gatewa
     say(text, settings.tts_rate);
 }
 
+/// Speech waiting on the narrator thread, and the generation `drop_pending` moves on: speech queued
+/// before it is skipped, so a scope set to Never or Streamer mode stops a backlog at once.
+static PENDING: AtomicUsize = AtomicUsize::new(0);
+static GENERATION: AtomicUsize = AtomicUsize::new(0);
+const MAX_PENDING: usize = 8;
+
+/// Forgets everything queued but not yet spoken (the sentence being spoken ends by itself).
+pub fn drop_pending() {
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Called on the speech thread for each queued item: whether it is still wanted.
+fn due(generation: usize) -> bool {
+    let _ = PENDING.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| Some(n.saturating_sub(1)));
+    generation == GENERATION.load(Ordering::Relaxed)
+}
+
 /// Speaks `text` on the narrator thread (started on first use, then idle on its queue) at `rate`
 /// (-10 slow to 10 fast, 0 = the voice's own: Accessibility > Text-to-speech).
 pub fn say(text: String, rate: i32) {
     use std::sync::Mutex;
     use std::sync::mpsc::{Sender, channel};
-    static TX: Mutex<Option<Sender<(String, i32)>>> = Mutex::new(None);
+    static TX: Mutex<Option<Sender<(String, i32, usize)>>> = Mutex::new(None);
+    // A busy server must not build a backlog: past the cap the newest is dropped.
+    if PENDING.load(Ordering::Relaxed) >= MAX_PENDING {
+        return;
+    }
     let mut tx = TX.lock().unwrap_or_else(|e| e.into_inner());
     if tx.is_none() {
         let (send, recv) = channel();
@@ -162,13 +184,15 @@ pub fn say(text: String, rate: i32) {
         *tx = Some(send);
     }
     // The thread is gone (no speech engine): forget it, the next event tries again.
-    if tx.as_ref().is_some_and(|t| t.send((text, rate.clamp(-10, 10))).is_err()) {
+    PENDING.fetch_add(1, Ordering::Relaxed);
+    if tx.as_ref().is_some_and(|t| t.send((text, rate.clamp(-10, 10), GENERATION.load(Ordering::Relaxed))).is_err()) {
+        PENDING.store(0, Ordering::Relaxed);
         *tx = None;
     }
 }
 
 #[cfg(windows)]
-fn speak_all(texts: std::sync::mpsc::Receiver<(String, i32)>) {
+fn speak_all(texts: std::sync::mpsc::Receiver<(String, i32, usize)>) {
     use windows::Win32::Media::Speech::{ISpVoice, SPF_IS_NOT_XML, SpVoice};
     use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
     // SAFETY: COM stays initialised for this thread's whole life (it never uninitialises).
@@ -177,7 +201,10 @@ fn speak_all(texts: std::sync::mpsc::Receiver<(String, i32)>) {
     }
     // SAFETY: SpVoice is SAPI's in-process voice class; the interface lives on this thread.
     let Ok(voice) = (unsafe { CoCreateInstance::<_, ISpVoice>(&SpVoice, None, CLSCTX_ALL) }) else { return };
-    for (text, rate) in texts {
+    for (text, rate, generation) in texts {
+        if !due(generation) {
+            continue;
+        }
         // SAFETY: plain call on the interface made above.
         let _ = unsafe { voice.SetRate(rate) };
         let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
@@ -190,10 +217,13 @@ fn speak_all(texts: std::sync::mpsc::Receiver<(String, i32)>) {
 /// macOS `say` (text on stdin), Linux speech-dispatcher's `spd-say` (an argument after `--`);
 /// never through a shell. One at a time. Without either the thread ends (tried again next time).
 #[cfg(not(windows))]
-fn speak_all(texts: std::sync::mpsc::Receiver<(String, i32)>) {
+fn speak_all(texts: std::sync::mpsc::Receiver<(String, i32, usize)>) {
     use std::io::Write;
     use std::process::{Command, Stdio};
-    for (text, rate) in texts {
+    for (text, rate, generation) in texts {
+        if !due(generation) {
+            continue;
+        }
         let spoke = if cfg!(target_os = "macos") {
             // `say -r` is words per minute: 175 is the voice's own.
             Command::new("/usr/bin/say").args(["-r", &(175 + rate * 15).to_string()]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().and_then(|mut child| {
@@ -214,6 +244,15 @@ fn speak_all(texts: std::sync::mpsc::Receiver<(String, i32)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropping_pending_speech_skips_what_was_queued_before() {
+        let queued = GENERATION.load(Ordering::Relaxed);
+        assert!(due(queued));
+        drop_pending();
+        assert!(!due(queued), "queued before the drop: skipped");
+        assert!(due(GENERATION.load(Ordering::Relaxed)), "queued after: spoken");
+    }
 
     #[test]
     fn volume_booster_clamps() {
