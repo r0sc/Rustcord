@@ -35,8 +35,8 @@ pub enum Inline {
     CustomEmoji { name: String, id: Id, animated: bool },
     /// Unix seconds + style letter (`f` when omitted).
     Timestamp { unix: i64, style: char },
-    /// `</name sub:id>` -> "name sub".
-    SlashCommand(String),
+    /// `</name sub:id>` -> "name sub" and the command's id.
+    SlashCommand { name: String, id: Id },
     LineBreak,
 }
 
@@ -614,8 +614,8 @@ impl Parser {
             let (inline, n) = timestamp(t)?;
             (inline, 3 + n)
         } else if let Some(t) = r.strip_prefix("</") {
-            let (name, n) = slash_command(t)?;
-            (Inline::SlashCommand(name), 2 + n)
+            let (name, id, n) = slash_command(t)?;
+            (Inline::SlashCommand { name, id }, 2 + n)
         } else if r.starts_with("<:") || r.starts_with("<a:") {
             custom_emoji(r)?
         } else if r.starts_with("@everyone") {
@@ -857,7 +857,7 @@ fn timestamp(t: &str) -> Option<(Inline, usize)> {
 }
 
 /// After `</`: up to three space-separated name parts of 1..=32 chars, then `:id>`.
-fn slash_command(t: &str) -> Option<(String, usize)> {
+fn slash_command(t: &str) -> Option<(String, Id, usize)> {
     let mut k = 0;
     for part in 0..3 {
         if part > 0 {
@@ -878,8 +878,8 @@ fn slash_command(t: &str) -> Option<(String, usize)> {
             return None;
         }
     }
-    let (_, len) = snowflake_gt(t[k..].strip_prefix(':')?)?;
-    Some((t[..k].to_owned(), k + 1 + len))
+    let (id, len) = snowflake_gt(t[k..].strip_prefix(':')?)?;
+    Some((t[..k].to_owned(), id, k + 1 + len))
 }
 
 /// `<(a)?:(\w{2,32}):(\d+)>` at the start of `r`.
@@ -1256,8 +1256,8 @@ mod tests {
         assert_eq!(inl("<a:x1:5>"), vec![Inline::CustomEmoji { name: "x1".into(), id: Id(5), animated: true }]);
         literal("<:a:1>");
         literal(&format!("<:{}:1>", "a".repeat(33)));
-        assert_eq!(inl("</cmd sub:123>"), vec![Inline::SlashCommand("cmd sub".into())]);
-        assert_eq!(inl("</a b c:1>"), vec![Inline::SlashCommand("a b c".into())]);
+        assert_eq!(inl("</cmd sub:123>"), vec![Inline::SlashCommand { name: "cmd sub".into(), id: Id(123) }]);
+        assert_eq!(inl("</a b c:1>"), vec![Inline::SlashCommand { name: "a b c".into(), id: Id(1) }]);
         literal("</a b c d:1>");
         literal("</:1>");
     }

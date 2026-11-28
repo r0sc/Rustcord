@@ -329,8 +329,14 @@ impl Md<'_, '_> {
             Inline::Here => {
                 pill(ui, "@here", pal.ink, pal.chip, look.size);
             }
-            Inline::SlashCommand(name) => {
-                pill(ui, &format!("/{name}"), pal.ink, pal.chip, look.size).on_hover_text("Slash command");
+            Inline::SlashCommand { name, id } => {
+                // A click fills the command into the open chat's box (the user's own click).
+                let open = self.cx.state.selected_channel;
+                let r = pill(ui, &format!("/{name}"), pal.ink, pal.chip, look.size);
+                let r = if open.is_some() { r.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Use this command") } else { r.on_hover_text("Slash command") };
+                if let Some(ch) = open.filter(|_| r.clicked()) {
+                    crate::ui::composer::commands::fill(ui.ctx(), self.cx, ch, name, *id);
+                }
             }
             Inline::CustomEmoji { name, id, animated } => self.emoji(ui, name, *id, *animated, look.size),
             Inline::Timestamp { unix, style } => self.timestamp(ui, *unix, *style, look),

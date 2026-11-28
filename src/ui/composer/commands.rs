@@ -210,6 +210,54 @@ pub(super) fn accept(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, edit_id: eg
     ctx.request_repaint();
 }
 
+/// A click on `</name sub:id>` in a message: the command goes into `ch`'s box as if picked
+/// (its fields open), or, when this channel's index does not hold it (still loading, not
+/// usable here), `/name ` is typed so the picker takes over. The box takes the focus.
+pub(in crate::ui) fn fill(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, name: &str, id: Id) {
+    let found = resolve(&cx.state.channel_commands(ch).ready, &Place::of(cx.state, ch), id, name);
+    match found {
+        Some((slash, app)) => {
+            *cx.view.drafts.entry(ch).or_default() = format!("{} ", slash.display());
+            cx.state.choose_command(ch, ChosenCommand::new(slash, app));
+        }
+        None => {
+            cx.state.clear_chosen_command(ch);
+            *cx.view.drafts.entry(ch).or_default() = format!("/{name} ");
+            fetch(cx, ch, false);
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(fill_key(), ch));
+    ctx.request_repaint();
+}
+
+/// The command a mention names (`</name sub:id>`) among the indexes, when it may run here.
+fn resolve(indexes: &[std::sync::Arc<crate::backend::CommandIndex>], place: &Place, id: Id, name: &str) -> Option<(Slash, Option<IndexApp>)> {
+    indexes.iter().find_map(|i| {
+        let c = i.commands.iter().find(|c| c.id == id && c.path.join(" ") == name)?;
+        place.allows(c, i.app(c.app)).then(|| (c.clone(), i.app(c.app).cloned()))
+    })
+}
+
+fn fill_key() -> egui::Id {
+    egui::Id::unique("rc_slash_fill")
+}
+
+/// The box of `ch` takes the focus after a `fill` (once): the first field of the command, or the
+/// box with the cursor at the end of the text.
+pub(super) fn focus_filled(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, edit_id: egui::Id) -> bool {
+    if ctx.data(|d| d.get_temp::<Id>(fill_key())) != Some(ch) {
+        return false;
+    }
+    ctx.data_mut(|d| d.remove::<Id>(fill_key()));
+    let first = cx.state.chat.commands.chosen.get(&ch).filter(|c| !c.slash.options.is_empty()).map(|_| super::options::field_id(ch, 0));
+    let at = cx.view.drafts.get(&ch).map_or(0, |d| d.chars().count());
+    let mut state = egui::text_edit::TextEditState::load(ctx, edit_id).unwrap_or_default();
+    state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));
+    state.store(ctx, edit_id);
+    ctx.memory_mut(|m| m.request_focus(first.unwrap_or(edit_id)));
+    true
+}
+
 /// Whether `draft` still starts with the picked command `display` (`/role add`), as a word.
 fn applies(draft: &str, display: &str) -> bool {
     draft.strip_prefix(display).is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
@@ -519,6 +567,12 @@ pub(super) fn demo_index(state: &mut AppState, ch: Id, hook: &str) {
         ],
         apps: vec![app(10, "Guardian"), app(20, "Quickies"), app(30, "Helper")],
     };
+    if hook == "slash-mention" {
+        // The newest message names two commands: a click on one fills it into the box.
+        if let Some(m) = state.messages.get_mut(&ch).and_then(|c| c.msgs.last_mut()) {
+            m.content = "Try </poll:4> or </role add:1> in here".into();
+        }
+    }
     if hook == "slash-run" {
         let app = &index.apps[0];
         let run = |nonce: &str, name: &str, status| CommandRun { nonce: nonce.into(), channel_id: ch, name: name.into(), app: Some(app.clone()), status, since: std::time::Instant::now() };
@@ -568,6 +622,21 @@ mod tests {
     fn slash(id: u64, app: u64, path: &[&str]) -> Slash {
         let p: Vec<String> = path.iter().map(|s| (*s).to_owned()).collect();
         Slash { id: Id(id), app: Id(app), shown: p.clone(), path: p, dm_permission: true, ..Default::default() }
+    }
+
+    #[test]
+    fn a_command_mention_finds_its_command_by_id_and_path_if_it_may_run_here() {
+        use crate::backend::CommandIndex;
+        let mut ban = slash(7, 1, &["mod", "ban"]);
+        ban.needs = Some(perm::BAN_MEMBERS);
+        let index = std::sync::Arc::new(CommandIndex { commands: vec![slash(5, 1, &["mod", "kick"]), ban], apps: vec![IndexApp { id: Id(1), name: "Mod".into(), ..Default::default() }] });
+        let member = Place { guild: true, perms: perm::USE_APPLICATION_COMMANDS, ..Default::default() };
+        let hit = resolve(std::slice::from_ref(&index), &member, Id(5), "mod kick").unwrap();
+        assert_eq!((hit.0.display().as_str(), hit.1.map(|a| a.name)), ("/mod kick", Some("Mod".to_owned())));
+        assert!(resolve(std::slice::from_ref(&index), &member, Id(5), "mod ban").is_none(), "same id needed as well as the words");
+        assert!(resolve(std::slice::from_ref(&index), &member, Id(7), "mod ban").is_none(), "a command I may not run is not picked");
+        let mod_ = Place { perms: perm::USE_APPLICATION_COMMANDS | perm::BAN_MEMBERS, ..member };
+        assert!(resolve(&[index], &mod_, Id(7), "mod ban").is_some());
     }
 
     #[test]
