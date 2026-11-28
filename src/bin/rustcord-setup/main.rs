@@ -333,6 +333,46 @@ mod setup {
         fail(&e)
     }
 
+    /// The account name of a call device key (`auth::device_entry`) up to the user id.
+    const DEVICE_KEY_PREFIX: &str = "call-device-key-";
+
+    /// The names of the Windows credentials that start with `prefix` (`CredEnumerateW`; its filter
+    /// takes only a trailing `*`). The keyring crate cannot list entries, and the user ids are not
+    /// known here. None found, or an error: an empty list.
+    fn credential_targets(prefix: &str) -> Vec<String> {
+        use windows_sys::Win32::Security::Credentials::{CREDENTIALW, CredEnumerateW, CredFree};
+        let filter: Vec<u16> = prefix.encode_utf16().chain([u16::from(b'*'), 0]).collect();
+        let (mut count, mut creds) = (0u32, std::ptr::null_mut::<*mut CREDENTIALW>());
+        // SAFETY: `filter` is NUL-terminated; on success `creds` points at `count` credential
+        // pointers that stay valid until `CredFree`, and every `TargetName` is NUL-terminated.
+        unsafe {
+            if CredEnumerateW(filter.as_ptr(), 0, &mut count, &mut creds) == 0 {
+                return Vec::new();
+            }
+            let names = (0..count as usize)
+                .filter_map(|i| {
+                    let name = (**creds.add(i)).TargetName;
+                    let len = (0..).take_while(|&n| *name.add(n) != 0).count();
+                    (!name.is_null()).then(|| String::from_utf16_lossy(std::slice::from_raw_parts(name, len)))
+                })
+                .collect();
+            CredFree(creds.cast());
+            names
+        }
+    }
+
+    /// The keyring account names (`call-device-key-<user id>`) among the credential `targets` of
+    /// `service`; the keyring names a Windows credential `<account>.<service>`.
+    fn device_key_accounts(targets: &[String], service: &str) -> Vec<String> {
+        let suffix = format!(".{service}");
+        targets
+            .iter()
+            .filter_map(|t| t.strip_suffix(&suffix))
+            .filter(|account| account.strip_prefix(DEVICE_KEY_PREFIX).is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())))
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// Removes the app, its shortcuts, the sign-in value and the Apps entry (and with `purge`
     /// the local data and the saved login). The uninstaller itself goes in `remove_self`.
     pub fn uninstall(o: &Options) -> Result<(), String> {
@@ -364,6 +404,14 @@ mod setup {
             match keyring::Entry::new(o.id.id, "app-lock-pin").and_then(|e| e.delete_credential()) {
                 Ok(()) | Err(keyring::Error::NoEntry) => {}
                 Err(e) => return Err(format!("Could not remove the app lock: {e}")),
+            }
+            // The call device keys, one per account that used call encryption on this PC
+            // (src/auth.rs: account "call-device-key-<user id>").
+            for user in device_key_accounts(&credential_targets(DEVICE_KEY_PREFIX), o.id.id) {
+                match keyring::Entry::new(o.id.id, &user).and_then(|e| e.delete_credential()) {
+                    Ok(()) | Err(keyring::Error::NoEntry) => {}
+                    Err(e) => return Err(format!("Could not remove a call device key: {e}")),
+                }
             }
         }
         Ok(())
@@ -503,6 +551,29 @@ mod setup {
             assert!(matches!(&t[0].1, Value::Str(s) if s == "RustcordSetupTest"));
             assert!(t.iter().filter(|(n, _)| n.contains("UninstallString")).all(|(_, v)| matches!(v, Value::Str(s) if s.ends_with("--test-identity"))));
             assert_ne!(REAL.uninstall_key(), TEST.uninstall_key());
+        }
+
+        #[test]
+        fn purge_finds_the_call_device_keys_of_this_identity_only() {
+            let t = |s: &str| s.to_owned();
+            let targets = [t("call-device-key-123.Rustcord"), t("call-device-key-456.Rustcord"), t("call-device-key-789.RustcordSetupTest"), t("call-device-key-x1.Rustcord"), t("call-device-key-.Rustcord"), t("user-token.Rustcord")];
+            assert_eq!(device_key_accounts(&targets, "Rustcord"), ["call-device-key-123", "call-device-key-456"]);
+            assert_eq!(device_key_accounts(&targets, "RustcordSetupTest"), ["call-device-key-789"]);
+        }
+
+        /// A real credential of the test identity goes through the listing and the purge's delete.
+        #[test]
+        fn purge_removes_a_stored_call_device_key() {
+            assert!(credential_targets("rustcord-setup-test-no-such-prefix-").is_empty());
+            let (service, account) = (TEST.id, "call-device-key-424242");
+            let entry = keyring::Entry::new(service, account).unwrap();
+            entry.set_password("test").expect("the Windows credential store");
+            let found = device_key_accounts(&credential_targets(DEVICE_KEY_PREFIX), service);
+            assert!(found.iter().any(|a| a == account), "{found:?}");
+            for a in &found {
+                keyring::Entry::new(service, a).unwrap().delete_credential().unwrap();
+            }
+            assert!(matches!(entry.get_password(), Err(keyring::Error::NoEntry)));
         }
 
         fn args(s: &str) -> Vec<String> {
