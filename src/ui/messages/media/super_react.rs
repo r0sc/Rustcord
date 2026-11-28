@@ -25,7 +25,8 @@ fn may_add(premium_type: u8, can_react: bool, can_add_existing: bool) -> bool {
 
 pub(super) fn row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
     let list = bursts(msg);
-    if list.is_empty() {
+    // Settings > Chat > Show emoji reactions hides these pills like the normal ones.
+    if list.is_empty() || !cx.state.account.settings.chat_shows(13) {
         return;
     }
     let premium = cx.state.me.as_ref().map_or(0, |u| u.premium_type);
