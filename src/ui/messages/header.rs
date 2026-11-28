@@ -110,7 +110,7 @@ pub fn chat_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
                 let toggle = super::super::members::available(cx.state) && ui.ctx().content_rect().width() >= super::super::MEMBER_LIST_MIN_WINDOW_W;
                 let threads = super::super::threads::has_threads(kind);
                 // Pins always; threads and the member toggle when shown.
-                let tools_w = search_w + 48.0 + if toggle { 40.0 } else { 0.0 } + if threads { 40.0 } else { 0.0 } + super::super::dm_call::header_w(cx.state, ch) + super::super::friends::wave_w(ui.ctx(), cx.state, ch);
+                let tools_w = search_w + 48.0 + if toggle { 40.0 } else { 0.0 } + if threads { 40.0 } else { 0.0 } + super::super::dm_call::header_w(cx.state, ch) + super::super::friends::wave_w(ui.ctx(), cx.state, ch) + super::super::friends::add_to_dm_w(cx.state, ch);
                 // Heading 16/600, a 1x20 rule, the topic in the ui role (docs/DESIGN.md §10.3).
                 // The split pane holds the focus: this header dims (and the split's lights up).
                 let tint = if cx.state.split_channel.is_some() && cx.view.tabs_ui.split_focus { pal.muted } else { pal.text };
@@ -152,6 +152,7 @@ pub fn chat_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
                     }
                     pins::button(ui, cx, pal, ch, pins_key);
                     super::super::dm_call::header_buttons(ui, cx, pal, ch);
+                    super::super::friends::add_to_dm_button(ui, cx, pal, ch);
                     super::super::friends::wave_button(ui, cx, pal, ch);
                     if threads {
                         super::super::threads::header_button(ui, cx, pal, ch);

@@ -1038,6 +1038,28 @@ fn apply_name(cx: &mut UiCx<'_>, d: NameDraft, friend: bool) {
 // Group DM picker / rename (Modal::GroupDm)
 // ---------------------------------------------------------------------------
 
+/// The DM header's "Add Friends to DM" button (a 1:1 DM or a group); 0 wide elsewhere and in a
+/// group that is full.
+pub(super) fn add_to_dm_w(state: &AppState, ch: Id) -> f32 {
+    if state.channels.get(&ch).is_some_and(|c| c.is_dm_like() && room_for_more(c)) { 40.0 } else { 0.0 }
+}
+
+/// Whether the DM can take another person: a 1:1 DM grows into a group, a group has 10 seats.
+fn room_for_more(c: &crate::model::Channel) -> bool {
+    c.kind == channel_type::DM || c.recipient_ids.len() < GROUP_MAX - 1
+}
+
+/// "Add Friends to DM" in the chat header: the friend picker. In a 1:1 DM the other person is
+/// kept and the pick makes a new group with them; in a group the picks are added to it.
+pub(super) fn add_to_dm_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id) {
+    if add_to_dm_w(cx.state, ch) == 0.0 {
+        return;
+    }
+    if super::messages::vector_button(ui, pal, Icon::PersonAdd, "Add Friends to DM", 32.0, false, pal.text).clicked() {
+        open_picker(cx, Some(ch));
+    }
+}
+
 /// Opens the New Group DM picker (DM list header "+").
 pub fn open_group_dm(cx: &mut UiCx<'_>) {
     open_picker(cx, None);
@@ -1075,7 +1097,7 @@ pub fn group_dm_modal(ctx: &egui::Context, cx: &mut UiCx<'_>, channel_id: Option
         .filter(|id| query.is_empty() || cx.state.friend_name(*id).to_lowercase().contains(&query))
         .collect();
     let title = if channel_id.is_some() { "Add friends to DM" } else { "Select friends" };
-    let action = if group { "Add" } else { "Create DM" };
+    let action = if group { "Add" } else if channel_id.is_some() { "Create group DM" } else { "Create DM" };
     let picked = cx.view.friends_ui.picked.len();
     let pal = Pal::new(cx.theme);
     let theme = cx.theme.clone();
@@ -1340,6 +1362,22 @@ mod tests {
         assert_eq!(wave_target(&s, Id(50), now), None, "no date");
         s.social.relationships.insert(Id(2), Relationship { kind: relationship_type::INCOMING, ..friend("2026-11-27T00:00:00+00:00") });
         assert_eq!(wave_target(&s, Id(50), now), None, "not a friend yet");
+    }
+
+    #[test]
+    fn the_header_button_needs_a_dm_with_room() {
+        let mut s = AppState::default();
+        let dm = |kind, n: u64| crate::model::Channel { id: Id(50), kind, recipient_ids: (2..2 + n).map(Id).collect(), ..Default::default() };
+        let w = |s: &AppState| add_to_dm_w(s, Id(50));
+        assert_eq!(w(&s), 0.0, "no such channel");
+        s.channels.insert(Id(50), dm(channel_type::DM, 1));
+        assert!(w(&s) > 0.0, "a 1:1 DM grows into a group");
+        s.channels.insert(Id(50), dm(channel_type::GROUP_DM, 8));
+        assert!(w(&s) > 0.0);
+        s.channels.insert(Id(50), dm(channel_type::GROUP_DM, 9));
+        assert_eq!(w(&s), 0.0, "ten seats are taken");
+        s.channels.insert(Id(50), dm(channel_type::GUILD_TEXT, 0));
+        assert_eq!(w(&s), 0.0, "not a DM");
     }
 
     #[test]
