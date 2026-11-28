@@ -1023,6 +1023,17 @@ fn chat(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, panel: bool) {
         }
         return;
     }
+    if !panel {
+        gate::demo(cx, ch);
+    }
+    // An age-restricted channel asks first, a blocked account sees why (gate.rs).
+    if let Some(g) = gate::current(ui.ctx(), cx, ch) {
+        gate::show(ui, cx, &pal, ch, g);
+        if !panel {
+            pickers::close_if_open(ui.ctx(), cx);
+        }
+        return;
+    }
     let newest = cx.state.messages.get(&ch).and_then(|c| c.msgs.last()).map(|m| m.id);
     if !panel {
         demo_setup(ui.ctx(), cx, ch, newest);
@@ -3284,6 +3295,7 @@ fn local_format(iso: &str, fmt: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(iso).map(|t| t.with_timezone(&chrono::Local).format(fmt).to_string()).unwrap_or_default()
 }
 
+mod gate;
 mod header;
 mod keys;
 mod media;
@@ -4151,6 +4163,31 @@ mod tests {
         h.frame_with(vec![esc()]);
         assert!(h.state.is_unread(ch), "the first Esc only cancels the reply");
         assert!(h.view.pending_acks.is_empty());
+    }
+
+    #[test]
+    fn an_age_restricted_channel_opens_after_continue_and_a_minor_stays_out() {
+        let mut h = Harness::new();
+        let ch = h.state.selected_channel.unwrap();
+        h.state.channels.get_mut(&ch).unwrap().nsfw = true;
+        h.frame();
+        let out = h.frame_with(Vec::new());
+        let find = |out: &egui::FullOutput, text: &str| out.shapes.iter().find_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect().center()),
+            _ => None,
+        });
+        assert!(find(&out, "This channel is age-restricted").is_some() && h.texts().iter().all(|t| !t.contains("Nice. I'm building")), "the gate stands in front of the messages");
+        let pos = find(&out, "Continue").expect("a Continue button");
+        let btn = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        h.frame_with(vec![egui::Event::PointerMoved(pos)]);
+        h.frame_with(vec![btn(true)]);
+        h.frame_with(vec![btn(false)]);
+        h.frame();
+        let texts = h.texts();
+        assert!(texts.iter().any(|t| t.contains("Nice. I'm building")) && !texts.iter().any(|t| t == "This channel is age-restricted"), "{texts:?}");
+        h.state.me.as_mut().unwrap().nsfw_allowed = Some(false);
+        h.frame();
+        assert!(h.texts().iter().any(|t| t == "You can't view this channel"), "an answer never lets a minor in");
     }
 
     #[test]
