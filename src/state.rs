@@ -994,19 +994,31 @@ impl AppState {
         })
     }
 
-    /// Color (0xRRGGBB) of the highest colored role, if any (none while Settings >
-    /// Accessibility hides role colours).
-    pub fn role_color(&self, guild_id: Id, roles: &[Id]) -> Option<u32> {
+    /// The highest colored role among `roles` (none while Settings > Accessibility hides role colours).
+    fn top_colored_role(&self, guild_id: Id, roles: &[Id]) -> Option<&Role> {
         if !crate::config::role_colors() {
             return None;
         }
         // Equal positions: the lower id ranks higher.
-        self.guild(guild_id)?
-            .roles
-            .iter()
-            .filter(|r| r.color != 0 && roles.contains(&r.id))
-            .max_by_key(|r| (r.position, Reverse(r.id)))
-            .map(|r| r.color)
+        self.guild(guild_id)?.roles.iter().filter(|r| r.color != 0 && roles.contains(&r.id)).max_by_key(|r| (r.position, Reverse(r.id)))
+    }
+
+    /// Color (0xRRGGBB) of the highest colored role, if any (none while Settings >
+    /// Accessibility hides role colours).
+    pub fn role_color(&self, guild_id: Id, roles: &[Id]) -> Option<u32> {
+        self.top_colored_role(guild_id, roles).map(|r| r.color)
+    }
+
+    /// The colours of that role's gradient or holographic style (primary first), only in a server
+    /// with the ENHANCED_ROLE_COLORS feature and while role colours are on; None for a solid role.
+    /// Names then take the colours as a gradient where `role_color` gave one flat colour.
+    pub fn role_gradient(&self, guild_id: Id, roles: &[Id]) -> Option<Vec<u32>> {
+        if !self.guild(guild_id)?.features.iter().any(|f| f == "ENHANCED_ROLE_COLORS") {
+            return None;
+        }
+        let role = self.top_colored_role(guild_id, roles)?;
+        let extra: Vec<u32> = role.extra_colors().into_iter().flatten().collect();
+        (!extra.is_empty()).then(|| std::iter::once(role.color).chain(extra).collect())
     }
 
     /// The icon a member's name carries: their highest role that has one (image or emoji), in
@@ -2641,6 +2653,25 @@ mod tests {
         s.apply_gateway(GatewayEvent::GuildRoleDelete { guild_id: G, role_id: ROLE_A }, None);
         assert_eq!(s.role_color(G, &[ROLE_A]), None);
         assert!(s.my_members[&G].roles.is_empty());
+    }
+
+    #[test]
+    fn role_gradients_need_the_feature_a_colored_role_and_extra_colours() {
+        let mut s = state();
+        let grad = |id, pos, extra: Option<RoleColors>| Role { colors: extra, ..role(Id(id), 0, pos, 0x112233) };
+        let two = Some(RoleColors { secondary_color: Some(0x445566), tertiary_color: None });
+        for r in [grad(120, 9, two), grad(121, 5, None), grad(122, 3, Some(RoleColors { secondary_color: Some(1), tertiary_color: Some(2) }))] {
+            s.apply_gateway(GatewayEvent::GuildRoleUpsert { guild_id: G, role: r }, None);
+        }
+        assert_eq!(s.role_gradient(G, &[Id(120)]), None, "the server lacks ENHANCED_ROLE_COLORS");
+        s.guilds.iter_mut().find(|g| g.id == G).unwrap().features.push("ENHANCED_ROLE_COLORS".into());
+        assert_eq!(s.role_gradient(G, &[Id(120)]), Some(vec![0x112233, 0x445566]));
+        assert_eq!(s.role_gradient(G, &[Id(122)]), Some(vec![0x112233, 1, 2]), "three colours");
+        assert_eq!(s.role_gradient(G, &[Id(121)]), None, "a solid role");
+        assert_eq!(s.role_gradient(G, &[Id(121), Id(122)]), None, "the higher role (solid) wins, as for the flat colour");
+        assert_eq!(s.role_gradient(G, &[Id(120), Id(121)]), Some(vec![0x112233, 0x445566]));
+        assert_eq!(s.role_gradient(G, &[]), None);
+        assert_eq!(s.role_color(G, &[Id(120)]), Some(0x112233), "the flat colour stays the primary one");
     }
 
     #[test]

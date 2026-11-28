@@ -2243,7 +2243,7 @@ fn author_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, user: &User, memb
     let p = ui.painter().clone();
     // Cosmetics (ui/cosmetics.rs): display-name style, guild tag chip after the name.
     let current = current_user(cx.state, user);
-    let style = crate::overrides::effective_for(current, member).name_style;
+    let style = crate::overrides::effective_for(current, member).name_style.or_else(|| super::members::role_name_style(cx.state, lc.guild_id, user.id, member));
     // Author 15/600 (docs/DESIGN.md §10.3).
     let name_g = super::cosmetics::name_galley(ui, &name, FontId::new(pal.size, crate::theme::semibold_family()), style.as_ref(), color, f32::INFINITY);
     let name_tip = real_name_tip(cx, lc.guild_id, user, member, &name);

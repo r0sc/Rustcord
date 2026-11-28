@@ -12,6 +12,18 @@ use crate::state::AppState;
 use egui::{Color32, CornerRadius, FontId, Rect, Role as A11yRole, Sense, Shape, Vec2, WidgetInfo, pos2, vec2};
 use std::borrow::Cow;
 
+/// The name style a member's gradient or holographic role gives their name (the same gradient the
+/// display-name styles draw), for the member list and the chat's author lines. None: a solid
+/// role, no role colour, a server without ENHANCED_ROLE_COLORS, role colours off in Accessibility,
+/// or a colour given with Edit name (which wins). A display-name style of their own wins over it.
+pub(in crate::ui) fn role_name_style(state: &AppState, guild_id: Option<Id>, user: Id, member: Option<&Member>) -> Option<crate::model::NameStyle> {
+    if crate::names::color(user).is_some() {
+        return None;
+    }
+    let colors = state.role_gradient(guild_id?, &member?.roles)?;
+    Some(crate::model::NameStyle { font_id: None, effect_id: Some(2), colors })
+}
+
 /// Fixed row height (groups and members) so the list can be virtualized.
 const ROW_H: f32 = 42.0;
 const AVATAR: f32 = 32.0;
@@ -256,7 +268,8 @@ fn member_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, user: 
     let icon_w = if role_icon.is_some() { 20.0 } else { 0.0 };
     // Plugin tags after the name get their room first: the name is cut with "…" instead.
     let plug_w = crate::plugins::people::member_row_width(ui, cx, guild_id, user, member);
-    let style = fx.name_style.as_ref().filter(|_| !offline);
+    let role_style = role_name_style(cx.state, guild_id, user.id, member);
+    let style = fx.name_style.as_ref().or(role_style.as_ref()).filter(|_| !offline);
     // Body 15/500 (docs/DESIGN.md §10.4).
     let g = cosmetics::name_galley(ui, &name, FontId::new(size, crate::theme::medium_family()), style, color, (max_w - chip_w - icon_w - plug_w).max(24.0));
     let status = user_status_text(cx.state, user.id).filter(|_| !offline);
