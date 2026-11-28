@@ -588,8 +588,12 @@ fn run(c: &Ctl, url: &str, output: Option<&str>) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    /// The tests that use the one playing file (`NOW`) take turns; in parallel they stop each other's.
+    static ONE_PLAYER: Mutex<()> = Mutex::new(());
+
     #[test]
     fn a_voice_message_or_video_stop_ends_the_file() {
+        let _turn = ONE_PLAYER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let c = Arc::new(Ctl { id: 7, stop: AtomicBool::new(false), paused: AtomicBool::new(false), seek: AtomicU64::new(NONE), volume: AtomicU32::new(0), pos_ms: AtomicU64::new(0), total_ms: AtomicU64::new(0), phase: AtomicU8::new(1), error: Mutex::new(None), seen: AtomicU64::new(now_ms()) });
         *NOW.lock().unwrap() = Some(c.clone());
         seen(7);
@@ -757,6 +761,7 @@ mod tests {
 
     #[test]
     fn toggling_without_a_runtime_fails_in_words_and_stops_cleanly() {
+        let _turn = ONE_PLAYER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         toggle(77, "https://cdn.discordapp.com/attachments/1/1/x.mp3", None, 1.0);
         // The worker cannot read the file in a test (no runtime): it ends with the error shown.
         for _ in 0..100 {
