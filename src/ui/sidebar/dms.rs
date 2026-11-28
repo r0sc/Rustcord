@@ -350,6 +350,7 @@ pub(super) fn dm_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, anchor: egui
     }
     crate::plugins::sidebar::pin_item(ui, cx, id, &mut |ui, label, glyph| menu_item(ui, label, MenuIcon::Glyph(glyph), text));
     server_menu::sounds_item(ui, cx, id);
+    server_menu::dm_mute_items(ui, cx, id);
     super::super::friends::dm_menu_items(ui, cx, id);
     let dev = cx.state.account.settings.developer_mode();
     if dev {

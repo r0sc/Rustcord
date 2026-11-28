@@ -312,7 +312,7 @@ pub fn guild_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     if invite_item(ui, cx, guild_id, text) {
         ui.separator();
     }
-    mute_items(ui, cx, guild_id, None, "server");
+    mute_items(ui, cx, Some(guild_id), None, "server");
     notification_menu(ui, cx, guild_id, None, false);
     sounds_item(ui, cx, guild_id);
     hide_muted_item(ui, cx, guild_id, text);
@@ -554,7 +554,7 @@ pub fn channel_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, channel_id: Id) 
     if !category && can_invite(cx.state, channel_id) && menu_item(ui, "Invite people", MenuIcon::Icon(Icon::PersonAdd), text) {
         open(cx, Modal::Invite { guild_id, channel_id });
     }
-    mute_items(ui, cx, guild_id, Some(channel_id), noun);
+    mute_items(ui, cx, Some(guild_id), Some(channel_id), noun);
     notification_menu(ui, cx, guild_id, Some(channel_id), false);
     if !category {
         sounds_item(ui, cx, channel_id);
@@ -748,10 +748,10 @@ fn user_name(state: &AppState, guild_id: Id, user_id: Id) -> String {
 
 /// Muted by its own setting (a channel's parent aside) and the level (3 = inherit), plus the
 /// guild's suppress switches.
-fn notify_state(state: &AppState, guild_id: Id, channel: Option<Id>) -> (bool, u8, bool, bool) {
-    let s = state.guild_settings.get(&Some(guild_id));
+fn notify_state(state: &AppState, guild_id: Option<Id>, channel: Option<Id>) -> (bool, u8, bool, bool) {
+    let s = state.guild_settings.get(&guild_id);
     match channel {
-        None => (state.is_guild_muted(guild_id), s.map_or(3, |s| s.message_notifications), s.is_some_and(|s| s.suppress_everyone), s.is_some_and(|s| s.suppress_roles)),
+        None => (guild_id.is_some_and(|g| state.is_guild_muted(g)), s.map_or(3, |s| s.message_notifications), s.is_some_and(|s| s.suppress_everyone), s.is_some_and(|s| s.suppress_roles)),
         Some(c) => {
             let o = s.and_then(|s| s.channel_overrides.iter().find(|o| o.channel_id == c));
             (o.is_some_and(|o| mute_active(o.muted, &o.mute_config)), o.map_or(3, |o| o.message_notifications), false, false)
@@ -766,16 +766,22 @@ fn mute_active(muted: bool, cfg: &Option<MuteConfig>) -> bool {
 }
 
 /// One click, one request (menus close on the click, so there is nothing to coalesce).
-fn notify(cx: &mut UiCx<'_>, guild_id: Id, channel: Option<Id>, patch: NotificationPatch) {
+fn notify(cx: &mut UiCx<'_>, guild_id: Option<Id>, channel: Option<Id>, patch: NotificationPatch) {
     let cmd = match channel {
-        None => AccountCommand::UpdateGuildNotifications { guild_id: Some(guild_id), patch },
-        Some(channel_id) => AccountCommand::UpdateChannelOverride { guild_id: Some(guild_id), channel_id, patch },
+        None => AccountCommand::UpdateGuildNotifications { guild_id, patch },
+        Some(channel_id) => AccountCommand::UpdateChannelOverride { guild_id, channel_id, patch },
     };
     cx.cmd.send(Command::Account(cmd));
 }
 
+/// "Mute conversation ▸" with the durations in a DM or group DM's menu, or "Unmute conversation" while
+/// muted: the DM entry of the saved settings, as the other clients write it.
+pub fn dm_mute_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, channel_id: Id) {
+    mute_items(ui, cx, None, Some(channel_id), "conversation");
+}
+
 /// "Mute X ▸" with the durations, or "Unmute X" while muted.
-fn mute_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, channel: Option<Id>, noun: &str) {
+fn mute_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, channel: Option<Id>, noun: &str) {
     let text = cx.theme.colors.text.to_color32();
     if notify_state(cx.state, guild_id, channel).0 {
         if menu_item(ui, &format!("Unmute {noun}"), MenuIcon::Icon(Icon::Bell), text) {
@@ -799,7 +805,7 @@ fn mute_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, channel: Optio
 /// server's suppress switches and, in the header dropdown, Mute Server ▸.
 fn notification_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, channel: Option<Id>, with_mute: bool) {
     let text = cx.theme.colors.text.to_color32();
-    let (_, level, everyone, roles) = notify_state(cx.state, guild_id, channel);
+    let (_, level, everyone, roles) = notify_state(cx.state, Some(guild_id), channel);
     let in_category = channel.and_then(|c| cx.state.channels.get(&c)).is_some_and(|c| c.parent_id.is_some());
     let server_default = cx.state.guild(guild_id).map_or(0, |g| g.default_message_notifications);
     let picked = ui
@@ -835,7 +841,7 @@ fn notification_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, channel
                 }
                 if with_mute {
                     ui.separator();
-                    mute_items(ui, cx, guild_id, None, "server");
+                    mute_items(ui, cx, Some(guild_id), None, "server");
                 }
             }
             patch
@@ -843,7 +849,7 @@ fn notification_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, channel
         .inner
         .flatten();
     if let Some(p) = picked {
-        notify(cx, guild_id, channel, p);
+        notify(cx, Some(guild_id), channel, p);
     }
 }
 
@@ -1754,6 +1760,21 @@ pub fn moderate_modal(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, user
 mod tests {
     use super::*;
     use crate::model::{Guild, User};
+
+    #[test]
+    fn a_dm_mute_reads_the_dm_entry_of_the_settings() {
+        use crate::model::{ChannelOverride, GuildSettings};
+        let mut s = AppState::default();
+        assert!(!notify_state(&s, None, Some(Id(5))).0);
+        let over = |muted, end: Option<&str>| ChannelOverride { channel_id: Id(5), muted, mute_config: end.map(|e| MuteConfig { end_time: Some(e.into()) }), message_notifications: 3 };
+        s.guild_settings.insert(None, GuildSettings { channel_overrides: vec![over(true, None)], ..Default::default() });
+        assert!(notify_state(&s, None, Some(Id(5))).0, "muted for good");
+        assert!(!notify_state(&s, None, Some(Id(6))).0, "another DM");
+        s.guild_settings.get_mut(&None).unwrap().channel_overrides = vec![over(true, Some("2001-01-01T00:00:00+00:00"))];
+        assert!(!notify_state(&s, None, Some(Id(5))).0, "a mute that ended");
+        s.guild_settings.get_mut(&None).unwrap().channel_overrides = vec![over(true, Some("2999-01-01T00:00:00+00:00"))];
+        assert!(notify_state(&s, None, Some(Id(5))).0, "still running");
+    }
 
     #[test]
     fn privacy_lists_add_and_remove_the_guild() {
