@@ -145,6 +145,7 @@ pub(super) fn hits(state: &AppState, ch: Id, typed: &str, only: Option<Id>) -> (
             order.push(c.app);
         }
     }
+    order.sort_by_key(|id| *id == super::builtin::APP); // the built-in group after the apps'
     let rail = order.iter().map(|id| found.iter().find(|(_, c, _)| c.app == *id).and_then(|(_, _, a)| a.cloned()).unwrap_or(IndexApp { id: *id, ..Default::default() })).collect();
     found.retain(|(_, c, _)| only.is_none_or(|a| a == c.app));
     found.sort_by_key(|(_, c, _)| order.iter().position(|id| *id == c.app));
@@ -843,6 +844,12 @@ mod tests {
         assert_eq!(found.iter().map(|h| h.slash.display()).collect::<Vec<_>>(), ["/shrug"]);
         assert_eq!(rail.iter().map(|a| a.id).collect::<Vec<_>>(), [super::super::builtin::APP]);
         assert!(found[0].app.as_ref().is_some_and(|a| a.name == "Built-in"));
+        // Among an app's commands (any app index in the fixture), the built-in group comes last.
+        let (every, rail) = hits(&state, ch, "", None);
+        if rail.len() > 1 {
+            assert_eq!(rail.last().map(|a| a.id), Some(super::super::builtin::APP));
+            assert!(every.last().is_some_and(|h| h.slash.app == super::super::builtin::APP));
+        }
         // A fully typed name with its space is picked as if clicked.
         let (all, _) = hits(&state, ch, "me", None);
         assert_eq!(exact(&all, "me ", false).map(|i| all[i].slash.display()).as_deref(), Some("/me"));

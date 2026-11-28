@@ -48,7 +48,7 @@ pub(super) fn all() -> &'static [Slash] {
         let member = |what: &str| opt(k::USER, "member", true, what);
         let durations = TIMEOUT_PRESETS.iter().map(|(secs, label)| Choice { name: (*label).into(), value: Value::String(secs.to_string()) });
         let duration = CommandOption { choices: durations.chain([Choice { name: "Remove the timeout".into(), value: Value::String("0".into()) }]).collect(), ..opt(k::STRING, "duration", true, "How long") };
-        let nick = CommandOption { max_length: Some(NICK_MAX), min_length: Some(1), ..opt(k::STRING, "nickname", true, "The new nickname") };
+        let nick = CommandOption { max_length: Some(NICK_MAX), min_length: Some(1), ..opt(k::STRING, "nickname", false, "The new nickname (leave it out to reset it)") };
         // (name, description, options, permission it needs, works in DMs)
         #[allow(clippy::type_complexity)]
         let rows: Vec<(&str, &str, Vec<CommandOption>, Option<u64>, bool)> = vec![
