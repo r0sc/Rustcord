@@ -34,7 +34,7 @@ use crate::backend::{Command, CommandSender};
 use crate::model::{Id, Presence, VoiceState};
 use crate::state::AppState;
 use crate::voice::video::stream::{CONNECT_TIMEOUT, parse_stream_key, stream_key};
-use crate::voice::video::{VideoCommand, VideoFrames, VideoKey, capture};
+use crate::voice::video::{ScreenSource, VideoCommand, VideoFrames, VideoKey, capture};
 use egui::{Color32, CursorIcon, FontId, Rect, Role, Sense, Shape, Stroke, StrokeKind, TextureHandle, UiBuilder, Vec2, WidgetInfo, pos2, vec2};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -93,6 +93,9 @@ pub struct CallUi {
     frames: Option<Arc<VideoFrames>>,
     /// Screen share picker form (screen_share.rs).
     pub(super) share: ShareForm,
+    /// What my running Go Live was started with (source, lines, fps): what the picker's switch
+    /// mode starts from. Only meaningful while I share.
+    pub(super) live: Option<(ScreenSource, u32, u8)>,
     /// People whose camera I turned off for myself ("Disable video"): their tile shows the avatar and
     /// their video is not asked for. Only for this call.
     video_off: HashSet<Id>,

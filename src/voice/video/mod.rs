@@ -584,6 +584,19 @@ mod tests {
         assert_eq!(parse(op15_payload(&[])), json!({"op":15,"d":{"any":0}}));
     }
 
+    /// Switching quality mid-stream re-announces the same SSRCs with the new limits (op 12 again,
+    /// never a new Go Live): only the `streams` caps differ.
+    #[test]
+    fn a_quality_switch_is_the_same_op12_with_new_limits() {
+        let parse = |s: String| serde_json::from_str::<Value>(&s).unwrap();
+        let at = |l| parse(op12_payload(1, Some((2, 3, StreamKind::Screen, l))));
+        let (low, high) = (at(SendLimits::screen(30, 720)), at(SendLimits::screen(60, 1080)));
+        assert_eq!((low["d"]["video_ssrc"].clone(), low["d"]["rtx_ssrc"].clone()), (high["d"]["video_ssrc"].clone(), high["d"]["rtx_ssrc"].clone()));
+        let stream = |v: &Value| (v["d"]["streams"][0]["max_framerate"].clone(), v["d"]["streams"][0]["max_resolution"]["height"].clone());
+        assert_eq!(stream(&low), (json!(30), json!(720)));
+        assert_eq!(stream(&high), (json!(60), json!(1080)));
+    }
+
     #[test]
     fn received_op12() {
         let on = json!({"user_id":"5","audio_ssrc":1,"video_ssrc":2,"streams":[{"ssrc":2,"rtx_ssrc":3,"rid":"100","active":true}]});

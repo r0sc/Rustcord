@@ -101,7 +101,9 @@ pub(super) fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: &Tile, rect: Rect, (
     // The user menu, as on their voice row (VolumeBooster's slider is one of its entries); the
     // profile card opens over the tile.
     let at = (pos2(rect.center().x, rect.top() + 8.0), egui::Align2::CENTER_TOP);
-    if t.stream.is_some() && crate::ui::sidebar::levels::in_my_call(cx.state, t.user) {
+    if t.mine && t.stream.is_some() {
+        super::menus::my_stream_menu(cx, &resp);
+    } else if t.stream.is_some() && crate::ui::sidebar::levels::in_my_call(cx.state, t.user) {
         crate::ui::sidebar::levels::stream_context_menu(&resp, cx, t.user, cx.state.selected_guild, at);
     } else {
         crate::ui::sidebar::user_context_menu(&resp, cx, t.user, cx.state.selected_guild, at);
@@ -171,6 +173,23 @@ pub(super) fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: &Tile, rect: Rect, (
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &tip));
         if resp.on_hover_text(&tip).on_hover_cursor(CursorIcon::PointingHand).clicked() {
             toggle_video(cx, t.user);
+        }
+    }
+    // My own stream: a button that opens the picker in switch mode (also in the tile's menu).
+    if t.mine && t.stream.is_some() && cx.state.voice.video.screen_share.is_some() {
+        let hot = ui.rect_contains_pointer(rect) || cx.view.call_ui.focus.as_ref() == Some(&t.key);
+        let x = Rect::from_min_size(pos2(rect.right() - 40.0, rect.top() + 8.0), Vec2::splat(32.0));
+        let id = ui.make_persistent_id("call_change_stream");
+        let focused = ui.memory(|m| m.has_focus(id));
+        let resp = ui.interact(x, id, if hot || focused { Sense::click() } else { Sense::focusable_noninteractive() });
+        if hot || resp.has_focus() {
+            let alpha = if resp.hovered() || resp.has_focus() { 230 } else { 170 };
+            ui.painter().circle_filled(x.center(), 16.0, Color32::from_black_alpha(alpha));
+            icons::paint(ui.painter(), Icon::Screen, Rect::from_center_size(x.center(), Vec2::splat(16.0)), FG, Color32::TRANSPARENT);
+        }
+        resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Change window, screen or quality"));
+        if resp.on_hover_text("Change window, screen or quality").on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            crate::ui::screen_share::open_switch(cx);
         }
     }
     // Also while joining or before the first frame (a watch that never decodes must be stoppable).

@@ -13,7 +13,7 @@ use std::time::Instant;
 /// users join: one speaking, one muted, one deafened and live, one with the camera on),
 /// `video` (their camera as a 4:3 test picture, my camera on, the live stream watched),
 /// `share` (I share my screen), `focus` (the first tile expanded), `chat` (text chat open),
-/// `hidevoice` / `hidestrip` (the header menu's two switches on), `connecting` (still joining), `picker` (the screen share picker with sample sources; `picker-windows` and `picker-devices` open the other tabs),
+/// `hidevoice` / `hidestrip` (the header menu's two switches on), `connecting` (still joining), `picker` (the screen share picker with sample sources; `picker-windows` and `picker-devices` open the other tabs; with `share`, `picker-switch` opens it as "Change what you stream" while the window "main.rs" streams at 720p and 15 fps),
 /// `stream:<picture>` (with `people`: the third user's stream, watched, showing that local PNG /
 /// JPEG instead of `video`'s test desktop; README screenshots), `connect` (joining for the first
 /// 2 s after start, then connected: the island's dot and width; local state only), `speak` (with
@@ -161,7 +161,7 @@ pub(in crate::ui) fn demo(cx: &mut UiCx<'_>) {
             "soundboard-failed" => cx.view.call_ui.sounds.demo_open = true,
             s if s.starts_with("soundboard-search:") => super::soundboard::demo_open(cx, true, &s["soundboard-search:".len()..]),
             "connect" => {}
-            "picker" | "picker-windows" | "picker-devices" => {
+            "picker" | "picker-windows" | "picker-devices" | "picker-switch" => {
                 let v = &mut cx.state.voice.video;
                 v.cameras = vec![
                     crate::voice::video::CameraInfo { id: "usb#hdmi-capture".into(), name: "HDMI capture card".into() },
@@ -176,6 +176,10 @@ pub(in crate::ui) fn demo(cx: &mut UiCx<'_>) {
                 cx.view.call_ui.share = ShareForm::default();
                 screen_share::demo_pick(&mut cx.view.call_ui.share, ScreenSource::Monitor(1), flag);
                 cx.view.modal = Some(Modal::ScreenShare);
+                if flag == "picker-switch" {
+                    cx.view.call_ui.live = Some((ScreenSource::Window(3), 720, 15));
+                    screen_share::open_switch_demo(cx);
+                }
             }
             s if s.starts_with("stream:") => {
                 let path = &s["stream:".len()..];

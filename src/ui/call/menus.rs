@@ -160,6 +160,30 @@ pub(in crate::ui) fn device_menu(cx: &mut UiCx<'_>, chevron: &egui::Response, ou
     }
 }
 
+/// The menu of my own stream's tile: change what it shows (the picker in switch mode) or stop it.
+pub(in crate::ui) fn my_stream_menu(cx: &mut UiCx<'_>, tile: &egui::Response) {
+    let (text, danger) = (cx.theme.colors.text.to_color32(), cx.theme.colors.danger.to_color32());
+    let (mut change, mut stop) = (false, false);
+    egui::Popup::context_menu(tile).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        menu_setup(ui);
+        change = menu_item(ui, "Change window or screen", MenuIcon::Icon(Icon::Screen), text);
+        if change {
+            ui.close();
+        }
+        ui.separator();
+        stop = menu_item(ui, "Stop streaming", MenuIcon::Icon(Icon::Close), danger);
+        if stop {
+            ui.close();
+        }
+    });
+    if change {
+        crate::ui::screen_share::open_switch(cx);
+    }
+    if stop {
+        super::toggle_share(cx);
+    }
+}
+
 /// The menu of the call bar's camera arrow: the cameras of the last `ListCameras`, Default first and the pick
 /// ticked. A pick is saved; while the camera is on it switches over to it (`StartCamera` replaces the running one).
 pub(in crate::ui) fn camera_menu(cx: &mut UiCx<'_>, chevron: &egui::Response) {

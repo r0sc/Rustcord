@@ -34,11 +34,14 @@ pub struct ShareForm {
     textures: HashMap<ScreenSource, (u64, egui::TextureHandle)>,
     /// When (egui time) the thumbnails were last asked for.
     asked: Option<f64>,
+    /// Opened while I stream: it changes what the running stream shows (the same stream, the same
+    /// viewers) instead of starting one.
+    switching: bool,
 }
 
 impl Default for ShareForm {
     fn default() -> Self {
-        ShareForm { tab: Tab::Screens, pick: None, height: 720, fps: 30, textures: HashMap::new(), asked: None }
+        ShareForm { tab: Tab::Screens, pick: None, height: 720, fps: 30, textures: HashMap::new(), asked: None, switching: false }
     }
 }
 
@@ -103,6 +106,35 @@ pub(super) fn open(cx: &mut UiCx<'_>) {
     cx.cmd.send(Command::Video(VideoCommand::ListScreenSources));
     cx.cmd.send(Command::Video(VideoCommand::ListCameras));
     cx.view.modal = Some(Modal::ScreenShare);
+}
+
+/// Opens the picker while I stream (the stream tile's button and menu): the running source and
+/// quality are picked, and the button reads Switch. Nothing is stopped: the stream keeps its
+/// viewers, only the capture and its limits change (`StartScreenShare` while sharing).
+pub(super) fn open_switch(cx: &mut UiCx<'_>) {
+    open(cx);
+    to_switch(cx);
+}
+
+/// The open picker in switch mode: the running source on its tab, the running quality.
+fn to_switch(cx: &mut UiCx<'_>) {
+    let live = cx.view.call_ui.live;
+    let f = &mut cx.view.call_ui.share;
+    f.switching = true;
+    if let Some((source, height, fps)) = live {
+        f.pick = Some(source);
+        f.tab = match source {
+            ScreenSource::Monitor(_) => Tab::Screens,
+            ScreenSource::Window(_) => Tab::Windows,
+            ScreenSource::Device(_) => Tab::Devices,
+        };
+        (f.height, f.fps) = (height, fps);
+    }
+}
+
+/// Test hook (call.rs `demo`): the switch mode of an already open picker, without a request.
+pub(super) fn open_switch_demo(cx: &mut UiCx<'_>) {
+    to_switch(cx);
 }
 
 /// Test hook (call.rs `demo`): a source picked, on the tab the flag names.
@@ -174,11 +206,17 @@ pub fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let pal = Pal::new(theme);
     let connected = cx.state.voice.connected;
     let caps = caps_of(cx.state);
+    // The stream ended while the dialog was open: there is nothing to switch.
+    if cx.view.call_ui.share.switching && !cx.state.voice.video.sharing() {
+        return close(cx);
+    }
     let rows = cards(&cx.state.voice.video, cx.view.call_ui.share.tab);
     thumbnails(ctx, &mut cx.view.call_ui.share, &rows, cx.cmd);
     let f = &mut cx.view.call_ui.share;
     let mut refresh = false;
-    let resp = dialog(ctx, theme, "rc_screen_share", 640.0, "Share your screen", |ui| {
+    let (switching, live) = (f.switching, cx.view.call_ui.live);
+    let f = &mut cx.view.call_ui.share;
+    let resp = dialog(ctx, theme, "rc_screen_share", 640.0, if switching { "Change what you stream" } else { "Share your screen" }, |ui| {
         ui.horizontal(|ui| {
             // Screens | Windows | Capture cards: the shared segmented control (§9).
             let mut tab = f.tab;
@@ -233,8 +271,10 @@ pub fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             }
         });
         // A picked source must still be listed (⟳ may have dropped it).
-        let ok = connected && f.pick.is_some_and(|p| rows.iter().any(|r| r.source == p));
-        dialog_buttons(ui, theme, "Go live", false, ok)
+        let listed = connected && f.pick.is_some_and(|p| rows.iter().any(|r| r.source == p));
+        // Switching to what is already running changes nothing: no button.
+        let same = switching && live == f.pick.map(|p| (p, f.height.min(caps.max_height), f.fps.min(caps.fps)));
+        dialog_buttons(ui, theme, if switching { "Switch" } else { "Go live" }, false, listed && !same)
     });
     if refresh {
         cx.view.call_ui.share.asked = None;
@@ -247,7 +287,8 @@ pub fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             // Clamped again: the call (and its server) may have changed since the picker opened.
             let (fps, max_height) = (f.fps.min(caps.fps), f.height.min(caps.max_height));
             cx.cmd.send(Command::Video(VideoCommand::StartScreenShare { source, fps, max_height, audio: false }));
-            cx.state.voice.video.share_starting = true;
+            cx.view.call_ui.live = Some((source, max_height, fps));
+            cx.state.voice.video.share_starting |= !switching;
             close(cx);
         }
         Some(_) => close(cx),

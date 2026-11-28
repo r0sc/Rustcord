@@ -777,6 +777,27 @@ mod tests {
         assert_eq!(events(&ui), [VideoEvent::Error("Could not start the stream.".into()), VideoEvent::ScreenShareStopped]);
     }
 
+    /// Another window, screen or quality while live is the same stream: no op 18, no op 19, the same
+    /// key and connection attempt; only what is captured and its limits change.
+    #[tokio::test]
+    async fn switching_the_source_or_quality_keeps_the_stream() {
+        let (mut v, ui) = video();
+        let (gw_tx, mut gw) = mpsc::unbounded_channel();
+        let share = |source, fps, max_height| VideoCommand::StartScreenShare { source, fps, max_height, audio: false };
+        v.command(share(ScreenSource::Monitor(1), 30, 720), ctx(&gw_tx));
+        assert_eq!(ops(&mut gw).len(), 2, "op 18 and op 22 once");
+        let (key, id) = (v.share.as_ref().unwrap().live.key.clone(), v.share.as_ref().unwrap().live.id);
+
+        v.command(share(ScreenSource::Window(7), 30, 720), ctx(&gw_tx));
+        v.command(share(ScreenSource::Window(7), 60, 1080), ctx(&gw_tx));
+        v.command(share(ScreenSource::Device(9), 15, 720), ctx(&gw_tx));
+        assert!(ops(&mut gw).is_empty(), "nothing is sent to the gateway for a switch");
+        assert!(events(&ui).is_empty(), "the stream did not stop");
+        let s = v.share.as_ref().unwrap();
+        assert_eq!((s.live.key.clone(), s.live.id), (key, id));
+        assert_eq!((s.source, s.limits), (ScreenSource::Device(9), SendLimits::screen(15, 720)));
+    }
+
     #[tokio::test]
     async fn watching_signalling() {
         let (mut v, ui) = video();
