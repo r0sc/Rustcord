@@ -2588,8 +2588,11 @@ fn edit_map_id() -> egui::Id {
 
 fn edit_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg: &Message) {
     let pal = lc.pal;
-    if memo.edit_focus != Some(msg.id) {
-        // First look at this edit: mentions read as names, remembered for the save.
+    // Kept map of this message whose names are still in the text (not one left by an earlier edit).
+    let mapped = ui.ctx().data(|d| d.get_temp::<(Id, Vec<(String, String)>)>(edit_map_id())).is_some_and(|(m, map)| m == msg.id && !map.is_empty() && map.iter().all(|(k, _)| cx.view.edit_text.contains(k.as_str())));
+    if memo.edit_focus != Some(msg.id) && !mapped {
+        // First look at this edit: mentions read as names, remembered for the save. After a
+        // channel switch the text is already collapsed and its map kept.
         let state: &AppState = cx.state;
         let name_of = |m: edit_mentions::Mention| match m {
             edit_mentions::Mention::User(id) => msg.mentions.iter().find(|u| u.id == id).or_else(|| state.users.get(&id)).map(|u| state.real_display_name(lc.guild_id, u, None)),
@@ -2630,7 +2633,6 @@ fn edit_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg
         resp.request_focus();
         memo.edit_focus = Some(msg.id);
     }
-    let len = cx.view.edit_text.chars().count();
     // The composer's limit (4000 with full Nitro).
     let max_len = crate::plugins::compose::max_len(cx.state.me.as_ref().map_or(0, |u| u.premium_type));
     let (enter, esc) = ui.input(|i| (i.key_pressed(Key::Enter) && !i.modifiers.shift, i.key_pressed(Key::Escape)));
@@ -2638,6 +2640,7 @@ fn edit_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg
     // What is sent: the names put back as the ids they came from.
     let map = ui.ctx().data(|d| d.get_temp::<(Id, Vec<(String, String)>)>(edit_map_id())).filter(|(m, _)| *m == msg.id).map(|(_, map)| map).unwrap_or_default();
     let new = crate::ui::autocomplete::expand(cx.view.edit_text.trim(), &map);
+    let len = new.chars().count();
     if enter && resp.has_focus() && new.chars().count() <= max_len {
         if !new.is_empty() && new != msg.content {
             cx.cmd.send(Command::EditMessage { channel_id: lc.ch, message_id: msg.id, content: crate::plugins::chat::outgoing(new) });
@@ -2655,6 +2658,7 @@ fn edit_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg
         cx.view.editing = None;
         cx.view.edit_text.clear();
         memo.edit_focus = None;
+        ui.ctx().data_mut(|d| d.remove_temp::<(Id, Vec<(String, String)>)>(edit_map_id()));
         ui.ctx().request_repaint();
     }
 }
