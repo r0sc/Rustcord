@@ -308,7 +308,28 @@ pub struct UserProfile {
     /// `SocialCommand::FetchGames`.
     #[serde(deserialize_with = "null_default")]
     pub widgets: Vec<ProfileWidget>,
+    /// Recently played games (the experiment's "Recently played games on profiles"). UNCONFIRMED:
+    /// the endpoint and the field name are not captured from a live account; this reads
+    /// `recent_games` / `recently_played_games` as a list of `{game_id | application_id}` and shows
+    /// nothing while the profile carries neither.
+    #[serde(deserialize_with = "null_default", alias = "recently_played_games")]
+    pub recent_games: Vec<WidgetGame>,
 }
+
+impl UserProfile {
+    /// The widgets, then the recent games as one more section (`recent_games`).
+    pub fn game_widgets(&self) -> Vec<ProfileWidget> {
+        let mut all = self.widgets.clone();
+        let recent: Vec<WidgetGame> = self.recent_games.iter().filter(|g| !g.game_id.is_zero()).take(MAX_RECENT_GAMES).cloned().collect();
+        if !recent.is_empty() {
+            all.push(ProfileWidget { data: WidgetData { kind: "recent_games".into(), games: recent } });
+        }
+        all
+    }
+}
+
+/// How many recent games a profile shows.
+const MAX_RECENT_GAMES: usize = 10;
 
 /// One `widgets[]` entry (§11).
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -330,6 +351,7 @@ pub struct WidgetData {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct WidgetGame {
+    #[serde(alias = "application_id")]
     pub game_id: Id,
     pub comment: Option<String>,
     #[serde(deserialize_with = "null_default")]
@@ -958,6 +980,22 @@ mod tests {
         assert!(!serde_json::to_string(&User::default()).unwrap().contains("primary_guild"));
         let m: Member = serde_json::from_str(r#"{"roles":[],"flags":1024,"avatar_decoration_data":null,"display_name_styles":{"font_id":3,"effect_id":1,"colors":null}}"#).unwrap();
         assert_eq!((m.flags, m.display_name_styles.unwrap().colors.len()), (1024, 0));
+    }
+
+    #[test]
+    fn recent_games_join_the_widgets_when_the_profile_has_them() {
+        let none: UserProfile = serde_json::from_str(r#"{"user":{"id":"1"},"recent_games":null}"#).unwrap();
+        assert!(none.game_widgets().is_empty(), "nothing is shown without the field");
+        let p: UserProfile = serde_json::from_str(
+            r#"{"user":{"id":"1"},"widgets":[{"data":{"type":"favorite_games","games":[{"game_id":"42"}]}}],
+               "recently_played_games":[{"application_id":"7"},{"game_id":"8"},{"game_id":"0"}]}"#,
+        )
+        .unwrap();
+        let w = p.game_widgets();
+        assert_eq!(w.iter().map(|w| w.data.kind.as_str()).collect::<Vec<_>>(), ["favorite_games", "recent_games"]);
+        assert_eq!(w[1].data.games.iter().map(|g| g.game_id).collect::<Vec<_>>(), [Id(7), Id(8)], "the empty id is dropped");
+        let many: UserProfile = serde_json::from_value(serde_json::json!({"recent_games": (1..=20).map(|i| serde_json::json!({"game_id": i.to_string()})).collect::<Vec<_>>()})).unwrap();
+        assert_eq!(many.game_widgets()[0].data.games.len(), MAX_RECENT_GAMES);
     }
 
     #[test]

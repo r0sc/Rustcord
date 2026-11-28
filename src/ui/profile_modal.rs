@@ -318,7 +318,7 @@ fn about(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user: &User, guild_id:
     let p = loaded(cx, user.id, guild_id);
     let bio = p.and_then(|p| p.bio()).map(str::to_owned);
     let connections = p.map(|p| p.connected_accounts.clone()).unwrap_or_default();
-    let widgets = p.map(|p| p.widgets.clone()).unwrap_or_default();
+    let widgets = p.map(UserProfile::game_widgets).unwrap_or_default();
     let note = p.map(|p| p.note.clone().unwrap_or_default());
     if let Some(bio) = bio {
         let opts = super::markdown::MdOpts { guild_id, mentions: &[], id_salt: user.id, color: Some(pal.text), highlight: &[], bg: None };
@@ -486,11 +486,16 @@ fn demo_profile(cx: &mut UiCx<'_>, user_id: Id, guild_id: Option<Id>) {
         badge("quest_completed", "7d9ae358c8c5e118768335dbe68b4fb8", "Completed a Quest"),
     ];
     let account = |kind: &str, name: &str, verified: bool| ConnectedAccount { kind: kind.into(), id: format!("{name}-id"), name: name.into(), verified, ..Default::default() };
-    let connected_accounts = vec![account("github", "ferris-dev", true), account("steam", "crabby", false), account("spotify", "Ferris", true), account("xbox", "FerrisCrab", false)];
+    // `RUSTCORD_NAV_DEMO=profile,games`: no connections or widgets, so the recent games show without scrolling.
+    let connected_accounts = if super::sidebar::nav_demo("games") {
+        Vec::new()
+    } else {
+        vec![account("github", "ferris-dev", true), account("steam", "crabby", false), account("spotify", "Ferris", true), account("xbox", "FerrisCrab", false)]
+    };
     let game = |i: usize| WidgetGame { game_id: DEMO_GAMES[i].0, ..Default::default() };
     let favorite = WidgetGame { comment: Some("Megabase number four is going fine.".into()), tags: vec!["expert".into(), "open_to_teach".into()], ..game(0) };
     let widget = |kind: &str, games: Vec<WidgetGame>| ProfileWidget { data: WidgetData { kind: kind.into(), games } };
-    let widgets = vec![widget("favorite_games", vec![favorite]), widget("played_games", vec![game(1), game(2), game(3)])];
+    let widgets = if super::sidebar::nav_demo("games") { Vec::new() } else { vec![widget("favorite_games", vec![favorite]), widget("played_games", vec![game(1), game(2), game(3)])] };
     let profile = UserProfile {
         user,
         user_profile: fields,
@@ -500,6 +505,7 @@ fn demo_profile(cx: &mut UiCx<'_>, user_id: Id, guild_id: Option<Id>) {
         badges,
         connected_accounts,
         widgets,
+        recent_games: vec![game(3), game(1)],
         premium_since: Some("2021-03-04T00:00:00+00:00".into()),
         ..Default::default()
     };

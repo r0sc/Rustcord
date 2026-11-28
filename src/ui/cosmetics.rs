@@ -1145,6 +1145,7 @@ fn widget_title(kind: &str) -> Option<&'static str> {
         "current_games" => "Games in rotation",
         "played_games" => "Games I like",
         "want_to_play_games" => "Want to play",
+        "recent_games" => "Recently played",
         _ => return None,
     })
 }
