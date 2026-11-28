@@ -334,6 +334,10 @@ pub(super) fn chosen_here(cx: &mut UiCx<'_>, ch: Id) -> Option<ChosenCommand> {
 /// retries) and a row under the messages that shows its progress. An `Err` is what the box
 /// says; the draft stays then.
 pub(super) fn run(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, guild_id: Option<Id>, c: &ChosenCommand) -> Result<(), String> {
+    // A required file option is not shown (apps-004), and Discord would refuse the run.
+    if c.slash.required.iter().any(|r| !c.slash.options.iter().any(|o| o.name == *r)) {
+        return Err("This command needs a file; Rustcord can't attach files to commands yet".into());
+    }
     let options = match values(&c.slash.options, &c.entries, &|id| cx.state.channels.get(&id).map(|c| c.kind)) {
         Ok(v) => v,
         Err((i, why)) => {
