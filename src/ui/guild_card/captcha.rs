@@ -1,3 +1,4 @@
+#![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 //! The card a join's captcha sits in: when Discord wants one before it takes me into a server
 //! (invite card, tag card, Add a server), `captcha::Inline::sync` draws this over whatever screen is
 //! up, covers its slot with hCaptcha's widget and sends the answer on. The user solves it; nothing
