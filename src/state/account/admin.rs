@@ -6,6 +6,7 @@
 //! OWNERSHIP: guild-admin engineer (docs/ACCOUNT_SERVER_DESIGN.md).
 
 use super::super::AppState;
+use crate::api::guild_admin::ExtraKind;
 use crate::backend::AccountCommand;
 use crate::model::{Id, Overwrite, channel_type, perm};
 
@@ -134,12 +135,12 @@ impl AppState {
             C::KickMember { guild_id, user_id, .. } => moderate(*guild_id, *user_id, perm::KICK_MEMBERS, KICK),
             C::BanMember { guild_id, user_id, .. } => moderate(*guild_id, *user_id, perm::BAN_MEMBERS, BAN),
             C::Unban { guild_id, .. } | C::FetchBans { guild_id, .. } => need(guild(*guild_id), perm::BAN_MEMBERS, BANS),
-            C::UploadEmoji { guild_id, .. } => {
+            C::UploadEmoji { guild_id, .. } | C::UploadSticker { guild_id, .. } | C::FetchServerExtra { guild_id, kind: ExtraKind::Stickers } => {
                 need(guild(*guild_id), perm::CREATE_GUILD_EXPRESSIONS | perm::MANAGE_GUILD_EXPRESSIONS, EXPRESSIONS)
             }
             // shortcut: CREATE_GUILD_EXPRESSIONS may delete one's own emoji, but the uploader is
             // not cached; that case stays hidden until it is.
-            C::DeleteEmoji { guild_id, .. } => need(guild(*guild_id), perm::MANAGE_GUILD_EXPRESSIONS, MANAGE_EXPRESSIONS),
+            C::DeleteEmoji { guild_id, .. } | C::UpdateSticker { guild_id, .. } | C::DeleteSticker { guild_id, .. } => need(guild(*guild_id), perm::MANAGE_GUILD_EXPRESSIONS, MANAGE_EXPRESSIONS),
             C::CreateInvite { channel_id, .. } => need(channel(*channel_id), perm::CREATE_INSTANT_INVITE, INVITE),
             C::FetchGuildInvites { guild_id } => need(guild(*guild_id), perm::MANAGE_GUILD | perm::VIEW_AUDIT_LOG, MANAGE_GUILD),
             _ => Ok(()),

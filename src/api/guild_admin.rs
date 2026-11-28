@@ -25,6 +25,11 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
+mod extras;
+mod raw;
+
+pub use extras::{Extra, ExtraKind, ServerExtras, Sticker, sticker_problem, sticker_slots};
+
 const MAX_REASON_CHARS: usize = 512;
 const MAX_BAN_DELETE_SECS: u32 = 604_800;
 const MAX_INVITE_AGE: u32 = 5_184_000;

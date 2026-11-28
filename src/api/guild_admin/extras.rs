@@ -1,0 +1,212 @@
+//! The small server pages' REST calls and what they answer: stickers, the emoji list with the
+//! roles that may use each, the vanity invite, the widget and the server template. The page
+//! keeps the answers in `ServerExtras` (`AccountState::extras`); nothing here is cached on disk.
+//! None of these has a gateway event this client reads, so the page asks again after each write.
+
+use super::raw::{FormFile, multipart};
+use super::{ApiClient, ApiError, json_of, local};
+use crate::model::Id;
+use reqwest::Method;
+use serde::Deserialize;
+use serde_json::json;
+use std::path::PathBuf;
+
+/// Biggest sticker file Discord takes.
+pub const MAX_STICKER_BYTES: usize = 512 * 1024;
+/// Stickers are square, this many pixels a side.
+pub const STICKER_PX: u32 = 320;
+
+/// What a page asks for (`AccountCommand::FetchServerExtra`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtraKind {
+    Stickers,
+}
+
+/// A custom sticker of the server (`GET /guilds/{g}/stickers`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Sticker {
+    pub id: Id,
+    pub name: String,
+    pub description: Option<String>,
+    /// Comma-separated words the picker matches (the field is required when uploading).
+    pub tags: Option<String>,
+    /// 1 PNG, 2 APNG, 3 Lottie, 4 GIF.
+    pub format_type: u8,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Extra {
+    Stickers(Vec<Sticker>),
+}
+
+/// The answers of the open server's small pages (None = not asked yet or loading).
+#[derive(Debug, Default)]
+pub struct ServerExtras {
+    pub guild_id: Id,
+    pub stickers: Option<Result<Vec<Sticker>, String>>,
+}
+
+impl ServerExtras {
+    /// Forgets everything when another server is asked about, then keeps `result` under `kind`.
+    pub fn apply(&mut self, guild_id: Id, kind: ExtraKind, result: Result<Extra, String>) {
+        self.switch(guild_id);
+        match (kind, result) {
+            (_, Ok(Extra::Stickers(v))) => self.stickers = Some(Ok(v)),
+            (ExtraKind::Stickers, Err(e)) => self.stickers = Some(Err(e)),
+        }
+    }
+
+    /// Marks `kind` as loading (a page opens or asks again; the old answer stays until then).
+    pub fn start(&mut self, guild_id: Id, kind: ExtraKind) {
+        self.switch(guild_id);
+        match kind {
+            ExtraKind::Stickers => self.stickers = None,
+        }
+    }
+
+    fn switch(&mut self, guild_id: Id) {
+        if self.guild_id != guild_id {
+            *self = Self { guild_id, ..Self::default() };
+        }
+    }
+}
+
+/// Sticker slots by boost level (`MORE_STICKERS` gives the top amount).
+pub fn sticker_slots(premium_tier: u8, features: &[String]) -> usize {
+    if features.iter().any(|f| f == "MORE_STICKERS") { 60 } else { [5, 15, 30, 60][usize::from(premium_tier.min(3))] }
+}
+
+/// Why `name`, `description` or `tags` of a sticker are not acceptable, if they are not.
+pub fn sticker_problem(name: &str, description: &str, tags: &str) -> Option<&'static str> {
+    let n = |s: &str| s.trim().chars().count();
+    if !(2..=30).contains(&n(name)) {
+        return Some("The name has 2-30 characters.");
+    }
+    if n(description) != 0 && !(2..=100).contains(&n(description)) {
+        return Some("The description has 2-100 characters.");
+    }
+    (!(2..=200).contains(&n(tags))).then_some("Tags have 2-200 characters: words that find the sticker, like happy or wave.")
+}
+
+/// The sticker file as it is sent: a PNG that is not square 320 px is fitted to it; an animated
+/// one (GIF, APNG) must already be that size. Errors are user-facing text.
+pub fn prepare_sticker(path: &std::path::Path) -> Result<(Vec<u8>, &'static str), String> {
+    let not_image = || "That isn't an image.".to_owned();
+    let bytes = std::fs::read(path).map_err(|_| "Rustcord couldn't read that file.".to_owned())?;
+    let gif = bytes.starts_with(b"GIF8");
+    let png = bytes.starts_with(b"\x89PNG");
+    if !gif && !png {
+        return Err("Stickers are PNG, APNG or GIF files.".into());
+    }
+    let animated_png = png && bytes.windows(4).take(4096).any(|w| w == b"acTL");
+    let reader = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().map_err(|_| not_image())?;
+    let (w, h) = reader.into_dimensions().map_err(|_| not_image())?;
+    let mime = if gif { "image/gif" } else { "image/png" };
+    if (w, h) == (STICKER_PX, STICKER_PX) {
+        return if bytes.len() > MAX_STICKER_BYTES { Err("Stickers are at most 512 KB.".into()) } else { Ok((bytes, mime)) };
+    }
+    if gif || animated_png {
+        return Err(format!("Animated stickers are {STICKER_PX}×{STICKER_PX} pixels; this one is {w}×{h}."));
+    }
+    let img = image::load_from_memory(&bytes).map_err(|_| not_image())?;
+    let fitted = img.resize_to_fill(STICKER_PX, STICKER_PX, image::imageops::FilterType::Lanczos3);
+    let mut out = Vec::new();
+    fitted.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|_| "Rustcord couldn't prepare that image.".to_owned())?;
+    if out.len() > MAX_STICKER_BYTES {
+        return Err("Stickers are at most 512 KB, even after Rustcord resized this one.".into());
+    }
+    Ok((out, "image/png"))
+}
+
+impl ApiClient {
+    /// The answer of a `GET` for one page.
+    pub async fn server_extra(&self, guild_id: Id, kind: ExtraKind) -> Result<Extra, ApiError> {
+        let g = guild_id.to_string();
+        let resp = self.send_admin(Method::GET, Self::url(&["guilds", &g, "stickers"]), None, &[]).await?;
+        Ok(match kind {
+            ExtraKind::Stickers => Extra::Stickers(json_of(resp).await?),
+        })
+    }
+
+    /// `POST /guilds/{g}/stickers` (multipart: `name`, `description`, `tags`, `file`).
+    /// MANAGE_GUILD_EXPRESSIONS or CREATE_GUILD_EXPRESSIONS.
+    pub async fn upload_sticker(&self, guild_id: Id, name: &str, description: &str, tags: &str, path: PathBuf) -> Result<(), ApiError> {
+        if let Some(why) = sticker_problem(name, description, tags) {
+            return Err(local(why));
+        }
+        let read = tokio::task::spawn_blocking(move || prepare_sticker(&path)).await.map_err(|_| local("Reading the image failed."))?;
+        let (bytes, mime) = read.map_err(|e| local(&e))?;
+        let filename = if mime == "image/gif" { "sticker.gif" } else { "sticker.png" };
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let file = FormFile { field: "file", filename, mime, bytes: &bytes };
+        let form = multipart(nonce, &[("name", name.trim()), ("description", description.trim()), ("tags", tags.trim())], &file);
+        let url = Self::url(&["guilds", &guild_id.to_string(), "stickers"]);
+        self.send_form(Method::POST, url, form).await.map(drop).map_err(super::readable)
+    }
+
+    /// `PATCH /guilds/{g}/stickers/{s} {"name","description","tags"}`.
+    pub async fn update_sticker(&self, guild_id: Id, sticker_id: Id, name: &str, description: &str, tags: &str) -> Result<(), ApiError> {
+        if let Some(why) = sticker_problem(name, description, tags) {
+            return Err(local(why));
+        }
+        let url = Self::url(&["guilds", &guild_id.to_string(), "stickers", &sticker_id.to_string()]);
+        let body = json!({ "name": name.trim(), "description": description.trim(), "tags": tags.trim() });
+        self.send_admin(Method::PATCH, url, Some(body), &[]).await.map(drop)
+    }
+
+    /// `DELETE /guilds/{g}/stickers/{s}`.
+    pub async fn delete_sticker(&self, guild_id: Id, sticker_id: Id) -> Result<(), ApiError> {
+        let url = Self::url(&["guilds", &guild_id.to_string(), "stickers", &sticker_id.to_string()]);
+        self.send_admin(Method::DELETE, url, None, &[]).await.map(drop)
+    }
+
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slots_follow_the_boost_level() {
+        assert_eq!([0, 1, 2, 3, 9].map(|t| sticker_slots(t, &[])), [5, 15, 30, 60, 60]);
+        assert_eq!(sticker_slots(0, &["MORE_STICKERS".to_owned()]), 60);
+    }
+
+    #[test]
+    fn sticker_text_is_checked_before_it_is_sent() {
+        assert_eq!(sticker_problem("wave", "", "hello, hi"), None);
+        assert!(sticker_problem("w", "", "hello").is_some());
+        assert!(sticker_problem("wave", "x", "hello").is_some());
+        assert!(sticker_problem("wave", "", "h").is_some());
+        assert!(sticker_problem("wave", &"x".repeat(101), "hello").is_some());
+        assert!(sticker_problem("  ", "", "hello").is_some());
+    }
+
+    #[test]
+    fn the_answers_parse() {
+        let s: Vec<Sticker> = serde_json::from_str(r#"[{"id":"5","name":"wave","description":null,"tags":"hi","format_type":4,"available":true,"guild_id":"1"}]"#).unwrap();
+        assert_eq!((s[0].id, s[0].name.as_str(), s[0].description.clone(), s[0].format_type), (Id(5), "wave", None, 4));
+    }
+
+    #[test]
+    fn extras_are_per_server() {
+        let mut x = ServerExtras::default();
+        x.apply(Id(1), ExtraKind::Stickers, Ok(Extra::Stickers(vec![Sticker::default()])));
+        assert!(matches!(&x.stickers, Some(Ok(v)) if v.len() == 1));
+        x.apply(Id(2), ExtraKind::Stickers, Err("nope".into()));
+        assert!(matches!(&x.stickers, Some(Err(e)) if e == "nope"), "another server starts over");
+        x.start(Id(2), ExtraKind::Stickers);
+        assert!(x.stickers.is_none());
+    }
+
+    #[test]
+    fn a_wrong_file_is_refused_with_a_reason() {
+        let dir = std::env::temp_dir();
+        let p = dir.join("rc-not-a-sticker.txt");
+        std::fs::write(&p, b"hello").unwrap();
+        assert!(prepare_sticker(&p).unwrap_err().contains("PNG"));
+        let _ = std::fs::remove_file(&p);
+        assert!(prepare_sticker(&dir.join("rc-missing.png")).is_err());
+    }
+}

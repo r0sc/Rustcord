@@ -93,6 +93,9 @@ pub struct AccountState {
     /// (None while loading). Set it and send `FetchGuildConfig` when the page opens; the page
     /// leaving clears it.
     pub guild_config: Option<(Id, Option<Result<GuildConfig, String>>)>,
+    /// Server settings > Stickers and the other small pages: what `FetchServerExtra` answered
+    /// for the open server.
+    pub extras: crate::api::guild_admin::ServerExtras,
     /// A server just joined from its tag card that wants new members to accept its rules (its
     /// cached profile has MEMBER_VERIFICATION_GATE_ENABLED): the UI opens the rules form.
     // shortcut: read from the profile, not the join answer's `show_verification_form`; pass that
@@ -393,6 +396,7 @@ impl AppState {
                     *v = Some(result);
                 }
             }
+            E::ServerExtra { guild_id, kind, result } => self.account.extras.apply(guild_id, kind, result),
             E::BansLoaded { guild_id, after, result } => {
                 let v = self.account.bans.as_mut().filter(|v| v.guild_id == guild_id && v.loading)?;
                 v.loading = false;

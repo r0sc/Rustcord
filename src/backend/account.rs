@@ -1,6 +1,7 @@
 //! Account and server-administration requests, answers and the handler behind `Command::Account`.
 
 use super::*;
+use crate::api::guild_admin::{Extra, ExtraKind};
 
 /// Account, settings and server-administration requests (FEATURES_NOTES Part 3). Each is one
 /// user action; destructive ones (leave, delete channel/role/emoji/invite, kick, ban) are sent
@@ -200,6 +201,16 @@ pub enum AccountCommand {
     /// `PUT /guilds/{g}/requests/@me` with every form field and its `response` -> `Done(Some(g))`
     /// when approved at once (rules only: I am in), `Done(None)` when it waits for review.
     SubmitJoinRequest { guild_id: Id, version: Option<String>, form_fields: Vec<serde_json::Value> },
+    // ----- the small server pages (Stickers, ...); no gateway event, so the page fetches again after a write.
+    /// A page's own data -> `ServerExtra`.
+    FetchServerExtra { guild_id: Id, kind: ExtraKind },
+    /// `POST /guilds/{g}/stickers` (multipart; a PNG is fitted to 320×320, an animated one must
+    /// be that size already; ≤ 512 KB).
+    UploadSticker { guild_id: Id, name: String, description: String, tags: String, path: PathBuf },
+    /// `PATCH /guilds/{g}/stickers/{s}`.
+    UpdateSticker { guild_id: Id, sticker_id: Id, name: String, description: String, tags: String },
+    /// `DELETE /guilds/{g}/stickers/{s}` (confirm first).
+    DeleteSticker { guild_id: Id, sticker_id: Id },
 }
 
 /// Fields of `AccountCommand::UpdateGuild`; None = unchanged.
@@ -409,6 +420,10 @@ pub enum OpKind {
     FetchMemberVerification,
     FetchGuildConfig,
     SubmitJoinRequest,
+    FetchServerExtra,
+    UploadSticker,
+    UpdateSticker,
+    DeleteSticker,
 }
 
 impl AccountCommand {
@@ -487,6 +502,10 @@ impl AccountCommand {
             C::FetchMemberVerification { guild_id } => (OpKind::FetchMemberVerification, Some(*guild_id)),
             C::FetchGuildConfig { guild_id } => (OpKind::FetchGuildConfig, Some(*guild_id)),
             C::SubmitJoinRequest { guild_id, .. } => (OpKind::SubmitJoinRequest, Some(*guild_id)),
+            C::FetchServerExtra { guild_id, .. } => (OpKind::FetchServerExtra, Some(*guild_id)),
+            C::UploadSticker { guild_id, .. } => (OpKind::UploadSticker, Some(*guild_id)),
+            C::UpdateSticker { sticker_id, .. } => (OpKind::UpdateSticker, Some(*sticker_id)),
+            C::DeleteSticker { sticker_id, .. } => (OpKind::DeleteSticker, Some(*sticker_id)),
         };
         AccountOp { kind, target }
     }
@@ -529,6 +548,9 @@ impl AccountCommand {
                 | C::ReorderChannels { .. }
                 | C::UploadEmoji { .. }
                 | C::DeleteEmoji { .. }
+                | C::UploadSticker { .. }
+                | C::UpdateSticker { .. }
+                | C::DeleteSticker { .. }
                 | C::DeleteInvite { .. }
                 | C::SyncChannelPermissions { .. }
                 | C::SetPermissionOverwrite { .. }
@@ -593,6 +615,8 @@ pub enum AccountEvent {
     VerificationLoaded { guild_id: Id, result: Result<crate::model::MemberVerification, String> },
     /// `FetchGuildConfig`.
     GuildConfigLoaded { guild_id: Id, result: Result<crate::model::GuildConfig, String> },
+    /// `FetchServerExtra`.
+    ServerExtra { guild_id: Id, kind: ExtraKind, result: Result<Extra, String> },
 }
 
 /// Answer of an account write: `Done` keyed by `op`, the error prefixed with `what`.
@@ -1034,6 +1058,25 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
             let result = r.map_err(|e| format!("Could not load the server settings: {e}"));
             Some(ev(AccountEvent::GuildConfigLoaded { guild_id, result }))
         }),
+        C::FetchServerExtra { guild_id, kind } => rest(session, sink, move |api| async move { api.server_extra(guild_id, kind).await }, move |r| {
+            let result = r.map_err(|e| format!("Could not load this page: {e}"));
+            Some(ev(AccountEvent::ServerExtra { guild_id, kind, result }))
+        }),
+        C::UploadSticker { guild_id, name, description, tags, path } => rest(
+            session,
+            sink,
+            move |api| async move { api.upload_sticker(guild_id, &name, &description, &tags, path).await },
+            done(op, "Could not upload the sticker"),
+        ),
+        C::UpdateSticker { guild_id, sticker_id, name, description, tags } => rest(
+            session,
+            sink,
+            move |api| async move { api.update_sticker(guild_id, sticker_id, &name, &description, &tags).await },
+            done(op, "Could not save the sticker"),
+        ),
+        C::DeleteSticker { guild_id, sticker_id } => {
+            rest(session, sink, move |api| async move { api.delete_sticker(guild_id, sticker_id).await }, done(op, "Could not delete the sticker"));
+        }
         C::SubmitJoinRequest { guild_id, version, form_fields } => rest(
             session,
             sink,
