@@ -217,6 +217,8 @@ pub(in crate::voice) struct Video {
     /// The voice connection's link: requests to its transport and its receive side.
     call: Option<(mpsc::UnboundedSender<VideoCtl>, VideoRx)>,
     camera: Option<Capture>,
+    /// The camera shown without a call (`StartCameraPreview`); never sent anywhere.
+    test_camera: Option<Capture>,
     share: Option<Share>,
     watching: Vec<GoLive>,
     /// Videos the UI shows (`SetVideoVisible`), my previews included; until the call ends.
@@ -225,7 +227,7 @@ pub(in crate::voice) struct Video {
 
 impl Video {
     pub(in crate::voice) fn new(events: VoiceEvents, frames: Arc<VideoFrames>, tx: mpsc::WeakUnboundedSender<Msg>) -> Video {
-        Video { events, frames, tx, call: None, camera: None, share: None, watching: Vec::new(), shown: HashSet::new() }
+        Video { events, frames, tx, call: None, camera: None, test_camera: None, share: None, watching: Vec::new(), shown: HashSet::new() }
     }
 
     /// Op 4 `self_video`: my camera is on (or starting).
@@ -238,6 +240,8 @@ impl Video {
         match cmd {
             VideoCommand::StartCamera { device } => self.start_camera(device, &ctx),
             VideoCommand::StopCamera => self.stop_camera(ctx.me, None),
+            VideoCommand::StartCameraPreview { device } => self.start_test_camera(device, ctx.me),
+            VideoCommand::StopCameraPreview => self.stop_test_camera(ctx.me),
             VideoCommand::ListCameras => self.list(|| capture::list_cameras().map(VideoEvent::Cameras)),
             VideoCommand::ListScreenSources => {
                 self.list(|| capture::list_screen_sources().map(|(monitors, windows)| VideoEvent::Sources { monitors, windows }));
@@ -315,6 +319,11 @@ impl Video {
             StreamMsg::CaptureFailed { kind: StreamKind::Camera, id, reason } => {
                 if self.camera.as_ref().is_some_and(|c| c.id == id) {
                     self.stop_camera(ctx.me, Some(reason));
+                } else if self.test_camera.as_ref().is_some_and(|c| c.id == id) {
+                    self.test_camera = None;
+                    super::set_camera_preview(false);
+                    self.frames.remove(&VideoKey::User(ctx.me));
+                    self.error(reason);
                 }
             }
             StreamMsg::CaptureFailed { kind: StreamKind::Screen, id, reason } => {
@@ -386,8 +395,40 @@ impl Video {
         self.shown.contains(key).then(|| self.frames.writer(key.clone())).flatten()
     }
 
+    /// The camera in my own preview tile, off a call. The device is exclusive: going live in a call
+    /// (`start_camera`) closes it first. Nothing is sent; the encoder's output is read and dropped.
+    fn start_test_camera(&mut self, device: Option<String>, me: Id) {
+        self.test_camera = None;
+        if self.camera.is_some() {
+            // Live in the call already: its preview is the same tile.
+            return super::set_camera_preview(false);
+        }
+        let (id, tx) = (next_id(), self.tx.clone());
+        let failed = move |reason: String| post(&tx, StreamMsg::CaptureFailed { kind: StreamKind::Camera, id, reason });
+        match capture::start(Source::Camera { device }, SendLimits::PREVIEW, failed) {
+            Ok((sending, mut send)) => {
+                tokio::spawn(async move { while send.frames.recv().await.is_some() {} });
+                sending.set_preview(self.preview(&VideoKey::User(me)));
+                self.test_camera = Some(Capture { sending, id });
+                super::set_camera_preview(true);
+            }
+            Err(e) => {
+                super::set_camera_preview(false);
+                self.error(e);
+            }
+        }
+    }
+
+    fn stop_test_camera(&mut self, me: Id) {
+        super::set_camera_preview(false);
+        if self.test_camera.take().is_some() {
+            self.frames.remove(&VideoKey::User(me));
+        }
+    }
+
     fn start_camera(&mut self, device: Option<String>, ctx: &Ctx) {
         let Some(ctl) = self.call.as_ref().filter(|_| ctx.call.is_some()).map(|c| c.0.clone()) else { return self.error(NOT_IN_CALL) };
+        self.stop_test_camera(ctx.me); // the preview's device is released first
         self.stop_camera(ctx.me, None); // another device: off, then on
         let (id, tx) = (next_id(), self.tx.clone());
         let failed = move |reason: String| post(&tx, StreamMsg::CaptureFailed { kind: StreamKind::Camera, id, reason });
@@ -540,7 +581,7 @@ impl Video {
         }
         let on = self.shown.contains(&key);
         let preview = match &key {
-            VideoKey::User(id) if *id == me => Some(self.camera.as_ref()),
+            VideoKey::User(id) if *id == me => Some(self.camera.as_ref().or(self.test_camera.as_ref())),
             VideoKey::Stream(k) if self.is_share(k) => Some(self.share.as_ref().and_then(|s| s.live.conn.as_ref()?.capture.as_ref())),
             _ => None,
         };

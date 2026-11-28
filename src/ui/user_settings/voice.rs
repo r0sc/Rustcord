@@ -421,18 +421,35 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
             }
         }
     });
-    // Preview: my camera's own frames (`User(me)`) while it is on. shortcut: no off-call test,
-    // StartCamera needs a call (VIDEO_DESIGN); a local-only preview command would lift that.
+    // Test video: my camera in the tile below without a call (`StartCameraPreview`, nothing is sent); in
+    // a call with the camera on, the call's own preview shows in the same tile.
+    let in_call = cx.state.voice.video.camera_on;
+    // `RUSTCORD_CALL_DEMO=camtest` (offline, with a voice channel open): a test running on a synthetic frame, no device.
+    let demo = crate::ui::call::demo_wants("camtest");
+    let testing = crate::voice::video::camera_preview() || demo;
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        let (kind, label) = if testing { (crate::ui::messages::Btn::Secondary, "Stop test video") } else { (crate::ui::messages::Btn::Primary, "Test video") };
+        if crate::ui::messages::button(ui, &pal, kind, label, !in_call).on_disabled_hover_text("Your camera is on in the call.").clicked() && !demo {
+            crate::voice::video::set_camera_preview(!testing);
+            cx.cmd.send(Command::Video(if testing { VideoCommand::StopCameraPreview } else { VideoCommand::StartCameraPreview { device: cx.settings.camera.clone() } }));
+        }
+    });
+    // A camera picked while testing: the test follows it.
+    if picked && testing {
+        cx.cmd.send(Command::Video(VideoCommand::StartCameraPreview { device: cx.settings.camera.clone() }));
+    }
+    ui.add_space(8.0);
     let pw = col.min(ui.available_width()).min(360.0);
     let (rect, _) = ui.allocate_exact_size(vec2(pw, pw * 9.0 / 16.0), Sense::hover());
-    let me = cx.state.me.as_ref().map(|u| VideoKey::User(u.id)).filter(|_| cx.state.voice.video.camera_on);
+    let me = cx.state.me.as_ref().map(|u| VideoKey::User(u.id)).filter(|_| in_call || testing);
     // Scrolled out of view: not painted, so `call::sync` stops the preview frames.
     let live = me.as_ref().filter(|_| ui.is_rect_visible(rect)).is_some_and(|k| crate::ui::call::paint_video(ui.painter(), &mut cx.view.call_ui, k, rect, true));
     if !live {
         ui.painter().rect_filled(rect, pal.card_radius(), cx.theme.colors.sidebar.to_color32());
         let camera = egui::Rect::from_center_size(rect.center() - vec2(0.0, 10.0), egui::Vec2::splat(32.0));
         crate::ui::icons::paint(ui.painter(), crate::ui::icons::Icon::Camera, camera, pal.muted, cx.theme.colors.sidebar.to_color32());
-        let text = if me.is_some() { "Starting camera…" } else { "Turn your camera on in a call" };
+        let text = if me.is_some() { "Starting camera…" } else { "Press Test video to see your camera" };
         ui.painter().text(rect.center() + vec2(0.0, 24.0), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(pal.meta()), pal.muted);
     }
     let f = &mut cx.view.user_settings_ui.voice;
@@ -486,11 +503,9 @@ fn mic_test(ui: &mut egui::Ui, cmd: &CommandSender, pal: &Pal, track: egui::Colo
     let (testing, level) = (crate::voice::audio::mic_testing() || shown_demo, if shown_demo { 0.62 } else { level });
     ui.horizontal(|ui| {
         let kind = if testing { crate::ui::messages::Btn::Secondary } else { crate::ui::messages::Btn::Primary };
-        if crate::ui::messages::button(ui, pal, kind, if testing { "Stop testing" } else { "Let's check" }, true).clicked() {
-            if !shown_demo {
-                crate::voice::audio::set_mic_testing(!testing);
-                cmd.send(Command::MicTest(!testing));
-            }
+        if crate::ui::messages::button(ui, pal, kind, if testing { "Stop testing" } else { "Let's check" }, true).clicked() && !shown_demo {
+            crate::voice::audio::set_mic_testing(!testing);
+            cmd.send(Command::MicTest(!testing));
         }
         if testing {
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width().min(240.0), 8.0), Sense::hover());

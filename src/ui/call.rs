@@ -15,6 +15,7 @@
 //! OWNERSHIP: video-ui engineer.
 
 pub(in crate::ui) mod menus;
+mod preview;
 
 use super::dm_call::PULSE_S;
 use super::screen_share::{self, ShareForm};
@@ -76,6 +77,8 @@ pub struct CallUi {
     frames: Option<Arc<VideoFrames>>,
     /// Screen share picker form (screen_share.rs).
     pub(super) share: ShareForm,
+    /// The camera preview dialog before going live (`preview.rs`).
+    cam_preview: bool,
     /// Header menu: tiles of people with no video or stream are left out (while anyone has one).
     hide_voice_only: bool,
     /// Header menu: an expanded tile hides the strip of the others.
@@ -105,10 +108,16 @@ fn video(cmd: VideoCommand) -> Command {
 /// dropped). Nothing is painted while minimized, so everything is hidden then. Watched streams
 /// end when I leave the call view; their list is forgotten with the call.
 pub fn sync(view: &mut ViewState, state: &mut AppState, cmd: &CommandSender, frames: &Arc<VideoFrames>) {
-    // The mic test plays the microphone out loud: it ends with the Voice & Video page it belongs to.
-    if crate::voice::audio::mic_testing() && !(view.settings_open && view.settings_page == super::user_settings::Page::VoiceVideo) {
+    // The mic test and the camera preview run only while the page or dialog that shows them does: the
+    // microphone plays out loud and the camera light is on.
+    let voice_page = view.settings_open && view.settings_page == super::user_settings::Page::VoiceVideo;
+    if crate::voice::audio::mic_testing() && !voice_page {
         crate::voice::audio::set_mic_testing(false);
         cmd.send(Command::MicTest(false));
+    }
+    if crate::voice::video::camera_preview() && !preview::needed(&view.call_ui, voice_page) {
+        crate::voice::video::set_camera_preview(false);
+        cmd.send(video(VideoCommand::StopCameraPreview));
     }
     crate::voice::audio::set_priority_allowed(can_prioritize(state));
     let ui = &mut view.call_ui;
@@ -460,6 +469,9 @@ fn stage_button(ui: &mut egui::Ui, rect: Rect, salt: &str, icon: Icon, tip: &str
 /// Tiles (grid, or the focused one over a strip of the others) and the control bar; also the
 /// call area above a DM's chat (dm_call.rs).
 pub(super) fn stage(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
+    if cx.view.call_ui.cam_preview {
+        preview::dialog(ui, cx);
+    }
     let rect = ui.max_rect();
     let mut tiles = tiles(cx, ch);
     let mask = shown(cx.view.call_ui.hide_voice_only, &tiles.iter().map(|t| t.video.is_some() || t.stream.is_some()).collect::<Vec<_>>());
@@ -816,6 +828,9 @@ impl MediaButton<'_> {
 
 /// Camera button: on with the camera picked in Voice & Video settings, or off.
 pub(super) fn toggle_camera(cx: &mut UiCx<'_>) {
+    if !cx.state.voice.video.camera_on && preview::wanted(cx) {
+        return preview::open(cx);
+    }
     let cmd = match cx.state.voice.video.camera_on {
         true => VideoCommand::StopCamera,
         false => VideoCommand::StartCamera { device: cx.settings.camera.clone() },
@@ -952,6 +967,11 @@ fn arrow_button(ui: &mut egui::Ui, rect: Rect, salt: &str, tip: &str, enabled: b
 /// JPEG instead of `video`'s test desktop; README screenshots), `connect` (joining for the first
 /// 2 s after start, then connected: the island's dot and width; local state only), `speak` (with
 /// `people`: the first person speaks from 2 s to 4 s, `demo_speak`).
+/// `RUSTCORD_CALL_DEMO` lists `flag` (offline demos only).
+pub(super) fn demo_wants(flag: &str) -> bool {
+    std::env::var_os("RUSTCORD_OFFLINE").is_some() && std::env::var("RUSTCORD_CALL_DEMO").is_ok_and(|f| f.split(',').any(|x| x.trim() == flag))
+}
+
 pub(super) fn demo(cx: &mut UiCx<'_>) {
     static FLAGS: OnceLock<String> = OnceLock::new();
     let flags = FLAGS.get_or_init(|| std::env::var("RUSTCORD_CALL_DEMO").unwrap_or_default());
@@ -1009,6 +1029,12 @@ pub(super) fn demo(cx: &mut UiCx<'_>) {
             }
             "focus" => cx.view.call_ui.focus = tiles(cx, ch).first().map(|t| t.key.clone()),
             "chat" => cx.view.call_ui.chat = true,
+            // The "Always preview video" dialog with a synthetic picture (no camera is opened).
+            "camtest" => demo_frame(&frames, VideoKey::User(me), (1280, 720), false),
+            "campreview" => {
+                cx.view.call_ui.cam_preview = true;
+                demo_frame(&frames, VideoKey::User(me), (1280, 720), false);
+            }
             "hidevoice" => cx.view.call_ui.hide_voice_only = true,
             "hidestrip" => cx.view.call_ui.hide_strip = true,
             "connecting" => cx.state.voice.connected = false,

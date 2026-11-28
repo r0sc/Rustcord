@@ -22,7 +22,7 @@ use crate::model::{Id, null_default};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -50,6 +50,12 @@ pub enum VideoCommand {
     StartCamera { device: Option<String> },
     /// Answered with `CameraStopped` (nothing when it was off).
     StopCamera,
+    /// Show my camera in my own preview tile (`VideoKey::User(me)`) without a call and without
+    /// sending anything (Test video, the preview before going live). Ignored while the camera is on
+    /// in the call (that preview is the same tile). A failure is a `VideoEvent::Error`.
+    StartCameraPreview { device: Option<String> },
+    /// Ends the preview and releases the camera (nothing when it was off).
+    StopCameraPreview,
     /// Answered with `VideoEvent::Cameras`.
     ListCameras,
     /// Go Live in the connected call with a monitor or window from `ListScreenSources`.
@@ -139,6 +145,18 @@ pub enum VideoKey {
     Media(u64),
 }
 
+/// Whether the camera preview (`StartCameraPreview`) is on or was just asked for: the UI reads it
+/// to show its button and to end the preview when its page or dialog is left.
+static CAMERA_PREVIEW: AtomicBool = AtomicBool::new(false);
+
+pub fn camera_preview() -> bool {
+    CAMERA_PREVIEW.load(Ordering::Relaxed)
+}
+
+pub fn set_camera_preview(on: bool) {
+    CAMERA_PREVIEW.store(on, Ordering::Relaxed);
+}
+
 /// Send caps of one video (op 12 `max_*`, encoder settings).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SendLimits {
@@ -150,6 +168,10 @@ pub struct SendLimits {
 }
 
 impl SendLimits {
+    /// The camera preview: it only fills a small tile, and what the pipeline encodes goes nowhere.
+    // shortcut: the preview runs the whole capture pipeline at this size (frames are encoded and dropped); a preview-only pipeline would skip the encoder.
+    pub const PREVIEW: SendLimits = SendLimits { max_width: 640, max_height: 360, fps: 15, max_bitrate: 500_000 };
+
     /// Camera: 720p30 at 2.5 Mbit/s (VOICE_NOTES §5.2).
     pub const CAMERA: SendLimits = SendLimits { max_width: 1280, max_height: 720, fps: 30, max_bitrate: 2_500_000 };
 
