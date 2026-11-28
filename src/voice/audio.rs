@@ -274,16 +274,26 @@ fn watched(key: u16, allowed: bool) -> Option<u16> {
     Some(key).filter(|&vk| vk != 0 && allowed)
 }
 
-/// Whether the priority key is held (global key state). Windows only: Linux and macOS have no global
-/// key state, and the window's key is fed to push-to-talk only (`set_ptt_held` in `user_settings::app`).
+/// Whether the priority key is held (global key state on Windows).
 #[cfg(windows)]
 fn priority_down(vk: u16) -> bool {
     key_down(vk)
 }
 
+/// Linux, macOS: the key as the focused window last saw it (`set_priority_held`, as push to talk).
 #[cfg(not(windows))]
 fn priority_down(_vk: u16) -> bool {
-    false
+    PRIORITY_HELD.load(Relaxed)
+}
+
+#[cfg(not(windows))]
+static PRIORITY_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Linux, macOS: the priority key is held in the focused Rustcord window (set each pass by
+/// `user_settings::logic`; false while the window is in the background).
+#[cfg(not(windows))]
+pub fn set_priority_held(held: bool) {
+    PRIORITY_HELD.store(held, Relaxed);
 }
 
 /// Everyone else's volume while a priority speaker talks (-6 dB).

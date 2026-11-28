@@ -415,9 +415,11 @@ pub(in crate::ui) fn logic(ctx: &egui::Context, view: &mut ViewState, cmd: &Comm
     }
     crate::notify::set_voice_state(view.self_mute, view.self_deaf);
     crate::notify::set_paused(settings.quiet_hours.paused(chrono::Utc::now().timestamp()));
-    // Linux, macOS: push to talk from this window's keys (no global key state there).
+    // Linux, macOS: push to talk and the priority key from this window's keys (no global key state there).
     #[cfg(not(windows))]
     crate::voice::audio::set_ptt_held(view.window_focused && settings.push_to_talk && ctx.input(|i| super::voice::key_held(i, settings.push_to_talk_key)));
+    #[cfg(not(windows))]
+    crate::voice::audio::set_priority_held(view.window_focused && ctx.input(|i| super::voice::key_held(i, super::voice::priority_key(settings))));
     clicked
 }
 

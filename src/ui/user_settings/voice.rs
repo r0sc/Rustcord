@@ -493,9 +493,8 @@ fn priority_row(ui: &mut egui::Ui, theme: &crate::theme::Theme, s: &mut Settings
     hint(ui, theme, "Hold this key to talk as a priority speaker: everyone else in the voice channel is lowered while you do. It needs the Priority Speaker permission in that channel.");
     ui.add_space(8.0);
     if !cfg!(windows) {
-        // Linux and macOS have no global key state to read a held key from (the audio engine's `priority_down`).
-        hint(ui, theme, "Not available on Linux and macOS yet.");
-        return;
+        // No global key state there: the window's own keys (`set_priority_held`), as push to talk.
+        hint(ui, theme, "It works while the Rustcord window is in front.");
     }
     let vk = priority_key(s);
     let label = if f.capturing_priority.is_some() { "Press a key…".to_owned() } else { key_name(vk) };
