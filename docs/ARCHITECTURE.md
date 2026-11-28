@@ -188,6 +188,11 @@ login hint and README).
 ## Test hooks
 - `RUSTCORD_HOME=<dir>`: config+cache under that dir.
 - `RUSTCORD_OFFLINE=1`: no keyring, no network; shows cached UI.
+- `RUSTCORD_OPEN=server-settings:safety` (also `:overview`, `:roles`, ...): opens that Server
+  Settings page. Offline, Overview and Safety show a sample `GuildConfig` built from the open
+  guild (`overview::demo_config`) instead of the REST read (`server_settings::fetch_config`).
+- `RUSTCORD_THREAD_DEMO=edit` (offline only): opens Edit thread / Edit post once for the first
+  thread the sidebar draws.
 - `RUSTCORD_TRACE_STARTUP=<file>`: startup timings.
 - `RUSTCORD_CAPTCHA_DEMO=1|auto|open` (with `RUSTCORD_LOGIN_TAB=email`): a password login gets a
   demo captcha (hCaptcha's test sitekey) instead of a request to Discord; `auto` signs in once by
