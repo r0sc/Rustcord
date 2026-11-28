@@ -269,6 +269,10 @@ pub(super) fn message_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mu
             if menu_item(ui, "Copy message link", MenuIcon::Icon(Icon::Link), pal.text) {
                 ctx.copy_text(message_link(lc.guild_id, lc.ch, mid));
             }
+            // Reads it out with the speech engine; off with "Allow the /tts command".
+            if !system && !content.trim().is_empty() && crate::plugins::voice::tts::allowed(cx.state) && menu_item(ui, "Speak message", MenuIcon::Glyph("🔊"), pal.text) {
+                crate::plugins::voice::say(crate::plugins::voice::tts::spoken(cx.state, &plugin_msg), cx.settings.tts_rate);
+            }
             if can_publish(lc.kind, kind, flags, own && lc.can_send, moderator, forwarded) && menu_item(ui, "Publish", MenuIcon::Glyph("📢"), pal.text) {
                 // Not destructive: the primary button, not the red one.
                 cx.view.confirm = Some(crate::ui::Confirm {

@@ -105,6 +105,17 @@ pub enum AnimateMode {
     Hover,
 }
 
+/// Accessibility > Text-to-speech: whose `/tts` messages are read aloud (Discord: all channels,
+/// the open channel, never).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TtsScope {
+    #[default]
+    All,
+    Current,
+    Never,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -195,6 +206,10 @@ pub struct Settings {
     pub tray_hint_shown: bool,
     /// Notifications > Taskbar flashing on a notification while the window is in the background.
     pub flash_taskbar: bool,
+    /// Accessibility > Text-to-speech: which `/tts` messages are read aloud.
+    pub tts_scope: TtsScope,
+    /// Accessibility > Text-to-speech rate, -10 (slow) to 10 (fast), 0 = the voice's own.
+    pub tts_rate: i32,
     /// Windows/Linux/macOS settings > Updates: install updates automatically (docs/UPDATER_DESIGN.md).
     pub auto_update: bool,
     /// Windows, Settings > Game overlay (ui/overlay).
@@ -423,6 +438,8 @@ impl Default for Settings {
             minimize_to_tray: true,
             tray_hint_shown: false,
             flash_taskbar: true,
+            tts_scope: TtsScope::default(),
+            tts_rate: 0,
             auto_update: true,
             overlay: OverlaySettings::default(),
             sounds: SoundSettings::default(),

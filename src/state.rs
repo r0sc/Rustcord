@@ -1043,6 +1043,11 @@ impl AppState {
 
     // ----- private helpers -------------------------------------------------------
 
+    /// A blocked or ignored person (their messages stay out of the chat and notifications).
+    pub fn is_hidden_author(&self, user_id: Id) -> bool {
+        self.hidden_authors.contains(&user_id)
+    }
+
     pub fn is_me(&self, user_id: Id) -> bool {
         self.me.as_ref().is_some_and(|u| u.id == user_id)
     }

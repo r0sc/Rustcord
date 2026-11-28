@@ -75,6 +75,9 @@ pub(super) fn accessibility(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         }
     });
 
+    section(ui, cx.theme, "Text-to-speech playback");
+    changed |= tts_playback(ui, cx.theme, s);
+
     section(ui, cx.theme, "Motion");
     if switch_row(ui, cx.theme, "Reduced motion", Some(if cfg!(windows) { "No UI animations; animated avatars, emoji and effects only while hovered. Also on while Windows' Animation effects are off." } else { "No UI animations; animated avatars, emoji and effects only while hovered." }), &mut s.reduced_motion) {
         changed = true;
@@ -92,6 +95,30 @@ pub(super) fn accessibility(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     if changed {
         s.publish();
     }
+    changed
+}
+
+/// "Read /tts messages from" (all channels, the open channel, never) and the speech rate with a
+/// Preview that speaks on the user's click.
+fn tts_playback(ui: &mut egui::Ui, theme: &crate::theme::Theme, s: &mut Settings) -> bool {
+    use crate::config::TtsScope as T;
+    let mut changed = super::choice_row(
+        ui,
+        theme,
+        "tts_scope",
+        "Read /tts messages from",
+        Some("Needs \"Allow the /tts command\" below. Never while Streamer Mode is on, for blocked people or in muted channels."),
+        &mut s.tts_scope,
+        &[(T::All, "All channels"), (T::Current, "The open channel"), (T::Never, "Never")],
+    );
+    ui.horizontal(|ui| {
+        ui.label("Rate");
+        let r = ui.add(Slider::new(&mut s.tts_rate, -10..=10).fixed_decimals(0));
+        changed |= released(&r);
+        if ui.button("Preview").on_hover_text("Speak a sample at this rate").clicked() {
+            crate::plugins::voice::say("This is how text to speech sounds at this rate.".into(), s.tts_rate);
+        }
+    });
     changed
 }
 

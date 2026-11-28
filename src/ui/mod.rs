@@ -535,6 +535,10 @@ impl RustcordApp {
                     }
                     // Plugins (MessageLogger, RelationshipNotifier) see it first; may swallow it.
                     let Some(ev) = crate::plugins::on_gateway(&mut self.state, &mut self.view, &self.settings, ev) else { continue };
+                    // A /tts message is read aloud where Accessibility allows it.
+                    if let Some(text) = crate::plugins::voice::tts::read_aloud(&self.state, &self.settings, &ev, self.state.selected_channel) {
+                        crate::plugins::voice::say(text, self.settings.tts_rate);
+                    }
                     // Keyword alerts see the message before the state takes it (crate::alerts).
                     let keyword = crate::alerts::on_gateway(&mut self.view.inbox_ui.keyword_hits, &self.settings.keyword_alerts, &self.state, &ev, focused_channel);
                     let jump = keyword.as_ref().map(|(n, id)| (n.channel_id, *id));

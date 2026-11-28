@@ -468,9 +468,17 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
         let (text, silent) = tools::strip_silent(&text).map_or_else(|| (text.clone(), false), |t| (t.to_owned(), true));
         let quick = if tray.files.is_empty() { tools::parse_quick(&text) } else { None };
         let text = if quick.is_none() && tools::convert_emoticons(cx) { tools::emoticons(&text) } else { text };
+        // `/tts text` goes out as a spoken message.
+        let tts = tools::tts_command(cx, ch, &text, !tray.files.is_empty());
+        let text = match &tts {
+            Some(Ok(spoken)) => spoken.clone(),
+            _ => text,
+        };
         let content = prepare_send(&text, !tray.files.is_empty(), max_len);
         // Files still being prepared belong to this message: wait for them (the draft stays).
-        let refused = if tray.loading > 0 {
+        let refused = if let Some(Err(e)) = &tts {
+            Some(e.clone())
+        } else if tray.loading > 0 {
             Some("Still preparing files…".to_owned())
         } else if content.is_none() && !text.trim().is_empty() {
             tray.over = can_attach;
@@ -493,7 +501,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
             ctx.request_repaint();
         } else if let (0, Some(content)) = (wait_ms, content) {
             let files = tray.files.drain(..).map(|f| f.file).collect();
-            send(cx, ch, guild_id, content, files, silent);
+            send(cx, ch, guild_id, content, files, silent, matches!(tts, Some(Ok(_))));
             tray.error = None;
             if let Some(d) = cx.view.drafts.get_mut(&ch) {
                 d.clear();
@@ -548,7 +556,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
             let draft = cx.view.drafts.entry(ch).or_default();
             insert_at_cursor(&ctx, edit_id, draft, readable.as_deref().unwrap_or(&text));
         }
-        Some(Pick::SendGif(url)) if wait_ms == 0 => send(cx, ch, guild_id, url, Vec::new(), false),
+        Some(Pick::SendGif(url)) if wait_ms == 0 => send(cx, ch, guild_id, url, Vec::new(), false, false),
         Some(Pick::SendGif(_)) => cx.view.toast("Slowmode is on: try again in a moment", true),
         None => {}
     }
@@ -1206,14 +1214,17 @@ fn reply_bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, guild_id: 
 }
 
 /// Sends `content` (and `files` through the upload pipeline) as a reply if one is set. `silent`:
-/// without notifications (the `@silent ` prefix).
-fn send(cx: &mut UiCx<'_>, ch: Id, guild_id: Option<Id>, content: String, files: Vec<UploadFile>, silent: bool) {
+/// without notifications (the `@silent ` prefix); `tts`: a spoken message (`/tts`).
+fn send(cx: &mut UiCx<'_>, ch: Id, guild_id: Option<Id>, content: String, files: Vec<UploadFile>, silent: bool, tts: bool) {
     let nonce = next_nonce(unix_ms()).to_string();
     // Plugins: ClearURLs, SilentMessageToggle.
     let content = crate::plugins::chat::outgoing(content);
     crate::plugins::chat::on_send(&nonce);
     if silent {
         crate::plugins::chat::mark_silent(&nonce);
+    }
+    if tts {
+        crate::plugins::voice::tts::mark(&nonce);
     }
     let reply = cx
         .view

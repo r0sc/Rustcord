@@ -205,6 +205,9 @@ pub struct Message {
     pub nonce: Option<serde_json::Value>,
     #[serde(deserialize_with = "null_default")]
     pub pinned: bool,
+    /// Sent with `/tts`: read aloud where the reader allows it (plugins/voice/tts.rs).
+    #[serde(deserialize_with = "null_default", skip_serializing_if = "std::ops::Not::not")]
+    pub tts: bool,
     /// A forward carries the forwarded message here (one snapshot is used).
     #[serde(deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
     pub message_snapshots: Vec<MessageSnapshot>,

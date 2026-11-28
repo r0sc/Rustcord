@@ -181,6 +181,21 @@ pub(super) fn convert_emoticons(cx: &UiCx<'_>) -> bool {
     cx.state.account.settings.proto_varint(6, &[21], true).is_none_or(|v| v != 0)
 }
 
+/// `/tts text` (chat-005): Some(Ok(text)) to send as a spoken message, Some(Err(why)) when I may
+/// not, None for any other message. Needs "Allow the /tts command" and, in servers, the
+/// Send Text-to-Speech Messages permission; a message with files goes out as typed.
+pub(super) fn tts_command(cx: &UiCx<'_>, ch: Id, text: &str, with_files: bool) -> Option<Result<String, String>> {
+    let spoken = crate::plugins::voice::tts::parse_command(text).filter(|_| !with_files)?;
+    let dm = cx.state.channels.get(&ch).is_some_and(|c| c.guild_id.is_none());
+    Some(if !crate::plugins::voice::tts::allowed(cx.state) {
+        Err("/tts is off: turn on \"Allow the /tts command\" in Accessibility settings".into())
+    } else if !dm && cx.state.channel_permissions(ch) & perm::SEND_TTS_MESSAGES == 0 {
+        Err("You can't send /tts messages here".into())
+    } else {
+        Ok(spoken.to_owned())
+    })
+}
+
 /// Runs a `Quick` message with the user's Enter: one reaction or one edit, nothing else.
 pub(super) fn run_quick(cx: &mut UiCx<'_>, ch: Id, quick: Quick) -> Result<(), String> {
     match quick {

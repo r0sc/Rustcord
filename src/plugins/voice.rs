@@ -4,6 +4,8 @@
 //! VolumeBooster (S41, a per-user volume up to 400 %, applied by the local mixer only and kept in
 //! plugins.toml; nothing is sent).
 
+pub mod tts;
+
 use super::{Plugin, enabled, opt_raw};
 use crate::model::{GatewayEvent, Id, channel_type};
 use crate::state::AppState;
@@ -137,18 +139,20 @@ pub fn narrate(state: &AppState, settings: &crate::config::Settings, ev: &Gatewa
     let Some(what) = narration(mine, old, v.channel_id) else { return };
     let user = state.users.get(&v.user_id).or_else(|| v.member.as_ref().and_then(|m| m.user.as_ref()));
     let name = user.map_or_else(|| "Someone".to_owned(), |u| state.member_display_name(v.guild_id, u, v.member.as_ref()));
-    say(match what {
+    let text = match what {
         Narration::Join => format!("{name} joined"),
         Narration::Leave => format!("{name} left"),
         Narration::Move(ch) => format!("{name} moved to {}", state.channel_name(ch)),
-    });
+    };
+    say(text, settings.tts_rate);
 }
 
-/// Speaks `text` on the narrator thread (started on first use, then idle on its queue).
-fn say(text: String) {
+/// Speaks `text` on the narrator thread (started on first use, then idle on its queue) at `rate`
+/// (-10 slow to 10 fast, 0 = the voice's own: Accessibility > Text-to-speech).
+pub fn say(text: String, rate: i32) {
     use std::sync::Mutex;
     use std::sync::mpsc::{Sender, channel};
-    static TX: Mutex<Option<Sender<String>>> = Mutex::new(None);
+    static TX: Mutex<Option<Sender<(String, i32)>>> = Mutex::new(None);
     let mut tx = TX.lock().unwrap_or_else(|e| e.into_inner());
     if tx.is_none() {
         let (send, recv) = channel();
@@ -158,13 +162,13 @@ fn say(text: String) {
         *tx = Some(send);
     }
     // The thread is gone (no speech engine): forget it, the next event tries again.
-    if tx.as_ref().is_some_and(|t| t.send(text).is_err()) {
+    if tx.as_ref().is_some_and(|t| t.send((text, rate.clamp(-10, 10))).is_err()) {
         *tx = None;
     }
 }
 
 #[cfg(windows)]
-fn speak_all(texts: std::sync::mpsc::Receiver<String>) {
+fn speak_all(texts: std::sync::mpsc::Receiver<(String, i32)>) {
     use windows::Win32::Media::Speech::{ISpVoice, SPF_IS_NOT_XML, SpVoice};
     use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
     // SAFETY: COM stays initialised for this thread's whole life (it never uninitialises).
@@ -173,7 +177,9 @@ fn speak_all(texts: std::sync::mpsc::Receiver<String>) {
     }
     // SAFETY: SpVoice is SAPI's in-process voice class; the interface lives on this thread.
     let Ok(voice) = (unsafe { CoCreateInstance::<_, ISpVoice>(&SpVoice, None, CLSCTX_ALL) }) else { return };
-    for text in texts {
+    for (text, rate) in texts {
+        // SAFETY: plain call on the interface made above.
+        let _ = unsafe { voice.SetRate(rate) };
         let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
         // Synchronous on this thread; plain text, so names can't carry SAPI XML.
         // SAFETY: `wide` is NUL-terminated and outlives the call.
@@ -184,19 +190,20 @@ fn speak_all(texts: std::sync::mpsc::Receiver<String>) {
 /// macOS `say` (text on stdin), Linux speech-dispatcher's `spd-say` (an argument after `--`);
 /// never through a shell. One at a time. Without either the thread ends (tried again next time).
 #[cfg(not(windows))]
-fn speak_all(texts: std::sync::mpsc::Receiver<String>) {
+fn speak_all(texts: std::sync::mpsc::Receiver<(String, i32)>) {
     use std::io::Write;
     use std::process::{Command, Stdio};
-    for text in texts {
+    for (text, rate) in texts {
         let spoke = if cfg!(target_os = "macos") {
-            Command::new("/usr/bin/say").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().and_then(|mut child| {
+            // `say -r` is words per minute: 175 is the voice's own.
+            Command::new("/usr/bin/say").args(["-r", &(175 + rate * 15).to_string()]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().and_then(|mut child| {
                 if let Some(mut input) = child.stdin.take() {
                     let _ = input.write_all(text.as_bytes());
                 }
                 child.wait()
             })
         } else {
-            Command::new("spd-say").args(["--wait", "--", &text]).stdout(Stdio::null()).stderr(Stdio::null()).status()
+            Command::new("spd-say").args(["--wait", "-r", &(rate * 10).to_string(), "--", &text]).stdout(Stdio::null()).stderr(Stdio::null()).status()
         };
         if spoke.is_err() {
             return;

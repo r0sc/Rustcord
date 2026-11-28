@@ -417,7 +417,8 @@ fn send_body(channel_id: Id, content: &str, nonce: &str, reply: Option<&ReplyTo>
         "mobile_network_type": "unknown",
         "content": content,
         "nonce": nonce,
-        "tts": false,
+        // `/tts` (composer): the nonce was marked there.
+        "tts": crate::plugins::voice::tts::is_tts(nonce),
         // SilentMessageToggle plugin: SUPPRESS_NOTIFICATIONS for the messages it marked.
         "flags": crate::plugins::chat::send_flags(nonce),
     });
@@ -488,6 +489,14 @@ mod tests {
     fn thread_acks_carry_flags() {
         assert!(ack_body(false).get("flags").is_none());
         assert_eq!(ack_body(true)["flags"], 3);
+    }
+
+    #[test]
+    fn tts_flag_follows_the_nonce() {
+        assert_eq!(send_body(Id(5), "hi", "tts-body-nonce", None)["tts"], false);
+        crate::plugins::voice::tts::mark("tts-body-nonce");
+        assert_eq!(send_body(Id(5), "hi", "tts-body-nonce", None)["tts"], true);
+        assert_eq!(send_body(Id(5), "hi", "other-nonce", None)["tts"], false);
     }
 
     #[test]
