@@ -36,7 +36,7 @@ pub(in crate::ui) struct Ui {
     /// focus in the first pass of an opening.
     open_in: Option<egui::Id>,
     /// Test hook: open the picker on the next pass.
-    demo_open: bool,
+    pub(super) demo_open: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +53,8 @@ struct Group {
     sounds: Vec<Sound>,
     /// The sounds of this group are known (else they are on their way, or not asked for yet).
     loaded: bool,
+    /// What its sounds are fetched with (Favorites have no request of their own).
+    source: Option<Source>,
 }
 
 /// The groups to show: Favorites (the starred sounds that are known, in the order they were
@@ -67,13 +69,13 @@ fn groups(store: &Store, favorites: &[u64], here: Option<(Id, &str)>, others: &[
     };
     let mut out = Vec::new();
     let stars: Vec<Sound> = favorites.iter().filter_map(|&f| known(f).cloned()).collect();
-    out.push(Group { kind: Kind::Favorites, title: "Favorites".into(), sounds: keep(&stars), loaded: true });
+    out.push(Group { kind: Kind::Favorites, title: "Favorites".into(), sounds: keep(&stars), loaded: true, source: None });
     if let Some((g, name)) = here {
-        out.push(Group { kind: Kind::Here, title: name.to_owned(), sounds: keep(store.guilds.get(&g).map_or(&[][..], Vec::as_slice)), loaded: store.guilds.contains_key(&g) });
+        out.push(Group { kind: Kind::Here, title: name.to_owned(), sounds: keep(store.guilds.get(&g).map_or(&[][..], Vec::as_slice)), loaded: store.guilds.contains_key(&g), source: Some(Source::Guild(g)) });
     }
-    out.push(Group { kind: Kind::Defaults, title: "Default sounds".into(), sounds: keep(&store.defaults), loaded: !store.defaults.is_empty() });
+    out.push(Group { kind: Kind::Defaults, title: "Default sounds".into(), sounds: keep(&store.defaults), loaded: !store.defaults.is_empty(), source: Some(Source::Defaults) });
     for (g, name) in others {
-        out.push(Group { kind: Kind::Server(*g), title: name.clone(), sounds: keep(store.guilds.get(g).map_or(&[][..], Vec::as_slice)), loaded: store.guilds.contains_key(g) });
+        out.push(Group { kind: Kind::Server(*g), title: name.clone(), sounds: keep(store.guilds.get(g).map_or(&[][..], Vec::as_slice)), loaded: store.guilds.contains_key(g), source: Some(Source::Guild(*g)) });
     }
     if !q.is_empty() {
         out.retain(|g| !g.sounds.is_empty());
@@ -212,11 +214,9 @@ fn contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, st: &mut Ui, first: bool) {
     let here_name = call.guild.and_then(|g| cx.state.guild(g)).map(|g| g.name.clone());
     let others: Vec<(Id, String)> = if nitro { cx.state.guilds.iter().filter(|g| Some(g.id) != call.guild).map(|g| (g.id, g.name.clone())).collect() } else { Vec::new() };
     let list = soundboard::store(|s| groups(s, &cx.settings.favorite_sounds, call.guild.zip(here_name.as_deref()), &others, &st.query));
-    let error = soundboard::store(|s| s.error.clone());
     let searching = !st.query.trim().is_empty();
     let mut play = None;
     let mut star = None;
-    let mut retry = false;
     let mut shown = 0;
     egui::ScrollArea::vertical().max_height(LIST_H).auto_shrink([false, true]).show(ui, |ui| {
         ui.set_width(WIDTH - 8.0);
@@ -232,7 +232,7 @@ fn contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, st: &mut Ui, first: bool) {
                         if soundboard::store(|s| s.want(Source::Guild(gid))) {
                             cx.cmd.send(Command::LoadSounds(Source::Guild(gid)));
                         }
-                        shown += sounds(ui, cx, &pal, &call, (n, &g.sounds, g.loaded), &st.played, &mut play, &mut star);
+                        shown += sounds(ui, cx, &pal, &call, (n, &g.sounds, g.loaded, g.source), &st.played, &mut play, &mut star);
                     }
                 }
                 _ => {
@@ -240,7 +240,7 @@ fn contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, st: &mut Ui, first: bool) {
                     if g.kind == Kind::Favorites && g.sounds.is_empty() {
                         note(ui, &pal, "Star a sound to keep it here.");
                     } else {
-                        shown += sounds(ui, cx, &pal, &call, (n, &g.sounds, g.loaded), &st.played, &mut play, &mut star);
+                        shown += sounds(ui, cx, &pal, &call, (n, &g.sounds, g.loaded, g.source), &st.played, &mut play, &mut star);
                     }
                 }
             }
@@ -256,17 +256,7 @@ fn contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, st: &mut Ui, first: bool) {
         if searching && shown == 0 {
             note(ui, &pal, "No sounds match your search.");
         }
-        if let Some(e) = &error {
-            ui.add_space(4.0);
-            note(ui, &pal, &format!("Could not load sounds: {e}"));
-            retry = ui.link("Try again").clicked();
-        }
     });
-    if retry {
-        soundboard::store(|s| s.error = None);
-        // Nothing is "asked" any more: the next pass sends the requests again.
-        soundboard::store(|s| s.requested.clear());
-    }
     if let Some(sound) = star {
         toggle_favorite(&mut cx.settings.favorite_sounds, sound.id);
         if let Err(e) = cx.settings.save() {
@@ -311,10 +301,20 @@ fn header_row(ui: &mut egui::Ui, pal: &Pal, title: &str, open: bool) -> bool {
 
 /// The rows of one group, two to a line. Returns how many were drawn.
 #[allow(clippy::too_many_arguments, reason = "one row loop; the picks go back to the caller")]
-fn sounds(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, call: &Info, (group, list, loaded): (usize, &[Sound], bool), played: &HashMap<Id, Instant>, play: &mut Option<Sound>, star: &mut Option<Sound>) -> usize {
+fn sounds(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, call: &Info, (group, list, loaded, source): (usize, &[Sound], bool, Option<Source>), played: &HashMap<Id, Instant>, play: &mut Option<Sound>, star: &mut Option<Sound>) -> usize {
     if list.is_empty() {
-        let error = soundboard::store(|s| s.error.is_some());
-        note(ui, pal, if loaded { "No sounds here yet." } else if error { "" } else { "Loading sounds…" });
+        let error = source.and_then(|src| soundboard::store(|s| s.errors.get(&src).cloned()));
+        match (loaded, error, source) {
+            (true, ..) => note(ui, pal, "No sounds here yet."),
+            (false, Some(e), Some(src)) => {
+                note(ui, pal, &format!("Could not load sounds: {e}"));
+                // Taking it out of "asked" and "failed" makes the next pass send the request again.
+                if ui.link("Try again").clicked() {
+                    soundboard::store(|s| (s.errors.remove(&src), s.requested.remove(&src)));
+                }
+            }
+            _ => note(ui, pal, "Loading sounds…"),
+        }
         return 0;
     }
     let col = (ui.available_width() - GAP) / 2.0;

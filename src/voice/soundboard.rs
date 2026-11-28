@@ -180,8 +180,8 @@ pub struct Store {
     pub guilds: HashMap<Id, Vec<Sound>>,
     /// Asked for (or answered); a failed one stays in until Try again clears the set.
     pub requested: HashSet<Source>,
-    /// The last failure, for the picker's empty state.
-    pub error: Option<String>,
+    /// The last failure of each source, for its group's empty state.
+    pub errors: HashMap<Source, String>,
 }
 
 impl Store {
@@ -229,13 +229,16 @@ impl Store {
     /// The answer to a request for `src`.
     pub fn answered(&mut self, src: Source, result: Result<Vec<Sound>, String>) {
         match (src, result) {
-            (Source::Defaults, Ok(list)) => (self.defaults, self.error) = (list, None),
+            (Source::Defaults, Ok(list)) => {
+                self.defaults = list;
+                self.errors.remove(&src);
+            }
             (Source::Guild(g), Ok(list)) => {
                 self.set_guild(g, list);
-                self.error = None;
+                self.errors.remove(&src);
             }
             // Stays "asked": only the user's Try again (`requested.clear()`) sends it once more.
-            (_, Err(e)) => self.error = Some(e),
+            (_, Err(e)) => _ = self.errors.insert(src, e),
         }
     }
 }
@@ -435,6 +438,10 @@ mod tests {
         assert!(!store(|s| s.want(Source::Guild(Id(90)))), "a failed request is not sent on its own");
         store(|s| s.requested.clear());
         assert!(store(|s| s.want(Source::Guild(Id(90)))), "Try again sends it once more");
+        // One source's failure survives another's success.
+        store(|s| s.answered(Source::Guild(Id(90)), Err("x".into())));
+        store(|s| s.answered(Source::Defaults, Ok(Vec::new())));
+        assert!(store(|s| s.errors.contains_key(&Source::Guild(Id(90))) && !s.errors.contains_key(&Source::Defaults)));
         forget();
     }
 
