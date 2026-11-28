@@ -25,6 +25,8 @@ pub(super) fn allowed(state: &AppState, guild_id: Id) -> Result<(), &'static str
 #[derive(Debug, Default)]
 pub(super) struct Draft {
     form: Option<RuleForm>,
+    /// A switch just flipped: drawn at its new value until the re-read lands.
+    switched: Option<(Id, bool)>,
 }
 
 /// Asks for the list; offline there is no backend, so a sample takes its place.
@@ -47,7 +49,10 @@ pub(super) fn fetch(cx: &mut UiCx<'_>, guild_id: Id) {
         cx.state.account.extras.apply(guild_id, ExtraKind::AutoMod, Ok(Extra::AutoMod(list)));
         return;
     }
-    cx.state.account.extras.start(guild_id, ExtraKind::AutoMod);
+    // After a write the shown list stays until the new one lands (no jump to "Loading…").
+    if !matches!(&cx.state.account.extras, x if x.guild_id == guild_id && matches!(x.automod, Some(Ok(_)))) {
+        cx.state.account.extras.start(guild_id, ExtraKind::AutoMod);
+    }
     cx.cmd.send(Command::Account(AccountCommand::FetchServerExtra { guild_id, kind: ExtraKind::AutoMod }));
 }
 
@@ -85,7 +90,9 @@ fn subtitle(r: &Rule) -> String {
 
 pub(super) fn automod(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     if settled(cx).is_some() {
-        cx.view.server_settings_ui.automod = Draft::default();
+        // A flipped switch stays drawn until the re-read shows it.
+        let switched = cx.view.server_settings_ui.automod.switched;
+        cx.view.server_settings_ui.automod = Draft { switched, ..Draft::default() };
         fetch(cx, guild_id);
     }
     let pal = Pal::new(cx.theme);
@@ -93,12 +100,16 @@ pub(super) fn automod(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     let state = &*cx.state;
     let check = allowed(state, guild_id);
     let status = op_state(state, cx.view.server_settings_ui.op).cloned();
-    let busy = matches!(status, Some(OpState::Pending));
+    // A delete asked about and cancelled leaves its op pending: only a save locks the editor.
+    let busy = matches!(status, Some(OpState::Pending)) && cx.view.server_settings_ui.op.is_some_and(|o| o.kind == OpKind::SaveAutoModRule);
     let list = match &state.account.extras {
         x if x.guild_id == guild_id => x.automod.as_ref(),
         _ => None,
     };
     let s = &mut cx.view.server_settings_ui;
+    if matches!(status, Some(OpState::Failed(_))) {
+        s.automod.switched = None;
+    }
     let (mut acts, mut retry, mut back) = (Vec::new(), false, false);
     page_title(ui, theme, "AutoMod");
     hint(ui, theme, "AutoMod checks messages and member profiles on its own. A rule can block what it finds, tell the moderators and time the member out.");
@@ -113,7 +124,7 @@ pub(super) fn automod(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         let roles: Vec<(Id, String)> = state.guild(guild_id).map_or_else(Vec::new, |g| sorted_roles(&g.roles).into_iter().filter(|r| r.id != guild_id).map(|r| (r.id, r.name.clone())).collect());
         let name = form.name.clone();
         ui.add_space(8.0);
-        back = button(ui, &pal, Btn::Ghost, "Back to rules", !busy).clicked();
+        back = button(ui, &pal, Btn::Ghost, "Back to rules", true).clicked();
         editor(ui, &pal, theme, form, &Lists { timeouts, alerts: &alerts, channels: &channels, roles: &roles }, busy);
         if let Some(OpState::Failed(e)) = &status {
             error_text(ui, theme, e);
@@ -136,7 +147,7 @@ pub(super) fn automod(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
             if go.clicked() {
                 acts.push(Act::Save(AccountCommand::SaveAutoModRule { guild_id, rule_id: form.id, body: form.body() }));
             }
-            back |= button(ui, &pal, Btn::Ghost, "Cancel", !busy).clicked();
+            back |= button(ui, &pal, Btn::Ghost, "Cancel", true).clicked();
             if let Some(rule_id) = form.id {
                 ui.add_space(16.0);
                 if button(ui, &pal, Btn::Danger, "Delete rule", !busy).clicked() {
@@ -212,7 +223,11 @@ pub(super) fn automod(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
 /// One rule of the list: name, what it does, its switch and Edit.
 #[allow(clippy::too_many_arguments, reason = "one row of the page, drawn with the page's own pieces")]
 fn rule_row(ui: &mut egui::Ui, pal: &Pal, r: &Rule, busy: bool, can: bool, guild_id: Id, acts: &mut Vec<Act>, draft: &mut Draft) {
-    let (mut on, mut edit) = (r.enabled, false);
+    let shown = draft.switched.filter(|s| s.0 == r.id).map_or(r.enabled, |s| s.1);
+    if draft.switched.is_some_and(|s| s.0 == r.id && s.1 == r.enabled) {
+        draft.switched = None;
+    }
+    let (mut on, mut edit) = (shown, false);
     egui::Sides::new().height(52.0).shrink_left().show(
         ui,
         |ui| {
@@ -230,10 +245,11 @@ fn rule_row(ui: &mut egui::Ui, pal: &Pal, r: &Rule, busy: bool, can: bool, guild
                 edit = vector_button(ui, pal, Icon::Edit, "Edit rule", 28.0, false, pal.text).clicked();
             }
             let resp = ui.add_enabled(can && !busy, |ui: &mut egui::Ui| switch(ui, pal, &mut on));
-            resp.on_hover_text(if r.enabled { "Turn this rule off" } else { "Turn this rule on" });
+            resp.on_hover_text(if shown { "Turn this rule off" } else { "Turn this rule on" });
         },
     );
-    if on != r.enabled {
+    if on != shown {
+        draft.switched = Some((r.id, on));
         acts.push(Act::Save(AccountCommand::SaveAutoModRule { guild_id, rule_id: Some(r.id), body: serde_json::json!({ "enabled": on }) }));
     }
     if edit {
