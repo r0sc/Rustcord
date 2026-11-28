@@ -24,6 +24,11 @@ pub(super) fn accessibility(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     let mut changed = false;
     ui.spacing_mut().slider_width = 320.0;
 
+    if cfg!(windows) {
+        section(ui, cx.theme, "Contrast");
+        hint(ui, cx.theme, "While Windows' High Contrast mode is on, Rustcord uses its High Contrast theme.");
+    }
+
     section(ui, cx.theme, "Saturation");
     let mut pct = (s.saturation * 100.0).round();
     let r = ui.add(Slider::new(&mut pct, 0.0..=100.0).step_by(5.0).fixed_decimals(0).suffix(" %"));
@@ -74,10 +79,6 @@ pub(super) fn accessibility(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
             changed |= ui.selectable_value(&mut s.message_group_spacing, px, RichText::new(format!("{px} px")).color(pal.text)).changed();
         }
     });
-
-    if cfg!(windows) {
-        hint(ui, cx.theme, "While Windows' High Contrast mode is on, Rustcord uses its High Contrast theme.");
-    }
 
     section(ui, cx.theme, "Motion");
     if switch_row(ui, cx.theme, "Reduced motion", Some(if cfg!(windows) { "No UI animations; animated avatars, emoji and effects only while hovered. Also on while Windows' Animation effects are off." } else { "No UI animations; animated avatars, emoji and effects only while hovered." }), &mut s.reduced_motion) {
