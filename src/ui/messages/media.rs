@@ -281,13 +281,15 @@ fn attachments(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
         let r = images::fit_image(ui, cx.images, &url, max, natural, animate)
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(&a.filename);
-        targets::note(ui.ctx(), r.rect, || Some(targets::Target::Media(Box::new(super::super::viewer::attachment_item(a)))));
+        let mut item = super::super::viewer::attachment_item(a);
+        item.hide_save = super::super::viewer::no_download(cx.state, msg.channel_id);
+        targets::note(ui.ctx(), r.rect, || Some(targets::Target::Media(Box::new(item.clone()))));
         // ImageZoom: a held click shows the lens instead of opening the image.
         if crate::plugins::media::image_zoom(ui, cx.images, &r, &url) {
             continue;
         }
         if r.clicked() {
-            open_viewer(ui.ctx(), cx, lc, msg, &super::super::viewer::attachment_item(a));
+            open_viewer(ui.ctx(), cx, lc, msg, &item);
         }
         if let Some(alt) = a.alt() {
             alt_badge(ui, &pal, &r, alt, chip, (msg.id, i));

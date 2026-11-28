@@ -712,6 +712,7 @@ fn error_card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, item: &MediaItem, rect: Rect
         Fail::Network => ("Video didn't load. Check your connection, then select Retry.", false, false, true),
         Fail::Gone => ("This video is no longer available.", true, false, false),
     };
+    let download = download && !item.hide_save;
     let inner = Rect::from_center_size(rect.center(), vec2((rect.width() - 32.0).max(80.0), 84.0_f32.min(rect.height())));
     let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::Center)));
     ui.spacing_mut().item_spacing = vec2(8.0, 12.0);
