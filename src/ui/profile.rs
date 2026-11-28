@@ -37,12 +37,36 @@ fn banner_id() -> egui::Id {
     egui::Id::unique("rc_profile_card_banner")
 }
 
+fn note_focus_id() -> egui::Id {
+    egui::Id::unique("rc_profile_card_note_focus")
+}
+
+/// User menu > Add note: the popout card of `user` at `at`, its Note box focused as soon as the
+/// profile has loaded (the box only exists then). An open card of that user stays open.
+pub(super) fn open_for_note(cx: &mut UiCx<'_>, ctx: &egui::Context, user: Id, guild_id: Option<Id>, at: egui::Pos2) {
+    ctx.data_mut(|d| d.insert_temp(note_focus_id(), user));
+    if !cx.view.profile_card.is_some_and(|p| p.user_id == user) {
+        cx.view.profile_card = Some(super::ProfileTarget { user_id: user, guild_id, anchor: at, pivot: Align2::LEFT_TOP });
+    }
+}
+
+/// True once for the card of `user` that "Add note" opened.
+fn take_note_focus(ctx: &egui::Context, user: Id) -> bool {
+    let asked = ctx.data(|d| d.get_temp::<Id>(note_focus_id())) == Some(user);
+    if asked {
+        ctx.data_mut(|d| d.remove::<Id>(note_focus_id()));
+    }
+    asked
+}
+
 pub fn show_popup(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     super::friends::ask_stranger(cx);
     flush_dm(ctx, cx);
     demo_roles(cx);
+    demo_note(ctx, cx);
     let seen_id = egui::Id::unique("rc_profile_card_seen");
     let Some(t) = cx.view.profile_card else {
+        ctx.data_mut(|d| d.remove::<Id>(note_focus_id()));
         // Just closed: a note still being typed is saved like on blur; the banner texture goes
         // too, unless the full profile of that user now shows it.
         if let Some(((user, ..), _)) = ctx.data_mut(|d| d.remove_temp::<Option<Seen>>(seen_id)).flatten() {
@@ -390,7 +414,11 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user: &User, member: Op
                 }
                 if let Some(note) = note {
                     section(ui, pal, "Note");
+                    let field = ui.next_auto_id();
                     profile_modal::note_field(ui, cx, user.id, &note);
+                    if take_note_focus(ui.ctx(), user.id) {
+                        ui.memory_mut(|m| m.request_focus(field));
+                    }
                 }
             });
         }
@@ -958,6 +986,24 @@ fn actions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, (user_id, name): (Id
     });
 }
 
+/// `RUSTCORD_OFFLINE=1 RUSTCORD_NAV_DEMO=note:<user id>`: once, as if "Add note" were clicked for that
+/// person, with a loaded profile and no note yet (no request).
+fn demo_note(ctx: &egui::Context, cx: &mut UiCx<'_>) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    let Some(user) = super::sidebar::nav_demo_value("note").and_then(|v| v.parse().ok()).map(Id) else { return };
+    if ONCE.is_completed() || std::env::var_os("RUSTCORD_OFFLINE").is_none() {
+        return;
+    }
+    let Some(u) = cx.state.users.get(&user).cloned() else { return };
+    ONCE.call_once(|| {
+        let guild_id = cx.state.selected_guild;
+        let profile = crate::model::UserProfile { user: u, ..Default::default() };
+        let entry = crate::state::social::ProfileEntry { user_id: user, guild_id, fetched: std::time::Instant::now(), loading: false, result: Some(Ok(Box::new(profile))) };
+        cx.state.social.profiles.push_back(entry);
+        open_for_note(cx, ctx, user, guild_id, pos2(480.0, 140.0));
+    });
+}
+
 /// `RUSTCORD_OFFLINE=1 RUSTCORD_MSG_DEMO=card-roles`: I hold Manage Roles in the open server with two roles
 /// and a third to give, so my own card shows the role controls (once; no request).
 fn demo_roles(cx: &mut UiCx<'_>) {
@@ -1131,6 +1177,15 @@ pub(super) fn cover_uv(tex: Vec2, target: Vec2) -> Rect {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn add_note_focuses_the_box_of_that_person_once() {
+        let ctx = egui::Context::default();
+        ctx.data_mut(|d| d.insert_temp(note_focus_id(), Id(7)));
+        assert!(!take_note_focus(&ctx, Id(8)), "another person's card");
+        assert!(take_note_focus(&ctx, Id(7)));
+        assert!(!take_note_focus(&ctx, Id(7)), "only once");
+    }
+
     use super::*;
 
 

@@ -14,9 +14,24 @@ pub fn user_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id) {
     }
     call_items(ui, cx, user);
     invite_submenu(ui, cx, user);
+    note_row(ui, cx, user);
     name_submenu(ui, cx, user);
     relationship_items(ui, cx, user, ContextLocation::ContextMenu);
     group_owner_items(ui, cx, user);
+}
+
+/// Add note / Edit note: the popout card of that person with the Note box focused. Not inside
+/// their full profile, which has the box in view.
+fn note_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id) {
+    if matches!(cx.view.modal, Some(Modal::Profile { user_id, .. }) if user_id == user) {
+        return;
+    }
+    let guild = cx.state.selected_guild;
+    let has = cx.state.profile(user, guild).and_then(|e| e.result.as_ref()?.as_ref().ok()?.note.clone()).is_some_and(|n| !n.is_empty());
+    if menu_item(ui, if has { "Edit note" } else { "Add note" }, MenuIcon::Icon(Icon::Edit), cx.theme.colors.text.to_color32()) {
+        let at = ui.ctx().input(|i| i.pointer.latest_pos()).unwrap_or(ui.min_rect().left_top());
+        super::super::profile::open_for_note(cx, ui.ctx(), user, guild, at);
+    }
 }
 
 /// The open group DM, when I own it and `user` is one of its other members.
