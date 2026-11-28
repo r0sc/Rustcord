@@ -29,6 +29,7 @@ pub mod markdown;
 pub mod members;
 pub mod messages;
 pub mod motion;
+pub mod onboarding;
 pub mod overlay;
 pub mod pickers;
 pub mod pins;
@@ -1679,6 +1680,7 @@ pub fn show_modals(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             }
         }
     }
+    onboarding::show(ctx, cx);
     confirm_dialog(ctx, cx);
 }
 

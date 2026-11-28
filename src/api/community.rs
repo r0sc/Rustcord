@@ -17,6 +17,8 @@ use serde_json::{Value, json};
 
 mod events;
 pub use events::{Cover, EventDraft, check_draft};
+mod onboarding;
+pub use onboarding::{Choice, Onboarding, Prompt, answer_problem, answers_body};
 
 /// The longest timeout Discord takes: 28 days.
 pub const MAX_TIMEOUT_SECS: u32 = 28 * 86_400;

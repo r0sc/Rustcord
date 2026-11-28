@@ -12,6 +12,8 @@ use std::sync::{Mutex, PoisonError};
 
 mod events;
 pub use events::{EventChange, EventsSlot, can_create_events, can_manage_event};
+mod onboarding;
+pub use onboarding::OnboardingSlot;
 
 /// One change of a member's voice state (`PATCH /guilds/{g}/members/{u}`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +80,11 @@ pub enum CommunityCommand {
     SaveEvent { guild_id: Id, old: Option<Box<ScheduledEvent>>, draft: Box<EventDraft>, reply: Reply },
     /// Start, end or cancel an event; it shows through the gateway, a failure as a toast.
     ChangeEvent { guild_id: Id, event_id: Id, change: EventChange },
+    /// Load a server's onboarding questions and my answers (a click on Channels & roles, or a
+    /// server just joined).
+    Onboarding { guild_id: Id, slot: OnboardingSlot },
+    /// Send my picked options (`body` from `answers_body`); `reply` says how it ended.
+    SaveOnboarding { guild_id: Id, body: serde_json::Value, reply: Reply },
 }
 
 /// Writes the answer of a request into the `reply` the UI waits on and wakes it.
@@ -177,6 +184,28 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
             EventChange::End => rest(session, sink, move |api| async move { api.set_event_status(guild_id, event_id, event_status::COMPLETED).await }, failed("Could not end the event")),
             EventChange::Cancel => rest(session, sink, move |api| async move { api.cancel_event(guild_id, event_id).await }, failed("Could not cancel the event")),
         },
+        C::Onboarding { guild_id, slot } => {
+            let (questions, wake) = (slot.clone(), sink.clone());
+            rest(session, sink, move |api| async move { api.onboarding(guild_id).await }, move |r| {
+                put(&questions, |v| v.onboarding = r.into());
+                wake.wake();
+                None
+            });
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.onboarding_answers(guild_id).await }, move |r| {
+                put(&slot, |v| v.answers = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::SaveOnboarding { guild_id, body, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.save_onboarding_answers(guild_id, body).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r));
+                wake.wake();
+                None
+            });
+        }
         C::ModView { guild_id, user_id, slot } => {
             let (member_slot, wake) = (slot.clone(), sink.clone());
             rest(session, sink, move |api| async move { api.mod_member(guild_id, user_id).await }, move |r| {
@@ -279,7 +308,7 @@ impl CommunityCommand {
             C::ModView { guild_id, .. } => can_mod_view(s, *guild_id),
             C::SaveEvent { guild_id, old, .. } => events::can_save(s, *guild_id, old.as_ref().map(|e| e.id)),
             C::ChangeEvent { guild_id, event_id, .. } => events::can_save(s, *guild_id, Some(*event_id)),
-            C::InviteFriend { .. } | C::Events { .. } | C::Interested { .. } => Ok(()),
+            C::InviteFriend { .. } | C::Events { .. } | C::Interested { .. } | C::Onboarding { .. } | C::SaveOnboarding { .. } => Ok(()),
         }
     }
 }

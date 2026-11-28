@@ -3,6 +3,7 @@ use super::*;
 pub(super) mod events;
 mod pills;
 pub(super) mod reorder;
+mod rows;
 
 // Channel / DM list
 // ---------------------------------------------------------------------------
@@ -150,6 +151,7 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         drop_muted(cx.state, &mut items);
     }
     events::entry(ui, cx, guild_id);
+    rows::onboarding_entry(ui, cx, guild_id);
     if items.is_empty() {
         empty_state(ui, cx, 12.0, "No visible channels");
         return;
