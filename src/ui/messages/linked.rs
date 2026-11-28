@@ -29,7 +29,7 @@ pub(super) fn tag(ui: &mut egui::Ui, pal: &Pal, h: f32, roles: &[Role]) {
             ui.spacing_mut().item_spacing.y = 6.0;
             ui.label(RichText::new(if roles.len() == 1 { "Linked role" } else { "Linked roles" }).family(bold_family()).size(pal.size + 1.0).color(pal.text));
             for r in roles {
-                ui.label(RichText::new(&r.name).family(bold_family()).color(if r.color != 0 { rgb(r.color) } else { pal.text }));
+                ui.label(RichText::new(&r.name).family(bold_family()).color(if r.color != 0 { crate::theme::readable_on(rgb(r.color), pal.tk.raised) } else { pal.text }));
             }
             ui.add(Label::new(RichText::new(if roles.len() == 1 { "A server gives this role to members whose connected accounts pass its checks, such as account age or data from an app." } else { "A server gives these roles to members whose connected accounts pass their checks, such as account age or data from an app." }).color(pal.muted)).wrap());
             ui.add(Label::new(RichText::new("Discord doesn't tell other members which checks someone passed.").size(pal.meta()).color(pal.muted)).wrap());
