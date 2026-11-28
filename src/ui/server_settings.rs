@@ -407,6 +407,10 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
     };
     cx.view.server_settings = Some((guild_id, page));
     enter(cx, guild_id, page);
+    // An answer that landed after the page was left must not keep the webhook tokens.
+    if page != Page::Webhooks {
+        webhooks::forget(&mut cx.state.account.extras);
+    }
     let (mut pick, mut tab, mut delete, mut delete_server) = (None, None, false, false);
     let asking = delete_open(ui.ctx(), guild_id);
     let close_now = settings_layer(
