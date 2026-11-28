@@ -12,13 +12,14 @@ use egui::{Rect, Role, Sense, WidgetInfo, pos2, vec2};
 /// How long a preview stays (it stays while the pointer rests on it).
 const SHOWN_FOR: f64 = 6.0;
 /// The fade-out at the end.
-const FADE: f64 = 0.25;
+const FADE: f32 = 0.25;
+/// The name shown while Streamer Mode hides personal information.
+const HIDDEN: &str = "New message";
 const MAX_SHOWN: usize = 3;
 const W: f32 = 300.0;
 const H: f32 = 52.0;
 /// A message older than this when it is first seen is history that just loaded, not news.
 const NEW_WITHIN_MS: u64 = 10_000;
-const DISCORD_EPOCH_MS: u64 = 1_420_070_400_000;
 const TEXT_MAX: usize = 160;
 
 #[derive(Default)]
@@ -39,11 +40,6 @@ struct Item {
     until: f64,
 }
 
-/// When the message was sent (ms since the Unix epoch), from its id.
-fn sent_ms(id: Id) -> u64 {
-    (id.0 >> 22) + DISCORD_EPOCH_MS
-}
-
 /// The messages after `seen` that deserve a preview, oldest first: just sent, somebody else's, a
 /// plain message or a reply, not from someone I blocked or ignored.
 fn fresh(msgs: &[Message], seen: Id, now_ms: u64, me: Option<Id>, hides: impl Fn(Id) -> bool) -> Vec<&Message> {
@@ -51,15 +47,16 @@ fn fresh(msgs: &[Message], seen: Id, now_ms: u64, me: Option<Id>, hides: impl Fn
         .iter()
         .rev()
         .take_while(|m| m.id > seen)
-        .filter(|m| matches!(m.kind, 0 | 19) && Some(m.author.id) != me && !hides(m.author.id) && now_ms.saturating_sub(sent_ms(m.id)) < NEW_WITHIN_MS)
+        .filter(|m| matches!(m.kind, 0 | 19) && Some(m.author.id) != me && !hides(m.author.id) && now_ms.saturating_sub(m.id.timestamp_ms()) < NEW_WITHIN_MS)
         .collect();
     out.reverse();
     out
 }
 
-/// One line: the text with its line breaks as spaces, or what the message carries instead.
-fn summary(m: &Message) -> String {
-    let text: String = m.content.split_whitespace().collect::<Vec<_>>().join(" ");
+/// One line: `body` (the text with mentions resolved and spoilers masked) with its line breaks as
+/// spaces, or what the message carries instead.
+fn summary(m: &Message, body: &str) -> String {
+    let text: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
     let text = match (text.is_empty(), m.attachments.len()) {
         (false, _) => text,
         (true, 0) if !m.embeds.is_empty() => "Sent an embed".to_owned(),
@@ -91,8 +88,9 @@ pub(super) fn sync(cx: &mut UiCx<'_>, ch: Id, now: f64, show_new: bool) {
     let mut added = Vec::new();
     if show_new {
         for m in fresh(msgs, seen, now_ms, me, |u| cx.state.hides_author(u)) {
-            let name = if hide { "New message".to_owned() } else { cx.state.member_display_name(m.guild_id, &m.author, m.member.as_ref()) };
-            let (avatar, text) = if hide { (None, String::new()) } else { (Some(crate::ui::images::user_avatar_url(m.guild_id, &m.author, m.member.as_ref(), 64, false)), summary(m)) };
+            let name = if hide { HIDDEN.to_owned() } else { cx.state.member_display_name(m.guild_id, &m.author, m.member.as_ref()) };
+            let body = if m.content.trim().is_empty() { String::new() } else { crate::ui::messages::preview_text(cx.state, m) };
+            let (avatar, text) = if hide { (None, String::new()) } else { (Some(crate::ui::images::user_avatar_url(m.guild_id, &m.author, m.member.as_ref(), 64, false)), summary(m, &body)) };
             added.push(Item { id: m.id, user: m.author.id, name, avatar, text, from: now, until: now + SHOWN_FOR });
         }
     }
@@ -118,6 +116,8 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, stage: Rect) {
     let mut open_chat = false;
     let mut next = f64::MAX;
     let mut hovered = Vec::new();
+    // Reduced motion: no fade, the card is gone at its time.
+    let fade = f64::from(crate::ui::motion::secs(&ctx, FADE));
     egui::Area::new(egui::Id::unique("rc_call_previews"))
         .order(egui::Order::Middle)
         .fixed_pos(pos2(stage.right() - 28.0 - W, stage.top() + 12.0))
@@ -125,21 +125,23 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, stage: Rect) {
             ui.spacing_mut().item_spacing.y = 8.0;
             for item in cx.view.call_ui.previews.list.iter().rev() {
                 let enter = crate::ui::motion::since(&ctx, item.from, crate::ui::motion::BASE);
-                let out = ((item.until - now) / FADE).clamp(0.0, 1.0) as f32;
+                let out = if fade > 0.0 { ((item.until - now) / fade).clamp(0.0, 1.0) as f32 } else { 1.0 };
                 let (rect, resp) = ui.allocate_exact_size(vec2(W, H), Sense::click());
                 let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                let label = if item.text.is_empty() { format!("New message from {}", item.name) } else { format!("New message from {}: {}", item.name, item.text) };
+                let label = if item.name == HIDDEN { HIDDEN.to_owned() } else if item.text.is_empty() { format!("New message from {}", item.name) } else { format!("New message from {}: {}", item.name, item.text) };
                 resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
                 if resp.hovered() || resp.has_focus() {
                     hovered.push(item.id);
                 }
                 open_chat |= resp.clicked();
-                next = next.min(item.until);
+                next = next.min(if now < item.until - fade { item.until - fade } else { now });
                 let a = enter * out;
                 let rect = rect.translate(vec2(0.0, 8.0 * (1.0 - enter)));
                 let card = ui.painter().clone();
                 let fill = if resp.hovered() || resp.has_focus() { BUTTON.lerp_to_gamma(egui::Color32::WHITE, 0.06) } else { BUTTON };
                 card.rect_filled(rect, 10, fill.gamma_multiply(a));
+                let edge = if crate::theme::is_high_contrast(&cx.theme.colors) { FG_MUTED } else { cx.theme.tokens().rule };
+                card.rect_stroke(rect, 10, egui::Stroke::new(1.0, edge.gamma_multiply(a)), egui::StrokeKind::Inside);
                 if resp.has_focus() {
                     card.rect_stroke(rect, 10, egui::Stroke::new(2.0, cx.theme.tokens().focus.gamma_multiply(a)), egui::StrokeKind::Inside);
                 }
@@ -168,6 +170,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, stage: Rect) {
         cx.view.call_ui.chat = true;
         cx.view.call_ui.previews.list.clear();
     } else if next < f64::MAX {
+        // Frames at the start of the fade and all through it; at rest nothing repaints.
         ctx.request_repaint_after(std::time::Duration::from_secs_f64((next - now).max(0.0)));
     }
 }
@@ -183,12 +186,12 @@ mod tests {
 
     /// A snowflake for `ms` since the Unix epoch.
     fn flake(ms: u64, n: u64) -> u64 {
-        ((ms - DISCORD_EPOCH_MS) << 22) | n
+        ((ms - Id::DISCORD_EPOCH_MS) << 22) | n
     }
 
     #[test]
     fn only_new_plain_messages_of_others_show() {
-        let now = DISCORD_EPOCH_MS + 1_000_000_000;
+        let now = Id::DISCORD_EPOCH_MS + 1_000_000_000;
         let msgs = vec![
             msg(flake(now - 60_000, 0), 5, 0, "old"),
             msg(flake(now - 3_000, 1), 5, 0, "hello"),
@@ -205,14 +208,16 @@ mod tests {
 
     #[test]
     fn a_summary_is_one_line_and_names_what_is_attached() {
-        assert_eq!(summary(&msg(1, 1, 0, "a\n\nb   c")), "a b c");
+        assert_eq!(summary(&msg(1, 1, 0, ""), "a
+
+b   c"), "a b c");
         let mut m = msg(1, 1, 0, "");
-        assert_eq!(summary(&m), "");
+        assert_eq!(summary(&m, ""), "");
         m.attachments = vec![Attachment::default()];
-        assert_eq!(summary(&m), "Sent an attachment");
+        assert_eq!(summary(&m, ""), "Sent an attachment");
         m.attachments = vec![Attachment::default(), Attachment::default()];
-        assert_eq!(summary(&m), "Sent 2 attachments");
-        let long = summary(&msg(1, 1, 0, &"x".repeat(500)));
+        assert_eq!(summary(&m, ""), "Sent 2 attachments");
+        let long = summary(&msg(1, 1, 0, ""), &"x".repeat(500));
         assert_eq!(long.chars().count(), TEXT_MAX + 1);
         assert!(long.ends_with('…'));
     }

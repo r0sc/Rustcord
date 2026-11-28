@@ -22,7 +22,9 @@ use std::time::Instant;
 /// in, two messages arrive in the call's channel: the new message previews).
 /// `RUSTCORD_CALL_DEMO` lists `flag` (offline demos only).
 pub(in crate::ui) fn demo_wants(flag: &str) -> bool {
-    std::env::var_os("RUSTCORD_OFFLINE").is_some() && std::env::var("RUSTCORD_CALL_DEMO").is_ok_and(|f| f.split(',').any(|x| x.trim() == flag))
+    static FLAGS: OnceLock<String> = OnceLock::new();
+    let flags = FLAGS.get_or_init(|| if std::env::var_os("RUSTCORD_OFFLINE").is_some() { std::env::var("RUSTCORD_CALL_DEMO").unwrap_or_default() } else { String::new() });
+    flags.split(',').any(|x| x.trim() == flag)
 }
 
 pub(in crate::ui) fn demo(cx: &mut UiCx<'_>) {
