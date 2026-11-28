@@ -4,7 +4,7 @@ mod audio;
 pub(in crate::ui) mod filter;
 mod mosaic;
 mod spoiler;
-mod super_react;
+pub(super) mod super_react;
 mod textfile;
 
 /// Attachments, stickers and embeds, filtered by Settings > Chat.

@@ -2684,6 +2684,11 @@ fn reactions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, ms
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
         for r in &msg.reactions {
+            // Super Reactions have their own pills (media/super_react.rs).
+            let normal = media::super_react::normal_count(r);
+            if normal == 0 && !r.me {
+                continue;
+            }
             let name = r.emoji.name.clone().unwrap_or_default();
             let animate = r.emoji.animated && (lc.animate_always || hovered);
             let anim_url = animate.then(|| cdn::reaction_emoji_url(&r.emoji, 48)).flatten();
@@ -2692,7 +2697,7 @@ fn reactions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, ms
             let tip = shortcode_label(&name).filter(|_| r.emoji.id.is_none()).unwrap_or_else(|| label.clone());
             let pop = pop_key(msg.id, &r.emoji);
             let s = super::motion::popped(ui.ctx(), pop);
-            let resp = super::motion::scaled(ui, pop, s, |ui| reaction_chip(ui, &pal, tex, &label, &r.count.to_string(), r.me)).on_hover_text(tip);
+            let resp = super::motion::scaled(ui, pop, s, |ui| reaction_chip(ui, &pal, tex, &label, &normal.max(u32::from(r.me)).to_string(), r.me)).on_hover_text(tip);
             // Removing my own reaction, or joining an existing one, never needs ADD_REACTIONS.
             if resp.clicked() && (r.me || lc.can_react || lc.can_add_existing) {
                 react(ui.ctx(), cx, lc.ch, msg.id, r.emoji.clone(), r.me);

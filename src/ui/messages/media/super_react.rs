@@ -17,6 +17,12 @@ fn burst_count(r: &Reaction) -> u32 {
     r.count_details.burst.max(u32::from(r.me_burst))
 }
 
+/// What the ordinary chip counts: the reactions that are not Super Reactions (`count` when the
+/// details are missing).
+pub(in crate::ui::messages) fn normal_count(r: &Reaction) -> u32 {
+    r.count.saturating_sub(r.count_details.burst)
+}
+
 /// Whether a click may add my Super Reaction: Nitro, and a reaction right in this channel (an emoji
 /// already on the message needs only `add_existing`).
 fn may_add(premium_type: u8, can_react: bool, can_add_existing: bool) -> bool {
@@ -118,6 +124,14 @@ mod tests {
         assert_eq!(shown, [("b".to_owned(), 3), ("c".to_owned(), 1)]);
         // Mine counts at least once even before the count catches up.
         assert_eq!(burst_count(&reaction("d", 0, 0, true)), 1);
+    }
+
+    #[test]
+    fn the_ordinary_chip_leaves_out_the_super_reactions() {
+        assert_eq!(normal_count(&reaction("b", 1, 3, false)), 1);
+        assert_eq!(normal_count(&reaction("c", 0, 1, true)), 0);
+        let old = Reaction { count: 4, ..Default::default() };
+        assert_eq!(normal_count(&old), 4, "no details: the whole count");
     }
 
     #[test]
