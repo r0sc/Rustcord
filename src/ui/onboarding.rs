@@ -3,9 +3,14 @@
 //! the entry above the channel list, with Browse channels listing what the server shows by
 //! default and what each answer adds. Every request is one click or one join: the questions are
 //! fetched when the dialog opens (`CommunityCommand::Onboarding`), the answers are sent once,
-//! when I press Finish or Save (`SaveOnboarding`); nothing is answered for me.
+//! when I press Finish or Save (`SaveOnboarding`); nothing is answered for me. The Server guide
+//! (`guide`) lives beside it.
 //! Test hook: `RUSTCORD_NAV_DEMO=onboarding` (Channels & roles), `onboarding-join` (the join
 //! dialog), `onboarding-browse` (Browse channels): fixture questions in the open server, nothing sent.
+
+mod guide;
+
+pub use guide::{entry_shown as guide_entry_shown, open_guide, show_guide};
 
 use super::icons::{self, Icon};
 use super::images::ImageCache;
@@ -79,11 +84,17 @@ fn is_community(cx: &UiCx<'_>, guild_id: Id) -> bool {
 /// Does the Channels & roles entry show for this server: a community whose onboarding is not
 /// known to be empty (a first click finds out).
 pub fn entry_shown(ctx: &egui::Context, cx: &UiCx<'_>, guild_id: Id) -> bool {
-    is_community(cx, guild_id) && ctx.data(|d| d.get_temp::<HashMap<Id, bool>>(known_id())).is_none_or(|m| m.get(&guild_id) != Some(&false))
+    is_community(cx, guild_id) && !known_hidden(ctx, known_id(), guild_id)
 }
 
-fn remember(ctx: &egui::Context, guild_id: Id, useful: bool) {
-    ctx.data_mut(|d| d.get_temp_mut_or_default::<HashMap<Id, bool>>(known_id()).insert(guild_id, useful));
+/// Has a click on this entry found nothing behind it (`keep_known` false) for the server?
+fn known_hidden(ctx: &egui::Context, id: egui::Id, guild_id: Id) -> bool {
+    ctx.data(|d| d.get_temp::<HashMap<Id, bool>>(id)).is_some_and(|m| m.get(&guild_id) == Some(&false))
+}
+
+/// Remembers for the session whether an entry has anything behind it.
+fn keep_known(ctx: &egui::Context, id: egui::Id, guild_id: Id, useful: bool) {
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<HashMap<Id, bool>>(id).insert(guild_id, useful));
 }
 
 /// Opens the dialog and asks for the questions and my answers (two requests, one per part).
@@ -123,6 +134,7 @@ pub fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     watch_joins(ctx, cx);
     demo(ctx, cx);
     dialog(ctx, cx);
+    show_guide(ctx, cx);
 }
 
 enum Act {
@@ -139,7 +151,7 @@ fn poll(ctx: &egui::Context, cx: &mut UiCx<'_>, d: &mut Dialog) {
     };
     match questions {
         Fetch::Ready(o) => {
-            remember(ctx, d.guild_id, o.is_useful());
+            keep_known(ctx, known_id(), d.guild_id, o.is_useful());
             d.onboarding = Some(o);
         }
         Fetch::Failed(e) => d.load_error = Some(e),
@@ -358,8 +370,8 @@ fn effect_text(roles: &[String], channels: &[String]) -> String {
 }
 
 /// An emoji of an option at `c`: the custom image, or the unicode text.
-fn paint_emoji(ui: &egui::Ui, images: &mut ImageCache, ch: &Choice, c: egui::Pos2, pal: &Pal) {
-    match ch.emoji() {
+fn paint_emoji(ui: &egui::Ui, images: &mut ImageCache, emoji: (Option<Id>, Option<&str>), c: egui::Pos2, pal: &Pal) {
+    match emoji {
         (Some(id), _) => {
             if let Some(tex) = images.get(ui.ctx(), &cdn::emoji_url(id, false, 48), 48, false) {
                 egui::Image::from_texture(tex).paint_at(ui, Rect::from_center_size(c, Vec2::splat(24.0)));
@@ -394,7 +406,7 @@ fn option_row(ui: &mut egui::Ui, images: &mut ImageCache, pal: &Pal, c: &Choice,
         paint_checkbox(ui.painter(), &pal.tk, mark, on, radius / 2.0);
     }
     if has_emoji {
-        paint_emoji(ui, images, c, pos2(mark.right() + 12.0 + 12.0, rect.center().y), pal);
+        paint_emoji(ui, images, c.emoji(), pos2(mark.right() + 12.0 + 12.0, rect.center().y), pal);
     }
     let text_h = title.size().y + desc.as_ref().map_or(0.0, |g| g.size().y + 2.0);
     let top = rect.center().y - text_h / 2.0;
@@ -551,7 +563,7 @@ fn demo(ctx: &egui::Context, cx: &mut UiCx<'_>) {
                 },
             ],
         };
-        remember(ctx, guild_id, true);
+        keep_known(ctx, known_id(), guild_id, true);
         // The fixture's server is no community: give it a rules channel so the entry shows.
         let rules = channels.first().copied();
         if let Some(g) = cx.state.guilds.iter_mut().find(|g| g.id == guild_id) {

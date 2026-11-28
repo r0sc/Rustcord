@@ -12,6 +12,8 @@ use std::sync::{Mutex, PoisonError};
 
 mod events;
 pub use events::{EventChange, EventsSlot, can_create_events, can_manage_event};
+mod guide;
+pub use guide::GuideSlot;
 mod onboarding;
 pub use onboarding::OnboardingSlot;
 
@@ -85,6 +87,8 @@ pub enum CommunityCommand {
     Onboarding { guild_id: Id, slot: OnboardingSlot },
     /// Send my picked options (`body` from `answers_body`); `reply` says how it ended.
     SaveOnboarding { guild_id: Id, body: serde_json::Value, reply: Reply },
+    /// Load a server's Server guide (a click on its entry).
+    Guide { guild_id: Id, slot: GuideSlot },
 }
 
 /// Writes the answer of a request into the `reply` the UI waits on and wakes it.
@@ -194,6 +198,14 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
             let wake = sink.clone();
             rest(session, sink, move |api| async move { api.onboarding_answers(guild_id).await }, move |r| {
                 put(&slot, |v| v.answers = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::Guide { guild_id, slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.server_guide(guild_id).await }, move |r| {
+                put(&slot, |v| *v = r.into());
                 wake.wake();
                 None
             });
@@ -308,7 +320,7 @@ impl CommunityCommand {
             C::ModView { guild_id, .. } => can_mod_view(s, *guild_id),
             C::SaveEvent { guild_id, old, .. } => events::can_save(s, *guild_id, old.as_ref().map(|e| e.id)),
             C::ChangeEvent { guild_id, event_id, .. } => events::can_save(s, *guild_id, Some(*event_id)),
-            C::InviteFriend { .. } | C::Events { .. } | C::Interested { .. } | C::Onboarding { .. } | C::SaveOnboarding { .. } => Ok(()),
+            C::InviteFriend { .. } | C::Events { .. } | C::Interested { .. } | C::Onboarding { .. } | C::SaveOnboarding { .. } | C::Guide { .. } => Ok(()),
         }
     }
 }

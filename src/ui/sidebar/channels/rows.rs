@@ -1,5 +1,5 @@
-//! Entry rows above the categories that open a dialog: Channels & roles (onboarding) of a
-//! community that has it. They look like the Events row; a click opens the dialog, which asks
+//! Entry rows above the categories that open a dialog: Channels & roles (onboarding) and the
+//! Server guide of a community that has them. They look like the Events row; a click opens the dialog, which asks
 //! the server for its content (nothing is fetched before).
 
 use super::*;
@@ -36,5 +36,15 @@ pub(super) fn onboarding_entry(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: I
     }
     if row(ui, cx, "onboarding", Icon::Directory, "Channels & roles").clicked() {
         onboarding::open(ui.ctx(), cx, guild_id);
+    }
+}
+
+/// The Server guide, for a community whose guide is not known to be empty.
+pub(super) fn guide_entry(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
+    if !onboarding::guide_entry_shown(ui.ctx(), cx, guild_id) {
+        return;
+    }
+    if row(ui, cx, "guide", Icon::Bulb, "Server guide").clicked() {
+        onboarding::open_guide(ui.ctx(), cx, guild_id);
     }
 }
