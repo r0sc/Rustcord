@@ -148,6 +148,8 @@ pub(crate) enum Icon {
     // Badges in chat (ShowBadgesInChat).
     Bug,
     Code,
+    /// A raised hand: asking to speak on a stage.
+    Hand,
 }
 
 /// Small mark at the bottom right of a channel icon: private (`Lock`) or age-restricted
@@ -160,7 +162,7 @@ pub(crate) enum Badge {
 
 impl Icon {
     /// Every icon, in declaration order (the icon sheet hook, tests).
-    pub(crate) const ALL: [Icon; 114] = {
+    pub(crate) const ALL: [Icon; 115] = {
         use Icon::*;
         [
             Text, Voice, Announcement, Stage, Forum, Media, Thread, Rules, Directory, Playing, Listening, Streaming, Watching, Competing, Mic, MicOff, Headphones,
@@ -169,7 +171,7 @@ impl Icon {
             SplitView, File, Attach, Hourglass, Key, Desktop, Card, Video, Eye, EyeOff, Lock, Unlock, Boost, Clock, Star, Crown, Globe, Info, Poll, Quest, Orb, Gift, Verified, Partnered, BoostTier1, BoostTier2, BoostTier3, Play, Pause, Next, Download, VoiceOff, Expand, Collapse, ArrowLeft, ArrowRight, ChevronUp,
             ChevronDown,
             ChevronLeft, ChevronRight, Smile, Leaf, Food, Ball, Car, Bulb, Heart, Flag,
-            Palette, Accessibility, Keyboard, Puzzle, Bug, Code,
+            Palette, Accessibility, Keyboard, Puzzle, Bug, Code, Hand,
         ]
     };
 
@@ -887,6 +889,14 @@ fn draw(k: &mut Pen, icon: Icon, locked: bool) {
             k.line(&[(10.0, 5.75), (8.5, 3.5)]);
             k.line(&[(14.0, 5.75), (15.5, 3.5)]);
         }
+        // An open hand: four fingers, a palm and a thumb, solid.
+        Hand => {
+            for (x, top) in [(9.0, 6.0), (12.0, 4.0), (15.0, 5.0), (18.0, 8.0)] {
+                k.line(&[(x, top), (x, 12.0)]);
+            }
+            k.rrect(7.5, 11.0, 19.5, 20.0, 4.0);
+            k.line(&[(5.0, 11.5), (8.5, 16.5)]);
+        }
         Code => {
             k.line(&[(8.0, 6.5), (3.0, 12.0), (8.0, 17.5)]);
             k.line(&[(16.0, 6.5), (21.0, 12.0), (16.0, 17.5)]);
@@ -1420,8 +1430,8 @@ mod tests {
         assert_eq!(guild_mark(&[], 1).map(|m| m.0), Some(Icon::BoostTier1));
         assert_eq!(guild_mark(&[], 0), None);
         assert_eq!(guild_mark(&[], 4), None, "no such level");
-        // `ALL` lists every variant in order (`Code` stays last).
-        assert_eq!(Icon::ALL.len(), Icon::Code as usize + 1);
+        // `ALL` lists every variant in order (`Hand` stays last).
+        assert_eq!(Icon::ALL.len(), Icon::Hand as usize + 1);
         assert!(Icon::ALL.iter().enumerate().all(|(i, x)| *x as usize == i));
     }
 }

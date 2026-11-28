@@ -277,14 +277,16 @@ fn audience(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, aud: &[Tile], area: Re
                 None => super::super::images::paint_initial(ui.painter(), avatar, 16.0, t.user.0, &t.name, true),
             }
             let invite = can_invite && (hand || resp.hovered());
-            let tag_w = if hand && !invite { 64.0 } else if invite { 60.0 } else { 0.0 };
+            // The hand icon follows the name (its words are the tooltip and the accessible name).
+            let (tag_w, icon_w) = (if invite { 60.0 } else { 0.0 }, if hand { 22.0 } else { 0.0 });
             let name_left = avatar.right() + 8.0;
-            let g = one_line(ui, &t.name, FontId::proportional(14.0), FG, (at.right() - 8.0 - tag_w - name_left).max(24.0));
-            let sub = hand.then(|| ui.painter().layout_no_wrap("Hand raised".into(), FontId::proportional(11.0), crate::theme::readable_on(accent, TILE)));
-            let dy = sub.as_ref().map_or(0.0, |s| s.size().y / 2.0);
-            ui.painter().galley(pos2(name_left, at.center().y - g.size().y / 2.0 - dy), g, FG);
-            if let Some(s) = sub {
-                ui.painter().galley(pos2(name_left, at.center().y + 1.0), s, crate::theme::readable_on(accent, TILE));
+            let g = one_line(ui, &t.name, FontId::proportional(14.0), FG, (at.right() - 8.0 - tag_w - icon_w - name_left).max(24.0));
+            let name_w = g.size().x;
+            ui.painter().galley(pos2(name_left, at.center().y - g.size().y / 2.0), g, FG);
+            if hand {
+                let r = Rect::from_center_size(pos2(name_left + name_w + 6.0 + 8.0, at.center().y), Vec2::splat(16.0));
+                icons::paint(ui.painter(), Icon::Hand, r, crate::theme::readable_on(accent, TILE), fill);
+                ui.interact(r, ui.make_persistent_id(("stage_hand", t.user)), Sense::hover()).on_hover_text("Hand raised");
             }
             resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{}{}", t.name, if hand { ", hand raised" } else { "" })));
             let at_menu = (pos2(at.center().x, at.top() + 8.0), egui::Align2::CENTER_TOP);
