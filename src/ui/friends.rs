@@ -337,12 +337,12 @@ fn friend_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, id: Id, tab: Frie
     // An incoming request's note takes two rows; the whole note is the tooltip.
     let note = (kind == INCOMING).then(|| incoming_note(cx.state, id).map(str::to_owned)).flatten();
     let mut name_bottom = None;
+    let mut note_rect = None;
     match (&note, &status) {
         (Some(note), Some(st)) => {
             let at = pos2(text_left, row.center().y);
             name_bottom = Some(name_and_status_rows(ui, cx, name_g, ring, st, at, max_w, 2));
-            let text = Rect::from_min_max(pos2(text_left, row.top() + 6.0), pos2(text_left + max_w, row.bottom() - 6.0));
-            ui.interact(text, ui.make_persistent_id(("rc_request_note", id)), Sense::hover()).on_hover_text(note.as_str());
+            note_rect = Some(Rect::from_min_max(pos2(text_left, row.top() + 6.0), pos2(text_left + max_w, row.bottom() - 6.0)));
         }
         _ => {
             name_and_status(ui, cx, name_g, pal.text, ring, status.as_ref(), pos2(text_left, row.center().y), max_w);
@@ -361,7 +361,13 @@ fn friend_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, id: Id, tab: Frie
     }
 
     // Registered last so the row (outside its buttons) takes the click: their DM, else their card.
-    let resp = ui.interact(row.with_max_x(right + 4.0), ui.make_persistent_id(("rc_friend_row", id)), Sense::click());
+    let mut resp = ui.interact(row.with_max_x(right + 4.0), ui.make_persistent_id(("rc_friend_row", id)), Sense::click());
+    // Hung on the row: a hover-only widget under the clickable row never counts as hovered.
+    if let (Some(n), Some(r)) = (&note, note_rect)
+        && ui.rect_contains_pointer(r)
+    {
+        resp = resp.on_hover_text(n.as_str());
+    }
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
     let at = (pos2(row.center().x, row.top()), egui::Align2::CENTER_TOP);
     sidebar::user_context_menu(&resp, cx, id, None, at);
