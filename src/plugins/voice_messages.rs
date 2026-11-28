@@ -98,13 +98,13 @@ fn clock(frames: u64) -> String {
 }
 
 pub fn stop() {
+    files::stop();
     if let Some(p) = NOW.lock().unwrap_or_else(|e| e.into_inner()).take() {
         p.stop.store(true, Ordering::Relaxed);
     }
 }
 
 fn play(attachment: Id, url: String, output: Option<String>) {
-    files::stop();
     stop();
     let p = Playing { attachment, stop: Arc::default(), pos: Arc::default(), total: Arc::default(), error: Arc::default() };
     let (stop_flag, pos, total, error) = (p.stop.clone(), p.pos.clone(), p.total.clone(), p.error.clone());

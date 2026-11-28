@@ -52,6 +52,7 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message
         return false;
     }
     let pal = lc.pal;
+    files::seen(a.id.0);
     let st = files::status(a.id.0).or_else(|| demo_status(a));
     let (mut volume, mut muted) = volume_of(ui.ctx());
     let playing = matches!(st.as_ref().map(|s| s.phase), Some(Phase::Playing | Phase::Loading));

@@ -395,6 +395,21 @@ struct Ctl {
     total_ms: AtomicU64,
     phase: AtomicU8,
     error: Mutex<Option<String>>,
+    /// When its card was last drawn (`now_ms`): a card that is gone (other channel) ends the sound.
+    seen: AtomicU64,
+}
+
+const UNSEEN_MS: u64 = 1500;
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The card of `id` was drawn just now.
+pub fn seen(id: u64) {
+    if let Some(c) = current(id) {
+        c.seen.store(now_ms(), Relaxed);
+    }
 }
 
 static NOW: Mutex<Option<Arc<Ctl>>> = Mutex::new(None);
@@ -454,6 +469,7 @@ pub fn toggle(id: u64, url: &str, output: Option<&str>, volume: f32) {
         total_ms: AtomicU64::new(0),
         phase: AtomicU8::new(0),
         error: Mutex::new(None),
+        seen: AtomicU64::new(now_ms()),
     });
     *NOW.lock().unwrap_or_else(|e| e.into_inner()) = Some(c.clone());
     let (url, output) = (url.to_owned(), output.map(str::to_owned));
@@ -532,6 +548,9 @@ fn run(c: &Ctl, url: &str, output: Option<&str>) -> Result<(), String> {
             std::thread::sleep(std::time::Duration::from_millis(40));
             continue;
         }
+        if now_ms().saturating_sub(c.seen.load(Relaxed)) > UNSEEN_MS {
+            return Ok(());
+        }
         if !running {
             out.run(true);
             running = true;
@@ -558,6 +577,15 @@ fn run(c: &Ctl, url: &str, output: Option<&str>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_voice_message_or_video_stop_ends_the_file() {
+        let c = Arc::new(Ctl { id: 7, stop: AtomicBool::new(false), paused: AtomicBool::new(false), seek: AtomicU64::new(NONE), volume: AtomicU32::new(0), pos_ms: AtomicU64::new(0), total_ms: AtomicU64::new(0), phase: AtomicU8::new(1), error: Mutex::new(None), seen: AtomicU64::new(now_ms()) });
+        *NOW.lock().unwrap() = Some(c.clone());
+        seen(7);
+        super::super::stop();
+        assert!(c.stop.load(Relaxed) && status(7).is_none());
+    }
 
     /// A RIFF/WAVE of 16-bit mono PCM.
     fn wave(rate: u32, samples: &[i16]) -> Vec<u8> {
