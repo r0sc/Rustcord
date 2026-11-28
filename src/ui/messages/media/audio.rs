@@ -80,7 +80,10 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message
         ui.horizontal(|ui| {
             play = vector_button(ui, &pal, if playing { Icon::Pause } else { Icon::Play }, if playing { "Pause" } else { "Play" }, 32.0, false, pal.text).clicked();
             let error = st.as_ref().is_some_and(|s| s.error.is_some());
-            ui.add(Label::new(RichText::new(caption(st.as_ref())).size(pal.meta()).color(if error { pal.danger } else { pal.muted }).monospace()).selectable(false));
+            let text = RichText::new(caption(st.as_ref())).size(pal.meta()).color(if error { pal.danger } else { pal.muted });
+            // Only the ticking time in the mono face (steady width); words stay in the UI face.
+            let clock = st.as_ref().is_some_and(|s| !error && s.phase != Phase::Loading);
+            ui.add(Label::new(if clock { text.monospace() } else { text }).selectable(false));
             // Right to left: the volume, then the seek bar takes what is left.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 volume_control(ui, &pal, (msg.id, i), &mut volume, &mut muted);
