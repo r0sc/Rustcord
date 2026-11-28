@@ -1,5 +1,7 @@
 use super::*;
 
+mod role_members;
+
 /// New positions after moving the role at `from` to slot `to` (after its removal) of `order`
 /// (highest first, @everyone not included): the roles in between take over the positions of
 /// the slots they land on, so roles outside the range keep theirs. Only changes are returned.
@@ -286,14 +288,26 @@ pub(super) fn role_editor(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, ro
     back.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Back"));
     if back.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         acts.push(Act::Go(Page::Roles));
+        role_members::set_active(ui, role_id, false);
     }
     page_title(ui, theme, &format!("Edit {}", if everyone { "@everyone" } else { &role.name }));
     if let Err(why) = check {
         hint(ui, theme, why);
     }
     if !everyone {
-        // Display | Permissions: the shared segmented control (§9), never an accent underline.
-        ui.allocate_ui(vec2(ui.available_width().min(320.0), 36.0), |ui| crate::ui::login::segmented(ui, theme, &mut s.perms_tab, &[(false, "Display"), (true, "Permissions")]));
+        // Display | Permissions | Manage members: the shared segmented control (§9), never an accent underline.
+        let mut tab = role_members::Tab::of(s.perms_tab, role_members::active(ui, role_id));
+        let tabs = [(role_members::Tab::Display, "Display"), (role_members::Tab::Permissions, "Permissions"), (role_members::Tab::Members, "Manage members")];
+        ui.allocate_ui(vec2(ui.available_width().min(460.0), 36.0), |ui| crate::ui::login::segmented(ui, theme, &mut tab, &tabs));
+        let (perms, members) = tab.flags();
+        s.perms_tab = perms;
+        role_members::set_active(ui, role_id, members);
+        if members {
+            // Nothing here is a draft: no save bar.
+            apply(cx, guild_id, acts);
+            role_members::show(ui, cx, guild_id, role_id);
+            return;
+        }
     }
     if everyone || s.perms_tab {
         let bits = s.role.permissions.unwrap_or(role.permissions.0);
