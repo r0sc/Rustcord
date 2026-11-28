@@ -65,7 +65,12 @@ fn chip<T: PartialEq + Copy>(ui: &mut egui::Ui, pal: &Pal, cur: &mut T, value: T
     }
     r.widget_info(|| WidgetInfo::selected(Role::RadioButton, allowed, selected, if allowed { label.to_owned() } else { format!("{label}, locked. {needs}") }));
     if !allowed {
-        r.clone().on_hover_text(needs);
+        // The plan that unlocks it, under the pointer and also under the keyboard focus.
+        if r.has_focus() {
+            r.show_tooltip_text(needs);
+        } else {
+            r.clone().on_hover_text(needs);
+        }
     }
     if r.clicked() && allowed {
         *cur = value;
