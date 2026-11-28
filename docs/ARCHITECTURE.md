@@ -395,7 +395,11 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   styled construct), `slash` / `slash-chosen` / `slash-fuzzy` / `slash-none` / `slash-loading` /
   `slash-failed` (ui/composer/commands.rs: a fixture command index, the roles allowed to use app
   commands; the picker on `/`, a picked `/role add` with its chip, `/r a`, an unmatched `/zzz`, the
-  loading and failed states). `RUSTCORD_NAV_DEMO`: `events` / `events-empty` / `event-editor` /
+  loading and failed states), `slash-run` (the three states of a run under the messages),
+  `slash-options` / `slash-pick` (a command's option fields half filled with errors; the member field
+  focused with its name list), `slash-mention` (the newest message names two commands; click one with
+  `RUSTCORD_POINTER` / `RUSTCORD_CLICK`), `slash-restored` (a `/poll` draft without a picked command;
+  with `RUSTCORD_NAV_DEMO=press:Enter` it is picked). `RUSTCORD_NAV_DEMO`: `events` / `events-empty` / `event-editor` /
   `event-edit` (ui/sidebar/channels/events.rs: I own the open server; the Events dialog with three
   fixture events, empty, Create event, Edit event), `game-widgets` with `profile` and
   `RUSTCORD_OPEN=settings:cosmetics` (the Game widgets tab with suggested games),
