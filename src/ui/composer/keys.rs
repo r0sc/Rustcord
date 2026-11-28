@@ -3,9 +3,13 @@
 //! on the box that has the focus (Ctrl+E and Ctrl+G also while the picker's own field has it).
 //! Ctrl+I is Inbox's default key: while the box has a selection, an input hook takes the press
 //! before the title bar's inbox button can see it.
+//! Shift+PageUp jumps to the oldest unread message of the open channel and Ctrl+Shift+E marks the
+//! top Inbox unread read (`chat_keys`, from `user_settings/app.rs` `global_keys`, before any field).
 //! Test hook: `RUSTCORD_MSG_DEMO=select` fills the box and selects "brave".
 
 use super::super::pickers::Tab;
+use super::super::UiCx;
+use crate::model::Id;
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
 use egui::{Event, Key, Modifiers};
@@ -126,6 +130,40 @@ pub(super) fn take(ctx: &egui::Context, edit_id: egui::Id, draft: &mut String, f
     }
 }
 
+/// The first of `ids` (oldest first) after `read`, the last-read message itself when none is
+/// loaded (a jump there loads the history around it).
+fn oldest_unread(read: Id, ids: impl IntoIterator<Item = Id>) -> Id {
+    ids.into_iter().find(|id| *id > read).unwrap_or(read)
+}
+
+/// Shift+PageUp: the oldest unread message of the open channel. Ctrl+Shift+E: the channel on top
+/// of the Inbox's Unreads read. Taken from the input before any text field sees the key.
+pub(in crate::ui) fn chat_keys(ctx: &egui::Context, cx: &mut UiCx<'_>) {
+    let (oldest, top) = ctx.input_mut(|i| (i.consume_key(Modifiers::SHIFT, Key::PageUp), i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::E)));
+    if cx.view.settings_open || cx.view.screen != super::super::Screen::Main {
+        return;
+    }
+    if oldest && let Some(ch) = cx.state.selected_channel {
+        match cx.state.unread_marker.filter(|(c, _)| *c == ch) {
+            Some((_, read)) => {
+                let first = oldest_unread(read, cx.state.messages.get(&ch).into_iter().flat_map(|c| c.msgs.iter().map(|m| m.id)));
+                super::super::messages::jump_to(ctx, cx, ch, first);
+            }
+            None => cx.view.toast("No unread messages here", false),
+        }
+    }
+    if top {
+        match cx.state.unread_channels().first().copied() {
+            Some(ch) => {
+                let name = cx.state.channel_name(ch);
+                super::super::sidebar::mark_read(cx, [ch]);
+                cx.view.toast(format!("Marked {name} as read"), false);
+            }
+            None => cx.view.toast("Your Inbox has no unread channels", false),
+        }
+    }
+}
+
 /// `RUSTCORD_MSG_DEMO=select`: "brave" selected in the box, once.
 pub(super) fn demo_select(ctx: &egui::Context, edit_id: egui::Id, draft: &mut String) {
     if !super::demo("select") || ctx.cumulative_frame_nr() != 10 {
@@ -153,6 +191,15 @@ mod tests {
         raw.events.push(Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
         let mut f = Some(f);
         run(ctx, raw, |ui| f.take().map_or((), |f| f(ui.ctx())));
+    }
+
+    #[test]
+    fn the_oldest_unread_follows_the_read_mark() {
+        let ids = [Id(5), Id(7), Id(9)];
+        assert_eq!(oldest_unread(Id(5), ids), Id(7));
+        assert_eq!(oldest_unread(Id(1), ids), Id(5));
+        assert_eq!(oldest_unread(Id(9), ids), Id(9), "none loaded after it: the read mark itself");
+        assert_eq!(oldest_unread(Id(3), []), Id(3));
     }
 
     #[test]

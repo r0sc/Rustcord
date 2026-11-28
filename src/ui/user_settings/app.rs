@@ -477,6 +477,7 @@ fn global_keys(ctx: &egui::Context, cx: &mut UiCx<'_>) -> bool {
     }
     // The quick switcher's keys (ui/switcher.rs); before the chat, so a focused field never sees them.
     super::super::switcher::keys(ctx, cx);
+    super::super::composer::chat_keys(ctx, cx);
     streamer
 }
 

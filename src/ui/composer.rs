@@ -40,6 +40,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod keys;
+pub(in crate::ui) use keys::chat_keys;
 mod handoff;
 mod text_menu;
 mod tools;
