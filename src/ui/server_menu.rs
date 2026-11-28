@@ -234,7 +234,7 @@ pub fn server_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, title: 
     ui.painter().galley(pos2(pill.left() + left, pill.center().y - g.size().y / 2.0), g, color);
     resp.widget_info(|| WidgetInfo::selected(Role::Button, true, menu_open, &title));
     let set = if resp.secondary_clicked() || demo_menu() { Some(egui::SetOpenCommand::Bool(true)) } else { resp.clicked().then_some(egui::SetOpenCommand::Toggle) };
-    egui::Popup::menu(&resp).open_memory(set).gap(4.0).show(|ui| header_menu(ui, cx, guild_id));
+    egui::Popup::menu(&resp).open_memory(set).gap(4.0).show(|ui| super::sidebar::dark_menu(ui, cx, |ui, cx| header_menu(ui, cx, guild_id)));
     if let Some(ch) = invite {
         let r = Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), Vec2::splat(32.0));
         let pal = Pal::new(cx.theme);

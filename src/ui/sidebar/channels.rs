@@ -178,7 +178,7 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                 let top = ui.cursor().top();
                 let resp = fold.row(ui, None, |ui| category_row(ui, cx, id, &name, collapsed));
                 slots.push(reorder::Slot { id, top, category: true });
-                resp.context_menu(|ui| server_menu::category_menu(ui, cx, guild_id, id));
+                resp.context_menu(|ui| super::dark::menu(ui, cx, |ui, cx| server_menu::category_menu(ui, cx, guild_id, id)));
                 if resp.clicked() {
                     collapsed = !collapsed;
                     if collapsed {
@@ -549,7 +549,7 @@ fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, plate: &mut Plate, 
         lift::channel_keys(ui, cx, &resp, row, g, id);
     }
     resp.widget_info(|| WidgetInfo::selected(Role::Button, supported, selected || connected, &label));
-    resp.context_menu(|ui| channel_menu(ui, cx, id, guild_id, voice.then_some(connected)));
+    resp.context_menu(|ui| super::dark::menu(ui, cx, |ui, cx| channel_menu(ui, cx, id, guild_id, voice.then_some(connected))));
     if !supported {
         resp.on_hover_text("Rustcord can't open this channel type yet.");
     } else if open_chat {

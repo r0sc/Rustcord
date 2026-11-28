@@ -108,6 +108,7 @@ pub fn user_panel(ctx: &egui::Context, cx: &mut UiCx<'_>, width: f32, shift: f32
     let screen = ctx.content_rect();
     let pos = pos2(screen.left() + PANEL_MARGIN - shift, screen.bottom() - PANEL_MARGIN - h);
     egui::Area::new(egui::Id::unique("user_panel")).order(egui::Order::Middle).fixed_pos(pos).fade_in(false).show(ctx, |ui| {
+        super::dark::restyle(ui, cx);
         let (rect, _) = ui.allocate_exact_size(vec2(width - 2.0 * PANEL_MARGIN, h), Sense::hover());
         ui.painter().rect_filled(rect, panel_r(cx.theme), user_panel_fill(&c));
         // My aura from the left, fading out at 75 % (ui/aura.rs); not with my nameplate: one personal effect per panel.
@@ -644,7 +645,8 @@ fn voice_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, group: Rect, output: bool,
         cx.cmd.send(Command::ListVoiceDevices);
     }
     let more = if open { more } else { more.on_hover_text(label) };
-    crate::ui::call::menus::device_menu(cx, &more.on_hover_cursor(egui::CursorIcon::PointingHand), output, egui::RectAlign::TOP_START);
+    let (ctx, more) = (ui.ctx().clone(), more.on_hover_cursor(egui::CursorIcon::PointingHand));
+    super::dark::menu_ctx(&ctx, cx, |cx| crate::ui::call::menus::device_menu(cx, &more, output, egui::RectAlign::TOP_START));
     resp.widget_info(|| WidgetInfo::selected(Role::Button, true, slashed, tip));
     resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }

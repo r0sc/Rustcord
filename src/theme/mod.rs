@@ -12,7 +12,7 @@ mod apply;
 mod fonts;
 mod gradient;
 mod tokens;
-pub(crate) use apply::{append_boxed, icon_family, is_high_contrast, medium_family, semibold_family};
+pub(crate) use apply::{append_boxed, icon_family, is_high_contrast, medium_family, semibold_family, visuals};
 pub use fonts::{init_fonts, set_discord_font};
 pub use gradient::swatch_mesh;
 pub use tokens::{Mode, Tokens, readable_on};
@@ -133,6 +133,18 @@ pub struct Theme {
     /// App gradient behind translucent panels (`[gradient]` in TOML); None = flat theme.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gradient: Option<ThemeGradient>,
+    /// A light theme's dark server bar, channel list and user panel (`[dark_sidebar]` in TOML);
+    /// None = the rails are as light as the rest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dark_sidebar: Option<DarkSidebar>,
+}
+
+/// What the dark rails draw with: a dark palette (the dark default's, with the theme's own accent).
+/// The theme's own `colors` stay light: the title bar, the member list and the pages use them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DarkSidebar {
+    pub colors: ThemeColors,
 }
 
 /// A CSS-style linear gradient over the whole window (COSMETICS_NOTES §13.4A).
@@ -221,6 +233,7 @@ impl Theme {
             font: ThemeFont::default(),
             layout: ThemeLayout::default(),
             gradient: None,
+            dark_sidebar: None,
         }
     }
 
@@ -246,6 +259,7 @@ impl Theme {
             font: ThemeFont::default(),
             layout: ThemeLayout::default(),
             gradient: None,
+            dark_sidebar: None,
         }
     }
 
@@ -271,6 +285,7 @@ impl Theme {
             font: ThemeFont { size: 16.0, ..ThemeFont::default() },
             layout: ThemeLayout { corner_radius: 4.0, compact: false },
             gradient: None,
+            dark_sidebar: None,
         }
     }
 
@@ -301,6 +316,30 @@ impl Theme {
         // The old built-in names last, so a user theme really called "Ember Dark" still wins.
         let name = renamed(name);
         Self::builtins().into_iter().find(|t| t.name == name).unwrap_or_default()
+    }
+
+    /// Whether the rails can be dark: a flat light theme (a dark theme has nothing to darken, a
+    /// gradient theme paints its panels as overlays).
+    pub fn can_dark_sidebar(&self) -> bool {
+        !self.dark && self.gradient.is_none()
+    }
+
+    /// Turns the dark sidebar on or off. Not on a theme that cannot have it.
+    pub fn set_dark_sidebar(&mut self, on: bool) {
+        if !on || !self.can_dark_sidebar() {
+            self.dark_sidebar = None;
+        } else if self.dark_sidebar.is_none() {
+            let mut colors = Self::nightshade().colors;
+            (colors.accent, colors.accent_text) = (self.colors.accent, self.colors.accent_text);
+            self.dark_sidebar = Some(DarkSidebar { colors });
+        }
+    }
+
+    /// The theme the rails draw with while the dark sidebar is on (a dark theme with the dark rail
+    /// palette), None otherwise.
+    pub fn side(&self) -> Option<Theme> {
+        let ds = self.dark_sidebar.as_ref().filter(|_| self.can_dark_sidebar())?;
+        Some(Theme { dark: true, colors: ds.colors.clone(), gradient: None, dark_sidebar: None, ..self.clone() })
     }
 
     /// The derived colour tokens (tokens.rs, docs/DESIGN.md §2.2).
@@ -389,6 +428,10 @@ fn validate(theme: &mut Theme) -> Result<(), String> {
     }
     if theme.name.chars().count() > 64 {
         return Err("theme name is longer than 64 characters".into());
+    }
+    // A file that asks for dark rails on a theme that cannot have them gets none.
+    if theme.dark_sidebar.is_some() && !theme.can_dark_sidebar() {
+        theme.dark_sidebar = None;
     }
     if !(6.0..=48.0).contains(&theme.font.size) {
         return Err(format!("font size {} is outside 6..=48", theme.font.size));
@@ -490,6 +533,12 @@ pub fn is_usable_font(path: &Path) -> bool {
 /// have a `Ui` (context menus).
 pub fn applied_tokens(ctx: &egui::Context) -> Tokens {
     ctx.data(|d| d.get_temp(tokens_id())).unwrap_or_else(|| Theme::default().tokens())
+}
+
+/// Installs `tokens` as the applied ones for now (the dark rails of a light theme draw with their own;
+/// the caller puts the old ones back).
+pub(crate) fn set_applied_tokens(ctx: &egui::Context, tokens: Tokens) {
+    ctx.data_mut(|d| d.insert_temp(tokens_id(), tokens));
 }
 
 fn tokens_id() -> egui::Id {

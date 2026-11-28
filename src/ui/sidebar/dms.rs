@@ -307,7 +307,7 @@ fn dm_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, list: &mut Plate) {
     }
 
     resp.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &name));
-    resp.context_menu(|ui| dm_menu(ui, cx, id, pos2(row.right() + 8.0, row.top())));
+    resp.context_menu(|ui| super::dark::menu(ui, cx, |ui, cx| dm_menu(ui, cx, id, pos2(row.right() + 8.0, row.top()))));
     if close {
         close_dm(cx, id);
     } else if resp.clicked() {

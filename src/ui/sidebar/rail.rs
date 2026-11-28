@@ -34,7 +34,7 @@ pub(super) fn unread_dm_tiles(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
             cx.state.select_channel(id);
             cx.view.settings_open = false;
         }
-        resp.context_menu(|ui| dms::dm_menu(ui, cx, id, pos2(row.right() + 8.0, row.top())));
+        resp.context_menu(|ui| super::dark::menu(ui, cx, |ui, cx| dms::dm_menu(ui, cx, id, pos2(row.right() + 8.0, row.top()))));
     }
 }
 
@@ -64,7 +64,8 @@ pub(super) fn voice_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     if busy.is_empty() {
         return;
     }
-    let muted = cx.theme.colors.text_muted.to_color32();
+    // The tooltip is a light float on a light theme whatever the rail draws with.
+    let muted = ui.visuals().weak_text_color();
     let bg = ui.visuals().window_fill();
     ui.add_space(4.0);
     for (_, name, kind, people) in busy.iter().take(4) {
@@ -110,6 +111,20 @@ pub(super) fn demo_voice_busy(state: &mut AppState) {
                 state.voice_states.entry(ch).or_default().insert(user_id, v);
             }
         }
+    });
+}
+
+/// RUSTCORD_NAV_DEMO=dark-sidebar: from the first frame the theme is Lilac with the dark sidebar on (this
+/// run only, nothing is saved).
+pub(super) fn demo_dark_sidebar(cx: &mut UiCx<'_>) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if ONCE.is_completed() || !nav_demo("dark-sidebar") {
+        return;
+    }
+    ONCE.call_once(|| {
+        *cx.theme = Theme::find("Lilac");
+        cx.theme.set_dark_sidebar(true);
+        cx.view.theme_dirty = true;
     });
 }
 

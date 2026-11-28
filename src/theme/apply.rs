@@ -78,7 +78,7 @@ impl ThemeApplier {
 /// egui's visuals from the theme and its tokens (docs/DESIGN.md §2, §6, §9): secondary buttons
 /// on `selected`, inputs as wells with an `edge` border, the focus colour on keyboard focus,
 /// floats on `raised` with E2 / E3 shadows (none in high contrast, a strong edge instead).
-fn visuals(theme: &Theme) -> egui::Visuals {
+pub(crate) fn visuals(theme: &Theme) -> egui::Visuals {
     let c = &theme.colors;
     let tk = super::Tokens::new(c);
     let hc = tk.mode == Mode::HighContrast;

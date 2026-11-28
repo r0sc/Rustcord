@@ -53,6 +53,22 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         retint |= ui.selectable_value(&mut t.dark, false, "Light").changed();
         edited |= retint;
     });
+    // A theme that cannot have dark rails (now dark, or with a gradient) has none.
+    if !cx.theme.can_dark_sidebar() && cx.theme.dark_sidebar.is_some() {
+        cx.theme.dark_sidebar = None;
+        edited = true;
+    }
+    if cx.theme.can_dark_sidebar() {
+        ui.horizontal_wrapped(|ui| {
+            crate::ui::button_row(ui);
+            ui.label("Dark sidebar").on_hover_text("The server bar, channel list and user panel stay dark; the chat and the member list stay light");
+            let mut on = cx.theme.dark_sidebar.is_some();
+            if ui.selectable_value(&mut on, false, "Off").changed() | ui.selectable_value(&mut on, true, "On").changed() {
+                cx.theme.set_dark_sidebar(on);
+                edited = true;
+            }
+        });
+    }
     // Its own row: the toggle stays with its label, the colours follow it.
     let pal = crate::ui::messages::Pal::new(cx.theme);
     ui.horizontal_wrapped(|ui| {
@@ -93,11 +109,16 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         ui.spacing_mut().slider_width = 90.0; // with the label column, fits 384 px up to font size 24
         let t = &mut *cx.theme;
         let muted = t.colors.text_muted.to_color32();
-        let c = &mut t.colors;
+        // With the dark sidebar on, the two rail rows edit the dark rails' own colours.
+        let Theme { colors: c, dark_sidebar: rails, .. } = &mut *t;
+        let (sidebar, bar) = match rails {
+            Some(d) => (&mut d.colors.sidebar, &mut d.colors.guild_bar),
+            None => (&mut c.sidebar, &mut c.guild_bar),
+        };
         let rows: [(&str, &mut Rgba); 13] = [
             ("Background", &mut c.background),
-            ("Sidebar", &mut c.sidebar),
-            ("Server bar", &mut c.guild_bar),
+            ("Sidebar", sidebar),
+            ("Server bar", bar),
             ("Surface", &mut c.surface),
             ("Text", &mut c.text),
             ("Muted text", &mut c.text_muted),

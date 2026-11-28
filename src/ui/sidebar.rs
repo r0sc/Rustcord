@@ -58,6 +58,11 @@ const PAD: f32 = 16.0;
 // ---------------------------------------------------------------------------
 
 pub fn guild_bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    dark::scope(ui, cx, false, guild_bar_in);
+}
+
+fn guild_bar_in(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    rail::demo_dark_sidebar(cx);
     user_panel_space(ui, cx, "guild_bar_panel_space");
     demo_folders(ui, cx.state);
     demo_boost(cx.state);
@@ -252,7 +257,7 @@ fn folder(ui: &mut egui::Ui, cx: &mut UiCx<'_>, f: &GuildFolder, index: usize, b
             ui.data_mut(|d| d.insert_temp(open_key, !open));
             crate::plugins::sidebar::folder_clicked(ui.ctx(), cx.state, fid, !open);
         }
-        resp.context_menu(|ui| server_menu::folder_menu(ui, cx, fid));
+        resp.context_menu(|ui| dark::menu(ui, cx, |ui, cx| server_menu::folder_menu(ui, cx, fid)));
         if dragging {
             let into = GuildDrop::Folder { id: fid, index: if open { 0 } else { usize::MAX } };
             let t = zone(ui.ctx().pointer_latest_pos(), icon, Slot::Top(index), Some(into));
@@ -347,7 +352,7 @@ fn demo_boost(state: &mut AppState) {
 /// (every vector icon over the window, `icons::sheet`), `no-tray` (Linux: the settings page as
 /// without a tray host, `user_settings/app.rs`), `press:<shortcut>` (that key combination,
 /// e.g. `Alt+Down`, pressed once at frame 14 where the focus is; `user_settings::parse` names),
-/// `pills` (with `long-list`, `scroll:<px>`: a mention above and an unread below the list's view: the pills), `channel-drag` (the second text channel is held in a drag: marker line and name at the pointer under `RUSTCORD_POINTER`), `channel-drag-owner` (I own the open server, for the move checks), `lift-server` / `lift-channel` (the second server / the channel help lifted with Ctrl+D and moved one place down, nothing dropped), `voice-busy` (every voice channel holds the cached users: the server tooltip lists them), `dm-unread` (the first three DMs unread, with 1, 3 and 120 mentions: their tiles under Home), /// `join:<voice channel id>[,leave]` (the call island and the user panel's voice section: join at 2 s, connected at 3 s, muted at 4 s, leave at 6 s), `unread` (3 s after start the open server's last text channel turns unread), `ping-again` (a second `ping` mention 1.5 s later), `long-list` (40 local channels in the open server's first category), `scroll:<px>` (the channel list opens
+/// `pills` (with `long-list`, `scroll:<px>`: a mention above and an unread below the list's view: the pills), `channel-drag` (the second text channel is held in a drag: marker line and name at the pointer under `RUSTCORD_POINTER`), `channel-drag-owner` (I own the open server, for the move checks), `lift-server` / `lift-channel` (the second server / the channel help lifted with Ctrl+D and moved one place down, nothing dropped), `dark-sidebar` (Lilac with the dark sidebar on, this run only), `voice-busy` (every voice channel holds the cached users: the server tooltip lists them), `dm-unread` (the first three DMs unread, with 1, 3 and 120 mentions: their tiles under Home), /// `join:<voice channel id>[,leave]` (the call island and the user panel's voice section: join at 2 s, connected at 3 s, muted at 4 s, leave at 6 s), `unread` (3 s after start the open server's last text channel turns unread), `ping-again` (a second `ping` mention 1.5 s later), `long-list` (40 local channels in the open server's first category), `scroll:<px>` (the channel list opens
 /// scrolled by that much), `ping` (3 s after start one mention reaches a server that is not open), `collapsed` (the open server's first category folded at start; a click opens it), `music` / `music:paused` (the user panel's music row with a demo track; the real media session is
 /// not read; a click on Play / Pause flips it).
 pub(super) fn nav_demo(flag: &str) -> bool {
@@ -633,7 +638,7 @@ fn guild_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, badges: &HashMap<I
         cx.state.select_guild(Some(id));
         cx.view.settings_open = false;
     }
-    resp.context_menu(|ui| server_menu::guild_menu(ui, cx, id));
+    resp.context_menu(|ui| dark::menu(ui, cx, |ui, cx| server_menu::guild_menu(ui, cx, id)));
     icon
 }
 
@@ -674,7 +679,7 @@ pub(super) fn mark_read(cx: &mut UiCx<'_>, channels: impl IntoIterator<Item = Id
 /// on its own rows only (a submenu's rows keep theirs, as before).
 pub(super) fn user_context_menu(resp: &egui::Response, cx: &mut UiCx<'_>, user: Id, guild_id: Option<Id>, at: (egui::Pos2, Align2)) {
     egui::Popup::context_menu(resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-        user_menu(ui, cx, user, guild_id, at);
+        dark::menu(ui, cx, |ui, cx| user_menu(ui, cx, user, guild_id, at));
         let clicked = ui.ctx().data_mut(|d| d.remove_temp::<Option<egui::LayerId>>(super::messages::menu_click_id())).flatten();
         if clicked == Some(ui.layer_id()) {
             ui.close();
@@ -1328,16 +1333,25 @@ pub(super) fn paint_status_text(
 // ---------------------------------------------------------------------------
 
 mod channels;
+mod dark;
 mod dms;
 mod lift;
 mod panel;
 mod rail;
 
-pub use channels::channel_list;
-pub use panel::user_panel;
+/// The channel list card (`channels::channel_list`), in the dark palette of a dark sidebar.
+pub fn channel_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    dark::scope(ui, cx, true, channels::channel_list);
+}
+
+/// The floating user panel (`panel::user_panel`), likewise.
+pub fn user_panel(ctx: &egui::Context, cx: &mut UiCx<'_>, width: f32, shift: f32) {
+    dark::panel(ctx, cx, |cx| panel::user_panel(ctx, cx, width, shift));
+}
 pub(crate) use panel::pill_fill;
 pub(super) use channels::{folding, listed_channels, open_channel, reveal, row_fills};
 pub(super) use dms::{dm_avatar_at, listed_dms, name_and_status};
+pub(super) use dark::menu as dark_menu;
 pub(super) use panel::{demo_status, my_presence, toggle_voice, user_panel_height};
 use channels::{Plate, row_chrome, row_text_color};
 use dms::dm_list;
