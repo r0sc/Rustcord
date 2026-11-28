@@ -682,7 +682,7 @@ pub(super) fn user_context_menu(resp: &egui::Response, cx: &mut UiCx<'_>, user: 
     egui::Popup::context_menu(resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         // Discord's voice rows are in it at the top level: about 570 px for a moderator of a member in
         // voice; more rows (plugins, Developer Mode) scroll instead of leaving the window.
-        let max = ui.ctx().content_rect().height() - 16.0;
+        let max = ui.ctx().content_rect().height() - 28.0; // the menu frame adds its margin
         dark::menu(ui, cx, |ui, cx| {
             // An area's ui is only as tall as last frame's contents, and the scroll area takes its height from
             // it: without this the menu stays about as tall as its first frame was (cut at 400 px) and never grows.

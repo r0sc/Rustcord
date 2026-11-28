@@ -23,10 +23,18 @@ fn rows(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id, stream: bool) {
     let level = levels::get(&cx.settings.user_audio, user);
     let (volume, muted) = if stream { (level.stream_volume, level.stream_muted) } else { (level.volume, level.muted) };
     let text = cx.theme.colors.text.to_color32();
-    ui.label(egui::RichText::new(if stream { "Stream volume" } else { "User volume" }).size(12.0).color(ui.visuals().weak_text_color()));
+    // Level with the text of the menu rows (their padding).
+    const INDENT: f32 = 8.0;
+    ui.horizontal(|ui| {
+        ui.add_space(INDENT);
+        ui.label(egui::RichText::new(if stream { "Stream volume" } else { "User volume" }).size(12.0).color(ui.visuals().weak_text_color()));
+    });
     let mut v = volume.unwrap_or(100);
-    ui.spacing_mut().slider_width = (ui.available_width() - 64.0).max(80.0);
-    let resp = ui.add_enabled(!muted, egui::Slider::new(&mut v, 0..=levels::MAX_VOLUME).suffix(" %"));
+    ui.spacing_mut().slider_width = (ui.available_width() - 64.0 - INDENT).max(80.0);
+    let resp = ui.horizontal(|ui| {
+        ui.add_space(INDENT);
+        ui.add_enabled(!muted, egui::Slider::new(&mut v, 0..=levels::MAX_VOLUME).suffix(" %"))
+    }).inner;
     resp.widget_info(|| WidgetInfo::labeled(Role::Slider, true, if stream { "Stream volume" } else { "User volume" }));
     let (changed, done) = (resp.changed(), resp.drag_stopped() || (resp.changed() && !resp.dragged()));
     if changed {
@@ -68,7 +76,7 @@ pub(super) fn user_rows(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id) {
 /// The right-click menu of someone's Go Live tile: their profile, Stream volume and Mute.
 pub(in crate::ui) fn stream_context_menu(resp: &egui::Response, cx: &mut UiCx<'_>, user: Id, guild_id: Option<Id>, at: (egui::Pos2, Align2)) {
     egui::Popup::context_menu(resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-        let max = ui.ctx().content_rect().height() - 16.0;
+        let max = ui.ctx().content_rect().height() - 28.0; // the menu frame adds its margin
         dark::menu(ui, cx, |ui, cx| {
             egui::ScrollArea::vertical().max_height(max).show(ui, |ui| {
                 menu_setup(ui);
