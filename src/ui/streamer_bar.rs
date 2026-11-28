@@ -1,12 +1,14 @@
-//! The bar under the title bar while Streamer Mode is on (docs/DESIGN.md §callouts): it says so, Disable
+//! The bar under the title bar while Streamer Mode is on: a neutral raised bar (the purple budget is one fill per view, §1), the
+//! Streaming icon in the live pink says so, Disable
 //! turns the mode off, the x hides only the bar until the mode is turned on again.
 
 use super::icons::Icon;
-use super::messages::{Pal, vector_button};
+use super::icons;
+use super::messages::{Btn, Pal, button, vector_button};
 use super::{UiCx, one_line, semibold};
-use egui::{Align, Layout, Sense, UiBuilder, vec2};
+use egui::{Align, Layout, UiBuilder, vec2};
 
-const BAR_H: f32 = 32.0;
+const BAR_H: f32 = 40.0;
 
 /// Whether the bar shows: the mode is on and the bar was not hidden. Turning the mode off brings the bar back for next time.
 fn shown(enabled: bool, hidden: &mut bool) -> bool {
@@ -22,22 +24,20 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> f32 {
         return 0.0;
     }
     let pal = Pal::new(cx.theme);
-    let (fill, ink) = (cx.theme.colors.accent.to_color32(), cx.theme.colors.accent_text.to_color32());
+    let (fill, ink) = (pal.tk.raised, pal.text);
+    // The x is the only control that is not a button: draw it in the text colour at rest.
+    let icon_pal = Pal { muted: ink, ..pal };
     let (mut disable, mut hide) = (false, false);
     egui::Panel::top("streamer_bar").exact_size(BAR_H).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(fill)).show(ui, |ui| {
         let rect = ui.max_rect();
         ui.scope_builder(UiBuilder::new().max_rect(rect.shrink2(vec2(8.0, 0.0))).layout(Layout::right_to_left(Align::Center)), |ui| {
-            hide = vector_button(ui, &pal, Icon::Close, "Hide this bar", 24.0, false, ink).clicked();
-            let label = one_line(ui, "Disable", semibold(pal.body()), ink, 120.0);
-            let (btn, resp) = ui.allocate_exact_size(vec2(label.size().x + 20.0, 24.0), Sense::click());
-            let resp = resp.on_hover_text("Turn Streamer mode off");
-            let a = if resp.is_pointer_button_down_on() { 0.35 } else if resp.hovered() { 0.25 } else { 0.15 };
-            ui.painter().rect_filled(btn, pal.radius, ink.gamma_multiply(a));
-            ui.painter().galley(btn.center() - label.size() / 2.0, label, ink);
-            disable = resp.clicked();
+            hide = vector_button(ui, &icon_pal, Icon::Close, "Hide this bar", 24.0, false, ink).clicked();
+            disable = button(ui, &pal, Btn::Secondary, "Disable", true).on_hover_text("Turn Streamer mode off").clicked();
         });
-        let text = one_line(ui, "Streamer mode is on", semibold(pal.body()), ink, rect.width() - 200.0);
-        ui.painter().galley(rect.center() - text.size() / 2.0, text, ink);
+        let text = one_line(ui, "Streamer mode is on", semibold(pal.body()), ink, rect.width() - 240.0);
+        let at = rect.center() - vec2(text.size().x + 26.0, text.size().y) / 2.0;
+        icons::paint(ui.painter(), Icon::Streaming, egui::Rect::from_min_size(egui::pos2(at.x, rect.center().y - 9.0), vec2(18.0, 18.0)), pal.tk.live, fill);
+        ui.painter().galley(egui::pos2(at.x + 26.0, at.y), text, ink);
     });
     if hide {
         cx.view.streamer_bar_hidden = true;
