@@ -29,6 +29,28 @@ pub struct Role {
     /// roles add a second and third.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub colors: Option<RoleColors>,
+    /// Managed roles and linked roles carry `tags`.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_tags")]
+    pub tags: Option<RoleTags>,
+}
+
+/// `tags` of a role: the part the UI reads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoleTags {
+    /// A linked role (server connections): the key exists with a null value, so only its presence counts.
+    #[serde(deserialize_with = "is_present", skip_serializing_if = "std::ops::Not::not")]
+    pub guild_connections: bool,
+}
+
+/// Whether the field is there at all, null or not.
+fn is_present<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    serde::de::IgnoredAny::deserialize(d).map(|_| true)
+}
+
+/// A `tags` of the wrong shape is none rather than a failed guild.
+fn lenient_tags<'de, D: Deserializer<'de>>(d: D) -> Result<Option<RoleTags>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
 }
 
 /// A role's `colors` object after the primary colour; null or absent colours are `None`.
@@ -45,6 +67,11 @@ impl RoleColors {
 }
 
 impl Role {
+    /// A linked role: members get it by connecting accounts that pass the server's checks.
+    pub fn linked(&self) -> bool {
+        self.tags.is_some_and(|t| t.guild_connections)
+    }
+
     /// The colours after the primary one; both `None` for a solid role.
     pub fn extra_colors(&self) -> [Option<u32>; 2] {
         self.colors.map_or([None; 2], |c| [c.secondary_color, c.tertiary_color])

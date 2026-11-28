@@ -1025,6 +1025,7 @@ fn chat(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, panel: bool) {
     }
     if !panel {
         gate::demo(cx, ch);
+        linked::demo(cx, ch);
     }
     // An age-restricted channel asks first, a blocked account sees why (gate.rs).
     if let Some(g) = gate::current(ui.ctx(), cx, ch) {
@@ -2302,6 +2303,10 @@ fn author_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, user: &User, memb
             paint_role_icon(ui, cx.images, &role, Rect::from_center_size(r.center(), Vec2::splat(20.0)), pal.text);
             resp.on_hover_text(&role.name);
         }
+        let linked = linked::held(cx.state, lc.guild_id, member);
+        if !linked.is_empty() {
+            linked::tag(ui, &pal, h, &linked);
+        }
         if let Some(g) = bot_g {
             let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 8.0, h), Sense::hover());
             let top = r.top() + base - baseline(&g);
@@ -3303,6 +3308,7 @@ mod automod;
 mod gate;
 mod header;
 mod keys;
+mod linked;
 mod media;
 mod menu;
 mod rows;
