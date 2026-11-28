@@ -78,6 +78,8 @@ pub fn guild_bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
             let light = halo.add(Shape::Noop);
             ui.add_space(4.0);
             home_button(ui, cx);
+            rail::demo_dm_unread(cx.state);
+            rail::unread_dm_tiles(ui, cx);
             crate::plugins::sidebar::read_all_button(ui, cx);
 
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
@@ -343,7 +345,7 @@ fn demo_boost(state: &mut AppState) {
 /// (every vector icon over the window, `icons::sheet`), `no-tray` (Linux: the settings page as
 /// without a tray host, `user_settings/app.rs`), `press:<shortcut>` (that key combination,
 /// e.g. `Alt+Down`, pressed once at frame 14 where the focus is; `user_settings::parse` names),
-/// `join:<voice channel id>[,leave]` (the call island and the user panel's voice section: join at 2 s, connected at 3 s, muted at 4 s, leave at 6 s), `unread` (3 s after start the open server's last text channel turns unread), `ping-again` (a second `ping` mention 1.5 s later), `long-list` (40 local channels in the open server's first category), `scroll:<px>` (the channel list opens
+/// `dm-unread` (the first three DMs unread, with 1, 3 and 120 mentions: their tiles under Home), /// `join:<voice channel id>[,leave]` (the call island and the user panel's voice section: join at 2 s, connected at 3 s, muted at 4 s, leave at 6 s), `unread` (3 s after start the open server's last text channel turns unread), `ping-again` (a second `ping` mention 1.5 s later), `long-list` (40 local channels in the open server's first category), `scroll:<px>` (the channel list opens
 /// scrolled by that much), `ping` (3 s after start one mention reaches a server that is not open), `collapsed` (the open server's first category folded at start; a click opens it), `music` / `music:paused` (the user panel's music row with a demo track; the real media session is
 /// not read; a click on Play / Pause flips it).
 pub(super) fn nav_demo(flag: &str) -> bool {
@@ -1316,6 +1318,7 @@ pub(super) fn paint_status_text(
 mod channels;
 mod dms;
 mod panel;
+mod rail;
 
 pub use channels::channel_list;
 pub use panel::user_panel;

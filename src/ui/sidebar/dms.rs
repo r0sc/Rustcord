@@ -135,7 +135,7 @@ fn friends_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, home: Home, plate: &mut Pla
 }
 
 /// Whether a DM is listed: never closed here, or a message arrived after it was closed.
-fn dm_listed(state: &AppState, hidden: &HashMap<Id, Option<Id>>, id: Id) -> bool {
+pub(super) fn dm_listed(state: &AppState, hidden: &HashMap<Id, Option<Id>>, id: Id) -> bool {
     hidden.get(&id).is_none_or(|&closed_at| state.channels.get(&id).and_then(|c| c.last_message_id) > closed_at)
 }
 
@@ -330,7 +330,7 @@ fn close_dm(cx: &mut UiCx<'_>, id: Id) {
 
 /// DM menu: mark read, the other user's profile, close (1:1 DMs), and their id (a group's
 /// channel id).
-fn dm_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, anchor: egui::Pos2) {
+pub(super) fn dm_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, anchor: egui::Pos2) {
     menu_setup(ui);
     let text = cx.theme.colors.text.to_color32();
     let user = cx.state.channels.get(&id).filter(|c| c.kind == ct::DM).and_then(|c| c.recipient_ids.first().copied());
