@@ -155,7 +155,8 @@ pub struct Settings {
     pub noise_suppression: bool,
     /// Voice & Video > Advanced: automatic gain control levels the mic (off unless switched on).
     pub voice_agc: bool,
-    /// Voice & Video > Advanced: the voice packets are marked high priority (QoS), off unless switched on.
+    /// Voice & Video > Advanced: the voice packets are marked high priority (QoS), on unless switched off, as in Discord;
+    /// a value saved earlier stays.
     pub voice_qos: bool,
     /// Voice & Video > Advanced > Attenuation (Windows): percent other apps are lowered (0 = off),
     /// when I speak, when others speak.
@@ -423,7 +424,7 @@ impl Default for Settings {
             input_profile: InputProfile::Custom,
             noise_suppression: true,
             voice_agc: false,
-            voice_qos: false,
+            voice_qos: true,
             voice_attenuation: 0,
             attenuate_when_i_speak: false,
             attenuate_when_others_speak: true,
@@ -651,7 +652,7 @@ mod tests {
             input_profile: InputProfile::Studio,
             noise_suppression: false,
             voice_agc: true,
-            voice_qos: true,
+            voice_qos: false,
             voice_attenuation: 70,
             attenuate_when_i_speak: true,
             attenuate_when_others_speak: false,
@@ -692,6 +693,9 @@ mod tests {
         assert_eq!((old.zoom, old.flash_taskbar, old.streamer.enabled, old.streamer.hide_personal_info), (1.0, true, true, true));
         assert_eq!((old.voice_input_volume, old.voice_output_volume, old.soundboard_volume), (100, 100, 100));
         assert!(old.noise_suppression, "noise suppression: on for old files");
+        assert!(old.voice_qos, "high packet priority: on unless the file says otherwise");
+        let kept: Settings = toml::from_str("voice_qos = false\n").unwrap();
+        assert!(!kept.voice_qos, "a saved off stays off");
         assert!(old.status_presets.is_empty() && old.music_controls, "music controls: on for old files");
         assert_eq!(crate::theme::Theme::find(&old.theme).name, "Nightshade");
         assert!(old.streamer.hides_invites() && !old.streamer.hide_from_capture && !old.autostart_default_done);
