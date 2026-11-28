@@ -113,7 +113,7 @@ fn info(cx: &UiCx<'_>) -> Option<Info> {
 
 /// Test hook (`RUSTCORD_CALL_DEMO=soundboard`, offline only): fixture sounds in the store (Discord's
 /// six defaults, three of the call's server with one unavailable, one each in two other servers), two
-/// of them starred, and the picker opens. `soundboard-nitro` also makes me a Nitro account for it, and
+/// of them starred, the roles may use the soundboard (the fixture's do not), and the picker opens. `soundboard-nitro` also makes me a Nitro account for it, and
 /// `soundboard-search:<text>` (a Nitro account too) has the search filled in.
 pub(in crate::ui) fn demo_open(cx: &mut UiCx<'_>, nitro: bool, query: &str) {
     let Some(ch) = cx.state.voice.channel_id else { return };
@@ -144,6 +144,12 @@ pub(in crate::ui) fn demo_open(cx: &mut UiCx<'_>, nitro: bool, query: &str) {
         }
     });
     cx.settings.favorite_sounds = vec![2, 12];
+    // The fixture's roles lack the soundboard permissions: the demo shows the playable state.
+    if let Some(g) = here.and_then(|g| cx.state.guilds.iter_mut().find(|x| x.id == g)) {
+        for r in &mut g.roles {
+            r.permissions.0 |= crate::model::perm::SPEAK | crate::model::perm::USE_SOUNDBOARD | crate::model::perm::USE_EXTERNAL_SOUNDS;
+        }
+    }
     if let (true, Some(me)) = (nitro, cx.state.me.as_mut()) {
         me.premium_type = 2;
     }
