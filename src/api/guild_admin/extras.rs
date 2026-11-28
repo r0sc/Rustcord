@@ -4,6 +4,7 @@
 //! None of these has a gateway event this client reads, so the page asks again after each write.
 
 use super::raw::{FormFile, multipart};
+use super::integrations::Integration;
 use super::{ApiClient, ApiError, json_of, local};
 use crate::model::Id;
 use reqwest::Method;
@@ -24,6 +25,7 @@ pub enum ExtraKind {
     Vanity,
     Widget,
     Template,
+    Integrations,
 }
 
 /// One emoji with the roles that may use it (empty = everyone).
@@ -84,6 +86,7 @@ pub enum Extra {
     Vanity(Vanity),
     Widget(Widget),
     Template(Option<Template>),
+    Integrations(Vec<Integration>),
 }
 
 /// The answers of the open server's small pages (None = not asked yet or loading).
@@ -95,6 +98,7 @@ pub struct ServerExtras {
     pub vanity: Option<Result<Vanity, String>>,
     pub widget: Option<Result<Widget, String>>,
     pub template: Option<Result<Option<Template>, String>>,
+    pub integrations: Option<Result<Vec<Integration>, String>>,
 }
 
 impl ServerExtras {
@@ -107,11 +111,13 @@ impl ServerExtras {
             (_, Ok(Extra::Vanity(v))) => self.vanity = Some(Ok(v)),
             (_, Ok(Extra::Widget(v))) => self.widget = Some(Ok(v)),
             (_, Ok(Extra::Template(v))) => self.template = Some(Ok(v)),
+            (_, Ok(Extra::Integrations(v))) => self.integrations = Some(Ok(v)),
             (ExtraKind::Stickers, Err(e)) => self.stickers = Some(Err(e)),
             (ExtraKind::Emojis, Err(e)) => self.emojis = Some(Err(e)),
             (ExtraKind::Vanity, Err(e)) => self.vanity = Some(Err(e)),
             (ExtraKind::Widget, Err(e)) => self.widget = Some(Err(e)),
             (ExtraKind::Template, Err(e)) => self.template = Some(Err(e)),
+            (ExtraKind::Integrations, Err(e)) => self.integrations = Some(Err(e)),
         }
     }
 
@@ -124,6 +130,7 @@ impl ServerExtras {
             ExtraKind::Vanity => self.vanity = None,
             ExtraKind::Widget => self.widget = None,
             ExtraKind::Template => self.template = None,
+            ExtraKind::Integrations => self.integrations = None,
         }
     }
 
@@ -197,22 +204,20 @@ pub fn prepare_sticker(path: &std::path::Path) -> Result<(Vec<u8>, &'static str)
 impl ApiClient {
     /// The answer of a `GET` for one page.
     pub async fn server_extra(&self, guild_id: Id, kind: ExtraKind) -> Result<Extra, ApiError> {
-        let g = guild_id.to_string();
-        let path = match kind {
-            ExtraKind::Stickers => "stickers",
-            ExtraKind::Emojis => "emojis",
-            ExtraKind::Vanity => "vanity-url",
-            ExtraKind::Widget => "widget",
-            ExtraKind::Template => "templates",
-        };
-        let resp = self.send_admin(Method::GET, Self::url(&["guilds", &g, path]), None, &[]).await?;
         Ok(match kind {
-            ExtraKind::Stickers => Extra::Stickers(json_of(resp).await?),
-            ExtraKind::Emojis => Extra::Emojis(json_of(resp).await?),
-            ExtraKind::Vanity => Extra::Vanity(json_of(resp).await?),
-            ExtraKind::Widget => Extra::Widget(json_of(resp).await?),
-            ExtraKind::Template => Extra::Template(json_of::<Vec<Template>>(resp).await?.into_iter().next()),
+            ExtraKind::Stickers => Extra::Stickers(self.guild_json(guild_id, "stickers").await?),
+            ExtraKind::Emojis => Extra::Emojis(self.guild_json(guild_id, "emojis").await?),
+            ExtraKind::Vanity => Extra::Vanity(self.guild_json(guild_id, "vanity-url").await?),
+            ExtraKind::Widget => Extra::Widget(self.guild_json(guild_id, "widget").await?),
+            ExtraKind::Template => Extra::Template(self.guild_json::<Vec<Template>>(guild_id, "templates").await?.into_iter().next()),
+            ExtraKind::Integrations => Extra::Integrations(self.guild_json(guild_id, "integrations").await?),
         })
+    }
+
+    /// `GET /guilds/{g}/{path}`, decoded.
+    pub(super) async fn guild_json<T: serde::de::DeserializeOwned>(&self, guild_id: Id, path: &str) -> Result<T, ApiError> {
+        let resp = self.send_admin(Method::GET, Self::url(&["guilds", &guild_id.to_string(), path]), None, &[]).await?;
+        json_of(resp).await
     }
 
     /// `POST /guilds/{g}/stickers` (multipart: `name`, `description`, `tags`, `file`).

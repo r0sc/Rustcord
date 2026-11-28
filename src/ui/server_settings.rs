@@ -46,6 +46,8 @@ pub enum Page {
     Widget,
     /// Create, sync or delete the server template.
     Template,
+    /// Apps added to the server and Twitch or YouTube links.
+    Integrations,
     Members,
     Invites,
     Bans,
@@ -62,6 +64,7 @@ impl Page {
     const SERVER: [Page; 6] = [Page::Overview, Page::Roles, Page::Emoji, Page::Stickers, Page::Widget, Page::Template];
     const PEOPLE: [Page; 3] = [Page::Members, Page::Invites, Page::Bans];
     const MODERATION: [Page; 1] = [Page::Safety];
+    const APPS: [Page; 1] = [Page::Integrations];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -71,6 +74,7 @@ impl Page {
             Page::Stickers => "Stickers",
             Page::Widget => "Widget",
             Page::Template => "Server template",
+            Page::Integrations => "Integrations",
             Page::Members => "Members",
             Page::Invites => "Invites",
             Page::Bans => "Bans",
@@ -87,6 +91,7 @@ impl Page {
             Page::Stickers => Icon::Star,
             Page::Widget => Icon::Puzzle,
             Page::Template => Icon::Copy,
+            Page::Integrations => Icon::Desktop,
             Page::Members => Icon::Members,
             Page::Invites => Icon::Link,
             Page::Bans => Icon::Ban,
@@ -94,11 +99,11 @@ impl Page {
         }
     }
 
-    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, roles, emoji, stickers, widget, template, members, invites, bans, safety,
+    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, roles, emoji, stickers, widget, template, integrations, members, invites, bans, safety,
     /// `role-<id>` (Edit Role), `channel-<id>` (Edit Channel).
     pub fn from_name(name: &str) -> Option<Page> {
         let id = |prefix: &str| name.strip_prefix(prefix)?.parse().ok().map(Id);
-        (Page::SERVER.into_iter().chain(Page::PEOPLE).chain(Page::MODERATION))
+        (Page::SERVER.into_iter().chain(Page::APPS).chain(Page::PEOPLE).chain(Page::MODERATION))
             .find(|p| p.title().eq_ignore_ascii_case(name) || (*p == Page::Safety && name.eq_ignore_ascii_case("safety")) || (*p == Page::Template && name.eq_ignore_ascii_case("template")))
             .or_else(|| id("role-").map(Page::Role))
             .or_else(|| id("channel-").map(Page::Channel))
@@ -114,6 +119,7 @@ impl Page {
             Page::Stickers => ok(AccountCommand::UploadSticker { guild_id, name: String::new(), description: String::new(), tags: String::new(), path: PathBuf::new() }),
             Page::Widget => ok(AccountCommand::SetWidget { guild_id, enabled: false, channel_id: None }),
             Page::Template => ok(AccountCommand::CreateTemplate { guild_id, name: String::new(), description: String::new() }),
+            Page::Integrations => integrations::allowed(state, guild_id).is_ok(),
             Page::Members => state.guild_permissions(guild_id) & (perm::KICK_MEMBERS | perm::BAN_MEMBERS | perm::MANAGE_ROLES | perm::MANAGE_NICKNAMES) != 0,
             Page::Invites => ok(AccountCommand::FetchGuildInvites { guild_id }),
             Page::Bans => ok(AccountCommand::FetchBans { guild_id, after: None }),
@@ -124,7 +130,7 @@ impl Page {
 
 /// The first server page I may use: what "Server Settings" opens (None = no such item).
 pub fn first_page(state: &AppState, guild_id: Id) -> Option<Page> {
-    Page::SERVER.into_iter().chain(Page::PEOPLE).chain(Page::MODERATION).find(|p| p.allowed(state, guild_id))
+    Page::SERVER.into_iter().chain(Page::APPS).chain(Page::PEOPLE).chain(Page::MODERATION).find(|p| p.allowed(state, guild_id))
 }
 
 /// Drafts of the server settings forms (in `ViewState::server_settings_ui`); a page change
@@ -204,6 +210,13 @@ fn leave_page(cx: &mut UiCx<'_>) {
             }
         }
     }
+    if cx.view.server_settings_ui.page == Some(Page::Integrations)
+        && let Some(Ok(list)) = &cx.state.account.extras.integrations
+    {
+        for url in integrations::icon_urls(list) {
+            cx.images.remove(&url);
+        }
+    }
     if cx.view.server_settings_ui.page == Some(Page::Emoji)
         && let Some((g, _)) = cx.view.server_settings
         && let Some(guild) = cx.state.guild(g)
@@ -243,6 +256,7 @@ fn enter(cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
         Page::Emoji => fetch_emoji_roles(cx, guild_id),
         Page::Widget => widget::fetch(cx, guild_id),
         Page::Template => template::fetch(cx, guild_id),
+        Page::Integrations => integrations::fetch(cx, guild_id),
         _ => {}
     }
 }
@@ -371,7 +385,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
             }
             _ => {
                 let mut first = true;
-                for (heading, pages) in [(name.as_str(), &Page::SERVER[..]), ("User management", &Page::PEOPLE[..]), ("Moderation", &Page::MODERATION[..])] {
+                for (heading, pages) in [(name.as_str(), &Page::SERVER[..]), ("Apps", &Page::APPS[..]), ("User management", &Page::PEOPLE[..]), ("Moderation", &Page::MODERATION[..])] {
                     let shown: Vec<Page> = pages.iter().copied().filter(|p| p.allowed(cx.state, guild_id) || *p == page).collect();
                     if shown.is_empty() {
                         continue;
@@ -399,6 +413,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
             Page::Stickers => stickers::stickers(ui, cx, guild_id),
             Page::Widget => widget::widget(ui, cx, guild_id),
             Page::Template => template::template(ui, cx, guild_id),
+            Page::Integrations => integrations::integrations(ui, cx, guild_id),
             Page::Members => members(ui, cx, guild_id),
             Page::Invites => invites(ui, cx, guild_id),
             Page::Bans => bans(ui, cx, guild_id),
@@ -593,6 +608,7 @@ fn role_color(r: &GuildRole, pal: &Pal) -> Color32 {
 }
 
 mod channel;
+mod integrations;
 mod members;
 mod overview;
 mod roles;

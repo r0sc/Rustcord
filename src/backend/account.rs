@@ -236,6 +236,9 @@ pub enum AccountCommand {
     SyncTemplate { guild_id: Id, code: String },
     /// `DELETE /guilds/{g}/templates/{code}` (confirm first).
     DeleteTemplate { guild_id: Id, code: String },
+    /// `DELETE /guilds/{g}/integrations/{id}` (confirm first; an app's bot leaves with it). Manage
+    /// Server; the page asks `FetchServerExtra` again.
+    DeleteIntegration { guild_id: Id, integration_id: Id },
 }
 
 /// Fields of `AccountCommand::UpdateGuild`; None = unchanged.
@@ -457,6 +460,7 @@ pub enum OpKind {
     CreateTemplate,
     SyncTemplate,
     DeleteTemplate,
+    DeleteIntegration,
 }
 
 impl AccountCommand {
@@ -547,6 +551,7 @@ impl AccountCommand {
             C::CreateTemplate { guild_id, .. } => (OpKind::CreateTemplate, Some(*guild_id)),
             C::SyncTemplate { guild_id, .. } => (OpKind::SyncTemplate, Some(*guild_id)),
             C::DeleteTemplate { guild_id, .. } => (OpKind::DeleteTemplate, Some(*guild_id)),
+            C::DeleteIntegration { integration_id, .. } => (OpKind::DeleteIntegration, Some(*integration_id)),
         };
         AccountOp { kind, target }
     }
@@ -598,6 +603,7 @@ impl AccountCommand {
                 | C::CreateTemplate { .. }
                 | C::SyncTemplate { .. }
                 | C::DeleteTemplate { .. }
+                | C::DeleteIntegration { .. }
                 | C::DeleteInvite { .. }
                 | C::SyncChannelPermissions { .. }
                 | C::SetPermissionOverwrite { .. }
@@ -1159,6 +1165,12 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
             move |api| async move { api.delete_template(guild_id, &code).await },
             done(op, "Could not delete the template"),
         ),
+        C::DeleteIntegration { guild_id, integration_id } => rest(
+            session,
+            sink,
+            move |api| async move { api.delete_integration(guild_id, integration_id).await },
+            done(op, "Could not remove the integration"),
+        ),
         C::SubmitJoinRequest { guild_id, version, form_fields } => rest(
             session,
             sink,
@@ -1258,6 +1270,7 @@ mod tests {
             AccountCommand::CreateTemplate { guild_id: g, name: "a".into(), description: String::new() },
             AccountCommand::SyncTemplate { guild_id: g, code: "a".into() },
             AccountCommand::DeleteTemplate { guild_id: g, code: "a".into() },
+            AccountCommand::DeleteIntegration { guild_id: g, integration_id: u },
             AccountCommand::UpdateEmoji { guild_id: g, emoji_id: u, name: "a".into(), roles: Vec::new() },
             AccountCommand::DeleteInvite { code: "x".into() },
         ] {

@@ -28,10 +28,12 @@ use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
 mod extras;
+mod integrations;
 mod raw;
 
 use raw::{Failed, Payload};
 
+pub use integrations::{AddedBy, Integration, IntegrationApp, MAX_INTEGRATIONS};
 pub use extras::{EmojiInfo, Extra, ExtraKind, ServerExtras, Sticker, Template, Vanity, Widget, sticker_problem, sticker_slots, vanity_allowed, vanity_problem};
 
 const MAX_REASON_CHARS: usize = 512;
