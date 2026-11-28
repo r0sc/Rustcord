@@ -354,7 +354,11 @@ fn row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, (group, s): (usize, &Sou
     let hot = resp.hovered() || resp.has_focus();
     let p = ui.painter();
     // A resting tint over the popover, the stronger one under the pointer or focus.
-    p.rect_filled(rect, pal.radius, if hot && can { pal.tk.selected } else { pal.tk.hover });
+    p.rect_filled(rect, pal.radius, pal.tk.hover);
+    if hot && can {
+        // On top of the resting tint: in Lilac `selected` alone is hardly stronger than `hover`.
+        p.rect_filled(rect, pal.radius, pal.tk.selected);
+    }
     if let Some(left) = wait {
         let t = left.as_secs_f32() / soundboard::COOLDOWN.as_secs_f32();
         p.rect_filled(Rect::from_min_size(rect.min, vec2(rect.width() * t, rect.height())), pal.radius, pal.accent.gamma_multiply(0.22));
