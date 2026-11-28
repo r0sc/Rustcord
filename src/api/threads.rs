@@ -10,7 +10,7 @@
 
 use super::upload::{self, MAX_FILES};
 use super::{ApiClient, ApiError, net_err};
-use crate::backend::{ArchivedThreads, ForumPost, ThreadList, ThreadQuery, ThreadSort};
+use crate::backend::{ArchivedThreads, ForumPost, ThreadList, ThreadQuery, ThreadSettings, ThreadSort};
 use crate::model::{Channel, Id, Message, ThreadMember, ThreadPage, channel_type, null_default};
 use reqwest::{Method, Url};
 use serde::Deserialize;
@@ -67,6 +67,14 @@ impl ApiClient {
     /// `DELETE /channels/{t}/thread-members/@me?location=Context+Menu` -> 204.
     pub async fn leave_thread(&self, thread_id: Id) -> Result<(), ApiError> {
         self.send(Method::DELETE, my_membership_url(thread_id), None).await.map(drop)
+    }
+
+    /// `PATCH /channels/{t}/thread-members/@me/settings {flags?, muted?, mute_config?}` -> 200.
+    /// THREAD_MEMBER_UPDATE carries the result.
+    pub async fn set_thread_settings(&self, thread_id: Id, patch: &ThreadSettings) -> Result<(), ApiError> {
+        let url = Self::url(&["channels", &thread_id.to_string(), "thread-members", "@me", "settings"]);
+        let body = thread_settings_body(patch, chrono::Utc::now());
+        self.send(Method::PATCH, url, Some(body)).await.map(drop)
     }
 
     /// `from_message` Some: `POST /channels/{c}/messages/{m}/threads {"name","auto_archive_duration","location":"Message"}`
@@ -131,6 +139,29 @@ pub async fn create_forum_post(api: &ApiClient, channel_id: Id, post: ForumPost)
 
 fn local(message: &str) -> ApiError {
     ApiError::Http { status: 0, message: message.into() }
+}
+
+/// Body of the thread notification PATCH: only what the click changes. A timed mute ends `now` +
+/// `mute_secs`; no time = until I unmute (`-1`, the way the channel mute is sent).
+fn thread_settings_body(p: &ThreadSettings, now: chrono::DateTime<chrono::Utc>) -> Value {
+    let mut m = serde_json::Map::new();
+    if let Some(flags) = p.flags {
+        m.insert("flags".into(), flags.into());
+    }
+    if let Some(muted) = p.muted {
+        m.insert("muted".into(), muted.into());
+        if muted {
+            let config = match p.mute_secs.filter(|s| *s > 0) {
+                Some(s) => {
+                    let end = now + chrono::TimeDelta::seconds(i64::from(s));
+                    json!({ "selected_time_window": s, "end_time": end.to_rfc3339_opts(chrono::SecondsFormat::Millis, true) })
+                }
+                None => json!({ "selected_time_window": -1, "end_time": null }),
+            };
+            m.insert("mute_config".into(), config);
+        }
+    }
+    Value::Object(m)
 }
 
 fn my_membership_url(thread_id: Id) -> Url {
@@ -265,6 +296,22 @@ mod tests {
     fn query(list: &ThreadList) -> String {
         let url = threads_url(Id(5), list);
         format!("{}?{}", url.path(), url.query().unwrap_or(""))
+    }
+
+    #[test]
+    fn thread_settings_bodies() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-11-11T22:00:00Z").unwrap().to_utc();
+        let body = |p: ThreadSettings| thread_settings_body(&p, now);
+        assert_eq!(body(ThreadSettings { flags: Some(4), ..Default::default() }), json!({"flags":4}));
+        assert_eq!(
+            body(ThreadSettings { muted: Some(true), mute_secs: Some(3600), ..Default::default() }),
+            json!({"muted":true,"mute_config":{"selected_time_window":3600,"end_time":"2026-11-11T23:00:00.000Z"}})
+        );
+        assert_eq!(
+            body(ThreadSettings { muted: Some(true), ..Default::default() }),
+            json!({"muted":true,"mute_config":{"selected_time_window":-1,"end_time":null}})
+        );
+        assert_eq!(body(ThreadSettings { muted: Some(false), ..Default::default() }), json!({"muted":false}));
     }
 
     #[test]

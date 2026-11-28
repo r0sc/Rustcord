@@ -2,8 +2,8 @@
 //! - `sidebar_rows`: threads under their parent in the channel list (from
 //!   `AppState::sidebar_threads`, called by sidebar.rs under every channel that has some):
 //!   indented rows on a curved spine from the parent's glyph, own unread pill / mention badge,
-//!   context menu (`thread_menu`: Mark As Read, Open in Split View, Mute ▸ / Notification
-//!   Settings ▸ (disabled until the backend has the thread-member call), Join / Leave, Archive).
+//!   context menu (`thread_menu`: Mark As Read, Open in Split View, Mute ▸ / Notifications ▸
+//!   (joined threads: `notify_items`), Join / Leave, Archive).
 //! - `header_button`: the chat header's Threads button and its popout: Active (the known ones from
 //!   `active_threads` plus `ThreadList::Active` pages) and Archived (public, or private with
 //!   MANAGE_THREADS / the private ones I joined), Join / Leave per row, Create; a row opens the
@@ -30,7 +30,7 @@
 use super::icons::Icon;
 use super::messages::{MenuIcon, Pal, icon_button, icon_label, menu_item, menu_setup, small_button, vector_button, vector_icon};
 use super::{Modal, UiCx, bold, dialog, dialog_buttons, dialog_closable, one_line};
-use crate::backend::{ArchivedThreads, Command, SocialCommand, ThreadList};
+use crate::backend::{ArchivedThreads, Command, SocialCommand, ThreadList, ThreadSettings};
 use crate::model::{Channel, Id, channel_type};
 use crate::state::AppState;
 use crate::state::social::ThreadsView;
@@ -199,19 +199,57 @@ pub(super) fn thread_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: Id) {
     }
 }
 
-/// Mute Thread ▸ / Unmute Thread and Notification Settings ▸ of a joined thread (thread menu, the
-/// panel's bell), where the channel menu has them.
-// shortcut: shown disabled; writing needs a `PATCH /channels/{t}/thread-members/@me/settings`
-// command in backend.rs (FEATURES_NOTES §2.1, flags 2 / 4 / 8, muted, mute_config): add it,
-// then give these rows the channel menu's durations / levels and send it from here.
-fn notify_items(ui: &mut egui::Ui, cx: &UiCx<'_>, t: Id) {
-    const WHY: &str = "Not available yet";
+/// Mute presets of the thread menu (seconds; None = until I unmute), as in the channel menu.
+pub(super) const MUTE_FOR: [(&str, Option<u32>); 6] = [
+    ("For 15 minutes", Some(900)),
+    ("For 1 hour", Some(3600)),
+    ("For 3 hours", Some(10_800)),
+    ("For 8 hours", Some(28_800)),
+    ("For 24 hours", Some(86_400)),
+    ("Until I turn it back on", None),
+];
+/// `ThreadMember::flags` levels: all messages, only mentions, nothing.
+const LEVELS: [(&str, u32); 3] = [("All messages", 2), ("Only @mentions", 4), ("Nothing", 8)];
+
+/// The level my thread member flags name (None = it follows the parent channel).
+fn thread_level(flags: u32) -> Option<u32> {
+    LEVELS.iter().map(|l| l.1).find(|bit| flags & bit != 0)
+}
+
+/// Mute thread ▸ (the durations) / Unmute thread, and Notifications ▸ (All messages, Only
+/// @mentions, Nothing) of a joined thread (thread menu, the panel's bell). One click, one request.
+fn notify_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: Id) {
     let text = cx.theme.colors.text.to_color32();
-    let mute = if cx.state.is_channel_muted(t) { "Unmute thread" } else { "Mute thread" };
-    ui.add_enabled_ui(false, |ui| {
-        ui.menu_button(RichText::new(mute).color(text), |_| {}).response.on_disabled_hover_text(WHY);
-        ui.menu_button(RichText::new("Notifications").color(text), |_| {}).response.on_disabled_hover_text(WHY);
-    });
+    let Some(flags) = cx.state.channels.get(&t).and_then(|c| c.member.as_ref()).map(|m| m.flags) else { return };
+    let send = |cx: &mut UiCx<'_>, patch: ThreadSettings| cx.cmd.send(Command::Social(SocialCommand::SetThreadSettings { thread_id: t, patch }));
+    if cx.state.is_channel_muted(t) {
+        if menu_item(ui, "Unmute thread", MenuIcon::Icon(Icon::Bell), text) {
+            send(cx, ThreadSettings { muted: Some(false), ..Default::default() });
+        }
+    } else {
+        let picked = ui
+            .menu_button(RichText::new("Mute thread").color(text), |ui| {
+                menu_setup(ui);
+                MUTE_FOR.into_iter().find(|(label, _)| menu_item(ui, label, MenuIcon::Glyph(""), text)).map(|(_, secs)| secs)
+            })
+            .inner
+            .flatten();
+        if let Some(mute_secs) = picked {
+            send(cx, ThreadSettings { muted: Some(true), mute_secs, ..Default::default() });
+        }
+    }
+    let level = thread_level(flags);
+    let picked = ui
+        .menu_button(RichText::new("Notifications").color(text), |ui| {
+            menu_setup(ui);
+            ui.set_min_width(200.0);
+            LEVELS.into_iter().find(|(label, bit)| super::server_menu::radio_item(ui, label, level == Some(*bit), text)).map(|l| l.1)
+        })
+        .inner
+        .flatten();
+    if let Some(bit) = picked {
+        send(cx, ThreadSettings { flags: Some(bit), ..Default::default() });
+    }
 }
 
 /// A thread from the channels (follows the gateway) or, when only listed, the open list view.
@@ -829,6 +867,13 @@ second"));
         assert!(started_by(&s, &msg(5, 2, None)).is_some(), "from the live channel");
         assert!(started_by(&s, &msg(5, 5, None)).is_none(), "the thread's own first message");
         assert!(started_by(&s, &msg(5, 3, None)).is_none(), "another channel");
+    }
+
+    #[test]
+    fn the_level_comes_from_the_member_flags() {
+        assert_eq!(thread_level(0), None, "follows the parent");
+        assert_eq!(thread_level(1), None, "interacted only");
+        assert_eq!((thread_level(2), thread_level(4 | 1), thread_level(8)), (Some(2), Some(4), Some(8)));
     }
 
     #[test]

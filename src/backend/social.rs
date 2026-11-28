@@ -37,6 +37,9 @@ pub enum SocialCommand {
     /// `PATCH /channels/{t} {"archived"}` (unarchive: any member unless locked; archive:
     /// creator or MANAGE_THREADS). THREAD_UPDATE carries the result.
     SetThreadArchived { thread_id: Id, archived: bool },
+    /// `PATCH /channels/{t}/thread-members//settings`: my notification level and mute of a
+    /// joined thread. THREAD_MEMBER_UPDATE carries the result.
+    SetThreadSettings { thread_id: Id, patch: ThreadSettings },
     /// New forum/media post: cloud uploads against the forum (the `SendWithFiles` pipeline),
     /// then `POST /channels/{forum}/threads` with the first message. Needs SEND_MESSAGES on the
     /// forum; REQUIRE_TAG forums need ≥ 1 tag. -> `ChannelOpened` (the post is opened).
@@ -171,6 +174,16 @@ pub enum ArchivedThreads {
     Private,
     /// `GET /channels/{c}/users/@me/threads/archived/private`: private threads I joined.
     Joined,
+}
+
+/// What one click in a thread's notification menu changes (None = leave as is).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThreadSettings {
+    /// 2 all messages, 4 only mentions, 8 nothing (`ThreadMember::flags`).
+    pub flags: Option<u32>,
+    pub muted: Option<bool>,
+    /// With `muted`: how long (None = until I unmute).
+    pub mute_secs: Option<u32>,
 }
 
 /// `GET /channels/{forum}/threads/search` parameters (§2.2).
@@ -326,6 +339,12 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
             sink,
             move |api| async move { api.set_thread_archived(thread_id, archived).await },
             failed(if archived { "Could not archive the thread" } else { "Could not unarchive the thread" }),
+        ),
+        C::SetThreadSettings { thread_id, patch } => rest(
+            session,
+            sink,
+            move |api| async move { api.set_thread_settings(thread_id, &patch).await },
+            failed("Could not change the thread's notifications"),
         ),
         C::CreateForumPost { channel_id, post } => rest(
             session,
