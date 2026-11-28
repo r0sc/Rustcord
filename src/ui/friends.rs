@@ -334,12 +334,29 @@ fn friend_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, id: Id, tab: Frie
         IGNORED => Some((None, "Ignored".to_owned())),
         _ => None,
     };
-    name_and_status(ui, cx, name_g, pal.text, ring, status.as_ref(), pos2(text_left, row.center().y), max_w);
+    // An incoming request's note takes two rows; the whole note is the tooltip.
+    let note = (kind == INCOMING).then(|| incoming_note(cx.state, id).map(str::to_owned)).flatten();
+    let mut name_bottom = None;
+    match (&note, &status) {
+        (Some(note), Some(st)) => {
+            let at = pos2(text_left, row.center().y);
+            name_bottom = Some(name_and_status_rows(ui, cx, name_g, ring, st, at, max_w, 2));
+            let text = Rect::from_min_max(pos2(text_left, row.top() + 6.0), pos2(text_left + max_w, row.bottom() - 6.0));
+            ui.interact(text, ui.make_persistent_id(("rc_request_note", id)), Sense::hover()).on_hover_text(note.as_str());
+        }
+        _ => {
+            name_and_status(ui, cx, name_g, pal.text, ring, status.as_ref(), pos2(text_left, row.center().y), max_w);
+        }
+    }
     // The username next to the name on hover.
     if hot && let Some(u) = cx.state.users.get(&id).filter(|u| u.username != name) {
         let left = text_left + name_w + 6.0;
         let g = one_line(ui, u.username.as_str(), FontId::proportional(pal.meta()), pal.muted, max_w - name_w - 6.0);
-        let y = if status.is_some() { row.center().y - g.size().y + 1.0 } else { row.center().y - g.size().y / 2.0 };
+        let y = match (name_bottom, status.is_some()) {
+            (Some(bottom), _) => bottom - g.size().y + 1.0,
+            (None, true) => row.center().y - g.size().y + 1.0,
+            (None, false) => row.center().y - g.size().y / 2.0,
+        };
         ui.painter().galley(pos2(left, y), g, pal.muted);
     }
 
@@ -357,14 +374,35 @@ fn friend_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, id: Id, tab: Frie
     }
 }
 
-/// "Incoming friend request", with their note after it unless I hide notes (a synced setting).
-fn incoming_text(state: &AppState, id: Id) -> String {
+/// The note that came with an incoming request (up to 120 characters), unless I hide notes (a
+/// synced setting).
+fn incoming_note(state: &AppState, id: Id) -> Option<&str> {
     let hide_notes = state.account.settings.proto_varint(8, &[33], true) == Some(1);
-    let note = state.social.relationships.get(&id).and_then(|r| r.note.as_deref()).map(str::trim).filter(|n| !n.is_empty() && !hide_notes);
-    match note {
+    state.social.relationships.get(&id).and_then(|r| r.note.as_deref()).map(str::trim).filter(|n| !n.is_empty() && !hide_notes)
+}
+
+/// "Incoming friend request", with their note after it.
+fn incoming_text(state: &AppState, id: Id) -> String {
+    match incoming_note(state, id) {
         Some(n) => format!("Incoming friend request · {n}"),
         None => "Incoming friend request".to_owned(),
     }
+}
+
+/// `sidebar::name_and_status` with the status line allowed `rows` rows: the pair is centred on
+/// the row, the line cut with "…" after the last one. Returns the y of the name's bottom.
+#[allow(clippy::too_many_arguments, reason = "name_and_status's arguments and the rows")]
+fn name_and_status_rows(ui: &egui::Ui, cx: &mut UiCx<'_>, name: std::sync::Arc<egui::Galley>, bg: Color32, status: &sidebar::StatusText, left_center: egui::Pos2, max_w: f32, rows: usize) -> f32 {
+    let font = FontId::proportional(cx.theme.font.size - 3.0);
+    let row_h = ui.ctx().fonts_mut(|f| f.row_height(&font));
+    let (name_h, muted) = (name.size().y, crate::theme::readable_on(cx.theme.colors.text_muted.to_color32(), bg));
+    // The lines are only as many as the text needs: a short note keeps the one-row look.
+    let wide = ui.painter().layout_no_wrap(status.1.clone(), font.clone(), muted).size().x > max_w;
+    let lines = if wide { rows } else { 1 };
+    let top = left_center.y - (name_h + row_h * lines as f32) / 2.0;
+    ui.painter().galley(pos2(left_center.x, top), name, cx.theme.colors.text.to_color32());
+    sidebar::paint_status_text(ui, cx.images, pos2(left_center.x, top + name_h), status, egui::TextFormat::simple(font, muted), 16.0, max_w, lines);
+    top + name_h
 }
 
 /// A user's 32 px avatar (their initial while uncached).
@@ -1238,7 +1276,7 @@ pub fn demo(state: &mut AppState) {
         if kind == FRIEND {
             friends.push(id);
         }
-        let note = (kind == INCOMING && !is_spam_request).then(|| "Hi, we met at the Rust meetup!".to_owned());
+        let note = (kind == INCOMING && !is_spam_request).then(|| "Hi, we met at the Rust meetup last week and talked about egui and async for an hour. Add me so we can pair up!".to_owned());
         state.social.relationships.insert(id, Relationship { id, kind, is_spam_request, note, ..Default::default() });
     }
     // A blocked person, a friend I ignore and a stranger I ignore (the Blocked tab's two sections).
@@ -1388,6 +1426,7 @@ mod tests {
         assert_eq!(incoming_text(&s, Id(2)), "Incoming friend request");
         assert_eq!(incoming_text(&s, Id(3)), "Incoming friend request");
         assert_eq!(incoming_text(&s, Id(9)), "Incoming friend request");
+        assert_eq!((incoming_note(&s, Id(1)), incoming_note(&s, Id(2)), incoming_note(&s, Id(3))), (Some("we met at the meetup"), None, None));
     }
 
     #[test]
