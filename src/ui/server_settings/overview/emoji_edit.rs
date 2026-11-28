@@ -16,20 +16,23 @@ pub(in crate::ui::server_settings) struct Edit {
     roles: Vec<Id>,
     /// The saved roles came in (they fill `limited` and `roles` once).
     synced: bool,
+    /// The list was asked for again because it lacked this emoji (someone added it meanwhile).
+    refetched: bool,
 }
 
 impl Edit {
     pub(in crate::ui::server_settings) fn new(id: Id, name: &str) -> Self {
-        Self { id, name: name.to_owned(), limited: false, roles: Vec::new(), synced: false }
+        Self { id, name: name.to_owned(), limited: false, roles: Vec::new(), synced: false, refetched: false }
     }
 
     /// Takes the saved roles of this emoji out of the list.
     fn sync(&mut self, list: &[EmojiInfo]) {
+        // An emoji missing from the list stays unsynced: saving would send no roles and lift its limit.
         if let Some(e) = list.iter().find(|e| e.id == self.id) {
             self.roles.clone_from(&e.roles);
             self.limited = !e.roles.is_empty();
+            self.synced = true;
         }
-        self.synced = true;
     }
 
     /// Why Save is off, if it is.
@@ -38,7 +41,7 @@ impl Edit {
             return Some("Names have 2-32 letters, numbers or _.");
         }
         if !self.synced {
-            return Some("Waiting for the emoji's roles.");
+            return Some(if self.refetched { "Close this and reopen the page to load the emoji's roles." } else { "Waiting for the emoji's roles." });
         }
         (self.limited && self.roles.is_empty()).then_some("Pick at least one role, or let everyone use it.")
     }
@@ -101,6 +104,10 @@ pub(in crate::ui::server_settings) fn dialog(ctx: &egui::Context, cx: &mut UiCx<
         Some(Err(e)) => Some(e.clone()),
         _ => None,
     };
+    if !edit.synced && !edit.refetched && matches!(list, Some(Ok(_))) {
+        edit.refetched = true;
+        fetch(cx, guild_id);
+    }
     let roles: Vec<(Id, String)> = cx.state.guild(guild_id).map_or_else(Vec::new, |g| sorted_roles(&g.roles).into_iter().filter(|r| r.id != guild_id).map(|r| (r.id, r.name.clone())).collect());
     let url = cdn::emoji_url(edit.id, false, EMOJI_PX);
     let preview = cx.images.get(ctx, &url, EMOJI_PX, false);
@@ -212,9 +219,17 @@ mod tests {
     }
 
     #[test]
+    fn an_emoji_missing_from_the_list_cannot_be_saved() {
+        let mut e = Edit::new(Id(1), "party");
+        e.sync(&[info(2, &[])]);
+        assert!(!e.synced);
+        assert!(e.problem().is_some());
+    }
+
+    #[test]
     fn the_name_is_checked() {
         let mut e = Edit::new(Id(1), "a");
-        e.sync(&[]);
+        e.sync(&[info(1, &[])]);
         assert!(e.problem().is_some());
         e.name = "party_parrot".into();
         assert_eq!(e.problem(), None);
