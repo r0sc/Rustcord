@@ -91,6 +91,13 @@ mod tests {
         // `connect` on UDP only picks the route, nothing is sent; loopback has no QoS-capable interface.
         let sock = UdpSocket::bind("0.0.0.0:0").await.unwrap();
         sock.connect("203.0.113.9:50000").await.unwrap();
-        println!("QOSAddSocketToFlow: {} (last error {:?})", mark(&sock), std::io::Error::last_os_error());
+        // The service may be stopped (then false), but the answer is stable and `apply` follows the switch.
+        let first = mark(&sock);
+        assert_eq!(mark(&sock), first, "a second flow on the same socket answers alike (last error {:?})", std::io::Error::last_os_error());
+        set_high_priority(false);
+        assert!(!apply(&sock), "off: untouched");
+        set_high_priority(true);
+        assert_eq!(apply(&sock), first);
+        set_high_priority(false);
     }
 }

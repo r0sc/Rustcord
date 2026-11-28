@@ -286,7 +286,8 @@ pub const MAX_PTT_RELEASE_MS: u16 = 2000;
 static PTT_RELEASE_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(20);
 
 pub fn set_ptt_release(ms: u16) {
-    PTT_RELEASE_MS.store(u32::from(ms.min(MAX_PTT_RELEASE_MS)), Relaxed);
+    // At least one tick: the key's gate opens until `now + delay`, so a delay of 0 would never open.
+    PTT_RELEASE_MS.store(u32::from(ms.clamp(TICK.as_millis() as u16, MAX_PTT_RELEASE_MS)), Relaxed);
 }
 
 /// Output volume slider maximum (percent; Settings > Voice & Video, the headphone menu).
@@ -821,6 +822,15 @@ mod tests {
         // Marked but silent (no voice packet lately): nobody is lowered.
         let idle = energy(&HashSet::from([2]), false);
         assert!((idle / plain - 1.0).abs() < 0.03, "{idle} vs {plain}");
+    }
+
+    #[test]
+    fn a_zero_release_delay_still_opens_the_gate() {
+        set_ptt_release(0);
+        assert_eq!(PTT_RELEASE_MS.load(Relaxed), 10);
+        set_ptt_release(5000);
+        assert_eq!(PTT_RELEASE_MS.load(Relaxed), u32::from(MAX_PTT_RELEASE_MS));
+        set_ptt_release(20);
     }
 
     #[test]
