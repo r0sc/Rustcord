@@ -466,7 +466,8 @@ fn account_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, panel: egui::Po
 
     let (mute, deaf) = (cx.view.self_mute, cx.view.self_deaf);
     crate::plugins::panel::game_button(ui, cx, mic.translate(vec2(-plug_w, 0.0)).with_max_x(mic.left() - 4.0), base);
-    let mic = voice_button(ui, cx, mic, false, if mute || deaf { "Unmute" } else { "Mute" }, mute || deaf);
+    let block = super::super::call::speak_block(cx.state);
+    let mic = voice_button(ui, cx, mic, false, block.unwrap_or(if mute || deaf { "Unmute" } else { "Mute" }), mute || deaf || block.is_some());
     let phones = voice_button(ui, cx, phones, true, if deaf { "Undeafen" } else { "Deafen" }, deaf);
     let open = cx.view.settings_open;
     if panel_button(ui, cx.theme, gear, Icon::Gear, "User settings", false, open).clicked() {

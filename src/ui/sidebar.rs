@@ -893,7 +893,7 @@ fn call_island(ui: &mut egui::Ui, cx: &mut UiCx<'_>, row: Rect) -> f32 {
     let info = match in_call {
         Some(ch) => {
             let guild = cx.state.channels.get(&ch).and_then(|x| x.guild_id).and_then(|g| cx.state.guild(g)).map(|g| g.name.clone());
-            let info = IslandInfo { connected: cx.state.voice.connected, muted: cx.view.self_mute || cx.view.self_deaf, channel: ch, place: cx.state.channel_name(ch), server: guild };
+            let info = IslandInfo { connected: cx.state.voice.connected, muted: cx.view.self_mute || cx.view.self_deaf || super::call::speak_block(cx.state).is_some(), channel: ch, place: cx.state.channel_name(ch), server: guild };
             ctx.data_mut(|d| d.insert_temp(key, info.clone()));
             info
         }

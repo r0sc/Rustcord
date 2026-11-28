@@ -1009,6 +1009,18 @@ pub(in crate::ui) fn no_video(state: &AppState) -> &'static str {
     if in_audience(state) { AUDIENCE_ONLY } else { NO_VIDEO }
 }
 
+/// Why my microphone sends nothing whatever I click (None: it may): I listen on a stage, or the
+/// channel takes Speak from me. The call bar, the user panel and the island show it muted.
+pub(in crate::ui) fn speak_block(state: &AppState) -> Option<&'static str> {
+    if in_audience(state) {
+        Some(AUDIENCE_ONLY)
+    } else if state.voice.channel_id.is_some_and(|c| !state.can_speak(c)) {
+        Some(NO_SPEAK)
+    } else {
+        None
+    }
+}
+
 /// I listen on the stage I am in (suppressed): like server-muted, and no video either.
 fn in_audience(state: &AppState) -> bool {
     let (Some(ch), Some(me)) = (state.voice.channel_id, state.me.as_ref().map(|u| u.id)) else { return false };
@@ -1047,8 +1059,8 @@ pub(super) fn toggle_mute(cx: &mut UiCx<'_>, mic: bool) {
 fn controls(ui: &mut egui::Ui, cx: &mut UiCx<'_>, bar: Rect) -> f32 {
     let v = &cx.state.voice;
     let (connected, cam, share) = (v.connected, v.video.camera_on, v.video.sharing());
-    let speak = cx.state.voice.channel_id.is_none_or(|c| cx.state.can_speak(c)) && !in_audience(cx.state);
-    let (mute, deaf) = (cx.view.self_mute || cx.view.self_deaf || !speak, cx.view.self_deaf);
+    let block = speak_block(cx.state);
+    let (mute, deaf) = (cx.view.self_mute || cx.view.self_deaf || block.is_some(), cx.view.self_deaf);
     let wait = |tip| if connected { tip } else { "Connecting…" };
     // Linux / macOS: no camera or screen capture yet; without the Video permission neither (disabled with the reason).
     let video_ok = video_allowed(cx.state);
@@ -1060,7 +1072,7 @@ fn controls(ui: &mut egui::Ui, cx: &mut UiCx<'_>, bar: Rect) -> f32 {
         MediaButton { icon: Icon::Camera, tip: unsupported(wait(if cam { "Turn off camera" } else { "Turn on camera" }), capture::NO_CAMERA), on: cam, red: false, slashed: false, enabled: send },
         MediaButton { icon: Icon::Screen, tip: unsupported(wait(if share { "Stop streaming" } else { "Share your screen" }), capture::NO_SHARE), on: share, red: false, slashed: false, enabled: send },
         MediaButton { icon: Icon::Soundboard, tip: if connected { &sound_tip } else { "Connecting…" }, on: false, red: false, slashed: false, enabled: connected },
-        MediaButton { icon: Icon::Mic, tip: if in_audience(cx.state) { AUDIENCE_ONLY } else if !speak { NO_SPEAK } else if mute { "Unmute" } else { "Mute" }, on: false, red: false, slashed: mute, enabled: true },
+        MediaButton { icon: Icon::Mic, tip: block.unwrap_or(if mute { "Unmute" } else { "Mute" }), on: false, red: false, slashed: mute, enabled: true },
         MediaButton { icon: Icon::Headphones, tip: if deaf { "Undeafen" } else { "Deafen" }, on: false, red: false, slashed: deaf, enabled: true },
         MediaButton { icon: Icon::Hangup, tip: "Disconnect", on: false, red: true, slashed: false, enabled: true },
     ];
