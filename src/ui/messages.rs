@@ -3347,6 +3347,7 @@ mod app_reply;
 mod automod;
 mod components;
 mod edit_mentions;
+mod follow;
 pub(super) mod gate;
 mod header;
 mod keys;

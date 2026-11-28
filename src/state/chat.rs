@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 mod commands;
 mod components;
-pub use components::{Click, ComponentState};
+pub use components::{Click, ComponentState, FollowDraft};
 pub use commands::{ChosenCommand, CommandRun, CommandState, RunStatus, RESPOND_AFTER};
 
 /// A typing indicator lasts this long after the last TYPING_START (UD).
@@ -59,7 +59,7 @@ pub struct ChatState {
     pub commands: CommandState,
     /// Where custom emoji come from, asked when a popout opens: one lookup per emoji.
     pub emoji_sources: HashMap<Id, EmojiLookup>,
-    /// Clicks on an app's buttons and menus (`chat/components.rs`).
+    /// Clicks on an app's buttons and menus, the follow dialog (`chat/components.rs`).
     pub components: ComponentState,
 }
 
@@ -283,6 +283,7 @@ impl AppState {
                 return Some(format!("Could not vote: {error}"));
             }
             E::CommandIndex { scope, result } => self.apply_command_index(scope, result),
+            E::Followed { source, target, result } => return self.followed(source, target, result),
             E::InteractionSent { nonce, result } => {
                 if let Some(toast) = self.click_sent(&nonce, &result) {
                     return Some(toast);

@@ -23,9 +23,21 @@ pub struct Click {
     pub since: Instant,
 }
 
+/// The follow dialog of an announcement channel: where its posts should go.
+#[derive(Debug, Clone, Default)]
+pub struct FollowDraft {
+    /// The announcement channel being followed.
+    pub source: Id,
+    pub guild: Option<Id>,
+    pub target: Option<Id>,
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Default)]
 pub struct ComponentState {
     pub clicks: Vec<Click>,
+    pub follow: Option<FollowDraft>,
 }
 
 impl AppState {
@@ -58,6 +70,23 @@ impl AppState {
     pub fn dismiss_message(&mut self, channel_id: Id, message_id: Id) {
         if let Some(e) = self.messages.get_mut(&channel_id) {
             e.msgs.retain(|m| m.id != message_id || !m.is_ephemeral());
+        }
+    }
+
+    /// The answer of a follow: the dialog closes with a toast naming the channels, or stays
+    /// open with Discord's own words.
+    pub(super) fn followed(&mut self, source: Id, target: Id, result: Result<(), String>) -> Option<String> {
+        let open = self.chat.components.follow.as_mut().filter(|f| f.source == source && f.target == Some(target))?;
+        match result {
+            Ok(()) => {
+                self.chat.components.follow = None;
+                Some(format!("Following #{} in #{}", self.channel_name(source), self.channel_name(target)))
+            }
+            Err(e) => {
+                open.busy = false;
+                open.error = Some(e);
+                None
+            }
         }
     }
 }
@@ -93,6 +122,18 @@ mod tests {
         assert_eq!(s.messages[&Id(1)].msgs.len(), 2, "a public message stays");
         s.dismiss_message(Id(1), Id(10));
         assert_eq!(s.messages[&Id(1)].msgs.iter().map(|m| m.id).collect::<Vec<_>>(), vec![Id(11)]);
+    }
+
+    #[test]
+    fn a_follow_closes_on_success_and_keeps_the_dialog_on_error() {
+        let mut s = AppState::default();
+        s.chat.components.follow = Some(FollowDraft { source: Id(1), target: Some(Id(2)), busy: true, ..Default::default() });
+        assert_eq!(s.followed(Id(9), Id(2), Ok(())), None, "another follow");
+        assert_eq!(s.followed(Id(1), Id(2), Err("Missing Permissions".into())), None);
+        let f = s.chat.components.follow.as_ref().unwrap();
+        assert!(!f.busy && f.error.as_deref() == Some("Missing Permissions"));
+        assert!(s.followed(Id(1), Id(2), Ok(())).is_some_and(|t| t.starts_with("Following")));
+        assert!(s.chat.components.follow.is_none());
     }
 
     #[test]

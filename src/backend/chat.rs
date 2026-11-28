@@ -90,6 +90,8 @@ pub enum ChatCommand {
     /// The user clicked an app's button or chose in its menu: `POST /interactions` (type 3), once,
     /// no retry -> `InteractionSent` with the click's nonce.
     ComponentClick(ComponentClick),
+    /// Follow an announcement channel: `POST /channels/{source}/followers` -> `Followed`.
+    FollowChannel { source: Id, target: Id },
 }
 
 /// One click on a component of an app's message.
@@ -234,6 +236,8 @@ pub enum ChatEvent {
     CommandIndex { scope: IndexScope, result: Result<std::sync::Arc<CommandIndex>, String> },
     /// Answer of `RunCommand` (204 or Discord's refusal), echoing its nonce.
     InteractionSent { nonce: String, result: Result<(), String> },
+    /// Answer of `FollowChannel`.
+    Followed { source: Id, target: Id, result: Result<(), String> },
     /// Answer of `EmojiSource`, raw.
     EmojiSource { id: Id, result: Result<serde_json::Value, String> },
 }
@@ -436,6 +440,7 @@ pub(super) fn handle_chat(cmd: ChatCommand, session: &mut Option<Session>, sink:
             let nonce = click.nonce.clone();
             rest(session, sink, move |api| async move { api.component_interaction(&click).await }, move |result| Some(chat_ev(ChatEvent::InteractionSent { nonce, result })));
         }
+        C::FollowChannel { source, target } => rest(session, sink, move |api| async move { api.follow_channel(source, target).await }, move |result| Some(chat_ev(ChatEvent::Followed { source, target, result }))),
         C::RunCommand(run) => {
             let nonce = run.nonce.clone();
             rest(session, sink, move |api| async move { api.interaction(&run).await }, move |result| Some(chat_ev(ChatEvent::InteractionSent { nonce, result })));

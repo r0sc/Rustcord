@@ -163,6 +163,13 @@ impl ApiClient {
         self.send(Method::POST, Self::url(&["interactions"]), Some(click.body())).await.map(drop)
     }
 
+    /// `POST /channels/{source}/followers {"webhook_channel_id"}`: the announcement channel's
+    /// posts are delivered into `target` (Manage Webhooks there). 200 `{channel_id, webhook_id}`.
+    pub async fn follow_channel(&self, source: Id, target: Id) -> Result<(), ApiError> {
+        let url = Self::url(&["channels", &source.to_string(), "followers"]);
+        self.send(Method::POST, url, Some(json!({ "webhook_channel_id": target }))).await.map(drop)
+    }
+
     /// Create a poll: `POST /channels/{c}/messages` with `poll`, no content. MESSAGE_CREATE
     /// brings the poll.
     pub async fn send_poll(&self, channel_id: Id, nonce: &str, draft: &PollDraft) -> Result<(), ApiError> {
