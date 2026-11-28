@@ -41,14 +41,14 @@ pub(in crate::ui) fn send(cx: &mut UiCx<'_>, ch: Id, action: StageAction) {
 }
 
 /// A pill button on the stage.
-struct Btn<'a> {
+pub(super) struct Btn<'a> {
     label: &'a str,
     primary: bool,
     enabled: bool,
     tip: &'a str,
 }
 
-fn btn<'a>(label: &'a str, primary: bool, enabled: bool, tip: &'a str) -> Btn<'a> {
+pub(super) fn btn<'a>(label: &'a str, primary: bool, enabled: bool, tip: &'a str) -> Btn<'a> {
     Btn { label, primary, enabled, tip }
 }
 
@@ -56,12 +56,12 @@ fn label_w(ui: &egui::Ui, label: &str) -> f32 {
     ui.painter().layout_no_wrap(label.into(), FontId::proportional(14.0), FG).size().x + 32.0
 }
 
-fn row_w(ui: &egui::Ui, btns: &[Btn<'_>]) -> f32 {
+pub(super) fn row_w(ui: &egui::Ui, btns: &[Btn<'_>]) -> f32 {
     btns.iter().map(|b| label_w(ui, b.label)).sum::<f32>() + 8.0 * btns.len().saturating_sub(1) as f32
 }
 
 /// Draws `btns` left to right from `left`, 8 px apart; the index of the one clicked.
-fn row(ui: &mut egui::Ui, cx: &UiCx<'_>, left: f32, cy: f32, btns: &[Btn<'_>]) -> Option<usize> {
+pub(super) fn row(ui: &mut egui::Ui, cx: &UiCx<'_>, left: f32, cy: f32, btns: &[Btn<'_>]) -> Option<usize> {
     let c = &cx.theme.colors;
     let (accent, on_accent) = (c.accent.to_color32(), c.accent_text.to_color32());
     let (mut x, mut clicked) = (left, None);

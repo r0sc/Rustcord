@@ -20,6 +20,8 @@ use std::time::Instant;
 /// `people`: the first person speaks from 2 s to 4 s, `demo_speak`), `verify` (everyone has keys:
 /// View verification code in their menus; `verify-open` also opens the first person's dialog), `preview` (half a second
 /// in, two messages arrive in the call's channel: the new message previews).
+/// `silence` (the silence notice after 0.4 s instead of 15 s), `rooms` (two more voice rooms: one locked, one
+/// full), `denied` (the connected channel takes Speak, Video and Use Voice Activity from everyone).
 /// `RUSTCORD_CALL_DEMO` lists `flag` (offline demos only).
 pub(in crate::ui) fn demo_wants(flag: &str) -> bool {
     static FLAGS: OnceLock<String> = OnceLock::new();

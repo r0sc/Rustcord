@@ -3,6 +3,60 @@
 use super::AppState;
 use crate::model::*;
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+/// Whether my microphone is open for the silence notice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mic {
+    /// Not in a call: everything is forgotten.
+    NotInCall,
+    /// In a call but muted, deafened, push to talk or not allowed to speak: nothing to hear.
+    Closed,
+    /// In a call with the mic open for voice activity.
+    Open,
+}
+
+/// The silence notice ("No sound from your microphone"): the mic is open and has not sent any
+/// sound since the call began or the mic opened. The level (0..=1) is the voice module's
+/// `LocalLevel`, which only arrives when it moves, so the watch runs on time and the caller wakes
+/// the UI when `tick` says how long is left. One sound clears it for the rest of the call.
+#[derive(Debug, Default)]
+pub struct SilenceWatch {
+    since: Option<Instant>,
+    heard: bool,
+    dismissed: bool,
+}
+
+impl SilenceWatch {
+    /// How long an open mic may stay silent before the notice.
+    pub const AFTER: Duration = Duration::from_secs(15);
+    /// The level that counts as sound.
+    pub const SOUND: f32 = 0.03;
+
+    /// Once per pass. None: nothing to warn about; Some(left): the notice stands in `left`
+    /// (zero = now).
+    pub fn tick(&mut self, now: Instant, level: f32, mic: Mic, after: Duration) -> Option<Duration> {
+        match mic {
+            Mic::NotInCall => {
+                *self = Self::default();
+                return None;
+            }
+            Mic::Closed => {
+                (self.since, self.heard) = (None, false);
+                return None;
+            }
+            Mic::Open => {}
+        }
+        let since = *self.since.get_or_insert(now);
+        self.heard |= level >= Self::SOUND;
+        (!self.heard && !self.dismissed).then(|| after.saturating_sub(now.saturating_duration_since(since)))
+    }
+
+    /// Hides the notice until the call ends.
+    pub fn dismiss(&mut self) {
+        self.dismissed = true;
+    }
+}
 
 /// `AppState::stages`: the live stages by stage channel, from READY / GUILD_CREATE and
 /// STAGE_INSTANCE_*. A stage channel without one is a room the audience waits in.
@@ -249,5 +303,37 @@ mod tests {
         assert!(!s.can_speak(VC) && !s.can_video(VC) && !s.can_use_vad(VC));
         // Without a view of the channel nothing is allowed; an unknown channel blocks nothing.
         assert!(s.can_speak(Id(404)) && s.join_block(Id(404)).is_none());
+    }
+
+    #[test]
+    fn the_silence_notice_waits_for_an_open_mic_that_sends_nothing() {
+        let (t0, after) = (Instant::now(), Duration::from_secs(15));
+        let at = |secs| t0 + Duration::from_secs(secs);
+        let mut w = SilenceWatch::default();
+        assert_eq!(w.tick(t0, 0.0, Mic::Open, after), Some(after));
+        assert_eq!(w.tick(at(10), 0.0, Mic::Open, after), Some(Duration::from_secs(5)));
+        assert_eq!(w.tick(at(15), 0.0, Mic::Open, after), Some(Duration::ZERO), "now");
+        // Muted: no notice, and the clock starts over when the mic opens again.
+        assert_eq!(w.tick(at(20), 0.0, Mic::Closed, after), None);
+        assert_eq!(w.tick(at(30), 0.0, Mic::Open, after), Some(after));
+        // Sound clears it for the rest of the call, however quiet it gets after.
+        assert_eq!(w.tick(at(31), 0.2, Mic::Open, after), None);
+        assert_eq!(w.tick(at(100), 0.0, Mic::Open, after), None);
+        // A level just under the threshold is not sound.
+        let mut w = SilenceWatch::default();
+        assert!(w.tick(t0, SilenceWatch::SOUND - 0.01, Mic::Open, after).is_some());
+    }
+
+    #[test]
+    fn dismissing_lasts_until_the_call_ends() {
+        let (t0, after) = (Instant::now(), Duration::from_secs(15));
+        let mut w = SilenceWatch::default();
+        assert!(w.tick(t0, 0.0, Mic::Open, after).is_some());
+        w.dismiss();
+        assert_eq!(w.tick(t0 + after, 0.0, Mic::Open, after), None);
+        assert_eq!(w.tick(t0 + after, 0.0, Mic::Closed, after), None);
+        assert_eq!(w.tick(t0 + after, 0.0, Mic::Open, after), None, "still dismissed");
+        w.tick(t0, 0.0, Mic::NotInCall, after);
+        assert!(w.tick(t0, 0.0, Mic::Open, after).is_some(), "a new call");
     }
 }

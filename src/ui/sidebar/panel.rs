@@ -244,7 +244,12 @@ fn voice_panel(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
     let sharing = cx.state.voice.video.screen_share.is_some();
     // Connected in green text, connecting in amber (both readable on light panels too).
     let tk = cx.theme.tokens();
-    let (word, color) = if cx.state.voice.connected { ("Voice connected", tk.positive_text) } else { ("Connecting…", crate::theme::readable_on(tk.attention, user_panel_fill(&c))) };
+    let silent = cx.state.voice.connected && super::super::call::silent(ui.ctx(), cx);
+    let (word, color) = if silent {
+        ("No input detected", crate::theme::readable_on(tk.attention, user_panel_fill(&c)))
+    } else if cx.state.voice.connected {
+        ("Voice connected", tk.positive_text)
+    } else { ("Connecting…", crate::theme::readable_on(tk.attention, user_panel_fill(&c))) };
     let word = &crate::plugins::sidebar::call_timer(ui.ctx(), cx.state, word);
     let guild = cx.state.channels.get(&ch).and_then(|x| x.guild_id).and_then(|g| cx.state.guild(g)).map(|g| g.name.clone());
     let place = match guild {

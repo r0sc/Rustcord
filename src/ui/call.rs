@@ -110,6 +110,8 @@ pub struct CallUi {
     previews: previews::State,
     /// The stage channel page's topic field (`stage_page.rs`).
     stage: stage_page::Ui,
+    /// The silence notice (`silent`).
+    silence: crate::state::voice::SilenceWatch,
 }
 
 /// The connected (or joining) voice channel is the open channel: `main_layout` shows the call.
@@ -590,6 +592,9 @@ pub(super) fn stage(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
     }
     lights.set(slot, Shape::Vec(glow));
     let docked = controls(ui, cx, bar);
+    if silent(ui.ctx(), cx) {
+        silence_notice(ui, cx, bar);
+    }
     // The call area above a DM has no header, so the view options (Show non-video participants) get their own button at the bar's right end,
     // whenever the buttons leave its 48 px and a 4 px gap free.
     if !lit && bar.right() - docked >= 52.0 {
@@ -943,6 +948,51 @@ pub(super) fn toggle_camera(cx: &mut UiCx<'_>) {
         false => VideoCommand::StartCamera { device: cx.settings.camera.clone() },
     };
     cx.cmd.send(video(cmd));
+}
+
+/// The notice "No sound from your microphone" stands: the mic is open for voice activity and has
+/// sent nothing since the call began or it opened (`SilenceWatch`, which reads my input level).
+/// Wakes the UI when the time is up; the test hook `RUSTCORD_CALL_DEMO=silence` shortens it.
+pub(in crate::ui) fn silent(ctx: &egui::Context, cx: &mut UiCx<'_>) -> bool {
+    use crate::state::voice::{Mic, SilenceWatch};
+    let (s, view) = (&*cx.state, &*cx.view);
+    let me = s.me.as_ref().map(|u| u.id);
+    let ch = s.voice.channel_id.filter(|_| s.voice.connected);
+    let held = ch.and_then(|c| s.voice_states.get(&c)).and_then(|m| m.get(&me?)).is_some_and(|v| v.mute || v.suppress || v.deaf);
+    let open = ch.is_some_and(|c| s.can_speak(c) && s.can_use_vad(c)) && !held && !view.self_mute && !view.self_deaf && !cx.settings.push_to_talk && !crate::voice::audio::mic_testing();
+    let mic = if ch.is_none() { Mic::NotInCall } else if open { Mic::Open } else { Mic::Closed };
+    let after = if demo_wants("silence") { std::time::Duration::from_millis(400) } else { SilenceWatch::AFTER };
+    let level = s.voice.level;
+    let left = cx.view.call_ui.silence.tick(Instant::now(), level, mic, after);
+    match left {
+        Some(left) if !left.is_zero() => {
+            ctx.request_repaint_after(left);
+            false
+        }
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// The notice above the dock: what is wrong, Voice settings and Dismiss.
+fn silence_notice(ui: &mut egui::Ui, cx: &mut UiCx<'_>, bar: Rect) {
+    let buttons = [stage_page::btn("Voice settings", false, true, "Open Voice & video settings"), stage_page::btn("Dismiss", false, true, "Hide this until you leave the call")];
+    let text = ui.painter().layout_no_wrap("No sound from your microphone".into(), FontId::proportional(14.0), FG);
+    let w = 16.0 + text.size().x + 16.0 + stage_page::row_w(ui, &buttons) + 8.0;
+    let rect = Rect::from_center_size(pos2(bar.center().x, bar.top() - 8.0 - 24.0), vec2(w.min(bar.width() - 16.0), 48.0));
+    let p = ui.painter();
+    p.rect_filled(rect, 24, DOCK);
+    p.rect_stroke(rect, 24, Stroke::new(1.0, cx.theme.tokens().attention), StrokeKind::Inside);
+    p.galley(pos2(rect.left() + 16.0, rect.center().y - text.size().y / 2.0), text.clone(), FG);
+    let left = rect.left() + 16.0 + text.size().x + 16.0;
+    match stage_page::row(ui, cx, left, rect.center().y, &buttons) {
+        Some(0) => {
+            cx.view.settings_open = true;
+            cx.view.settings_page = super::user_settings::Page::VoiceVideo;
+        }
+        Some(_) => cx.view.call_ui.silence.dismiss(),
+        None => {}
+    }
 }
 
 /// The camera and Go Live are allowed in the connected channel (the Video permission).
