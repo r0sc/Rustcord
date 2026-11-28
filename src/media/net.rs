@@ -90,6 +90,21 @@ pub fn open(url: &str) -> Result<(Box<dyn ReadSeek>, u64), Fail> {
     RangeSource::open(fetch, spawn, Some(cache_path(url)))
 }
 
+/// The first `max` bytes of `url` and the file's size, read on a blocking worker (`done` runs
+/// there; ask for a repaint in it). The disk cache first; offline mode reads only the cache. False
+/// before `init` (tests): `done` never runs.
+pub fn read_head(url: String, max: usize, done: impl FnOnce(Result<(Vec<u8>, u64), Fail>) + Send + 'static) -> bool {
+    let Some((rt, _)) = NET.get() else { return false };
+    drop(rt.spawn_blocking(move || {
+        done(open(&url).and_then(|(mut r, total)| {
+            let mut out = Vec::new();
+            r.by_ref().take(max as u64).read_to_end(&mut out).map_err(|_| Fail::Network)?;
+            Ok((out, total))
+        }));
+    }));
+    true
+}
+
 async fn fetch_range(http: &reqwest::Client, url: reqwest::Url, a: u64, b: u64) -> Result<Got, Fail> {
     let resp = http
         .get(url)

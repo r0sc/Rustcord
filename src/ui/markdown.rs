@@ -438,16 +438,22 @@ impl Md<'_, '_> {
                 }
                 egui::ScrollArea::horizontal().id_salt(salt).auto_shrink([false, true]).show(ui, |ui| {
                     // Keywords, strings, comments and numbers in the theme's own token colours (highlight.rs).
-                    let colors = highlight::Colors::new(self.cx.theme, pal.code_bg);
                     let font = FontId::new(pal.size * 0.9, FontFamily::Monospace);
-                    let mut job = LayoutJob::default();
-                    for (kind, run) in highlight::tokenize(lang.unwrap_or(""), code) {
-                        job.append(run, 0.0, TextFormat { font_id: font.clone(), color: colors.of(kind), ..Default::default() });
-                    }
-                    ui.add(Label::new(job).extend());
+                    ui.add(Label::new(code_job(self.cx.theme, pal.code_bg, lang.unwrap_or(""), code, font)).extend());
                 });
             });
     }
+}
+
+/// `code` as one layout job in `lang`'s token colours on `bg` (a fence's language name or a file
+/// extension; unknown: plain). Code blocks and file previews share it.
+pub(in crate::ui) fn code_job(theme: &crate::theme::Theme, bg: Color32, lang: &str, code: &str, font: FontId) -> LayoutJob {
+    let colors = highlight::Colors::new(theme, bg);
+    let mut job = LayoutJob::default();
+    for (kind, run) in highlight::tokenize(lang, code) {
+        job.append(run, 0.0, TextFormat { font_id: font.clone(), color: colors.of(kind), ..Default::default() });
+    }
+    job
 }
 
 /// Only web links may be opened: other schemes (file://, custom handlers) in untrusted messages

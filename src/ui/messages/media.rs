@@ -2,6 +2,7 @@ use super::*;
 
 mod mosaic;
 mod spoiler;
+mod textfile;
 
 /// Attachments, stickers and embeds, filtered by Settings > Chat.
 pub(super) fn media_parts(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
@@ -10,6 +11,7 @@ pub(super) fn media_parts(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &
     attachments(ui, cx, lc, msg);
     demo_invites(ui, cx, lc, msg);
     demo_emoji(ui, cx, lc, msg);
+    demo_files(ui, cx, lc, msg);
     for code in crate::ui::guild_card::invite::codes(&msg.content) {
         crate::ui::guild_card::invite::card(ui, cx, &lc.pal, &code, lc.me == Some(msg.author.id));
         ui.add_space(4.0);
@@ -80,6 +82,45 @@ fn demo_emoji(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
     markdown::render(ui, cx, &format!("<:ferris:{}> and <:wave:{}>", mine.0, other.0), &opts);
 }
 
+/// `RUSTCORD_MSG_DEMO=textfile` (offline only): under the newest message uploads whose bytes the
+/// hook writes into the disk cache first: a Rust file, a short text file, a log with 400 lines and
+/// a binary one named .txt (stays a chip).
+fn demo_files(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
+    if !crate::config::offline_mode() || !super::demo("textfile") || cx.state.messages.get(&lc.ch).and_then(|c| c.msgs.last()).is_none_or(|m| m.id != msg.id) {
+        return;
+    }
+    let rust = "use std::fmt;
+
+/// A crab.
+struct Crab {
+    claws: u8,
+}
+
+impl fmt::Display for Crab {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, \"{} claws\", self.claws) // snip
+    }
+}
+
+fn main() {
+    let c = Crab { claws: 2 };
+    println!(\"{c}\");
+}
+";
+    let log: String = (1..=400).map(|n| format!("2026-11-28 12:{:02}:{:02} INFO request {n} served in {} ms
+", n / 60 % 60, n % 60, n % 37)).collect();
+    let files: [(&str, Vec<u8>); 4] = [("crab.rs", rust.into()), ("notes.txt", b"Buy milk
+Call Ann
+".to_vec()), ("server.log", log.into_bytes()), ("blob.txt", vec![0x4D, 0x5A, 0, 0, 1, 2, 3])];
+    let mut synth = Message { id: Id(msg.id.0 ^ 3), author: msg.author.clone(), ..Default::default() };
+    for (n, (name, bytes)) in files.into_iter().enumerate() {
+        let url = format!("https://cdn.discordapp.com/attachments/1/{}/{name}", 100 + n);
+        let _ = crate::config::write_atomic(&crate::media::net::cache_path(&url), &bytes);
+        synth.attachments.push(Attachment { id: Id(8000 + n as u64), filename: name.into(), url, size: bytes.len() as u64, ..Default::default() });
+    }
+    attachments(ui, cx, lc, &synth);
+}
+
 /// The lightbox (viewer.rs) on `msg`'s media at `item`, with the author as the header shows them.
 fn open_viewer(ctx: &egui::Context, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, item: &super::super::viewer::MediaItem) {
     let member = message_member(cx.state, lc.guild_id, msg);
@@ -122,7 +163,9 @@ fn attachments(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
         }
         // Settings > Chat > "When uploaded" off: every upload as a file card.
         if !(a.is_image() || a.is_video()) || !cx.state.account.settings.chat_shows(9) {
-            if !crate::plugins::voice_messages::player(ui, msg, a, cx.settings.voice_output.as_deref()) {
+            if !crate::plugins::voice_messages::player(ui, msg, a, cx.settings.voice_output.as_deref())
+                && !(cx.state.account.settings.chat_shows(9) && textfile::card(ui, cx, lc, msg, i, a))
+            {
                 file_chip(ui, &pal, a);
             }
             continue;
