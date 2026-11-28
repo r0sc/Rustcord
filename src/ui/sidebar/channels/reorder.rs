@@ -46,6 +46,19 @@ fn children(s: &AppState, guild_id: Id, parent: Option<Id>) -> Vec<(Id, u8)> {
     list.into_iter().map(|(b, _, id)| (id, b)).collect()
 }
 
+/// Does `ch` have exactly the overwrites of `parent` (a category it is synced with)?
+fn synced_with(s: &AppState, ch: Id, parent: Option<Id>) -> bool {
+    let key = |c: &crate::model::Channel| {
+        let mut v: Vec<_> = c.permission_overwrites.iter().map(|o| (o.id, o.kind, o.allow, o.deny)).collect();
+        v.sort_unstable_by_key(|o| (o.0, o.1));
+        v
+    };
+    match (s.channels.get(&ch), parent.and_then(|p| s.channels.get(&p))) {
+        (Some(c), Some(p)) => key(c) == key(p),
+        _ => false,
+    }
+}
+
 /// The `ReorderChannels` entries that put `ch` at `at`: its new category's channels of its kind
 /// numbered 0.. in display order (only the ones whose number or category changes), the moved one with
 /// its new category when that changed. Text-like channels stay above voice-like ones: a spot in
@@ -85,7 +98,9 @@ pub(in crate::ui) fn plan_move(s: &AppState, ch: Id, at: At) -> Vec<ChannelPosit
         .filter_map(|(n, (id, _))| {
             let old = s.channels.get(id)?;
             let own_move = *id == ch && regrouped;
-            (old.position != n as i32 || own_move).then_some(ChannelPosition { id: *id, position: n as i32, parent_id: own_move.then_some(parent), lock_permissions: false })
+            // A channel synced with its old category stays synced (with the new one).
+            let lock = own_move && synced_with(s, ch, moved.parent_id);
+            (old.position != n as i32 || own_move).then_some(ChannelPosition { id: *id, position: n as i32, parent_id: own_move.then_some(parent), lock_permissions: lock })
         })
         .collect()
 }
@@ -139,7 +154,7 @@ pub(in crate::ui) fn diff(s: &AppState, was: &[(Id, i32, Option<Id>)]) -> Vec<Ch
                 id: *id,
                 position: now.position,
                 parent_id: (now.parent_id != *parent).then_some(now.parent_id),
-                lock_permissions: false,
+                lock_permissions: now.parent_id != *parent && synced_with(s, *id, *parent),
             })
         })
         .collect();
@@ -161,7 +176,7 @@ pub(in crate::ui) fn apply(s: &mut AppState, positions: &[ChannelPosition]) {
 }
 
 /// Plans, shows and sends one move; false when nothing moves or it is not allowed.
-pub(in crate::ui) fn do_move(cx: &mut UiCx<'_>, ch: Id, at: At) -> bool {
+pub(in crate::ui) fn do_move(cx: &mut UiCx<'_>, ctx: &egui::Context, ch: Id, at: At) -> bool {
     let Some(guild_id) = cx.state.channels.get(&ch).and_then(|c| c.guild_id) else { return false };
     let positions = plan_move(cx.state, ch, at);
     let cmd = AccountCommand::ReorderChannels { guild_id, positions };
@@ -169,9 +184,61 @@ pub(in crate::ui) fn do_move(cx: &mut UiCx<'_>, ch: Id, at: At) -> bool {
     if positions.is_empty() || cx.state.account_check(&cmd).is_err() {
         return false;
     }
+    let was = snapshot(cx.state, guild_id);
     apply(cx.state, positions);
-    cx.cmd.send(Command::Account(cmd));
+    send(cx, ctx, cmd, was);
     true
+}
+
+fn was_key(guild_id: Id) -> egui::Id {
+    egui::Id::NULL.with(("rc_move_was", guild_id))
+}
+
+/// Sends a move the list already shows and keeps the old places: `settle` puts them back when
+/// Discord says no. Two moves in flight share the older snapshot's slot (the newer wins).
+pub(in crate::ui) fn send(cx: &mut UiCx<'_>, ctx: &egui::Context, cmd: AccountCommand, was: Vec<(Id, i32, Option<Id>)>) {
+    if let AccountCommand::ReorderChannels { guild_id, .. } = &cmd {
+        cx.state.account.ops.insert(cmd.op(), crate::state::account::OpState::Pending);
+        ctx.data_mut(|d| d.insert_temp(was_key(*guild_id), was));
+    }
+    cx.cmd.send(Command::Account(cmd));
+}
+
+/// Every frame the list draws: a move that failed is undone and says why; one that went
+/// through forgets its snapshot.
+pub(super) fn settle(cx: &mut UiCx<'_>, ctx: &egui::Context, guild_id: Id) {
+    let key = was_key(guild_id);
+    let was = ctx.data_mut(|d| d.get_temp::<Vec<(Id, i32, Option<Id>)>>(key));
+    if let Some(Some(e)) = settle_op(cx.state, guild_id, was.as_deref()) {
+        cx.view.toast(e, true);
+    }
+    if was.is_some() && !matches!(cx.state.account.ops.get(&move_op(guild_id)), Some(crate::state::account::OpState::Pending)) {
+        ctx.data_mut(|d| d.remove_temp::<Vec<(Id, i32, Option<Id>)>>(key));
+    }
+}
+
+fn move_op(guild_id: Id) -> crate::backend::AccountOp {
+    AccountCommand::ReorderChannels { guild_id, positions: Vec::new() }.op()
+}
+
+/// The state side of `settle`: `Some(Some(error))` when the move failed (the places are put back
+/// from `was`), `Some(None)` when it went through, `None` while it is out.
+fn settle_op(s: &mut AppState, guild_id: Id, was: Option<&[(Id, i32, Option<Id>)]>) -> Option<Option<String>> {
+    use crate::state::account::OpState;
+    let op = move_op(guild_id);
+    let out = match s.account.ops.get(&op)? {
+        OpState::Failed(e) => {
+            let e = e.clone();
+            if let Some(was) = was {
+                restore(s, was);
+            }
+            Some(e)
+        }
+        OpState::Done(_) => None,
+        OpState::Pending => return None,
+    };
+    s.account.ops.remove(&op);
+    Some(out)
 }
 
 /// May I move this server's channels?
@@ -218,12 +285,18 @@ pub(super) fn drag_pass(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, slot
     let Some(p) = ctx.pointer_latest_pos() else { return };
     let name = cx.state.channel_name(ch);
     sm::voice_drag_ghost(ui, &Pal::new(cx.theme), &name);
-    if let Some((at, y)) = target(slots, p.y) {
+    // A drop over the chat, the rail or the user panel is cancelled, as in Discord.
+    let inside = ui.max_rect().x_range().contains(p.x) && view.contains(p.y);
+    if !inside && ctx.input(|i| i.pointer.any_released()) {
+        egui::DragAndDrop::clear_payload(&ctx);
+        return;
+    }
+    if let Some((at, y)) = target(slots, p.y).filter(|_| inside) {
         let line = Stroke::new(2.0, cx.theme.colors.text.to_color32());
         ui.painter().hline(ui.max_rect().x_range().shrink(ROW_INSET + 4.0), y, line);
         if ctx.input(|i| i.pointer.any_released()) {
             egui::DragAndDrop::clear_payload(&ctx);
-            do_move(cx, ch, at);
+            do_move(cx, &ctx, ch, at);
             return;
         }
     }
@@ -267,14 +340,14 @@ pub(super) fn move_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, ch: 
                 pick = Some(At::End(None));
             }
             for (_, id, name) in &cats {
-                if menu_item(ui, &name.to_uppercase(), MenuIcon::Glyph(""), text) {
+                if menu_item(ui, name, MenuIcon::Glyph(""), text) {
                     pick = Some(At::End(Some(*id)));
                 }
             }
         });
     });
     if let Some(at) = pick {
-        do_move(cx, ch, at);
+        do_move(cx, &ui.ctx().clone(), ch, at);
     }
 }
 
@@ -399,6 +472,40 @@ mod tests {
         assert_eq!(step(&s, Id(1), true), Some(At::End(None)), "first of the first category: out to no category");
         assert_eq!(step(&s, Id(6), true), None);
         assert_eq!(step(&s, Id(4), true), Some(At::End(None)), "voice: only voice neighbours count");
+    }
+
+    #[test]
+    fn a_channel_synced_with_its_category_stays_synced_in_the_next() {
+        use crate::model::Overwrite;
+        let ow = Overwrite { id: Id(9), kind: 0, ..Default::default() };
+        let mut s = state();
+        for id in [100, 1] {
+            s.channels.get_mut(&Id(id)).unwrap().permission_overwrites = vec![ow.clone()];
+        }
+        let lock = |plan: &[ChannelPosition]| plan.iter().find(|p| p.id == Id(1)).map(|p| p.lock_permissions);
+        assert_eq!(lock(&plan_move(&s, Id(1), At::End(Some(Id(200))))), Some(true));
+        assert_eq!(lock(&plan_move(&s, Id(2), At::End(Some(Id(200))))), None);
+        let two = plan_move(&s, Id(2), At::End(Some(Id(200))));
+        assert_eq!(two.iter().find(|p| p.id == Id(2)).map(|p| p.lock_permissions), Some(false), "not synced: not locked");
+    }
+
+    #[test]
+    fn a_failed_move_is_put_back_and_a_pending_one_waits() {
+        use crate::state::account::OpState;
+        let mut s = state();
+        let was = snapshot(&s, G);
+        let plan = plan_move(&s, Id(3), At::Before(Id(1)));
+        apply(&mut s, &plan);
+        let op = move_op(G);
+        s.account.ops.insert(op, OpState::Pending);
+        assert_eq!(settle_op(&mut s, G, Some(&was)), None);
+        assert_eq!(order(&s, Some(100)), [3, 1, 2, 4], "still out: the new order stays");
+        s.account.ops.insert(op, OpState::Failed("nope".into()));
+        assert_eq!(settle_op(&mut s, G, Some(&was)), Some(Some("nope".into())));
+        assert_eq!(order(&s, Some(100)), [1, 2, 3, 4]);
+        assert!(!s.account.ops.contains_key(&op));
+        s.account.ops.insert(op, OpState::Done(None));
+        assert_eq!(settle_op(&mut s, G, None), Some(None));
     }
 
     #[test]

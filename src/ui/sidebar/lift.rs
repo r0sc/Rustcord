@@ -113,7 +113,7 @@ fn demo(ctx: &egui::Context, resp: &egui::Response, flag: &str) {
 /// RUSTCORD_NAV_DEMO=lift-channel | channel-drag-owner: I own the open server (local state only), so
 /// the permission checks of the moves pass without a real account.
 pub(super) fn demo_owner(state: &mut AppState, guild_id: Id) {
-    if !(super::nav_demo("lift-channel") || super::nav_demo("channel-drag-owner")) {
+    if !crate::config::offline_mode() || !(super::nav_demo("lift-channel") || super::nav_demo("channel-drag-owner")) {
         return;
     }
     let me = state.me.as_ref().map(|m| m.id);
@@ -128,7 +128,7 @@ pub(super) fn server_keys(ui: &mut egui::Ui, cx: &mut UiCx<'_>, resp: &egui::Res
     let ctx = ui.ctx().clone();
     if cx.state.guilds.get(1).is_some_and(|g| g.id == id) {
         // The saved folders count as known (the real list would delete folders before that).
-        cx.state.account.settings.loaded |= super::nav_demo("lift-server");
+        cx.state.account.settings.loaded |= crate::config::offline_mode() && super::nav_demo("lift-server");
         demo(&ctx, resp, "lift-server");
     }
     let loaded = cx.state.account.settings.loaded;
@@ -181,7 +181,7 @@ fn whole_list(s: &AppState) -> Vec<GuildFolder> {
 /// A channel row's keys, as `server_keys`; `row` is its rect.
 pub(super) fn channel_keys(ui: &mut egui::Ui, cx: &mut UiCx<'_>, resp: &egui::Response, row: Rect, guild_id: Id, id: Id) {
     let ctx = ui.ctx().clone();
-    if cx.state.channel_name(id) == "help" {
+    if super::nav_demo("lift-channel") && cx.state.channel_name(id) == "help" {
         demo(&ctx, resp, "lift-channel");
     }
     if !matches!(current(&ctx), Some(Lifted::Channel { id: l, .. }) if l == id) {
@@ -214,7 +214,7 @@ pub(super) fn channel_keys(ui: &mut egui::Ui, cx: &mut UiCx<'_>, resp: &egui::Re
                 return;
             }
             if cx.state.account_check(&cmd).is_ok() {
-                cx.cmd.send(Command::Account(cmd));
+                reorder::send(cx, &ctx, cmd, orig);
             } else {
                 reorder::restore(cx.state, &orig);
             }

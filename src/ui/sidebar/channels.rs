@@ -142,6 +142,7 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     pills::demo(cx.state, guild_id);
     super::lift::demo_owner(cx.state, guild_id);
     reorder::demo(ui.ctx(), cx.state, guild_id);
+    reorder::settle(cx, &ui.ctx().clone(), guild_id);
     let mut items = cx.state.sidebar_channels_with(guild_id, crate::plugins::sidebar::show_hidden());
     if cx.view.hide_muted.contains(&guild_id) {
         drop_muted(cx.state, &mut items);
