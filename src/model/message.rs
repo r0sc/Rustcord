@@ -495,6 +495,8 @@ pub mod component_type {
 
 /// The message flags that matter to app replies.
 pub mod message_flag {
+    /// The app is still working on its answer.
+    pub const LOADING: u64 = 1 << 7;
     pub const IS_COMPONENTS_V2: u64 = 1 << 15;
 }
 
@@ -504,6 +506,11 @@ fn lenient_components<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Component>,
 }
 
 impl Message {
+    /// A deferred app reply: "<app> is thinking" until the app edits it.
+    pub fn is_loading(&self) -> bool {
+        self.flags & message_flag::LOADING != 0
+    }
+
     /// The rows of buttons and selects under the text: classic action rows only (the newer
     /// layout messages are not drawn), each with something to show.
     pub fn component_rows(&self) -> impl Iterator<Item = &Component> {
@@ -777,6 +784,12 @@ mod tests {
         assert_eq!((t.name.as_deref(), t.message_count, t.last_message_id), (Some("plans"), Some(7), Some(Id(90))));
         let m: Message = serde_json::from_str(r#"{"id":"5","thread":7}"#).unwrap();
         assert!(m.thread.is_none(), "a wrong shape is no thread, not a lost message");
+    }
+
+    #[test]
+    fn a_deferred_reply_is_loading() {
+        let m = |flags| Message { flags, ..Default::default() };
+        assert!(m(128).is_loading() && m(128 | 64).is_loading() && !m(64).is_loading());
     }
 
     #[test]

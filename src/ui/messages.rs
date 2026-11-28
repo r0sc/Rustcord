@@ -1359,6 +1359,8 @@ fn demo_setup(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, newest: Option<Id>
         super::polls::demo(cx, ch, demo);
         // An app's buttons and menus (messages/components.rs): `components`.
         components::demo(cx, ch, demo);
+        // App replies (messages/app_reply.rs): `thinking`.
+        app_reply::demo(cx, ch, demo);
         // Rows of the message-row lane (messages/rows.rs): `command`.
         rows::demo(cx, ch, demo);
         if demo("emoji") {
@@ -2426,6 +2428,7 @@ fn body(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg: &M
             }
         });
     }
+    app_reply::thinking(ui, &pal, msg);
     if let Some(v) = &translated
         && cx.view.editing != Some((lc.ch, msg.id))
     {
@@ -3338,6 +3341,7 @@ fn local_format(iso: &str, fmt: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(iso).map(|t| t.with_timezone(&chrono::Local).format(fmt).to_string()).unwrap_or_default()
 }
 
+mod app_reply;
 mod automod;
 mod components;
 mod edit_mentions;
