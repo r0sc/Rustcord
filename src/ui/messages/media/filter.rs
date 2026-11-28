@@ -203,6 +203,7 @@ mod tests {
         let user = |json: &str| serde_json::from_str::<User>(json).unwrap();
         assert!(user(r#"{"id":"1","nsfw_allowed":false}"#).age_blocked());
         assert!(user(r#"{"id":"1","age_group":"teen"}"#).age_blocked());
+        assert!(user(r#"{"id":"1","age_group":"unconfirmed"}"#).age_blocked(), "unconfirmed");
         assert!(!user(r#"{"id":"1","nsfw_allowed":true}"#).age_blocked() && !user(r#"{"id":"1","nsfw_allowed":null}"#).age_blocked() && !user(r#"{"id":"1"}"#).age_blocked());
     }
 

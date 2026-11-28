@@ -154,7 +154,7 @@ impl User {
     /// Discord does not let this account see adult content: a teen, or `nsfw_allowed` false. It cannot
     /// open age-restricted channels or unblur flagged media.
     pub fn age_blocked(&self) -> bool {
-        self.age_group == 2 || self.nsfw_allowed == Some(false)
+        matches!(self.age_group, 2 | 3) || self.nsfw_allowed == Some(false)
     }
 
     /// "Adult", "Teen" or "Unconfirmed"; None while the account does not tell.
