@@ -17,7 +17,7 @@
 //! placeholder categories and results), `ac` / `ac-channel` / `ac-emoji` (`@` / `#` / `:`
 //! autocomplete open), `cooldown` (send cooldown), `drop` (the drag-and-drop overlay), `online` (no
 //! "Offline" chip, for README screenshots), `select` (a draft with "brave" selected, for the keys),
-//! `style` (markdown in the draft, styled), `slash` / `slash-chosen` / `slash-fuzzy` / `slash-none` / `slash-loading` / `slash-failed` / `slash-run` / `slash-options` / `slash-pick` / `slash-mention` (the slash picker with a fixture index, or none).
+//! `style` (markdown in the draft, styled), `slash` / `slash-chosen` / `slash-fuzzy` / `slash-none` / `slash-loading` / `slash-failed` / `slash-run` / `slash-options` / `slash-pick` / `slash-mention` / `slash-restored` (the slash picker with a fixture index, or none).
 //! OWNERSHIP: composer engineer.
 
 use super::autocomplete::{self, Row};
@@ -542,6 +542,16 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
             Err(e) => tray.error = Some((e, now + ERROR_S)),
         }
         if !field_run || !cx.state.chat.commands.chosen.contains_key(&ch) {
+            resp.request_focus();
+        }
+    } else if resp.has_focus() && enter && let Some(typed) = commands::typed_command(&ctx, cx, ch, edit_id) {
+        // `/name` with no command picked is not sent as text when the name is a command here.
+        match typed {
+            commands::Typed::Picked => tray.error = None,
+            commands::Typed::Loading => tray.error = Some(("Loading commands… press Enter again".into(), now + ERROR_S)),
+            commands::Typed::Ambiguous => tray.error = Some(("Several apps have this command: pick one from the list".into(), now + ERROR_S)),
+        }
+        if typed != commands::Typed::Picked {
             resp.request_focus();
         }
     } else if resp.has_focus() && enter {
@@ -1130,7 +1140,7 @@ fn demo_setup(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id) {
                 cx.view.drafts.insert(ch, draft.into());
             }
         }
-        for (flag, draft) in [("slash", "/"), ("slash-chosen", "/role add "), ("slash-fuzzy", "/r a"), ("slash-none", "/zzz"), ("slash-loading", "/"), ("slash-failed", "/he"), ("slash-run", ""), ("slash-options", "/poll "), ("slash-pick", "/warn "), ("slash-mention", "")] {
+        for (flag, draft) in [("slash", "/"), ("slash-chosen", "/role add "), ("slash-fuzzy", "/r a"), ("slash-none", "/zzz"), ("slash-loading", "/"), ("slash-failed", "/he"), ("slash-run", ""), ("slash-options", "/poll "), ("slash-pick", "/warn "), ("slash-mention", ""), ("slash-restored", "/poll")] {
             if demo(flag) {
                 cx.view.drafts.insert(ch, draft.into());
                 commands::demo_index(cx.state, ch, flag);

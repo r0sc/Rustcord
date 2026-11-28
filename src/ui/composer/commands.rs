@@ -210,6 +210,62 @@ pub(super) fn accept(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, edit_id: eg
     ctx.request_repaint();
 }
 
+/// What Enter did with a draft that is a command's name but has no command picked.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Typed {
+    /// The command was picked, its fields are open.
+    Picked,
+    /// The channel's commands are still coming: the text must not go out meanwhile.
+    Loading,
+    /// Two apps have a command of this name: the user picks one from the list.
+    Ambiguous,
+}
+
+/// The one command whose whole path is `words` (shown or canonical names), among those that may
+/// run here; `Err(true)` when several do, `Err(false)` when none does.
+fn by_words(indexes: &[std::sync::Arc<crate::backend::CommandIndex>], place: &Place, words: &[String]) -> Result<(Slash, Option<IndexApp>), bool> {
+    let mut found: Vec<(Slash, Option<IndexApp>)> = Vec::new();
+    for i in indexes {
+        for c in i.commands.iter().filter(|c| c.path.len() == words.len() && c.path.iter().zip(&c.shown).zip(words).all(|((p, s), w)| p.to_lowercase() == *w || s.to_lowercase() == *w)) {
+            if place.allows(c, i.app(c.app)) && !found.iter().any(|(f, _)| f.id == c.id && f.path == c.path) {
+                found.push((c.clone(), i.app(c.app).cloned()));
+            }
+        }
+    }
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        n => Err(n > 1),
+    }
+}
+
+/// Enter on a draft that is just `/name` (a draft restored after a restart has no picked command,
+/// and one typed past the picker has none either): when this channel's commands hold that name,
+/// the command is picked instead of its name going out as a message. A name nobody has stays
+/// text (`/shrug`), also while the commands could not be loaded. None = send as usual.
+pub(super) fn typed_command(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, edit_id: egui::Id) -> Option<Typed> {
+    let draft = cx.view.drafts.get(&ch)?;
+    let words: Vec<String> = query(draft.trim_end())?.split(' ').map(str::to_lowercase).collect();
+    if words.iter().any(String::is_empty) || words.len() > 3 {
+        return None;
+    }
+    // The user's own Enter is what asks for the commands after a restart.
+    fetch(cx, ch, false);
+    let c = cx.state.channel_commands(ch);
+    if c.ready.is_empty() {
+        return c.loading.then_some(Typed::Loading);
+    }
+    match by_words(&c.ready, &Place::of(cx.state, ch), &words) {
+        Ok((slash, app)) => {
+            let hit = Hit { slash, app };
+            accept(ctx, cx, ch, edit_id, &hit);
+            Some(Typed::Picked)
+        }
+        Err(true) => Some(Typed::Ambiguous),
+        // Still loading another scope: wait for it; else the name is not a command here.
+        Err(false) => c.loading.then_some(Typed::Loading),
+    }
+}
+
 /// A click on `</name sub:id>` in a message: the command goes into `ch`'s box as if picked
 /// (its fields open), or, when this channel's index does not hold it (still loading, not
 /// usable here), `/name ` is typed so the picker takes over. The box takes the focus.
@@ -622,6 +678,26 @@ mod tests {
     fn slash(id: u64, app: u64, path: &[&str]) -> Slash {
         let p: Vec<String> = path.iter().map(|s| (*s).to_owned()).collect();
         Slash { id: Id(id), app: Id(app), shown: p.clone(), path: p, dm_permission: true, ..Default::default() }
+    }
+
+    #[test]
+    fn a_typed_name_finds_its_one_command_in_either_name() {
+        use crate::backend::CommandIndex;
+        let mut joke = slash(3, 2, &["joke"]);
+        joke.shown = vec!["witz".into()];
+        let a = std::sync::Arc::new(CommandIndex { commands: vec![slash(1, 1, &["role", "add"]), slash(2, 1, &["help"]), joke], apps: vec![] });
+        let b = std::sync::Arc::new(CommandIndex { commands: vec![slash(9, 5, &["help"])], apps: vec![] });
+        let place = Place { guild: true, perms: perm::USE_APPLICATION_COMMANDS, ..Default::default() };
+        let w = |s: &str| s.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(by_words(std::slice::from_ref(&a), &place, &w("role add")).map(|c| c.0.id), Ok(Id(1)));
+        assert_eq!(by_words(std::slice::from_ref(&a), &place, &w("witz")).map(|c| c.0.id), Ok(Id(3)), "the translated name");
+        assert_eq!(by_words(std::slice::from_ref(&a), &place, &w("joke")).map(|c| c.0.id), Ok(Id(3)), "and the canonical one");
+        assert!(by_words(std::slice::from_ref(&a), &place, &w("role")).is_err(), "only part of a path");
+        assert!(by_words(std::slice::from_ref(&a), &place, &w("shrug")).is_err_and(|many| !many), "not a command: text");
+        assert!(by_words(&[a.clone(), b], &place, &w("help")).is_err_and(|many| many), "two apps: ask");
+        assert!(by_words(&[a.clone(), a], &place, &w("help")).is_ok(), "the same command twice is one");
+        let muted = Place { guild: true, perms: perm::SEND_MESSAGES, ..Default::default() };
+        assert!(by_words(&[std::sync::Arc::new(CommandIndex { commands: vec![slash(2, 1, &["help"])], apps: vec![] })], &muted, &w("help")).is_err(), "not allowed to use commands here");
     }
 
     #[test]
