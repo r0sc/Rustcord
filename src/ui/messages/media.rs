@@ -49,7 +49,6 @@ pub(super) fn media_parts(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &
             embed(ui, cx, lc, msg, e, i, &merged_images(&msg.embeds, i));
         }
     }
-    super_react::row(ui, cx, lc, msg);
 }
 
 /// `RUSTCORD_MSG_DEMO=invite` (offline only): under the newest message, cards for four invites

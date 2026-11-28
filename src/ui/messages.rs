@@ -2683,8 +2683,9 @@ fn reactions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, ms
     let pass = ui.ctx().cumulative_pass_nr();
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+        // Super Reactions first, as their own pills (media/super_react.rs).
+        media::super_react::pills(ui, cx, lc, msg);
         for r in &msg.reactions {
-            // Super Reactions have their own pills (media/super_react.rs).
             let normal = media::super_react::normal_count(r);
             if normal == 0 && !r.me {
                 continue;

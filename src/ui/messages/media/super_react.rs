@@ -29,37 +29,31 @@ fn may_add(premium_type: u8, can_react: bool, can_add_existing: bool) -> bool {
     crate::api::super_reactions_allowed(premium_type) && (can_react || can_add_existing)
 }
 
-pub(super) fn row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
-    let list = bursts(msg);
-    // Settings > Chat > Show emoji reactions hides these pills like the normal ones.
-    if list.is_empty() || !cx.state.account.settings.chat_shows(13) {
-        return;
-    }
+/// The pills, first in the message's reaction row (messages.rs `reactions`, which Settings > Chat >
+/// Show emoji reactions hides as a whole).
+pub(in crate::ui::messages) fn pills(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
     let premium = cx.state.me.as_ref().map_or(0, |u| u.premium_type);
     let may = may_add(premium, lc.can_react, lc.can_add_existing);
     let pal = lc.pal;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-        for r in list {
-            let name = r.emoji.name.clone().unwrap_or_default();
-            let tex = r.emoji.id.and_then(|id| emoji_texture(ui, cx.images, id, None));
-            let glyph = r.emoji.id.is_none().then(|| if has_emoji_glyph(ui, &name) { name.clone() } else { NO_GLYPH.to_owned() });
-            let resp = pill(ui, &pal, tex, glyph.as_deref(), &burst_count(r).to_string(), r.me_burst);
-            let label = if r.emoji.id.is_some() { format!(":{name}:") } else { name };
-            let tip = if r.me_burst {
-                format!("Super Reaction {label}: click to take yours back")
-            } else if may {
-                format!("Super Reaction {label}: click to add yours")
-            } else {
-                format!("Super Reaction {label}")
-            };
-            let resp = resp.on_hover_text(tip);
-            if resp.clicked() && (r.me_burst || may) {
-                let (channel_id, message_id, emoji) = (lc.ch, msg.id, r.emoji.clone());
-                cx.cmd.send(Command::Social(SocialCommand::SetSuperReaction { channel_id, message_id, emoji, add: !r.me_burst }));
-            }
+    for r in bursts(msg) {
+        let name = r.emoji.name.clone().unwrap_or_default();
+        let tex = r.emoji.id.and_then(|id| emoji_texture(ui, cx.images, id, None));
+        let glyph = r.emoji.id.is_none().then(|| if has_emoji_glyph(ui, &name) { name.clone() } else { NO_GLYPH.to_owned() });
+        let resp = pill(ui, &pal, tex, glyph.as_deref(), &burst_count(r).to_string(), r.me_burst);
+        let label = if r.emoji.id.is_some() { format!(":{name}:") } else { name };
+        let tip = if r.me_burst {
+            format!("Super Reaction {label}: click to take yours back")
+        } else if may {
+            format!("Super Reaction {label}: click to add yours")
+        } else {
+            format!("Super Reaction {label}")
+        };
+        let resp = resp.on_hover_text(tip);
+        if resp.clicked() && (r.me_burst || may) {
+            let (channel_id, message_id, emoji) = (lc.ch, msg.id, r.emoji.clone());
+            cx.cmd.send(Command::Social(SocialCommand::SetSuperReaction { channel_id, message_id, emoji, add: !r.me_burst }));
         }
-    });
+    }
 }
 
 /// A 24 px pill like a reaction's, led by a small bolt: the bolt tells it is a Super Reaction.
