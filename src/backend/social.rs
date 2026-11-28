@@ -110,6 +110,11 @@ pub enum SocialCommand {
     /// `GET /games?game_ids=…` (≤ 25) for an open profile's widgets -> `GamesLoaded`
     /// (`AppState::request_games`).
     FetchGames { ids: Vec<Id> },
+    /// Profile widgets editor: `PUT /users/@me/widgets` with the whole list -> `WidgetsSaved`.
+    /// One request per click on Save.
+    SaveWidgets { widgets: Vec<crate::model::WidgetData> },
+    /// `GET /users/@me/widgets/suggested-games` -> `SuggestedGamesLoaded` (the game picker opened).
+    FetchSuggestedGames,
     // ----- message requests (§2.4; api/social/people.rs). Only on a click on the requests page.
     /// `GET /users/@me/message-requests/supplemental-data?channel_ids=…` (1-25) ->
     /// `RequestPreviewsLoaded`.
@@ -275,6 +280,9 @@ pub enum SocialEvent {
     OwnedCollectiblesLoaded(Result<Vec<crate::api::collectibles::CatalogItem>, String>),
     ProductLoaded { sku_id: Id, result: Result<crate::model::CollectibleProduct, String> },
     GamesLoaded { ids: Vec<Id>, result: Result<Vec<crate::model::Game>, String> },
+    /// The answer to `SaveWidgets` (Err is the full line the editor shows).
+    WidgetsSaved(Result<(), String>),
+    SuggestedGamesLoaded(Result<Vec<Id>, String>),
     /// My connections (also after an update / removal).
     ConnectionsLoaded(Result<Vec<crate::model::ConnectedAccount>, String>),
     /// The trigger messages of the asked requests (those that have one).
@@ -441,6 +449,18 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
             let asked = ids.clone();
             rest(session, sink, move |api| async move { api.games(&asked).await }, move |result| Some(BackendEvent::Social(SocialEvent::GamesLoaded { ids, result })));
         }
+        C::SaveWidgets { widgets } => rest(
+            session,
+            sink,
+            move |api| async move { api.set_widgets(&widgets).await },
+            move |r| Some(ev(SocialEvent::WidgetsSaved(r.map_err(|e| format!("Could not save your game widgets: {e}"))))),
+        ),
+        C::FetchSuggestedGames => rest(
+            session,
+            sink,
+            |api| async move { api.suggested_games().await },
+            move |r| Some(ev(SocialEvent::SuggestedGamesLoaded(r.map_err(|e| format!("Could not load suggested games: {e}"))))),
+        ),
         C::FetchRequestPreviews { channel_ids } => {
             let asked = channel_ids.clone();
             rest(session, sink, move |api| async move { api.message_request_previews(&asked).await }, move |result| {

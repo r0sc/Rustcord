@@ -20,6 +20,8 @@ use crate::model::{DecorationData, Id, NameStyle, Nameplate, ProfileCollectible,
 use crate::overrides::{self, LocalCosmetics, LocalItem, LocalNameStyle};
 use egui::{CornerRadius, FontId, Rect, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit, Vec2, pos2, vec2};
 
+mod widgets;
+
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 enum Tab {
     #[default]
@@ -29,10 +31,11 @@ enum Tab {
     Frame,
     NameStyle,
     Theme,
+    Games,
 }
 
 impl Tab {
-    const ALL: [Tab; 6] = [Tab::Decoration, Tab::Nameplate, Tab::Effect, Tab::Frame, Tab::NameStyle, Tab::Theme];
+    const ALL: [Tab; 7] = [Tab::Decoration, Tab::Nameplate, Tab::Effect, Tab::Frame, Tab::NameStyle, Tab::Theme, Tab::Games];
 
     fn label(self) -> &'static str {
         match self {
@@ -42,6 +45,7 @@ impl Tab {
             Tab::Frame => "Profile frame",
             Tab::NameStyle => "Name style",
             Tab::Theme => "Profile theme",
+            Tab::Games => "Game widgets",
         }
     }
 
@@ -52,7 +56,7 @@ impl Tab {
             Tab::Nameplate => Some(kind::NAMEPLATE),
             Tab::Effect => Some(kind::EFFECT),
             Tab::Frame => Some(kind::FRAME),
-            Tab::NameStyle | Tab::Theme => None,
+            Tab::NameStyle | Tab::Theme | Tab::Games => None,
         }
     }
 }
@@ -79,6 +83,8 @@ pub(super) struct Form {
     dirty: bool,
     /// My banner in the preview (freed by `leave`).
     banner: Option<String>,
+    /// The Game widgets tab (its own editor, no preview).
+    widgets: widgets::Form,
 }
 
 /// What picking something does for me (COSMETICS_NOTES §0.4).
@@ -174,6 +180,9 @@ fn mine_of(p: &UserProfile, now: i64) -> Mine {
 pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     let Some(me) = cx.state.me.clone() else { return };
     let mut f = std::mem::take(&mut cx.view.user_settings_ui.cosmetics);
+    if f.pass.is_none() && widgets::demo(cx) {
+        f.tab = Tab::Games;
+    }
     let pass = ui.ctx().cumulative_pass_nr();
     if f.pass.is_none_or(|p| p + 1 != pass)
         && let Some(saved) = request(cx, true, false)
@@ -203,7 +212,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         }
     });
     ui.add_space(10.0);
-    if ui.available_width() >= 640.0 {
+    if f.tab == Tab::Games {
+        widgets::show(ui, cx, &mut f.widgets, me.id);
+    } else if ui.available_width() >= 640.0 {
         ui.horizontal_top(|ui| {
             let w = ui.available_width() - PREVIEW_W - 24.0;
             ui.vertical(|ui| {
@@ -773,7 +784,7 @@ fn look(f: &Form, me: &User, mine: &Mine) -> Look {
             }
             Tab::Effect => l.effect = d.as_ref().map(|i| i.sku_id),
             Tab::Frame => l.frame = d.as_ref().map(|i| i.sku_id),
-            Tab::NameStyle | Tab::Theme => {}
+            Tab::NameStyle | Tab::Theme | Tab::Games => {}
         }
     }
     if let Some(s) = &f.style {

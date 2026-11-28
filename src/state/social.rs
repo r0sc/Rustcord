@@ -68,6 +68,11 @@ pub struct SocialState {
     /// games by id. A key = requested once this session; None = loading or failed (not retried).
     pub products: HashMap<Id, Option<Box<CollectibleProduct>>>,
     pub games: HashMap<Id, Option<Game>>,
+    /// Profile widgets editor: the save on its way / its answer (None = nothing saved yet), and
+    /// Discord's suggested game ids (None until the picker first opens).
+    pub widgets_saving: bool,
+    pub widgets_saved: Option<Result<(), String>>,
+    pub suggested_games: Option<Result<Vec<Id>, String>>,
     /// Settings → Connections: my connections; None until the page first loads them.
     pub connections: Option<Result<Vec<ConnectedAccount>, String>>,
     /// The message requests page's previews; Some while the page is open (`ui/requests.rs`).
@@ -298,6 +303,16 @@ impl AppState {
                     self.social.games.entry(id).or_insert(None);
                 }
             }
+            E::WidgetsSaved(result) => {
+                self.social.widgets_saving = false;
+                if result.is_ok() {
+                    // My profile shows the new list when next shown.
+                    let me = self.me.as_ref().map(|u| u.id);
+                    self.social.profiles.retain(|e| Some(e.user_id) != me);
+                }
+                self.social.widgets_saved = Some(result);
+            }
+            E::SuggestedGamesLoaded(result) => self.social.suggested_games = Some(result),
             E::ConnectionsLoaded(result) => self.social.connections = Some(result),
             E::RequestPreviewsLoaded { channel_ids, result } => {
                 let v = self.social.request_previews.as_mut()?;

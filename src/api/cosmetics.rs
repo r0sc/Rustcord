@@ -7,7 +7,7 @@
 
 use super::{ApiClient, ApiError};
 use crate::backend::ConnectionChange;
-use crate::model::{CollectibleProduct, ConnectedAccount, Game, Id};
+use crate::model::{CollectibleProduct, ConnectedAccount, Game, Id, WidgetData};
 use reqwest::{Method, Url};
 use serde_json::{Map, Value};
 
@@ -23,6 +23,18 @@ impl ApiClient {
     /// `GET /games?game_ids=<id>&game_ids=<id>…` (1-25 ids).
     pub async fn games(&self, ids: &[Id]) -> Result<Vec<Game>, ApiError> {
         self.send_json(Method::GET, games_url(ids), None).await
+    }
+
+    /// `PUT /users/@me/widgets`: replaces my whole widget list (COSMETICS_NOTES §11); the
+    /// answer is the new list, which the profile reload reads. UNCONFIRMED against a live account.
+    pub async fn set_widgets(&self, widgets: &[WidgetData]) -> Result<(), ApiError> {
+        self.send(Method::PUT, Self::url(&["users", "@me", "widgets"]), Some(widgets_body(widgets))).await.map(drop)
+    }
+
+    /// `GET /users/@me/widgets/suggested-games` -> the game ids Discord suggests for the picker.
+    pub async fn suggested_games(&self) -> Result<Vec<Id>, ApiError> {
+        let v: Value = self.send_json(Method::GET, Self::url(&["users", "@me", "widgets", "suggested-games"]), None).await?;
+        Ok(suggested_ids(&v))
     }
 
     /// `GET /users/@me/connections`.
@@ -74,6 +86,49 @@ fn authorize_link(v: &Value) -> Option<String> {
     v["url"].as_str().filter(|u| u.starts_with("https://") && !u.contains(char::is_whitespace)).map(str::to_owned)
 }
 
+/// The `PUT /users/@me/widgets` body: one widget per type with its games (empty ones are left out).
+fn widgets_body(widgets: &[WidgetData]) -> Value {
+    let list: Vec<Value> = widgets
+        .iter()
+        .filter(|w| !w.games.is_empty())
+        .map(|w| {
+            let games: Vec<Value> = w
+                .games
+                .iter()
+                .map(|g| {
+                    let mut o = Map::new();
+                    o.insert("game_id".into(), Value::from(g.game_id.to_string()));
+                    if let Some(c) = g.comment.as_deref().filter(|c| !c.is_empty()) {
+                        o.insert("comment".into(), Value::from(c));
+                    }
+                    if !g.tags.is_empty() {
+                        o.insert("tags".into(), Value::from(g.tags.clone()));
+                    }
+                    Value::Object(o)
+                })
+                .collect();
+            serde_json::json!({ "data": { "type": w.kind, "games": games } })
+        })
+        .collect();
+    serde_json::json!({ "widgets": list })
+}
+
+/// The ids in a suggested-games answer (`suggested_games`, then `suggested_wishlist_games`); an entry
+/// is an id or an object with `id`, `game_id` or `application_id`. Duplicates are dropped.
+fn suggested_ids(v: &Value) -> Vec<Id> {
+    let mut out: Vec<Id> = Vec::new();
+    for key in ["suggested_games", "suggested_wishlist_games"] {
+        for e in v[key].as_array().into_iter().flatten() {
+            let raw = ["id", "game_id", "application_id"].iter().find_map(|k| e.get(*k)).unwrap_or(e);
+            let id = raw.as_str().and_then(|s| s.parse::<u64>().ok()).or_else(|| raw.as_u64()).map(Id);
+            if let Some(id) = id.filter(|i| !i.is_zero() && !out.contains(i)) {
+                out.push(id);
+            }
+        }
+    }
+    out
+}
+
 fn games_url(ids: &[Id]) -> Url {
     let mut url = ApiClient::url(&["games"]);
     {
@@ -108,6 +163,35 @@ mod tests {
         assert_eq!(body(ConnectionChange { show_activity: Some(true), ..Default::default() }), serde_json::json!({"show_activity":true}));
         let r = ApiClient::url(&["users", "@me", "connections", "github", "42", "refresh"]);
         assert!(r.as_str().ends_with("/users/@me/connections/github/42/refresh"), "{r}");
+    }
+
+    #[test]
+    fn widgets_are_sent_as_one_list_without_empty_types() {
+        use crate::model::WidgetGame;
+        let game = |id: u64, comment: Option<&str>, tags: &[&str]| WidgetGame {
+            game_id: Id(id),
+            comment: comment.map(str::to_owned),
+            tags: tags.iter().map(|t| (*t).to_owned()).collect(),
+        };
+        let w = |kind: &str, games| WidgetData { kind: kind.into(), games };
+        let body = widgets_body(&[w("favorite_games", vec![game(7, Some("Fun"), &["expert"])]), w("current_games", vec![]), w("played_games", vec![game(9, Some(""), &[])])]);
+        assert_eq!(
+            body,
+            serde_json::json!({"widgets":[
+                {"data":{"type":"favorite_games","games":[{"game_id":"7","comment":"Fun","tags":["expert"]}]}},
+                {"data":{"type":"played_games","games":[{"game_id":"9"}]}}
+            ]})
+        );
+        assert_eq!(widgets_body(&[]), serde_json::json!({"widgets":[]}));
+        let r = ApiClient::url(&["users", "@me", "widgets", "suggested-games"]);
+        assert!(r.as_str().ends_with("/users/@me/widgets/suggested-games"), "{r}");
+    }
+
+    #[test]
+    fn suggested_games_read_ids_in_any_of_the_shapes() {
+        let v = serde_json::json!({"suggested_games":["5", {"id":"6"}, {"game_id":7}, {"application_id":"5"}, 0, {}], "suggested_wishlist_games":[8, "x"]});
+        assert_eq!(suggested_ids(&v), vec![Id(5), Id(6), Id(7), Id(8)]);
+        assert!(suggested_ids(&serde_json::json!({})).is_empty());
     }
 
     #[test]
