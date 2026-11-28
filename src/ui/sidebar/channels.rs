@@ -688,11 +688,15 @@ struct VoiceUser {
     video: bool,
 }
 
-/// The people in a voice channel, sorted by name, as 24 px avatar rows under its row.
+/// The people in a voice channel, sorted by name, as 24 px avatar rows under its row. A stage
+/// lists its speakers and counts the audience ("N listening": it can hold thousands).
 fn voice_users(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, channel_id: Id, plate: &Plate) {
     let Some(states) = cx.state.voice_states.get(&channel_id) else { return };
+    let stage = cx.state.channels.get(&channel_id).is_some_and(|c| c.kind == crate::model::channel_type::GUILD_STAGE_VOICE);
+    let listening = if stage { states.values().filter(|v| v.suppress).count() } else { 0 };
     let mut people: Vec<VoiceUser> = states
         .values()
+        .filter(|v| !stage || !v.suppress)
         .map(|v| {
             let user = cx.state.users.get(&v.user_id);
             VoiceUser {
@@ -710,6 +714,13 @@ fn voice_users(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, channel_id: I
     people.sort_by_cached_key(|p| (p.name.to_lowercase(), p.id));
     for p in &people {
         voice_user_row(ui, cx, guild_id, p, plate);
+    }
+    if listening > 0 {
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), VOICE_ROW_H), Sense::hover());
+        let text = format!("{listening} listening");
+        let g = ui.painter().layout_no_wrap(text.clone(), FontId::proportional(cx.theme.font.size - 1.0), cx.theme.colors.text_muted.to_color32());
+        ui.painter().galley(pos2(row.left() + 36.0, row.center().y - g.size().y / 2.0), g, cx.theme.colors.text_muted.to_color32());
+        ui.interact(row, ui.make_persistent_id(("stage_listening", channel_id)), Sense::hover()).widget_info(|| WidgetInfo::labeled(Role::Label, true, text.clone()));
     }
 }
 
