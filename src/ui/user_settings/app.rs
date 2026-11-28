@@ -424,6 +424,14 @@ pub(in crate::ui) fn logic(ctx: &egui::Context, view: &mut ViewState, cmd: &Comm
             }
         }
     }
+    // Keys that work while another app is in front (Windows, switched on by the user): registered
+    // while the app is unlocked and no shortcut is being recorded; a press runs like its window key.
+    keybinds::global::sync(ctx, settings, crate::lock::locked() || keybinds::recording(ctx));
+    for bind in keybinds::global::take() {
+        if view.screen == super::super::Screen::Main && matches!(bind, Bind::ToggleMute | Bind::ToggleDeafen) {
+            toggle_voice(view, cmd, bind == Bind::ToggleMute);
+        }
+    }
     // The tray went away while the window waited there (Linux: no tray host after all).
     if in_tray(ctx) && !crate::notify::has_tray() {
         show_window(ctx);

@@ -6,6 +6,8 @@
 //! Ctrl+Shift+U, `ui/composer/keys.rs`) are fixed, as in Discord, and listed under Built in.
 //! OWNERSHIP: user-settings engineer.
 
+pub(super) mod global;
+
 use super::super::messages::Pal;
 use super::super::{UiCx, hint, section};
 use crate::config::Settings;
@@ -202,6 +204,11 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     }
     hint(ui, cx.theme, "Click a shortcut, then press the new keys. Esc cancels, Backspace removes it.");
     section(ui, cx.theme, "Keybinds");
+    hint(
+        ui,
+        cx.theme,
+        if cfg!(windows) { "Switch on Background to use mute and deafen while another app is in front." } else { "Keybinds work while Rustcord is in front on this system." },
+    );
     for (i, b) in Bind::ALL.into_iter().enumerate() {
         if b == Bind::QuickSwitcher {
             section(ui, cx.theme, "Navigation");
@@ -226,8 +233,20 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
                 if ui.add(btn).on_hover_text("Record a new shortcut").clicked() {
                     recording = if recording == Some(i) { None } else { Some(i) };
                 }
+                // Mute and deafen can work while another app is in front (Windows): the user's choice.
+                if global::can_be_global(b) {
+                    let on = global::is_global(cx.settings, b);
+                    let tip = "Also works while another app is in front. Rustcord then holds this key system-wide, so no other app gets it.";
+                    if ui.add(egui::Button::new("Background").selected(on).min_size(vec2(0.0, 30.0))).on_hover_text(tip).clicked() {
+                        global::set_global(cx.settings, b, !on);
+                        changed = true;
+                    }
+                }
             });
         });
+        if global::is_global(cx.settings, b) && global::failed(b) {
+            hint(ui, cx.theme, "Another app already holds this key, so it works only while Rustcord is in front. Record another one.");
+        }
     }
     section(ui, cx.theme, "Voice");
     ui.horizontal(|ui| {
