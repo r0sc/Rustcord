@@ -309,7 +309,7 @@ fn voice_panel(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
     }
 }
 
-/// The voice panel's noise suppression button: a sound wave, crossed out in red while it is off.
+/// The voice panel's noise suppression button: its icon, crossed out in red while it is off.
 /// A click switches it for the running call and saves the choice (the same switch as Voice & video).
 fn noise_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
     let c = &cx.theme.colors;
@@ -323,23 +323,20 @@ fn noise_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
     let r = CornerRadius::from(cx.theme.layout.corner_radius.clamp(0.0, 16.0));
     // Like the mute button: the pill while hovered or off, the red tint over it while off.
     let pill = if hot { 1.0 } else { slash };
+    let mut under = user_panel_fill(c);
     if pill > 0.0 {
-        ui.painter().rect_filled(rect, r, pill_fill(c).gamma_multiply(pill));
+        let f = pill_fill(c).gamma_multiply(pill);
+        ui.painter().rect_filled(rect, r, f);
+        under = under.blend(f);
     }
     if slash > 0.0 {
-        ui.painter().rect_filled(rect, r, c.danger.to_color32().gamma_multiply(0.12 * slash));
+        let tint = c.danger.to_color32().gamma_multiply(0.12 * slash);
+        ui.painter().rect_filled(rect, r, tint);
+        under = under.blend(tint);
     }
     let color = if hot { c.text.to_color32() } else { panel_icon_rest(c) }.lerp_to_gamma(c.danger.to_color32(), slash);
-    // Five bars of a sound wave, 2 px wide; the slash draws from its top end.
-    let (mid, p) = (rect.center(), ui.painter());
-    for (i, h) in [4.0, 9.0, 14.0, 9.0, 4.0].into_iter().enumerate() {
-        let x = mid.x + (i as f32 - 2.0) * 4.0;
-        p.line_segment([pos2(x, mid.y - h / 2.0), pos2(x, mid.y + h / 2.0)], egui::Stroke::new(2.0, color));
-    }
-    if slash > 0.0 {
-        let (top, bottom) = (rect.right_top() + vec2(-8.0, 8.0), rect.left_bottom() + vec2(8.0, -8.0));
-        p.line_segment([top, top.lerp(bottom, slash)], egui::Stroke::new(2.0, color));
-    }
+    // The call bar's noise suppression icon; the slash draws from its top end.
+    icons::paint_slashed(ui.painter(), Icon::NoiseSuppression, rect.shrink(7.0), color, under, slash);
     resp.widget_info(|| WidgetInfo::selected(Role::Button, true, on, "Noise suppression"));
     if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         cx.settings.noise_suppression = !on;
