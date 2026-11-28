@@ -6,6 +6,7 @@
 //! OWNERSHIP: cosmetics-display engineer.
 
 use super::{ApiClient, ApiError};
+use crate::backend::ConnectionChange;
 use crate::model::{CollectibleProduct, ConnectedAccount, Game, Id};
 use reqwest::{Method, Url};
 use serde_json::{Map, Value};
@@ -29,17 +30,16 @@ impl ApiClient {
         self.send_json(Method::GET, Self::url(&["users", "@me", "connections"]), None).await
     }
 
-    /// `PATCH /users/@me/connections/{type}/{id}` with the set toggles (`visibility` 0/1,
-    /// `show_activity`).
-    pub async fn update_connection(&self, kind: &str, id: &str, visibility: Option<bool>, show_activity: Option<bool>) -> Result<(), ApiError> {
-        let mut body = Map::new();
-        if let Some(v) = visibility {
-            body.insert("visibility".into(), Value::from(u8::from(v)));
-        }
-        if let Some(v) = show_activity {
-            body.insert("show_activity".into(), Value::from(v));
-        }
-        self.send(Method::PATCH, Self::url(&["users", "@me", "connections", kind, id]), Some(Value::Object(body))).await.map(drop)
+    /// `PATCH /users/@me/connections/{type}/{id}` with the set toggles (`visibility` and
+    /// `metadata_visibility` 0/1, `show_activity`).
+    pub async fn update_connection(&self, kind: &str, id: &str, change: &ConnectionChange) -> Result<(), ApiError> {
+        self.send(Method::PATCH, Self::url(&["users", "@me", "connections", kind, id]), Some(change_body(change))).await.map(drop)
+    }
+
+    /// `POST /users/@me/connections/{type}/{id}/refresh` -> 204: Discord fetches the account's
+    /// details again.
+    pub async fn refresh_connection(&self, kind: &str, id: &str) -> Result<(), ApiError> {
+        self.send(Method::POST, Self::url(&["users", "@me", "connections", kind, id, "refresh"]), None).await.map(drop)
     }
 
     /// `GET /connections/{type}/authorize` -> `{url}`: the service's authorize page. Only an
@@ -56,6 +56,20 @@ impl ApiClient {
 }
 
 /// The `url` of an authorize answer, only when it is an https link.
+/// The toggles that changed, as the PATCH body (`visibility` and `metadata_visibility` are 0/1).
+fn change_body(c: &ConnectionChange) -> Value {
+    let mut body = Map::new();
+    for (key, v) in [("visibility", c.visibility), ("metadata_visibility", c.metadata_visibility)] {
+        if let Some(v) = v {
+            body.insert(key.into(), Value::from(u8::from(v)));
+        }
+    }
+    if let Some(v) = c.show_activity {
+        body.insert("show_activity".into(), Value::from(v));
+    }
+    Value::Object(body)
+}
+
 fn authorize_link(v: &Value) -> Option<String> {
     v["url"].as_str().filter(|u| u.starts_with("https://") && !u.contains(char::is_whitespace)).map(str::to_owned)
 }
@@ -83,6 +97,17 @@ mod tests {
         assert_eq!(authorize_link(&serde_json::json!({})), None);
         let c = ApiClient::url(&["connections", "github", "authorize"]);
         assert!(c.as_str().ends_with("/connections/github/authorize"), "{c}");
+    }
+
+    #[test]
+    fn a_change_sends_only_what_was_toggled() {
+        let body = |c: ConnectionChange| change_body(&c);
+        assert_eq!(body(ConnectionChange::default()), serde_json::json!({}));
+        assert_eq!(body(ConnectionChange { visibility: Some(false), ..Default::default() }), serde_json::json!({"visibility":0}));
+        assert_eq!(body(ConnectionChange { metadata_visibility: Some(true), ..Default::default() }), serde_json::json!({"metadata_visibility":1}));
+        assert_eq!(body(ConnectionChange { show_activity: Some(true), ..Default::default() }), serde_json::json!({"show_activity":true}));
+        let r = ApiClient::url(&["users", "@me", "connections", "github", "42", "refresh"]);
+        assert!(r.as_str().ends_with("/users/@me/connections/github/42/refresh"), "{r}");
     }
 
     #[test]

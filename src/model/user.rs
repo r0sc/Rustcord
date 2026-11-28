@@ -542,6 +542,19 @@ pub struct ConnectedAccount {
     /// 1 = shown on my profile.
     pub visibility: Option<u8>,
     pub show_activity: Option<bool>,
+    /// 1 = the account's details show on my profile, 0 = only the verified mark (own list only).
+    pub metadata_visibility: Option<u8>,
+    /// What the service reports about the account (follower count, repositories, ...); an empty
+    /// or missing object means there are no details to show or hide.
+    pub metadata: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+impl ConnectedAccount {
+    /// Whether "Display details on profile" has something to switch: the wire says details are
+    /// shown or hidden, and the service sent some.
+    pub fn has_details(&self) -> bool {
+        self.metadata_visibility.is_some() && self.metadata.as_ref().is_some_and(|m| !m.is_empty())
+    }
 }
 
 impl UserProfile {

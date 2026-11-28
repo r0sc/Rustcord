@@ -8,7 +8,7 @@
 
 use super::super::messages::Pal;
 use super::super::{UiCx, bold, cosmetics, hint, one_line};
-use crate::backend::{Command, LinkReply, SocialCommand};
+use crate::backend::{Command, ConnectionChange, LinkReply, SocialCommand};
 use crate::model::ConnectedAccount;
 use egui::{Frame, Margin, Rect, RichText, Sense, Vec2, pos2, vec2};
 
@@ -139,12 +139,16 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, a: &ConnectedAccount) {
         let icon = Rect::from_min_size(pos2(head.left(), head.center().y - 16.0), Vec2::splat(32.0));
         cosmetics::paint_platform_icon(ui.painter(), icon, &a.kind);
         let x = icon.right() + 12.0;
-        let name = one_line(ui, a.name.as_str(), bold(pal.size), pal.text, head.right() - x - 64.0);
-        let sub = one_line(ui, if a.verified { format!("{platform} · Verified") } else { platform.clone() }, egui::FontId::proportional(pal.meta()), pal.muted, head.right() - x - 64.0);
+        let name = one_line(ui, a.name.as_str(), bold(pal.size), pal.text, head.right() - x - 100.0);
+        let sub = one_line(ui, if a.verified { format!("{platform} · Verified") } else { platform.clone() }, egui::FontId::proportional(pal.meta()), pal.muted, head.right() - x - 100.0);
         let top = head.center().y - (name.size().y + sub.size().y) / 2.0;
         let name_h = name.size().y;
         ui.painter().galley(pos2(x, top), name, pal.text);
         ui.painter().galley(pos2(x, top + name_h), sub, pal.muted);
+        let mut refresh = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(head.right() - 68.0, head.top() + 2.0), pos2(head.right() - 36.0, head.max.y))));
+        if crate::ui::messages::vector_button(&mut refresh, pal, crate::ui::icons::Icon::Refresh, "Refresh", 32.0, false, pal.text).clicked() {
+            cx.cmd.send(Command::Social(SocialCommand::RefreshConnection { kind: a.kind.clone(), id: a.id.clone() }));
+        }
         let mut remove = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(head.right() - 32.0, head.top() + 2.0), head.max)));
         if crate::ui::messages::vector_button(&mut remove, pal, crate::ui::icons::Icon::Trash, "Remove", 32.0, false, pal.danger).clicked() {
             let body = format!("Disconnect your {platform} account \"{}\"? Servers you joined through it may remove you.", a.name);
@@ -153,12 +157,18 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, a: &ConnectedAccount) {
         ui.add_space(6.0);
         let mut visible = a.visibility.unwrap_or(0) == 1;
         if toggle(ui, pal, "Display on profile", &mut visible) {
-            update(cx, a, Some(visible), None);
+            update(cx, a, ConnectionChange { visibility: Some(visible), ..Default::default() });
+        }
+        if a.has_details() {
+            let mut details = a.metadata_visibility == Some(1);
+            if toggle(ui, pal, "Display details on profile", &mut details) {
+                update(cx, a, ConnectionChange { metadata_visibility: Some(details), ..Default::default() });
+            }
         }
         if let Some(mut on) = a.show_activity
             && toggle(ui, pal, "Display as status", &mut on)
         {
-            update(cx, a, None, Some(on));
+            update(cx, a, ConnectionChange { show_activity: Some(on), ..Default::default() });
         }
     });
 }
@@ -172,19 +182,26 @@ fn toggle(ui: &mut egui::Ui, pal: &Pal, label: &str, on: &mut bool) -> bool {
 }
 
 /// Shows the switch at once, then sends the change (the answer reloads the list).
-fn update(cx: &mut UiCx<'_>, a: &ConnectedAccount, visible: Option<bool>, show_activity: Option<bool>) {
+fn update(cx: &mut UiCx<'_>, a: &ConnectedAccount, change: ConnectionChange) {
     if let Some(Ok(list)) = &mut cx.state.social.connections
         && let Some(c) = list.iter_mut().find(|c| c.kind == a.kind && c.id == a.id)
     {
-        if let Some(v) = visible {
-            c.visibility = Some(u8::from(v));
-        }
-        if show_activity.is_some() {
-            c.show_activity = show_activity;
-        }
+        apply(c, &change);
     }
-    let cmd = SocialCommand::UpdateConnection { kind: a.kind.clone(), id: a.id.clone(), visibility: visible, show_activity };
-    cx.cmd.send(Command::Social(cmd));
+    cx.cmd.send(Command::Social(SocialCommand::UpdateConnection { kind: a.kind.clone(), id: a.id.clone(), change }));
+}
+
+/// The flipped switches, as the list shows them before the answer comes.
+fn apply(c: &mut ConnectedAccount, change: &ConnectionChange) {
+    if let Some(v) = change.visibility {
+        c.visibility = Some(u8::from(v));
+    }
+    if let Some(v) = change.metadata_visibility {
+        c.metadata_visibility = Some(u8::from(v));
+    }
+    if change.show_activity.is_some() {
+        c.show_activity = change.show_activity;
+    }
 }
 
 /// `RUSTCORD_NAV_DEMO=profile`: sample connections (no request); with `connect:waiting` the page
@@ -200,6 +217,8 @@ fn demo(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         verified,
         visibility: Some(visible),
         show_activity: activity,
+        metadata_visibility: Some(1),
+        metadata: (kind != "steam").then(|| serde_json::Map::from_iter([("followers".to_owned(), serde_json::json!("128"))])),
     };
     if super::super::sidebar::nav_demo_value("connect") == Some("waiting") {
         ctx.data_mut(|d| d.insert_temp(awaiting(), cosmetics::platform("github").0));
@@ -226,6 +245,30 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), n, "no service twice");
         assert_eq!(names[0], "Amazon Music");
+    }
+
+    #[test]
+    fn details_show_only_with_something_to_hide() {
+        let acc = |vis, meta: Option<&str>| ConnectedAccount {
+            metadata_visibility: vis,
+            metadata: meta.map(|m| serde_json::from_str(m).unwrap()),
+            ..Default::default()
+        };
+        assert!(acc(Some(1), Some(r#"{"followers":"3"}"#)).has_details());
+        assert!(!acc(Some(1), Some("{}")).has_details(), "empty details");
+        assert!(!acc(Some(1), None).has_details(), "no details");
+        assert!(!acc(None, Some(r#"{"a":"b"}"#)).has_details(), "the wire did not say");
+        let wire: ConnectedAccount = serde_json::from_str(r#"{"type":"github","id":"1","name":"n","metadata":null,"metadata_visibility":0}"#).unwrap();
+        assert_eq!((wire.metadata_visibility, wire.has_details()), (Some(0), false));
+    }
+
+    #[test]
+    fn a_flipped_switch_shows_before_the_answer() {
+        let mut c = ConnectedAccount { visibility: Some(1), show_activity: Some(false), ..Default::default() };
+        apply(&mut c, &ConnectionChange { metadata_visibility: Some(false), ..Default::default() });
+        assert_eq!((c.visibility, c.metadata_visibility, c.show_activity), (Some(1), Some(0), Some(false)));
+        apply(&mut c, &ConnectionChange { visibility: Some(false), show_activity: Some(true), ..Default::default() });
+        assert_eq!((c.visibility, c.metadata_visibility, c.show_activity), (Some(0), Some(0), Some(true)));
     }
 
     #[test]

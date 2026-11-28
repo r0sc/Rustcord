@@ -124,12 +124,25 @@ pub enum SocialCommand {
     FetchConnections,
     /// `PATCH /users/@me/connections/{type}/{id}` with the set toggles, then the list again ->
     /// `ConnectionsLoaded`.
-    UpdateConnection { kind: String, id: String, visibility: Option<bool>, show_activity: Option<bool> },
+    UpdateConnection { kind: String, id: String, change: ConnectionChange },
+    /// Connections > Refresh: `POST /users/@me/connections/{type}/{id}/refresh`, then the list again.
+    RefreshConnection { kind: String, id: String },
     /// `DELETE /users/@me/connections/{type}/{id}` (confirm first), then the list again.
     RemoveConnection { kind: String, id: String },
     /// Connections > Add: `GET /connections/{type}/authorize` -> the service's authorize page,
     /// written into `reply` for the UI to open in the browser (discord.com finishes the link there).
     AuthorizeConnection { kind: String, reply: LinkReply },
+}
+
+/// The switches of one connection that were just flipped (`None` = untouched).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ConnectionChange {
+    /// Display on profile.
+    pub visibility: Option<bool>,
+    /// Display as status.
+    pub show_activity: Option<bool>,
+    /// Display details on profile (the verified mark stays when off).
+    pub metadata_visibility: Option<bool>,
 }
 
 /// Which thread list `SocialCommand::FetchThreads` loads; echoed in `ThreadsLoaded`.
@@ -452,11 +465,11 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
             |api| async move { api.connections().await },
             |result| Some(BackendEvent::Social(SocialEvent::ConnectionsLoaded(result))),
         ),
-        C::UpdateConnection { kind, id, visibility, show_activity } => rest(
+        C::UpdateConnection { kind, id, change } => rest(
             session,
             sink,
             move |api| async move {
-                api.update_connection(&kind, &id, visibility, show_activity).await?;
+                api.update_connection(&kind, &id, &change).await?;
                 api.connections().await
             },
             |result| Some(BackendEvent::Social(SocialEvent::ConnectionsLoaded(result.map_err(|e| format!("Could not change the connection: {e}"))))),
@@ -469,6 +482,15 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
                 None
             });
         }
+        C::RefreshConnection { kind, id } => rest(
+            session,
+            sink,
+            move |api| async move {
+                api.refresh_connection(&kind, &id).await?;
+                api.connections().await
+            },
+            |result| Some(BackendEvent::Social(SocialEvent::ConnectionsLoaded(result.map_err(|e| format!("Could not refresh the connection: {e}"))))),
+        ),
         C::RemoveConnection { kind, id } => rest(
             session,
             sink,
