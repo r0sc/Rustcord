@@ -95,7 +95,7 @@ pub struct MediaLink {
 
 /// UDP task -> audio thread.
 enum Packet {
-    Opus { user_id: Id, ssrc: u32, seq: u16, opus: Vec<u8> },
+    Opus { user_id: Id, ssrc: u32, seq: u16, opus: Vec<u8>, stream: bool },
     Remove(u32),
     /// Op 5 of that SSRC says it speaks as a priority speaker (flag 4), or no longer does.
     Priority(u32, bool),
@@ -108,15 +108,22 @@ enum Packet {
 #[derive(Clone)]
 pub struct Playback {
     tx: std_mpsc::SyncSender<Packet>,
+    /// What this handle pushes is a watched Go Live's audio (its own volume and mute, `levels`).
+    stream: bool,
 }
 
 impl Playback {
+    /// This handle for the audio of a watched Go Live stream.
+    pub fn as_stream(&self) -> Self {
+        Self { tx: self.tx.clone(), stream: true }
+    }
+
     /// One received Opus frame, already transport- and E2EE-decrypted. `seq`/`timestamp` are
     /// the RTP fields (u16 wraparound ordering in the jitter buffer). Emits
     /// `VoiceEvent::Speaking` for `user_id` when its activity starts/stops (~250 ms rule).
     pub fn push(&self, user_id: Id, ssrc: u32, seq: u16, _timestamp: u32, opus: &[u8]) {
         // Full queue (audio thread behind): drop, the jitter buffer conceals it.
-        let _ = self.tx.try_send(Packet::Opus { user_id, ssrc, seq, opus: opus.to_vec() });
+        let _ = self.tx.try_send(Packet::Opus { user_id, ssrc, seq, opus: opus.to_vec(), stream: self.stream });
     }
 
     /// Op 5 speaking flags of `ssrc`: whether it is a priority speaker (everyone else is lowered while it talks).
@@ -163,7 +170,7 @@ impl Audio {
         if spawned.is_err() || forward.is_err() {
             ev.send(VoiceEvent::Error("Could not start audio.".into()));
         }
-        (Audio { config }, MediaLink { captured, playback: Playback { tx: packets } })
+        (Audio { config }, MediaLink { captured, playback: Playback { tx: packets, stream: false } })
     }
 
     /// Apply a new config: mute/deafen/mode at once; devices re-opened only when the names
@@ -386,6 +393,8 @@ struct Remote {
     decoder: Option<OpusDecoder>,
     speaking: Speaking,
     last_packet: Instant,
+    /// A watched stream's audio, not the person's voice.
+    stream: bool,
 }
 
 /// The input level the UI shows: the peak of 200 ms, reported only when it moved a step.
@@ -654,7 +663,7 @@ impl Engine {
                     self.shots.add(pcm, gain);
                 }
             }
-            Packet::Opus { user_id, ssrc, seq, opus } => {
+            Packet::Opus { user_id, ssrc, seq, opus, stream } => {
                 let playing = !self.cfg.deafened && self.output.is_some();
                 let r = self.streams.entry(ssrc).or_insert_with(|| Remote {
                     user_id,
@@ -662,6 +671,7 @@ impl Engine {
                     decoder: None,
                     speaking: Speaking::default(),
                     last_packet: now,
+                    stream,
                 });
                 (r.user_id, r.last_packet) = (user_id, now);
                 if let Some(speaking) = r.speaking.packet(opus != SILENCE_FRAME, now) {
@@ -736,8 +746,9 @@ fn mix_frame(streams: &mut HashMap<u32, Remote>, shots: &mut Shots, priority: &H
         // shortcut: only the first 20 ms of a longer packet plays; Discord clients send 20 ms.
         if let Ok(n) = n {
             let pcm = &mut decoded[..n.min(FRAME_SAMPLES) * CHANNELS];
-            // Plugins (VolumeBooster): the user's local volume; the mix is clipped below.
-            let gain = crate::plugins::voice::gain(r.user_id) * if ducked && !priority.contains(ssrc) { PRIORITY_DUCK } else { 1.0 };
+            // The person's or stream's own volume and mute (`levels`, VolumeBooster); the mix is clipped below.
+            let own = if r.stream { crate::voice::levels::factor(r.user_id, true) } else { crate::plugins::voice::gain(r.user_id) };
+            let gain = own * if ducked && !priority.contains(ssrc) { PRIORITY_DUCK } else { 1.0 };
             if gain != 1.0 {
                 pcm.iter_mut().for_each(|s| *s *= gain);
             }
@@ -770,7 +781,7 @@ pub(super) mod test_hooks {
         let speaker = move || {
             for p in rx.try_iter() {
                 match p {
-                    Packet::Opus { user_id, ssrc, seq, opus } => {
+                    Packet::Opus { user_id, ssrc, seq, opus, .. } => {
                         let r = streams.entry(ssrc).or_insert_with(|| tests::remote(user_id.0));
                         r.jitter.push(seq, opus);
                     }
@@ -780,7 +791,7 @@ pub(super) mod test_hooks {
             }
             mix_frame(&mut streams, &mut shots, &HashSet::new(), &mut decoded, &mut mix).then(|| mix.clone())
         };
-        (Playback { tx }, speaker)
+        (Playback { tx, stream: false }, speaker)
     }
 }
 
@@ -789,7 +800,7 @@ mod tests {
     use super::*;
 
     pub(super) fn remote(user: u64) -> Remote {
-        Remote { user_id: Id(user), jitter: Jitter::default(), decoder: None, speaking: Speaking::default(), last_packet: Instant::now() }
+        Remote { user_id: Id(user), jitter: Jitter::default(), decoder: None, speaking: Speaking::default(), last_packet: Instant::now(), stream: false }
     }
 
     #[test]

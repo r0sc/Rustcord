@@ -236,6 +236,8 @@ pub struct Settings {
     pub saved: Vec<crate::saved::Saved>,
     /// Edit name (crate::names): names, tags and colours only this device shows, for all accounts.
     pub custom_names: Vec<crate::names::CustomName>,
+    /// A person's User volume and Mute for you only, and a stream's volume and mute (crate::voice::levels): this device only.
+    pub user_audio: Vec<crate::voice::levels::Entry>,
 }
 
 /// Notifications > Sounds (`src/sounds.rs`): Rustcord's own sounds.
@@ -461,6 +463,7 @@ impl Default for Settings {
             quiet_hours: Default::default(),
             saved: Vec::new(),
             custom_names: Vec::new(),
+            user_audio: Vec::new(),
         }
     }
 }
@@ -530,6 +533,7 @@ impl Settings {
         ROLE_COLORS.store(self.role_colors, std::sync::atomic::Ordering::Relaxed);
         crate::theme::set_saturation(self.saturation);
         crate::names::publish(&self.custom_names);
+        crate::voice::levels::publish(&self.user_audio);
     }
 
     pub fn save(&self) -> Result<(), String> {

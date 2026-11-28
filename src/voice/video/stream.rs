@@ -526,7 +526,7 @@ impl Video {
         }
         info.video = Some(VideoLink { kind: StreamKind::Screen, rx: rx.clone(), ctl: ctl_rx });
         let (audio, captured) = mpsc::channel(1);
-        let stop = spawn(tx, info, MediaLink { captured, playback }, key.to_owned(), live.id);
+        let stop = spawn(tx, info, MediaLink { captured, playback: playback.as_stream() }, key.to_owned(), live.id);
         live.conn = Some(StreamConn { _stop: stop, _audio: audio, ctl, rx, connected: false, capture: None });
     }
 

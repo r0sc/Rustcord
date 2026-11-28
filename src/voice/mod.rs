@@ -12,6 +12,7 @@
 
 pub mod audio;
 pub mod dave;
+pub mod levels;
 pub mod soundboard;
 pub mod transport;
 pub mod video;

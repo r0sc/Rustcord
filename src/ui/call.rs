@@ -729,7 +729,11 @@ fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: &Tile, rect: Rect, (glow, arriv
     // The user menu, as on their voice row (VolumeBooster's slider is one of its entries); the
     // profile card opens over the tile.
     let at = (pos2(rect.center().x, rect.top() + 8.0), egui::Align2::CENTER_TOP);
-    super::sidebar::user_context_menu(&resp, cx, t.user, cx.state.selected_guild, at);
+    if t.stream.is_some() && super::sidebar::levels::in_my_call(cx.state, t.user) {
+        super::sidebar::levels::stream_context_menu(&resp, cx, t.user, cx.state.selected_guild, at);
+    } else {
+        super::sidebar::user_context_menu(&resp, cx, t.user, cx.state.selected_guild, at);
+    }
     if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
         cx.view.call_ui.focus = if focused { None } else { Some(t.key.clone()) };
     }

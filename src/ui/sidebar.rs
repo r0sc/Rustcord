@@ -716,6 +716,7 @@ fn user_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id, guild_id: Option<Id
     {
         super::call::toggle_video(cx, user);
     }
+    levels::user_rows(ui, cx, user);
     // Message, Add Friend (friends.rs); Kick / Ban (server_menu.rs).
     super::friends::user_menu_items(ui, cx, user);
     if let Some(g) = guild_id {
@@ -1347,6 +1348,7 @@ pub(super) fn paint_status_text(
 mod channels;
 mod dark;
 mod dms;
+pub(in crate::ui) mod levels;
 mod lift;
 mod panel;
 mod rail;

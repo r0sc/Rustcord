@@ -43,10 +43,12 @@ pub fn volume(user: Id) -> u32 {
     volumes(|m| m.get(&user).copied().unwrap_or(100))
 }
 
-/// The mixer's gain for `user` (`voice/audio.rs`): 1.0 unless VolumeBooster set one.
+/// The mixer's gain for `user`'s voice (`voice/audio.rs`): the built-in User volume and mute (`voice::levels`);
+/// with VolumeBooster on, its volume (up to 400 %) takes the place of the built-in one.
 pub fn gain(user: Id) -> f32 {
-    if !enabled(Plugin::VolumeBooster) {
-        return 1.0;
+    let built_in = crate::voice::levels::factor(user, false);
+    if !enabled(Plugin::VolumeBooster) || built_in == 0.0 {
+        return built_in;
     }
     volume(user) as f32 / 100.0
 }
