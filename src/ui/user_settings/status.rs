@@ -194,6 +194,12 @@ pub(in crate::ui) fn end_timed(ctx: &egui::Context, state: &mut AppState, cmd: &
     match timed_step(ends, now_ms(), ENDED.load(Ordering::Relaxed)) {
         Timed::Nothing => {}
         Timed::Wait(ms) => ctx.request_repaint_after(std::time::Duration::from_millis(ms)),
+        // An end left behind while the status is already Online carries out no choice of mine:
+        // it is only forgotten here, nothing is sent.
+        Timed::End if !state.account.settings.status.status.is_some_and(timed) => {
+            ENDED.store(ends.unwrap_or(0), Ordering::Relaxed);
+            state.account.settings.set_local(11, &[(vec![4], SettingValue::Fixed64(0))]);
+        }
         Timed::End => {
             let write = AccountCommand::SetSetting { top: 11, values: timed_values(UserStatus::Online, None) };
             if state.account.begin(write.op()) {
@@ -817,6 +823,7 @@ mod tests {
         s.account.settings.loaded = true;
         // Do not disturb that ended long ago (the end is a time in the past, unlike the 1_800_000_000_000 above).
         s.account.settings.set_local(11, &timed_values(UserStatus::Dnd, Some(1_700_000_000_000)));
+        s.account.settings.status.status = Some(UserStatus::Dnd);
         let ctx = egui::Context::default();
         end_timed(&ctx, &mut s, &cmd);
         assert!(matches!(rx.try_recv(), Ok(Command::Chat(ChatCommand::SetStatus { status: UserStatus::Online, afk: false }))));
@@ -824,5 +831,11 @@ mod tests {
         assert_eq!(s.account.settings.status_expires_at_ms(), None, "shown as ended at once");
         end_timed(&ctx, &mut s, &cmd);
         assert!(rx.try_recv().is_err(), "once");
+        // Already Online with an old end left in 11.4: forgotten, nothing sent.
+        s.account.settings.status.status = Some(UserStatus::Online);
+        s.account.settings.set_local(11, &timed_values(UserStatus::Online, Some(1_700_000_000_001)));
+        end_timed(&ctx, &mut s, &cmd);
+        assert!(rx.try_recv().is_err(), "nothing to end");
+        assert_eq!(s.account.settings.status_expires_at_ms(), None);
     }
 }
