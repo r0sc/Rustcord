@@ -128,7 +128,8 @@ fn body(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, guild_id: Id, g: &Guide
 /// One to-do or resource: emoji, title, line, and a chevron when its channel opens.
 fn item_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, item: &GuideItem) -> bool {
     let can = cx.state.channels.contains_key(&item.channel_id) && cx.state.can_view(item.channel_id);
-    let has_emoji = item.emoji_id.is_some() || item.emoji_name.as_deref().is_some_and(|n| !n.is_empty());
+    let emoji = item.emoji();
+    let has_emoji = emoji.0.is_some() || emoji.1.is_some();
     let left = 14.0 + if has_emoji { 36.0 } else { 0.0 };
     let width = ui.available_width();
     let wrap = (width - left - 40.0).max(40.0);
@@ -142,7 +143,7 @@ fn item_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, item: &GuideItem) -
         ui.painter().rect_filled(rect, radius, pal.tk.hover);
     }
     if has_emoji {
-        paint_emoji(ui, cx.images, (item.emoji_id, item.emoji_name.as_deref()), pos2(rect.left() + 14.0 + 12.0, rect.center().y), pal);
+        paint_emoji(ui, cx.images, emoji, pos2(rect.left() + 14.0 + 12.0, rect.center().y), pal);
     }
     let text_h = title.size().y + desc.as_ref().map_or(0.0, |g| g.size().y + 2.0);
     let top = rect.center().y - text_h / 2.0;
@@ -190,6 +191,7 @@ fn demo(ctx: &egui::Context, cx: &mut UiCx<'_>) {
                 item(2, "Showcase", Some("Projects from the community."), "🛠", None),
                 GuideItem { channel_id: Id(7), title: "A channel you can't see".into(), ..Default::default() },
             ],
+            ..Default::default()
         };
         keep_known(ctx, known_id(), guild_id, true);
         if let Some(g) = cx.state.guilds.iter_mut().find(|g| g.id == guild_id) {

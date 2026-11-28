@@ -5,6 +5,7 @@
 // every field is optional, a guide that parses to nothing reads as no guide. Which to-dos I
 // finished is not shown: that state comes from a route that is not known.
 
+use super::onboarding::Emoji;
 use super::{ApiClient, ApiError};
 use crate::model::{Id, null_default};
 use reqwest::Method;
@@ -18,6 +19,8 @@ pub struct GuideItem {
     #[serde(deserialize_with = "null_default")]
     pub title: String,
     pub description: Option<String>,
+    /// `{id, name, animated}`: the nested shape.
+    pub emoji: Option<Emoji>,
     pub emoji_id: Option<Id>,
     pub emoji_name: Option<String>,
     /// To-dos only: 0 look at the channel, 1 write in it.
@@ -37,11 +40,23 @@ pub struct WelcomeMessage {
 #[serde(default)]
 pub struct Guide {
     pub guild_id: Id,
+    /// `false`: the server turned its guide off.
+    pub enabled: Option<bool>,
     pub welcome_message: Option<WelcomeMessage>,
     #[serde(deserialize_with = "null_default")]
     pub new_member_actions: Vec<GuideItem>,
     #[serde(deserialize_with = "null_default")]
     pub resource_channels: Vec<GuideItem>,
+}
+
+impl GuideItem {
+    /// The emoji whichever shape the payload used: (custom id, unicode or custom name).
+    pub fn emoji(&self) -> (Option<Id>, Option<&str>) {
+        let nested = self.emoji.as_ref();
+        let id = nested.and_then(|e| e.id).or(self.emoji_id).filter(|i| !i.is_zero());
+        let name = nested.and_then(|e| e.name.as_deref()).or(self.emoji_name.as_deref()).filter(|n| !n.is_empty());
+        (id, name)
+    }
 }
 
 impl Guide {
@@ -52,7 +67,7 @@ impl Guide {
 
     /// Does the guide say anything at all?
     pub fn is_empty(&self) -> bool {
-        self.welcome().is_none() && self.new_member_actions.iter().chain(&self.resource_channels).all(|i| i.channel_id.is_zero())
+        self.enabled == Some(false) || self.welcome().is_none() && self.new_member_actions.iter().chain(&self.resource_channels).all(|i| i.channel_id.is_zero())
     }
 
     /// Items that point at a channel (the others cannot be opened and are left out).
@@ -103,6 +118,14 @@ mod tests {
         assert_eq!(g.new_member_actions[0].emoji_name.as_deref(), Some("👋"));
         assert_eq!(g.resources().count(), 0);
         assert!(!g.is_empty());
+    }
+
+    #[test]
+    fn the_nested_emoji_and_a_disabled_guide() {
+        let g: Guide = serde_json::from_value(json!({ "new_member_actions": [{ "channel_id": "7", "emoji": { "id": "9", "name": "party", "animated": false } }] })).unwrap();
+        assert_eq!(g.new_member_actions[0].emoji(), (Some(Id(9)), Some("party")));
+        let off: Guide = serde_json::from_value(json!({ "enabled": false, "new_member_actions": [{ "channel_id": "7" }] })).unwrap();
+        assert!(off.is_empty(), "a disabled guide is no guide");
     }
 
     #[test]
