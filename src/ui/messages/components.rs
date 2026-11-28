@@ -177,10 +177,12 @@ struct Opt {
     value: String,
     label: String,
     desc: Option<String>,
+    /// A custom emoji of the option, painted in front of the label.
+    emoji: Option<Id>,
 }
 
 fn opt(value: impl ToString, label: impl Into<String>) -> Opt {
-    Opt { value: value.to_string(), label: label.into(), desc: None }
+    Opt { value: value.to_string(), label: label.into(), desc: None, emoji: None }
 }
 
 /// Members the client knows of in this chat: the loaded member list, or the people of a DM.
@@ -267,9 +269,9 @@ fn options_of(ui: &egui::Ui, state: &crate::state::AppState, lc: &Lcx, c: &Compo
             .options
             .iter()
             .map(|o| {
-                // A unicode emoji goes in front of the label (a custom one has no room in a list).
+                // A unicode emoji goes in front of the label; a custom one is painted there.
                 let glyph = o.emoji.as_ref().filter(|e| e.id.is_none()).and_then(|e| e.name.as_deref()).filter(|n| has_emoji_glyph(ui, n));
-                Opt { value: o.value.clone(), label: glyph.map_or_else(|| o.label.clone(), |g| format!("{g} {}", o.label)), desc: o.description.clone().filter(|d| !d.is_empty()) }
+                Opt { value: o.value.clone(), label: glyph.map_or_else(|| o.label.clone(), |g| format!("{g} {}", o.label)), desc: o.description.clone().filter(|d| !d.is_empty()), emoji: o.emoji.as_ref().and_then(|e| e.id) }
             })
             .collect(),
     }
@@ -313,7 +315,7 @@ fn same_set(a: &[String], b: &[String]) -> bool {
 
 /// One row of an open menu: 32 px (44 with a description), a check box for menus that take
 /// several values, a check mark at the right for the chosen one of the others.
-fn option_row(ui: &mut egui::Ui, pal: &Pal, o: &Opt, on: bool, multi: bool, room: bool) -> egui::Response {
+fn option_row(ui: &mut egui::Ui, images: &mut images::ImageCache, pal: &Pal, o: &Opt, on: bool, multi: bool, room: bool) -> egui::Response {
     let h = if o.desc.is_some() { 44.0 } else { 32.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width().max(200.0), h), Sense::click());
     let resp = resp.on_hover_cursor(if room || on { CursorIcon::PointingHand } else { CursorIcon::NotAllowed });
@@ -333,6 +335,13 @@ fn option_row(ui: &mut egui::Ui, pal: &Pal, o: &Opt, on: bool, multi: bool, room
         x += 24.0;
     }
     let color = if room || on { pal.text } else { pal.muted };
+    if let Some(id) = o.emoji {
+        if let Some(tex) = emoji_texture(ui, images, id, None) {
+            let at = Rect::from_center_size(pos2(x + 9.0, rect.center().y), Vec2::splat(18.0));
+            Image::from_texture(tex).tint(if room || on { Color32::WHITE } else { Color32::WHITE.gamma_multiply(0.5) }).paint_at(ui, at);
+        }
+        x += 26.0;
+    }
     let width = rect.right() - x - 28.0;
     let g = p.layout(o.label.clone(), FontId::proportional(pal.ui()), color, width);
     let top = match &o.desc {
@@ -372,11 +381,13 @@ fn select_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
     // defaults show again.
     let mut chosen: Vec<String> = if was_open || waiting.is_some() { ui.data(|d| d.get_temp(key)).unwrap_or_else(|| defaults.clone()) } else { defaults.clone() };
     // An entity not loaded (a role or member of the defaults) shows its id rather than nothing.
+    let lone_emoji = (chosen.len() == 1).then(|| opts.iter().find(|o| o.value == chosen[0]).and_then(|o| o.emoji)).flatten();
     let names: Vec<&str> = chosen.iter().filter_map(|v| opts.iter().find(|o| &o.value == v).map(|o| o.label.as_str()).or((c.kind != ct::STRING_SELECT).then_some(v.as_str()))).collect();
     let text = if names.is_empty() {
         RichText::new(c.placeholder.clone().filter(|p| !p.is_empty()).unwrap_or_else(|| "Make a selection".into())).color(pal.muted)
     } else {
-        RichText::new(names.join(", ")).color(pal.text)
+        // A single choice with a custom emoji: room at the left, the emoji painted over it.
+        RichText::new(if lone_emoji.is_some() { format!(" {}", names.join(", ")) } else { names.join(", ") }).color(pal.text)
     };
     let mut send_now: Option<Vec<String>> = None;
     let mut open_now = false;
@@ -403,7 +414,7 @@ fn select_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
                     for o in shown {
                         let on = chosen.contains(&o.value);
                         let room = on || !multi || chosen.len() < max;
-                        if option_row(ui, &pal, o, on, multi, room).clicked() && (room || !multi) {
+                        if option_row(ui, cx.images, &pal, o, on, multi, room).clicked() && (room || !multi) {
                             chosen = toggled(&chosen, &o.value, max);
                             if !multi {
                                 send_now = Some(chosen.clone());
@@ -417,6 +428,12 @@ fn select_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
                 });
             });
         open_now = r.inner.is_some();
+        if let Some(id) = lone_emoji
+            && let Some(tex) = emoji_texture(ui, cx.images, id, None)
+        {
+            let at = Rect::from_center_size(pos2(r.response.rect.left() + ui.spacing().button_padding.x + 9.0, r.response.rect.center().y), Vec2::splat(18.0));
+            Image::from_texture(tex).paint_at(ui, at);
+        }
     });
     // Beyond the loaded members: op 8 on the user's own typing, once per text.
     if let Some(g) = lc.guild_id.filter(|_| matches!(c.kind, ct::USER_SELECT | ct::MENTIONABLE_SELECT) && !typed.is_empty()) {
@@ -494,7 +511,9 @@ pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
     let sopt = |label: &str, value: &str, desc: Option<&str>, default: bool| crate::model::SelectOption { label: label.into(), value: value.into(), description: desc.map(Into::into), default, ..Default::default() };
     let menu = |kind: u8, custom: &str, placeholder: &str, max: u32| Component { kind, custom_id: Some(custom.into()), placeholder: Some(placeholder.into()), max_values: Some(max), ..Default::default() };
     let mut colour = menu(ct::STRING_SELECT, "colour", "Pick a colour", 1);
-    colour.options = vec![sopt("Orange", "o", Some("Like the crab"), false), sopt("Blue", "b", None, false), sopt("Green", "g", Some("Go"), false)];
+    colour.options = vec![sopt("Orange", "o", Some("Like the crab"), true), sopt("Blue", "b", None, false), sopt("Green", "g", Some("Go"), false)];
+    // A custom emoji (offline it has no picture: the room for it shows).
+    colour.options[0].emoji = Some(crate::model::Emoji { id: Some(Id(7_700_000_000_000_001)), name: Some("ferris".into()), ..Default::default() });
     let mut tags = menu(ct::STRING_SELECT, "tags", "Choose up to three tags", 3);
     tags.options = vec![sopt("Bug", "bug", None, true), sopt("Idea", "idea", None, false), sopt("Question", "q", Some("Needs an answer"), false), sopt("Docs", "docs", None, false)];
     let rows = vec![row(vec![colour]), row(vec![tags]), row(vec![menu(ct::ROLE_SELECT, "role", "Pick a role", 1)]), row(vec![menu(ct::CHANNEL_SELECT, "chan", "Pick a channel", 1)]), row(vec![menu(ct::USER_SELECT, "who", "Pick people", 2)])];
