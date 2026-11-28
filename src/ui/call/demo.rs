@@ -13,7 +13,7 @@ use std::time::Instant;
 /// users join: one speaking, one muted, one deafened and live, one with the camera on),
 /// `video` (their camera as a 4:3 test picture, my camera on, the live stream watched),
 /// `share` (I share my screen), `focus` (the first tile expanded), `chat` (text chat open),
-/// `hidevoice` / `hidestrip` (the header menu's two switches on), `connecting` (still joining), `picker` (the screen share picker with sample sources),
+/// `hidevoice` / `hidestrip` (the header menu's two switches on), `connecting` (still joining), `picker` (the screen share picker with sample sources; `picker-windows` and `picker-devices` open the other tabs),
 /// `stream:<picture>` (with `people`: the third user's stream, watched, showing that local PNG /
 /// JPEG instead of `video`'s test desktop; README screenshots), `connect` (joining for the first
 /// 2 s after start, then connected: the island's dot and width; local state only), `speak` (with
@@ -161,8 +161,12 @@ pub(in crate::ui) fn demo(cx: &mut UiCx<'_>) {
             "soundboard-failed" => cx.view.call_ui.sounds.demo_open = true,
             s if s.starts_with("soundboard-search:") => super::soundboard::demo_open(cx, true, &s["soundboard-search:".len()..]),
             "connect" => {}
-            "picker" => {
+            "picker" | "picker-windows" | "picker-devices" => {
                 let v = &mut cx.state.voice.video;
+                v.cameras = vec![
+                    crate::voice::video::CameraInfo { id: "usb#hdmi-capture".into(), name: "HDMI capture card".into() },
+                    crate::voice::video::CameraInfo { id: "usb#webcam".into(), name: "Integrated webcam".into() },
+                ];
                 v.monitors = vec![
                     MonitorInfo { source: ScreenSource::Monitor(1), name: "Screen 1".into(), width: 2560, height: 1440, primary: true },
                     MonitorInfo { source: ScreenSource::Monitor(2), name: "Screen 2".into(), width: 1920, height: 1080, primary: false },
@@ -170,7 +174,7 @@ pub(in crate::ui) fn demo(cx: &mut UiCx<'_>) {
                 let window = |n: u64, title: &str, process: &str| WindowInfo { source: ScreenSource::Window(n), title: title.into(), process: process.into() };
                 v.windows = vec![window(3, "main.rs - Rustcord", "code.exe"), window(4, "Terminal", "wt.exe"), window(5, "Untitled - Paint", "mspaint.exe")];
                 cx.view.call_ui.share = ShareForm::default();
-                screen_share::demo_pick(&mut cx.view.call_ui.share, ScreenSource::Monitor(1));
+                screen_share::demo_pick(&mut cx.view.call_ui.share, ScreenSource::Monitor(1), flag);
                 cx.view.modal = Some(Modal::ScreenShare);
             }
             s if s.starts_with("stream:") => {

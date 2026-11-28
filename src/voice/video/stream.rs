@@ -13,6 +13,7 @@
 //! `CONNECT_TIMEOUT` after op 18/20 (or after a new stream server) ends with an error.
 
 use super::capture::{self, Sending, Source};
+use super::thumb;
 use super::receive::VideoRx;
 use super::{FrameWriter, MAX_FRAME_SLOTS, ScreenSource, SendLimits, StreamKind, VideoCommand, VideoCtl, VideoEvent, VideoFrames, VideoKey, VideoLink};
 use crate::auth::Secret;
@@ -246,6 +247,7 @@ impl Video {
             VideoCommand::ListScreenSources => {
                 self.list(|| capture::list_screen_sources().map(|(monitors, windows)| VideoEvent::Sources { monitors, windows }));
             }
+            VideoCommand::Thumbnails { sources } => thumb::request(sources),
             VideoCommand::StartScreenShare { source, fps, max_height, audio } => {
                 self.start_share(source, SendLimits::screen(fps, max_height), audio, &ctx);
             }

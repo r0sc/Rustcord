@@ -10,24 +10,43 @@ use super::messages::{Pal, vector_button};
 use super::icons::{self, Icon};
 use super::{Modal, UiCx, dialog, dialog_buttons, one_line};
 use crate::backend::Command;
-use crate::voice::video::{GoLiveCaps, SOURCE_HEIGHT, ScreenSource, VideoCommand, go_live_caps};
+use crate::voice::video::{GoLiveCaps, SOURCE_HEIGHT, ScreenSource, VideoCommand, device_source, go_live_caps, thumb};
+use std::collections::HashMap;
 use egui::{Color32, FontId, Rect, Role, Sense, Stroke, StrokeKind, Vec2, WidgetInfo, pos2, vec2};
+
+/// What a card stands for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Screens,
+    Windows,
+    /// Capture cards and other video devices.
+    Devices,
+}
 
 /// The picker's choices (`CallUi::share`), reset on every opening.
 pub struct ShareForm {
-    /// Windows tab (else Screens).
-    windows: bool,
+    tab: Tab,
     pick: Option<ScreenSource>,
     /// Lines (720, 1080 or `SOURCE_HEIGHT`).
     height: u32,
     fps: u8,
+    /// The thumbnail textures, with the `Thumb::seq` each shows.
+    textures: HashMap<ScreenSource, (u64, egui::TextureHandle)>,
+    /// When (egui time) the thumbnails were last asked for.
+    asked: Option<f64>,
 }
 
 impl Default for ShareForm {
     fn default() -> Self {
-        ShareForm { windows: false, pick: None, height: 720, fps: 30 }
+        ShareForm { tab: Tab::Screens, pick: None, height: 720, fps: 30, textures: HashMap::new(), asked: None }
     }
 }
+
+/// How often the thumbnails are grabbed again while the picker is open.
+const REFRESH_S: f64 = 3.0;
+/// Cards per row.
+const COLUMNS: usize = 3;
+const CARD_GAP: f32 = 8.0;
 
 /// What the call's account may send: my Nitro, the boost level of the call's server (DM calls: 0).
 fn caps_of(state: &crate::state::AppState) -> GoLiveCaps {
@@ -77,57 +96,126 @@ fn chip<T: PartialEq + Copy>(ui: &mut egui::Ui, pal: &Pal, cur: &mut T, value: T
     }
 }
 
-/// Opens the picker and lists the screens and windows (local, no request).
+/// Opens the picker and lists the screens, windows and capture devices (local, no request).
 pub(super) fn open(cx: &mut UiCx<'_>) {
     cx.view.call_ui.share = ShareForm::default();
+    thumb::clear();
     cx.cmd.send(Command::Video(VideoCommand::ListScreenSources));
+    cx.cmd.send(Command::Video(VideoCommand::ListCameras));
     cx.view.modal = Some(Modal::ScreenShare);
 }
 
-/// Test hook (call.rs `demo`): a source picked.
-pub(super) fn demo_pick(f: &mut ShareForm, source: ScreenSource) {
+/// Test hook (call.rs `demo`): a source picked, on the tab the flag names.
+pub(super) fn demo_pick(f: &mut ShareForm, source: ScreenSource, flag: &str) {
     f.pick = Some(source);
+    match flag {
+        "picker-windows" => (f.tab, f.pick) = (Tab::Windows, Some(ScreenSource::Window(3))),
+        "picker-devices" => (f.tab, f.pick) = (Tab::Devices, Some(device_source("usb#hdmi-capture"))),
+        _ => {}
+    }
+}
+
+/// Leaves the picker: its pictures go with it.
+fn close(cx: &mut UiCx<'_>) {
+    thumb::clear();
+    cx.view.call_ui.share.textures.clear();
+    cx.view.modal = None;
+}
+
+/// One source of the open tab.
+struct Card {
+    source: ScreenSource,
+    title: String,
+    detail: String,
+}
+
+fn cards(v: &crate::state::video::VideoStatus, tab: Tab) -> Vec<Card> {
+    match tab {
+        Tab::Windows => v.windows.iter().map(|w| Card { source: w.source, title: w.title.clone(), detail: w.process.clone() }).collect(),
+        Tab::Screens => v
+            .monitors
+            .iter()
+            .map(|m| Card { source: m.source, title: m.name.clone(), detail: format!("{} × {}{}", m.width, m.height, if m.primary { ", main screen" } else { "" }) })
+            .collect(),
+        Tab::Devices => v.cameras.iter().map(|c| Card { source: device_source(&c.id), title: c.name.clone(), detail: "Capture card or camera".into() }).collect(),
+    }
+}
+
+/// Asks for new thumbnails now and then, and turns the grabbed pictures into textures.
+fn thumbnails(ctx: &egui::Context, f: &mut ShareForm, cards: &[Card], cmd: &crate::backend::CommandSender) {
+    if f.tab == Tab::Devices {
+        return;
+    }
+    let now = ctx.input(|i| i.time);
+    if !cards.is_empty() && f.asked.is_none_or(|t| now - t >= REFRESH_S) {
+        f.asked = Some(now);
+        let sources = cards.iter().take(thumb::MAX_PER_REQUEST).map(|c| c.source).collect();
+        cmd.send(Command::Video(VideoCommand::Thumbnails { sources }));
+    }
+    for card in cards {
+        let Some(t) = thumb::get(card.source) else { continue };
+        let image = egui::ColorImage::from_rgba_unmultiplied([t.width as usize, t.height as usize], &t.rgba);
+        match f.textures.get_mut(&card.source) {
+            Some((seq, _)) if *seq == t.seq => {}
+            Some((seq, tex)) => {
+                tex.set(image, egui::TextureOptions::LINEAR);
+                *seq = t.seq;
+            }
+            None => _ = f.textures.insert(card.source, (t.seq, ctx.load_texture(format!("rc_go_live_{:?}", card.source), image, egui::TextureOptions::LINEAR))),
+        }
+    }
+    // The next grab, and the picture it brings, show without any input.
+    ctx.request_repaint_after(std::time::Duration::from_millis(500));
 }
 
 /// `Modal::ScreenShare`.
 pub fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let theme = &*cx.theme;
     let pal = Pal::new(theme);
-    let v = &cx.state.voice.video;
     let connected = cx.state.voice.connected;
     let caps = caps_of(cx.state);
+    let rows = cards(&cx.state.voice.video, cx.view.call_ui.share.tab);
+    thumbnails(ctx, &mut cx.view.call_ui.share, &rows, cx.cmd);
     let f = &mut cx.view.call_ui.share;
     let mut refresh = false;
-    let resp = dialog(ctx, theme, "rc_screen_share", 602.0, "Share your screen", |ui| {
+    let resp = dialog(ctx, theme, "rc_screen_share", 640.0, "Share your screen", |ui| {
         ui.horizontal(|ui| {
-            // Screens | Windows: the shared segmented control (§9).
-            let mut windows = f.windows;
-            ui.allocate_ui(vec2(240.0, 36.0), |ui| crate::ui::login::segmented(ui, theme, &mut windows, &[(false, "Screens"), (true, "Windows")]));
-            if windows != f.windows {
-                (f.windows, f.pick) = (windows, None);
+            // Screens | Windows | Capture cards: the shared segmented control (§9).
+            let mut tab = f.tab;
+            ui.allocate_ui(vec2(380.0, 36.0), |ui| crate::ui::login::segmented(ui, theme, &mut tab, &[(Tab::Screens, "Screens"), (Tab::Windows, "Windows"), (Tab::Devices, "Capture cards")]));
+            if tab != f.tab {
+                (f.tab, f.pick, f.asked) = (tab, None, None);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 refresh = vector_button(ui, &pal, Icon::Refresh, "Refresh the list", 32.0, false, pal.text).clicked();
             });
         });
-        let rows: Vec<(ScreenSource, &str, String)> = if f.windows {
-            v.windows.iter().map(|w| (w.source, w.title.as_str(), w.process.clone())).collect()
-        } else {
-            let detail = |w: u32, h: u32, primary: bool| format!("{w} × {h}{}", if primary { ", main screen" } else { "" });
-            v.monitors.iter().map(|m| (m.source, m.name.as_str(), detail(m.width, m.height, m.primary))).collect()
-        };
-        egui::Frame::new().fill(pal.bg).corner_radius(pal.card_radius()).inner_margin(4).show(ui, |ui| {
-            egui::ScrollArea::vertical().max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
+        egui::Frame::new().fill(pal.bg).corner_radius(pal.card_radius()).inner_margin(CARD_GAP as i8).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
                 if rows.is_empty() {
-                    let text = if f.windows { "No windows to share. Open one, then refresh the list." } else { "No screens found. Refresh the list." };
+                    let text = match f.tab {
+                        Tab::Windows => "No windows to share. Open one, then refresh the list.",
+                        Tab::Screens => "No screens found. Refresh the list.",
+                        Tab::Devices => "No capture cards found. Connect one, then refresh the list.",
+                    };
                     ui.add_sized(vec2(ui.available_width(), 44.0), egui::Label::new(egui::RichText::new(text).color(pal.muted)));
                 }
-                for (source, title, detail) in &rows {
-                    if source_row(ui, &pal, title, detail, f.pick == Some(*source)).clicked() {
-                        f.pick = Some(*source);
-                    }
+                let width = (ui.available_width() - CARD_GAP * (COLUMNS as f32 - 1.0)) / COLUMNS as f32;
+                let mut ids = Vec::with_capacity(rows.len());
+                ui.spacing_mut().item_spacing = vec2(CARD_GAP, CARD_GAP);
+                for line in rows.chunks(COLUMNS) {
+                    ui.horizontal(|ui| {
+                        for card in line {
+                            let texture = f.textures.get(&card.source).map(|t| &t.1);
+                            let r = source_card(ui, &pal, width, card, texture, f.tab == Tab::Devices, f.pick == Some(card.source));
+                            ids.push(r.id);
+                            if r.clicked() {
+                                f.pick = Some(card.source);
+                            }
+                        }
+                    });
                 }
+                arrow_keys(ui, &ids);
             });
         });
         ui.add_space(4.0);
@@ -145,30 +233,50 @@ pub fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             }
         });
         // A picked source must still be listed (⟳ may have dropped it).
-        let ok = connected && f.pick.is_some_and(|p| rows.iter().any(|r| r.0 == p));
+        let ok = connected && f.pick.is_some_and(|p| rows.iter().any(|r| r.source == p));
         dialog_buttons(ui, theme, "Go live", false, ok)
     });
     if refresh {
+        cx.view.call_ui.share.asked = None;
         cx.cmd.send(Command::Video(VideoCommand::ListScreenSources));
+        cx.cmd.send(Command::Video(VideoCommand::ListCameras));
     }
+    let f = &cx.view.call_ui.share;
     match resp.inner {
         Some(true) if let Some(source) = f.pick => {
             // Clamped again: the call (and its server) may have changed since the picker opened.
             let (fps, max_height) = (f.fps.min(caps.fps), f.height.min(caps.max_height));
             cx.cmd.send(Command::Video(VideoCommand::StartScreenShare { source, fps, max_height, audio: false }));
             cx.state.voice.video.share_starting = true;
-            cx.view.modal = None;
+            close(cx);
         }
-        Some(_) => cx.view.modal = None,
-        None if resp.should_close() => cx.view.modal = None,
+        Some(_) => close(cx),
+        None if resp.should_close() => close(cx),
         None => {}
     }
 }
 
-/// A 44 px source row: screen icon, title, muted detail; the pick has the `selected` fill and a
-/// 2 px `text` ring (never the accent).
-fn source_row(ui: &mut egui::Ui, pal: &Pal, title: &str, detail: &str, selected: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
+/// Left / Right move the focus between the cards, Up / Down a row.
+fn arrow_keys(ui: &mut egui::Ui, ids: &[egui::Id]) {
+    let Some(at) = ids.iter().position(|id| ui.memory(|m| m.has_focus(*id))) else { return };
+    let step = ui.input_mut(|i| {
+        [(egui::Key::ArrowLeft, -1), (egui::Key::ArrowRight, 1), (egui::Key::ArrowUp, -(COLUMNS as isize)), (egui::Key::ArrowDown, COLUMNS as isize)]
+            .into_iter()
+            .find(|(k, _)| i.consume_key(egui::Modifiers::NONE, *k))
+            .map(|(_, s)| s)
+    });
+    if let Some(to) = step.and_then(|s| at.checked_add_signed(s)).and_then(|n| ids.get(n)) {
+        ui.memory_mut(|m| m.request_focus(*to));
+    }
+}
+
+/// A source card: a 16:9 picture (the thumbnail, or the screen icon until one arrives, or the
+/// camera icon for a capture card), the title and a muted detail line. The pick has the `selected`
+/// fill and a 2 px `text` ring (never the accent).
+fn source_card(ui: &mut egui::Ui, pal: &Pal, width: f32, card: &Card, texture: Option<&egui::TextureHandle>, device: bool, selected: bool) -> egui::Response {
+    const PAD: f32 = 6.0;
+    let picture = vec2(width - 2.0 * PAD, (width - 2.0 * PAD) * 9.0 / 16.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, picture.y + 2.0 * PAD + 38.0), Sense::click());
     let fill = if selected {
         pal.tk.selected
     } else if resp.hovered() || resp.has_focus() {
@@ -179,19 +287,26 @@ fn source_row(ui: &mut egui::Ui, pal: &Pal, title: &str, detail: &str, selected:
     let p = ui.painter();
     let r = pal.radius.saturating_sub(4).max(2);
     p.rect_filled(rect, r, fill);
+    let shot = Rect::from_min_size(rect.min + vec2(PAD, PAD), picture);
+    let backdrop = Color32::from_black_alpha(70);
+    p.rect_filled(shot, 4, backdrop);
+    match texture {
+        Some(t) => _ = p.image(t.id(), shot, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE),
+        None => icons::paint(p, if device { Icon::Camera } else { Icon::Screen }, Rect::from_center_size(shot.center(), Vec2::splat(28.0)), pal.muted, pal.bg),
+    }
     if selected {
         p.rect_stroke(rect, r, Stroke::new(2.0, pal.text), StrokeKind::Inside);
+    } else if resp.has_focus() {
+        p.rect_stroke(rect, r, Stroke::new(2.0, pal.tk.focus), StrokeKind::Inside);
     }
-    let icon = Rect::from_center_size(pos2(rect.left() + 22.0, rect.center().y), Vec2::splat(20.0));
-    icons::paint(p, Icon::Screen, icon, if selected { pal.text } else { pal.muted }, fill);
-    let max_w = rect.width() - 52.0;
-    let t = one_line(ui, title, FontId::new(pal.body(), crate::theme::medium_family()), pal.text, max_w);
-    let d = one_line(ui, detail, FontId::proportional(pal.meta()), pal.muted, max_w);
-    let top = rect.center().y - (t.size().y + d.size().y) / 2.0;
+    let max_w = rect.width() - 2.0 * PAD - 2.0;
+    let t = one_line(ui, &card.title, FontId::new(pal.body(), crate::theme::medium_family()), pal.text, max_w);
+    let d = one_line(ui, &card.detail, FontId::proportional(pal.meta()), pal.muted, max_w);
+    let top = shot.bottom() + 4.0;
     let y = top + t.size().y;
-    p.galley(pos2(rect.left() + 44.0, top), t, pal.text);
-    p.galley(pos2(rect.left() + 44.0, y), d, pal.muted);
-    resp.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, title));
+    ui.painter().galley(pos2(shot.left() + 1.0, top), t, pal.text);
+    ui.painter().galley(pos2(shot.left() + 1.0, y), d, pal.muted);
+    resp.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, format!("{}, {}", card.title, card.detail)));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -245,5 +360,24 @@ mod tests {
         assert_eq!(caps_of(&s), GoLiveCaps { max_height: 1080, fps: 60 });
         s.me.as_mut().unwrap().premium_type = 2;
         assert_eq!(caps_of(&s).max_height, SOURCE_HEIGHT);
+    }
+
+    #[test]
+    fn each_tab_lists_its_own_sources_and_a_capture_card_keeps_its_source() {
+        use crate::voice::video::{CameraInfo, MonitorInfo, WindowInfo};
+        let v = crate::state::video::VideoStatus {
+            monitors: vec![MonitorInfo { source: ScreenSource::Monitor(1), name: "Screen 1".into(), width: 2560, height: 1440, primary: true }],
+            windows: vec![WindowInfo { source: ScreenSource::Window(2), title: "Terminal".into(), process: "wt.exe".into() }],
+            cameras: vec![CameraInfo { id: "usb#a".into(), name: "Capture card".into() }, CameraInfo { id: "usb#b".into(), name: "Webcam".into() }],
+            ..Default::default()
+        };
+        let screens = cards(&v, Tab::Screens);
+        assert_eq!((screens[0].source, screens[0].detail.as_str()), (ScreenSource::Monitor(1), "2560 × 1440, main screen"));
+        assert_eq!(cards(&v, Tab::Windows)[0].detail, "wt.exe");
+        let devices = cards(&v, Tab::Devices);
+        assert_eq!(devices.len(), 2);
+        assert_eq!(devices[0].source, device_source("usb#a"));
+        assert_ne!(devices[0].source, devices[1].source);
+        assert!(matches!(devices[0].source, ScreenSource::Device(_)));
     }
 }

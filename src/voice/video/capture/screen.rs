@@ -84,6 +84,8 @@ pub(super) fn run(source: ScreenSource, pipe: Pipeline, stop: &Stop) -> Result<(
             }
             start(window, pipe, interval)?
         }
+        // Capture cards run through Media Foundation (`camera::run_device`).
+        ScreenSource::Device(_) => return Err(GONE.into()),
     };
     loop {
         if !matches!(stop.0.recv_timeout(TICK), Err(RecvTimeoutError::Timeout)) {

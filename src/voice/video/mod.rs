@@ -17,6 +17,7 @@ pub mod codec;
 pub mod receive;
 pub mod rtp_h264;
 pub mod stream;
+pub mod thumb;
 
 use crate::model::{Id, null_default};
 use serde::Deserialize;
@@ -67,6 +68,10 @@ pub enum VideoCommand {
     StopScreenShare,
     /// Answered with `VideoEvent::Sources`.
     ListScreenSources,
+    /// The Go Live picker is showing these monitors and windows (at most `thumb::MAX_PER_REQUEST`):
+    /// grab one small picture of each into `thumb::get`. One at a time, local, nothing is sent;
+    /// the picker asks again every few seconds while it is open.
+    Thumbnails { sources: Vec<ScreenSource> },
     /// Watch someone's Go Live (key from `stream::stream_key`); I must be in its call. Answered
     /// with `RemoteVideo { key: Stream(..) }` once it connects, or `Error`.
     WatchStream { stream_key: String },
@@ -107,6 +112,14 @@ pub enum VideoEvent {
 pub enum ScreenSource {
     Monitor(u64),
     Window(u64),
+    /// A capture card (a video device from `ListCameras`): `device_source` of its id.
+    Device(u64),
+}
+
+/// The source of a capture device: a hash of its Media Foundation id, so the source stays `Copy`
+/// (FNV-1a; the id is looked up again when sharing starts).
+pub fn device_source(id: &str) -> ScreenSource {
+    ScreenSource::Device(id.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)))
 }
 
 #[derive(Debug, Clone, PartialEq)]

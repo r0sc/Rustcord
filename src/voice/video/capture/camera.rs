@@ -4,7 +4,7 @@
 //! processor decodes / converts MJPG and YUY2). Releasing the reader shuts the device down.
 
 use super::{Pipeline, Stop};
-use crate::voice::video::{CameraInfo, PixelFormat, RawFrame, SendLimits};
+use crate::voice::video::{CameraInfo, PixelFormat, RawFrame, ScreenSource, SendLimits};
 use std::time::Instant;
 use windows::Win32::Foundation::E_ACCESSDENIED;
 use windows::Win32::Media::MediaFoundation::{
@@ -102,6 +102,13 @@ pub(super) fn run(device: Option<&str>, mut pipe: Pipeline, stop: &Stop) -> Resu
             push(&sample, format, &mut pipe, now)?;
         }
     }
+}
+
+/// A capture card chosen in the Go Live picker (`device_source` of its id): found again among the
+/// devices now present, then captured like a camera.
+pub(super) fn run_device(hash: u64, pipe: Pipeline, stop: &Stop) -> Result<(), String> {
+    let id = list()?.into_iter().find(|c| crate::voice::video::device_source(&c.id) == ScreenSource::Device(hash)).map(|c| c.id).ok_or(GONE)?;
+    run(Some(&id), pipe, stop)
 }
 
 /// Size and row stride of the reader's NV12 output.

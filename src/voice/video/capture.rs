@@ -17,6 +17,8 @@
 #[cfg(windows)]
 mod camera;
 #[cfg(windows)]
+mod grab;
+#[cfg(windows)]
 mod screen;
 
 use super::codec::{self, Encoder, I420};
@@ -77,6 +79,20 @@ pub fn list_screen_sources() -> Result<(Vec<MonitorInfo>, Vec<WindowInfo>), Stri
     }
 }
 
+/// One small frame of a monitor or window for the picker's thumbnail (`thumb::shrink_bgra`'d RGBA
+/// `(width, height, pixels)`). Blocking, one at a time: call from `spawn_blocking`.
+pub fn grab(source: ScreenSource) -> Result<(u32, u32, Vec<u8>), String> {
+    #[cfg(windows)]
+    {
+        grab::frame(source)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = source;
+        Err(UNSUPPORTED.into())
+    }
+}
+
 /// A running capture + encode thread. Dropping it releases the device / closes the capture
 /// session and ends the thread; the transport then sees `VideoSend::frames` close.
 pub struct Sending {
@@ -121,13 +137,16 @@ pub fn start(source: Source, limits: SendLimits, failed: impl FnOnce(String) + S
         let preview = Arc::new(Mutex::new(None));
         let (stop_tx, stop_rx) = std_mpsc::channel();
         let stopped = Arc::new(AtomicBool::new(false));
-        let pipe = Pipeline::new(limits, kind, tx, keyframe.clone(), preview.clone(), stopped.clone());
+        let mut pipe = Pipeline::new(limits, kind, tx, keyframe.clone(), preview.clone(), stopped.clone());
+        // A capture card carries moving pictures (a console, a camera), not a desktop.
+        pipe.screen &= !matches!(source, Source::Screen(ScreenSource::Device(_)));
         let stop = Stop(stop_rx, stopped.clone());
         std::thread::Builder::new()
             .name("rustcord-video-tx".into())
             .spawn(move || {
                 let result = match source {
                     Source::Camera { device } => camera::run(device.as_deref(), pipe, &stop),
+                    Source::Screen(ScreenSource::Device(hash)) => camera::run_device(hash, pipe, &stop),
                     Source::Screen(screen) => screen::run(screen, pipe, &stop),
                 };
                 finish(result, &stop, failed);
