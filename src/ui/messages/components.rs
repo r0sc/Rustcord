@@ -59,7 +59,8 @@ pub(super) fn app_of(m: &Message) -> Id {
 
 /// The label of a button: a unicode emoji in front, room for a custom one (painted over it).
 fn label_of(ui: &egui::Ui, c: &Component) -> (String, Option<Id>) {
-    let label = c.label.clone().unwrap_or_default();
+    // Discord's schema gives a premium button no label of its own.
+    let label = c.label.clone().filter(|l| !l.is_empty() || c.style != 6).unwrap_or_else(|| if c.style == 6 { "Store".into() } else { String::new() });
     let Some(e) = &c.emoji else { return (label, None) };
     if let Some(id) = e.id {
         return (format!("\u{2003}{label}"), Some(id));
@@ -194,6 +195,15 @@ fn member_opts(state: &crate::state::AppState, lc: &Lcx) -> Vec<Opt> {
             }
         }
     }
+    // Who wrote here, and whom a name search found.
+    for m in state.messages.get(&lc.ch).map_or(&[][..], |l| &l.msgs[..]) {
+        add(m.author.id, m.member.as_ref().and_then(|m| m.nick.as_deref()).unwrap_or_else(|| m.author.display_name()));
+    }
+    for m in state.chat.member_search.iter().filter(|s| Some(s.guild_id) == lc.guild_id).flat_map(|s| &s.members) {
+        if let Some(u) = &m.user {
+            add(u.id, m.nick.as_deref().unwrap_or_else(|| u.display_name()));
+        }
+    }
     if let Some(me) = &state.me {
         add(me.id, me.display_name());
     }
@@ -208,14 +218,26 @@ fn role_opts(state: &crate::state::AppState, lc: &Lcx) -> Vec<Opt> {
 }
 
 fn channel_opts(state: &crate::state::AppState, lc: &Lcx, kinds: &[u8]) -> Vec<Opt> {
+    use crate::state::SidebarItem;
     let Some(g) = lc.guild_id else { return Vec::new() };
-    let mut list: Vec<_> = state.channels.values().filter(|c| c.guild_id == Some(g) && (kinds.is_empty() || kinds.contains(&c.kind))).collect();
-    list.sort_by_key(|c| (c.position, c.id));
-    list.into_iter().map(|c| opt(c.id.0, format!("{}{}", channel_prefix(c.kind), state.channel_name(c.id)))).collect()
+    let wanted = |k: u8| kinds.is_empty() || kinds.contains(&k);
+    // The sidebar's own order and its View Channel filter.
+    state
+        .sidebar_channels(g)
+        .into_iter()
+        .filter_map(|it| match it {
+            SidebarItem::Category { id, name } => wanted(channel_type::GUILD_CATEGORY).then(|| opt(id.0, name)),
+            SidebarItem::Channel { id } => {
+                let c = state.channels.get(&id).filter(|c| wanted(c.kind))?;
+                let prefix = if matches!(c.kind, channel_type::GUILD_VOICE | channel_type::GUILD_STAGE_VOICE) { "" } else { channel_prefix(c.kind) };
+                Some(opt(id.0, format!("{prefix}{}", state.channel_name(id))))
+            }
+        })
+        .collect()
 }
 
 /// What a menu lists: its own options, or what the server has.
-fn options_of(state: &crate::state::AppState, lc: &Lcx, c: &Component) -> Vec<Opt> {
+fn options_of(ui: &egui::Ui, state: &crate::state::AppState, lc: &Lcx, c: &Component) -> Vec<Opt> {
     match c.kind {
         ct::USER_SELECT => member_opts(state, lc),
         ct::ROLE_SELECT => role_opts(state, lc),
@@ -225,7 +247,15 @@ fn options_of(state: &crate::state::AppState, lc: &Lcx, c: &Component) -> Vec<Op
             v
         }
         ct::CHANNEL_SELECT => channel_opts(state, lc, &c.channel_types),
-        _ => c.options.iter().map(|o| Opt { value: o.value.clone(), label: o.label.clone(), desc: o.description.clone().filter(|d| !d.is_empty()) }).collect(),
+        _ => c
+            .options
+            .iter()
+            .map(|o| {
+                // A unicode emoji goes in front of the label (a custom one has no room in a list).
+                let glyph = o.emoji.as_ref().filter(|e| e.id.is_none()).and_then(|e| e.name.as_deref()).filter(|n| has_emoji_glyph(ui, n));
+                Opt { value: o.value.clone(), label: glyph.map_or_else(|| o.label.clone(), |g| format!("{g} {}", o.label)), desc: o.description.clone().filter(|d| !d.is_empty()) }
+            })
+            .collect(),
     }
 }
 
@@ -312,17 +342,21 @@ fn select_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
     if let Some(left) = waiting {
         ui.ctx().request_repaint_after(left);
     }
-    let opts = options_of(cx.state, lc, c);
+    let opts = options_of(ui, cx.state, lc, c);
     let (min, max) = bounds(c);
     let multi = max > 1;
     let defaults = defaults_of(c);
     let key = egui::Id::unique("rc_select").with((msg.id.0, &custom));
     let open_key = key.with("open");
-    let was_open = ui.data(|d| d.get_temp::<bool>(open_key)).unwrap_or(false);
+    // The frame it was last open in: a menu whose row was not drawn since (another channel, scrolled
+    // away) was abandoned, and its choices are never sent.
+    let frame = ui.ctx().cumulative_frame_nr();
+    let was_open = ui.data(|d| d.get_temp::<u64>(open_key)).is_some_and(|f| frame.saturating_sub(f) <= 1);
     // What is picked lives here while the menu is open or an answer is awaited; then the app's own
     // defaults show again.
     let mut chosen: Vec<String> = if was_open || waiting.is_some() { ui.data(|d| d.get_temp(key)).unwrap_or_else(|| defaults.clone()) } else { defaults.clone() };
-    let names: Vec<&str> = chosen.iter().filter_map(|v| opts.iter().find(|o| &o.value == v).map(|o| o.label.as_str())).collect();
+    // An entity not loaded (a role or member of the defaults) shows its id rather than nothing.
+    let names: Vec<&str> = chosen.iter().filter_map(|v| opts.iter().find(|o| &o.value == v).map(|o| o.label.as_str()).or((c.kind != ct::STRING_SELECT).then_some(v.as_str()))).collect();
     let text = if names.is_empty() {
         RichText::new(c.placeholder.clone().filter(|p| !p.is_empty()).unwrap_or_else(|| "Make a selection".into())).color(pal.muted)
     } else {
@@ -330,6 +364,7 @@ fn select_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
     };
     let mut send_now: Option<Vec<String>> = None;
     let mut open_now = false;
+    let mut typed = String::new();
     let search_id = key.with("search");
     ui.add_enabled_ui(!c.disabled && waiting.is_none(), |ui| {
         let r = egui::ComboBox::from_id_salt(key)
@@ -345,6 +380,7 @@ fn select_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
                     ui.data_mut(|d| d.insert_temp(search_id, q.clone()));
                 }
                 let q = q.trim().to_lowercase();
+                typed.clone_from(&q);
                 egui::ScrollArea::vertical().max_height(280.0).auto_shrink([true, true]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     let shown = opts.iter().filter(|o| q.is_empty() || o.label.to_lowercase().contains(&q)).take(LISTED);
@@ -366,6 +402,16 @@ fn select_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
             });
         open_now = r.inner.is_some();
     });
+    // Beyond the loaded members: op 8 on the user's own typing, once per text.
+    if let Some(g) = lc.guild_id.filter(|_| matches!(c.kind, ct::USER_SELECT | ct::MENTIONABLE_SELECT) && !typed.is_empty()) {
+        let asked = key.with("asked");
+        if ui.data(|d| d.get_temp::<String>(asked)).as_deref() != Some(typed.as_str()) {
+            if cx.state.need_member_search(g, &typed, 25) {
+                cx.cmd.send(Command::Chat(ChatCommand::SearchMembers { guild_id: g, query: typed.clone(), limit: 25 }));
+            }
+            ui.data_mut(|d| d.insert_temp(asked, typed.clone()));
+        }
+    }
     if multi && was_open && !open_now && !same_set(&chosen, &defaults) {
         if chosen.len() >= min {
             send_now = Some(chosen.clone());
@@ -374,7 +420,11 @@ fn select_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
         }
     }
     ui.data_mut(|d| {
-        d.insert_temp(open_key, open_now);
+        if open_now {
+            d.insert_temp(open_key, frame);
+        } else {
+            d.remove_temp::<u64>(open_key);
+        }
         if open_now || send_now.is_some() {
             d.insert_temp(key, chosen.clone());
         } else {
@@ -409,7 +459,7 @@ pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
     with_emoji.emoji = Some(crate::model::Emoji { name: Some("🎉".into()), ..Default::default() });
     let rows = vec![
         row(vec![btn(1, "Approve", Some("approve"), None, false), btn(2, "Later", Some("later"), None, false), btn(3, "Ship it", Some("ship"), None, false), btn(4, "Reject", Some("reject"), None, false), with_emoji]),
-        row(vec![btn(5, "Open the docs", None, Some("https://doc.rust-lang.org/book/"), false), btn(1, "Already used", Some("used"), None, true), btn(6, "Get premium", None, None, false)]),
+        row(vec![btn(5, "Open the docs", None, Some("https://doc.rust-lang.org/book/"), false), btn(1, "Already used", Some("used"), None, true), Component { label: None, ..btn(6, "", None, None, false) }]),
     ];
     let m = Message {
         id: Id(newest.0.0 + (1 << 22)),
