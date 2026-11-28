@@ -1,35 +1,42 @@
 //! The user's own sound files (Settings > Notifications > Custom sounds): WAV (PCM 8 / 16 / 24 /
-//! 32 bit or 32 bit float, also in the extensible form) and Ogg Opus, decoded here with what is
+//! 32 bit or 32 bit float, also in the extensible form), Ogg Opus and MP3, decoded here with what is
 //! already in the tree. The format is read from the content, not the extension. A file over 5 MB
 //! is refused, and only its first 10 s play (the last 10 ms fade out). Read and decoded locally.
+//! The soundboard (`voice::soundboard`) decodes the sounds it fetches with `decode`.
 
 use std::path::Path;
 
-pub(super) struct Pcm {
+pub(crate) struct Pcm {
     pub rate: u32,
     /// 1 or 2; `samples` are interleaved.
     pub channels: usize,
     pub samples: Vec<f32>,
 }
 
-pub(super) const MAX_BYTES: u64 = 5 * 1024 * 1024;
+pub(crate) const MAX_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_SECS: usize = 10;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Fail {
+pub(crate) enum Fail {
     TooBig,
     Unreadable,
 }
 
-pub(super) fn load(path: &Path) -> Result<Pcm, Fail> {
+pub(crate) fn load(path: &Path) -> Result<Pcm, Fail> {
     if std::fs::metadata(path).map_err(|_| Fail::Unreadable)?.len() > MAX_BYTES {
         return Err(Fail::TooBig);
     }
-    let bytes = std::fs::read(path).map_err(|_| Fail::Unreadable)?;
+    decode(&std::fs::read(path).map_err(|_| Fail::Unreadable)?)
+}
+
+/// The sound in `bytes` (the format read from them), cut to 10 s.
+pub(crate) fn decode(bytes: &[u8]) -> Result<Pcm, Fail> {
     let pcm = if bytes.starts_with(b"OggS") {
-        opus(&bytes)
+        opus(bytes)
     } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
-        wav(&bytes)
+        wav(bytes)
+    } else if bytes.starts_with(b"ID3") || bytes.len() > 2 && bytes[0] == 0xFF && bytes[1] & 0xE0 == 0xE0 {
+        mp3(bytes)
     } else {
         None
     };
@@ -103,6 +110,41 @@ fn opus(b: &[u8]) -> Option<Pcm> {
         }
     }
     (!samples.is_empty()).then_some(Pcm { rate: 48_000, channels: 2, samples })
+}
+
+/// MP3 frames through symphonia (the first two channels), up to one frame more than the cap.
+fn mp3(b: &[u8]) -> Option<Pcm> {
+    use symphonia_core::codecs::CodecParameters;
+    use symphonia_core::codecs::audio::AudioDecoderOptions;
+    use symphonia_core::codecs::audio::AudioDecoder as _;
+    use symphonia_core::formats::{FormatOptions, FormatReader as _};
+    let mss = symphonia_core::io::MediaSourceStream::new(Box::new(std::io::Cursor::new(b.to_vec())), Default::default());
+    let mut reader = symphonia_bundle_mp3::MpaReader::try_new(mss, FormatOptions::default()).ok()?;
+    let track = reader.tracks().first()?;
+    let CodecParameters::Audio(params) = track.codec_params.clone()? else { return None };
+    let id = track.id;
+    let mut dec = symphonia_bundle_mp3::MpaDecoder::try_new(&params, &AudioDecoderOptions::default()).ok()?;
+    let (mut rate, mut channels, mut samples, mut chunk) = (0, 0, Vec::new(), Vec::<f32>::new());
+    // An end without a clean last packet or a damaged frame ends the sound there.
+    while let Ok(Some(packet)) = reader.next_packet() {
+        if packet.track_id != id {
+            continue;
+        }
+        let Ok(buf) = dec.decode(&packet) else { continue };
+        let ch = buf.spec().channels().count();
+        if channels == 0 {
+            (rate, channels) = (buf.spec().rate(), ch.min(2));
+        }
+        if ch == 0 || ch > 2 || buf.spec().rate() != rate {
+            break; // the stream changed format mid-way: the rest is not played
+        }
+        buf.copy_to_vec_interleaved(&mut chunk);
+        samples.extend_from_slice(&chunk);
+        if samples.len() > channels * rate as usize * MAX_SECS {
+            break;
+        }
+    }
+    ((8_000..=192_000).contains(&rate) && !samples.is_empty()).then_some(Pcm { rate, channels, samples })
 }
 
 /// At most 10 s; a cut sound fades over its last 10 ms.
@@ -207,6 +249,22 @@ mod tests {
         assert!((24_000 - 312 - 960..=24_000).contains(&frames), "{frames}");
         assert!(pcm.samples.iter().any(|s| s.abs() > 0.1), "not silence");
         assert!(opus(b"OggS but nothing else follows here, just padding bytes").is_none());
+    }
+
+    /// MPEG-1 layer III, 128 kbit/s, 44.1 kHz frames of silence (417 bytes each).
+    fn silent_mp3(frames: usize) -> Vec<u8> {
+        (0..frames).flat_map(|_| [0xFF, 0xFB, 0x90, 0x00].into_iter().chain(std::iter::repeat_n(0, 413))).collect()
+    }
+
+    #[test]
+    fn mp3_decodes_and_the_format_is_read_from_the_bytes() {
+        let pcm = decode(&silent_mp3(12)).expect("mp3");
+        assert_eq!(pcm.rate, 44_100);
+        assert!(pcm.channels >= 1 && pcm.samples.len() >= 1152 * 10 * pcm.channels);
+        let wav = wave(1, 1, 8_000, 16, &[0, 0, 0, 0]);
+        assert_eq!(decode(&wav).unwrap().channels, 1);
+        assert_eq!(decode(b"some text that is no sound at all").err(), Some(Fail::Unreadable));
+        assert_eq!(decode(&[0xFF, 0xFB, 0x90, 0, 1, 2, 3, 4]).err(), Some(Fail::Unreadable), "a header with no frame");
     }
 
     #[test]

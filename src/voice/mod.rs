@@ -12,6 +12,7 @@
 
 pub mod audio;
 pub mod dave;
+pub mod soundboard;
 pub mod transport;
 pub mod video;
 
@@ -96,6 +97,12 @@ impl VoiceFeed {
     pub fn session(&self, me: Id, session_id: String) {
         let _ = self.0.send(Msg::Session { me, session_id });
     }
+
+    /// `VOICE_CHANNEL_EFFECT_SEND`: somebody played a soundboard sound; it is heard when it is in
+    /// my call (`Manager::on_effect`).
+    pub fn effect(&self, effect: soundboard::Effect) {
+        let _ = self.0.send(Msg::Effect(effect));
+    }
 }
 
 /// Handle to the voice task (one per backend loop, outliving logins). Cheap to clone; every
@@ -121,6 +128,7 @@ enum Msg {
     /// From tasks and threads of `video::stream::Video`.
     Stream(video::stream::StreamMsg),
     Gateway(GatewayEvent),
+    Effect(soundboard::Effect),
     Session { me: Id, session_id: String },
     /// From the transport task of connection number `.0`.
     Connected(u64),
@@ -373,6 +381,7 @@ impl Manager {
                 }
             }
             Msg::Gateway(_) => {}
+            Msg::Effect(effect) => self.on_effect(effect),
             Msg::Session { me, session_id } => {
                 self.me = me;
                 // Re-identified: the voice state belonged to the dead session. No op 4 (no
@@ -392,6 +401,21 @@ impl Manager {
             Msg::Ended(conn_no, end) if conn_no == self.conn_no => self.on_end(end),
             Msg::Connected(_) | Msg::Ended(..) => {} // a replaced connection
         }
+    }
+
+    /// A soundboard sound played in the call I am in is fetched and mixed in, at the soundboard
+    /// volume (0 plays nothing and fetches nothing). Deafened: silence. A failed fetch is silent
+    /// too: it is somebody else's sound, not my action.
+    fn on_effect(&mut self, e: soundboard::Effect) {
+        let in_this_call = self.target.as_ref().is_some_and(|t| t.channel_id == e.channel_id && t.deadline.is_none());
+        let gain = soundboard::gain(e.volume);
+        let Some(call) = self.call.as_ref().filter(|_| in_this_call && gain > 0.0 && !self.self_deaf && !self.server_deaf) else { return };
+        let playback = call.playback.clone();
+        tokio::spawn(async move {
+            if let Ok(pcm) = soundboard::load(e.sound_id).await {
+                playback.play_sound(pcm, gain);
+            }
+        });
     }
 
     fn on_my_state(&mut self, v: VoiceState) {

@@ -6,7 +6,7 @@
 //! one `Snap` of the state per pass with the last (`Cues`), not from hooks at the toggles.
 //! Nothing here touches the network.
 
-mod file;
+pub(crate) mod file;
 mod synth;
 
 use crate::backend::ConnState;

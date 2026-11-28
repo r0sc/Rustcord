@@ -143,6 +143,8 @@ pub struct Settings {
     pub voice_input_volume: u16,
     /// Output volume (percent, 0-200, 100 = unchanged) of voices and streams.
     pub voice_output_volume: u16,
+    /// Soundboard volume (percent, 0-100; 0 mutes the sounds others play). This device only.
+    pub soundboard_volume: u16,
     pub push_to_talk: bool,
     pub push_to_talk_key: u16,
     /// Push-to-talk keeps the mic open this long (ms, 0-2000) after the key is released.
@@ -171,6 +173,8 @@ pub struct Settings {
     pub status_presets: Vec<StatusPreset>,
     /// GIF picker favourites (local only), newest first, at most `MAX_FAVORITE_GIFS`.
     pub favorite_gifs: Vec<crate::model::GifItem>,
+    /// Soundboard favourites (sound ids; local only, newest first), at most 50.
+    pub favorite_sounds: Vec<u64>,
     /// UI text in Discord's font (gg sans, downloaded from discord.com into the cache dir;
     /// off or unavailable: Segoe UI). `theme::set_discord_font`.
     pub use_discord_font: bool,
@@ -410,6 +414,7 @@ impl Default for Settings {
             voice_threshold_db: -50.0,
             voice_input_volume: 100,
             voice_output_volume: 100,
+            soundboard_volume: 100,
             push_to_talk: false,
             push_to_talk_key: 0,
             push_to_talk_release_ms: 20,
@@ -425,6 +430,7 @@ impl Default for Settings {
             frequent_emoji: Vec::new(),
             status_presets: Vec::new(),
             favorite_gifs: Vec::new(),
+            favorite_sounds: Vec::new(),
             use_discord_font: true,
             zoom: 1.0,
             chat_font_size: None,
@@ -478,6 +484,7 @@ impl Settings {
         self.voice_threshold_db = d.voice_threshold_db;
         self.voice_input_volume = d.voice_input_volume;
         self.voice_output_volume = d.voice_output_volume;
+        self.soundboard_volume = d.soundboard_volume;
         self.push_to_talk = d.push_to_talk;
         self.push_to_talk_key = d.push_to_talk_key;
         self.push_to_talk_release_ms = d.push_to_talk_release_ms;
@@ -635,6 +642,7 @@ mod tests {
             voice_threshold_db: -20.0,
             voice_input_volume: 170,
             voice_output_volume: 30,
+            soundboard_volume: 20,
             push_to_talk: true,
             push_to_talk_key: 0x56,
             push_to_talk_release_ms: 900,
@@ -663,6 +671,8 @@ mod tests {
             push_to_talk_key: 0x05,
             voice_input_volume: 150,
             voice_output_volume: 60,
+            soundboard_volume: 35,
+            favorite_sounds: vec![7, 3],
             favorite_gifs: vec![crate::model::GifItem { url: "https://x/1".into(), ..Default::default() }],
             ..Default::default()
         };
@@ -670,6 +680,7 @@ mod tests {
         assert_eq!((back.voice_input.as_deref(), back.push_to_talk, back.push_to_talk_key), (Some("Mic (USB)"), true, 5));
         assert_eq!((back.voice_output, back.voice_threshold_db, back.favorite_gifs.len()), (None, -50.0, 1));
         assert_eq!((back.voice_input_volume, back.voice_output_volume), (150, 60));
+        assert_eq!((back.soundboard_volume, back.favorite_sounds.as_slice()), (35, &[7, 3][..]));
         // Status presets: none in an old file; a unicode emoji survives the round trip.
         let preset = StatusPreset { text: Some("Rewriting it in Rust".into()), emoji: Some(crate::model::Emoji { name: Some("🦀".into()), ..Default::default() }), clear: "1h".into() };
         let with: Settings = toml::from_str(&toml::to_string_pretty(&Settings { status_presets: vec![preset.clone()], ..Default::default() }).unwrap()).unwrap();
@@ -677,7 +688,7 @@ mod tests {
         // Older files lack the settings pages' fields: their defaults apply.
         let old: Settings = toml::from_str("theme = \"Ember Dark\"\n[streamer]\nenabled = true\n").unwrap();
         assert_eq!((old.zoom, old.flash_taskbar, old.streamer.enabled, old.streamer.hide_personal_info), (1.0, true, true, true));
-        assert_eq!((old.voice_input_volume, old.voice_output_volume), (100, 100));
+        assert_eq!((old.voice_input_volume, old.voice_output_volume, old.soundboard_volume), (100, 100, 100));
         assert!(old.noise_suppression, "noise suppression: on for old files");
         assert!(old.status_presets.is_empty() && old.music_controls, "music controls: on for old files");
         assert_eq!(crate::theme::Theme::find(&old.theme).name, "Nightshade");

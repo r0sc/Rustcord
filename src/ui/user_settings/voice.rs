@@ -98,6 +98,7 @@ pub(in crate::ui) fn set_quick_mode(s: &mut Settings, push_to_talk: bool, cmd: &
 pub(in crate::ui) fn restore(s: &Settings, cmd: &CommandSender) {
     crate::voice::audio::set_input_volume(s.voice_input_volume);
     crate::voice::audio::set_output_volume(s.voice_output_volume);
+    crate::voice::soundboard::set_volume(s.soundboard_volume);
     crate::voice::audio::recover_ducking();
     crate::voice::audio::set_noise_suppression(s.noise_suppression);
     crate::voice::audio::set_agc(s.voice_agc);
@@ -120,6 +121,7 @@ fn reset(s: &mut Settings, cmd: &CommandSender) {
     set_priority_key(s, 0);
     crate::voice::audio::set_input_volume(s.voice_input_volume);
     crate::voice::audio::set_output_volume(s.voice_output_volume);
+    crate::voice::soundboard::set_volume(s.soundboard_volume);
     crate::voice::audio::set_noise_suppression(s.noise_suppression);
     crate::voice::audio::set_agc(s.voice_agc);
     crate::voice::transport::qos::set_high_priority(s.voice_qos);
@@ -241,6 +243,16 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
     }
     if output_changed {
         crate::voice::audio::set_output_volume(s.voice_output_volume);
+        f.dirty = true;
+    }
+
+    section(ui, cx.theme, "Soundboard");
+    hint(ui, cx.theme, "How loud the sounds other people play in a call are for you. 0 % mutes them.");
+    ui.add_space(8.0);
+    field_label(ui, &pal, "Soundboard volume");
+    ui.spacing_mut().slider_width = slider_w;
+    if ui.add(egui::Slider::new(&mut s.soundboard_volume, 0..=100).suffix(" %")).changed() {
+        crate::voice::soundboard::set_volume(s.soundboard_volume);
         f.dirty = true;
     }
 

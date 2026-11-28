@@ -22,6 +22,7 @@ mod device;
 mod dsp;
 mod duck;
 mod mictest;
+mod oneshot;
 
 pub use mictest::{MicTest, set_testing as set_mic_testing, stopped as mic_test_stopped, testing as mic_testing};
 
@@ -30,6 +31,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use crate::model::Id;
 use dsp::{Agc, Jitter, Pop, PttGate, Speaking, Trailer, Tx, Vad};
 use opus_rs::{OpusDecoder, OpusEncoder};
+use oneshot::Shots;
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc as std_mpsc;
 use std::time::{Duration, Instant};
@@ -97,6 +99,8 @@ enum Packet {
     Remove(u32),
     /// Op 5 of that SSRC says it speaks as a priority speaker (flag 4), or no longer does.
     Priority(u32, bool),
+    /// A soundboard sound (48 kHz stereo, interleaved) and its gain.
+    Sound(std::sync::Arc<[f32]>, f32),
 }
 
 /// Receive path into the engine. Cheap to clone, `Send + Sync`; methods never block (called
@@ -118,6 +122,12 @@ impl Playback {
     /// Op 5 speaking flags of `ssrc`: whether it is a priority speaker (everyone else is lowered while it talks).
     pub fn set_priority(&self, ssrc: u32, on: bool) {
         let _ = self.tx.try_send(Packet::Priority(ssrc, on));
+    }
+
+    /// A soundboard sound to mix into the call, `gain` 0.0..=1.0. Dropped while deafened, with no
+    /// speaker, or when the queue is full.
+    pub fn play_sound(&self, pcm: std::sync::Arc<[f32]>, gain: f32) {
+        let _ = self.tx.try_send(Packet::Sound(pcm, gain));
     }
 
     /// The SSRC is gone (op 13 client disconnect): drop its buffer and decoder.
@@ -423,6 +433,8 @@ struct Engine {
     pending: Vec<f32>,
     meter: Meter,
     streams: HashMap<u32, Remote>,
+    /// Soundboard sounds being played.
+    shots: Shots,
     decoded: Vec<f32>,
     mix: Vec<f32>,
     /// The speaker ring held audio after the last refill (empty now = it ran dry).
@@ -453,6 +465,7 @@ impl Engine {
             pending: Vec::new(),
             meter: Meter::default(),
             streams: HashMap::new(),
+            shots: Shots::default(),
             decoded: vec![0.0; MAX_DECODE * CHANNELS],
             mix: vec![0.0; FRAME_SAMPLES * CHANNELS],
             playing: false,
@@ -485,6 +498,7 @@ impl Engine {
             for r in self.streams.values_mut() {
                 r.jitter = Jitter::default();
             }
+            self.shots.clear();
         }
         self.cfg = cfg;
         if new_input {
@@ -625,6 +639,11 @@ impl Engine {
                     self.speaking(r.user_id, false);
                 }
             }
+            Packet::Sound(pcm, gain) => {
+                if !self.cfg.deafened && self.output.is_some() {
+                    self.shots.add(pcm, gain);
+                }
+            }
             Packet::Opus { user_id, ssrc, seq, opus } => {
                 let playing = !self.cfg.deafened && self.output.is_some();
                 let r = self.streams.entry(ssrc).or_insert_with(|| Remote {
@@ -653,7 +672,7 @@ impl Engine {
         };
         let dry = out.is_empty();
         for i in 0..3 {
-            if !out.wants_more() || !mix_frame(&mut self.streams, &self.priority_ssrcs, &mut self.decoded, &mut self.mix) {
+            if !out.wants_more() || !mix_frame(&mut self.streams, &mut self.shots, &self.priority_ssrcs, &mut self.decoded, &mut self.mix) {
                 break;
             }
             if i == 0 && dry && self.playing {
@@ -681,9 +700,9 @@ fn priority_speaking(streams: &HashMap<u32, Remote>, priority: &HashSet<u32>) ->
     priority.iter().any(|ssrc| streams.get(ssrc).is_some_and(|r| r.speaking.is_on()))
 }
 
-/// Mixes the next 20 ms of every playing stream into `mix` (48 kHz stereo, clipped). False
-/// when no stream is playing.
-fn mix_frame(streams: &mut HashMap<u32, Remote>, priority: &HashSet<u32>, decoded: &mut [f32], mix: &mut [f32]) -> bool {
+/// Mixes the next 20 ms of every playing stream and soundboard sound into `mix` (48 kHz stereo,
+/// clipped). False when nothing is playing.
+fn mix_frame(streams: &mut HashMap<u32, Remote>, shots: &mut Shots, priority: &HashSet<u32>, decoded: &mut [f32], mix: &mut [f32]) -> bool {
     mix.fill(0.0);
     let mut playing = false;
     let ducked = priority_speaking(streams, priority);
@@ -715,6 +734,7 @@ fn mix_frame(streams: &mut HashMap<u32, Remote>, priority: &HashSet<u32>, decode
             dsp::mix_into(mix, pcm);
         }
     }
+    playing |= shots.mix_into(mix);
     apply_output(mix, f32::from_bits(OUTPUT_GAIN.load(std::sync::atomic::Ordering::Relaxed)));
     dsp::clip(mix);
     playing
@@ -735,16 +755,20 @@ pub(super) mod test_hooks {
     /// buffers, decoders and mixer: one 20 ms stereo frame per call, None while silent.
     pub fn speaker() -> (Playback, impl FnMut() -> Option<Vec<f32>>) {
         let (tx, rx) = std_mpsc::sync_channel(PACKET_QUEUE);
-        let mut streams = HashMap::new();
+        let (mut streams, mut shots) = (HashMap::new(), Shots::default());
         let (mut decoded, mut mix) = (vec![0.0; MAX_DECODE * CHANNELS], vec![0.0; FRAME_SAMPLES * CHANNELS]);
         let speaker = move || {
             for p in rx.try_iter() {
-                if let Packet::Opus { user_id, ssrc, seq, opus } = p {
-                    let r = streams.entry(ssrc).or_insert_with(|| tests::remote(user_id.0));
-                    r.jitter.push(seq, opus);
+                match p {
+                    Packet::Opus { user_id, ssrc, seq, opus } => {
+                        let r = streams.entry(ssrc).or_insert_with(|| tests::remote(user_id.0));
+                        r.jitter.push(seq, opus);
+                    }
+                    Packet::Sound(pcm, gain) => _ = shots.add(pcm, gain),
+                    _ => {}
                 }
             }
-            mix_frame(&mut streams, &HashSet::new(), &mut decoded, &mut mix).then(|| mix.clone())
+            mix_frame(&mut streams, &mut shots, &HashSet::new(), &mut decoded, &mut mix).then(|| mix.clone())
         };
         (Playback { tx }, speaker)
     }
@@ -770,6 +794,16 @@ mod tests {
     }
 
     #[test]
+    fn a_soundboard_sound_is_mixed_with_the_voices_and_scaled_by_the_output_volume() {
+        let (playback, mut speaker) = test_hooks::speaker();
+        assert!(speaker().is_none(), "silent without a sound");
+        playback.play_sound(vec![0.25; FRAME_SAMPLES * CHANNELS * 2].into(), 0.5);
+        let frame = speaker().expect("the sound plays");
+        assert!(frame.iter().all(|&s| (s - 0.125).abs() < 1e-6), "{:?}", &frame[..2]);
+        assert!(speaker().is_some() && speaker().is_none(), "two frames long, then silent");
+    }
+
+    #[test]
     fn mixes_streams_and_conceals_loss() {
         let mut enc = dsp::encoder().unwrap();
         let loud = [0.6; FRAME_SAMPLES];
@@ -781,14 +815,14 @@ mod tests {
         }
         let (mut decoded, mut mix) = (vec![0.0; MAX_DECODE * CHANNELS], vec![0.0; FRAME_SAMPLES * CHANNELS]);
         for _ in 0..3 {
-            assert!(mix_frame(&mut streams, &HashSet::new(), &mut decoded, &mut mix));
+            assert!(mix_frame(&mut streams, &mut Shots::default(), &HashSet::new(), &mut decoded, &mut mix));
             assert!(mix.iter().all(|s| (-1.0..=1.0).contains(s)), "clipped");
         }
-        assert!(mix_frame(&mut streams, &HashSet::new(), &mut decoded, &mut mix), "an underrun is concealed");
+        assert!(mix_frame(&mut streams, &mut Shots::default(), &HashSet::new(), &mut decoded, &mut mix), "an underrun is concealed");
         assert!(streams.values().all(|r| r.decoder.is_some()));
 
         let mut quiet = HashMap::from([(3, remote(30))]);
-        assert!(!mix_frame(&mut quiet, &HashSet::new(), &mut decoded, &mut mix), "nothing buffered: nothing plays");
+        assert!(!mix_frame(&mut quiet, &mut Shots::default(), &HashSet::new(), &mut decoded, &mut mix), "nothing buffered: nothing plays");
         assert!(mix.iter().all(|&s| s == 0.0));
     }
 
@@ -810,7 +844,7 @@ mod tests {
                 }
             }
             for _ in 0..4 {
-                assert!(mix_frame(&mut streams, priority, &mut decoded, &mut mix));
+                assert!(mix_frame(&mut streams, &mut Shots::default(), priority, &mut decoded, &mut mix));
             }
             mix.iter().map(|s| s.abs()).sum::<f32>()
         };

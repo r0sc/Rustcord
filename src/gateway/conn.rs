@@ -685,6 +685,11 @@ impl Gateway {
     }
 
     async fn on_dispatch(&mut self, link: &mut Link, t: &str, bytes: &[u8]) -> Option<End> {
+        // Soundboard sounds played in my call, and the events that keep the picker's list current.
+        match crate::voice::soundboard::observe(t, bytes) {
+            crate::voice::soundboard::Observed::Effect(e) => self.voice.effect(e),
+            crate::voice::soundboard::Observed::Nothing => {}
+        }
         match t {
             "READY" => match normalize::ready(bytes) {
                 Ok(r) => {
