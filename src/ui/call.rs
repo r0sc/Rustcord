@@ -17,6 +17,7 @@
 pub(in crate::ui) mod menus;
 mod demo;
 mod preview;
+pub(in crate::ui) mod soundboard;
 pub(in crate::ui) use demo::{demo, demo_wants};
 use demo::demo_speak;
 
@@ -90,6 +91,8 @@ pub struct CallUi {
     rung: HashMap<Id, Instant>,
     /// The camera preview dialog before going live (`preview.rs`).
     cam_preview: bool,
+    /// The soundboard picker (`soundboard.rs`).
+    pub(super) sounds: soundboard::Ui,
     /// Header menu: tiles of people with no video or stream are left out (while anyone has one).
     hide_voice_only: bool,
     /// Header menu: an expanded tile hides the strip of the others.
@@ -891,7 +894,8 @@ impl MediaButton<'_> {
         let shape = if self.slashed { self.icon.off() } else { self.icon };
         icons::paint(p, shape, Rect::from_center_size(rect.center(), Vec2::splat(side)), icon.gamma_multiply(alpha), bg.gamma_multiply(alpha));
         resp.widget_info(|| WidgetInfo::selected(Role::Button, self.enabled, self.on || self.slashed, self.tip));
-        let resp = resp.on_hover_text(self.tip);
+        // Not over its own open popover (the soundboard's).
+        let resp = if egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)) { resp } else { resp.on_hover_text(self.tip) };
         if self.enabled { resp.on_hover_cursor(CursorIcon::PointingHand) } else { resp }
     }
 }
@@ -942,9 +946,11 @@ fn controls(ui: &mut egui::Ui, cx: &mut UiCx<'_>, bar: Rect) -> f32 {
     // Linux / macOS: no camera or screen capture yet (disabled with the reason).
     let send = connected && capture::SUPPORTED;
     let unsupported = |tip: &'static str, no: &'static str| if capture::SUPPORTED { tip } else { no };
+    let sound_tip = soundboard::tip(cx, ui.ctx());
     let buttons = [
         MediaButton { icon: Icon::Camera, tip: unsupported(wait(if cam { "Turn off camera" } else { "Turn on camera" }), capture::NO_CAMERA), on: cam, red: false, slashed: false, enabled: send },
         MediaButton { icon: Icon::Screen, tip: unsupported(wait(if share { "Stop streaming" } else { "Share your screen" }), capture::NO_SHARE), on: share, red: false, slashed: false, enabled: send },
+        MediaButton { icon: Icon::Voice, tip: if connected { &sound_tip } else { "Connecting…" }, on: false, red: false, slashed: false, enabled: connected },
         MediaButton { icon: Icon::Mic, tip: if mute { "Unmute" } else { "Mute" }, on: false, red: false, slashed: mute, enabled: true },
         MediaButton { icon: Icon::Headphones, tip: if deaf { "Undeafen" } else { "Deafen" }, on: false, red: false, slashed: deaf, enabled: true },
         MediaButton { icon: Icon::Hangup, tip: "Disconnect", on: false, red: true, slashed: false, enabled: true },
@@ -957,8 +963,8 @@ fn controls(ui: &mut egui::Ui, cx: &mut UiCx<'_>, bar: Rect) -> f32 {
     let arrow = |w: f32| if bar.width() >= ARROWS_MIN_W { w } else { 0.0 };
     let (aw, ag) = (arrow(ARROW_W * s), arrow(4.0 * s));
     // The button's index, its arrow's width, the gap after the group.
-    let layout = [(0, aw, 12.0), (1, 0.0, 24.0), (2, aw, 12.0), (3, aw, 24.0), (4, 0.0, 0.0)];
-    let widths = [48.0, 48.0, 48.0, 48.0, 64.0].map(|w| w * s);
+    let layout = [(0, aw, 12.0), (1, 0.0, 12.0), (2, 0.0, 24.0), (3, aw, 12.0), (4, aw, 24.0), (5, 0.0, 0.0)];
+    let widths = [48.0, 48.0, 48.0, 48.0, 48.0, 64.0].map(|w| w * s);
     let total: f32 = layout.iter().map(|&(i, a, g)| widths[i] + if a > 0.0 { ag + a } else { 0.0 } + g * s).sum();
     let mut x = bar.center().x - total / 2.0;
     let tk = cx.theme.tokens();
@@ -975,15 +981,19 @@ fn controls(ui: &mut egui::Ui, cx: &mut UiCx<'_>, bar: Rect) -> f32 {
     for &(i, a, gap) in &layout {
         let b = &buttons[i];
         let rect = Rect::from_min_size(pos2(x, bar.center().y - 24.0 * s), vec2(widths[i], 48.0 * s));
-        if b.show(ui, rect, 24.0 * s, &format!("call_control_{i}"), colors).clicked() {
+        let resp = b.show(ui, rect, 24.0 * s, &format!("call_control_{i}"), colors);
+        if resp.clicked() {
             clicked = Some(i);
+        }
+        if i == 2 {
+            soundboard::attach(ui, cx, &resp, true);
         }
         if outline {
             ui.painter().rect_stroke(rect, 24.0 * s, Stroke::new(1.0, FG_MUTED), StrokeKind::Inside);
         }
         x += widths[i];
         if a > 0.0 {
-            let tip = ["Camera options", "", "Input options", "Output options"][i];
+            let tip = ["Camera options", "", "", "Input options", "Output options"][i];
             let rect = Rect::from_min_size(pos2(x + ag, bar.center().y - 14.0 * s), vec2(a, 28.0 * s));
             let enabled = i != 0 || capture::SUPPORTED;
             let more = arrow_button(ui, rect, &format!("call_arrow_{i}"), tip, enabled, outline);
@@ -993,7 +1003,7 @@ fn controls(ui: &mut egui::Ui, cx: &mut UiCx<'_>, bar: Rect) -> f32 {
             }
             match i {
                 0 => menus::camera_menu(cx, &more),
-                _ => menus::device_menu(cx, &more, i == 3, egui::RectAlign::TOP_START),
+                _ => menus::device_menu(cx, &more, i == 4, egui::RectAlign::TOP_START),
             }
             x += ag + a;
         }
@@ -1002,8 +1012,8 @@ fn controls(ui: &mut egui::Ui, cx: &mut UiCx<'_>, bar: Rect) -> f32 {
     match clicked {
         Some(0) => toggle_camera(cx),
         Some(1) => toggle_share(cx),
-        Some(i @ (2 | 3)) => toggle_mute(cx, i == 2),
-        Some(4) => cx.cmd.send(Command::LeaveVoice),
+        Some(i @ (3 | 4)) => toggle_mute(cx, i == 3),
+        Some(5) => cx.cmd.send(Command::LeaveVoice),
         _ => {}
     }
     dock.right()

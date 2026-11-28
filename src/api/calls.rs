@@ -5,6 +5,7 @@
 
 use super::{ApiClient, ApiError};
 use crate::model::Id;
+use crate::voice::soundboard::{Sound, parse_list};
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -35,6 +36,38 @@ impl ApiClient {
     }
 }
 
+impl ApiClient {
+    /// `GET /soundboard-default-sounds`: Discord's own sounds.
+    pub async fn soundboard_defaults(&self) -> Result<Vec<Sound>, ApiError> {
+        let url = Self::url(&["soundboard-default-sounds"]);
+        sounds(self.send_json::<Value>(Method::GET, url, None).await?)
+    }
+
+    /// `GET /guilds/{g}/soundboard-sounds` -> `{"items": [...]}`.
+    pub async fn guild_sounds(&self, guild_id: Id) -> Result<Vec<Sound>, ApiError> {
+        let url = Self::url(&["guilds", &guild_id.to_string(), "soundboard-sounds"]);
+        sounds(self.send_json::<Value>(Method::GET, url, None).await?)
+    }
+
+    /// `POST /channels/{c}/send-soundboard-sound`: plays a sound for everyone in the call, from one
+    /// click. `source_guild_id` is the sound's server when it is not the call's.
+    pub async fn send_sound(&self, channel_id: Id, sound_id: Id, source_guild_id: Option<Id>) -> Result<(), ApiError> {
+        let url = Self::url(&["channels", &channel_id.to_string(), "send-soundboard-sound"]);
+        self.send(Method::POST, url, Some(play_body(sound_id, source_guild_id))).await.map(drop)
+    }
+}
+
+fn sounds(v: Value) -> Result<Vec<Sound>, ApiError> {
+    parse_list(v.to_string().as_bytes()).map_err(ApiError::Decode)
+}
+
+fn play_body(sound_id: Id, source_guild_id: Option<Id>) -> Value {
+    match source_guild_id {
+        Some(g) => json!({ "sound_id": sound_id, "source_guild_id": g }),
+        None => json!({ "sound_id": sound_id }),
+    }
+}
+
 fn stop_body(recipients: Option<&[Id]>) -> Value {
     match recipients {
         Some(r) => json!({ "recipients": r }),
@@ -52,5 +85,9 @@ mod tests {
         assert_eq!(json!({ "recipients": Some(&[Id(5)][..]) }), json!({"recipients": ["5"]}));
         assert_eq!(stop_body(None), json!({}));
         assert_eq!(stop_body(Some(&[Id(5)])), json!({"recipients": ["5"]}));
+        assert_eq!(play_body(Id(3), None), json!({"sound_id": "3"}));
+        assert_eq!(play_body(Id(3), Some(Id(9))), json!({"sound_id": "3", "source_guild_id": "9"}));
+        assert_eq!(sounds(json!({"items": [{"sound_id": "3", "name": "x"}]})).unwrap().len(), 1);
+        assert!(matches!(sounds(json!({"message": "nope"})), Err(ApiError::Decode(_))));
     }
 }

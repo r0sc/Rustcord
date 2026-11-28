@@ -235,8 +235,8 @@ fn music_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, track: &crate::no
 }
 
 /// "Voice connected" (or "Connecting…", "Live" while I share) over "channel / server" (opens the
-/// call view), and the disconnect button; once connected, Camera and Screen Share buttons under
-/// them (lit while on: a click stops it).
+/// call view), and the disconnect button; once connected, Camera, Screen Share and Soundboard buttons
+/// under them (the first two lit while on: a click stops it; the third opens the sound picker).
 fn voice_panel(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
     let Some(ch) = cx.state.voice.channel_id else { return };
     let c = cx.theme.colors.clone();
@@ -290,8 +290,8 @@ fn voice_panel(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
     if !cx.state.voice.connected {
         return;
     }
-    // Two equal buttons, 8 px apart, on a resting tint so they read as buttons.
-    let w = (row.width() - 8.0) / 2.0;
+    // Three equal buttons, 8 px apart, on a resting tint so they read as buttons.
+    let w = (row.width() - 16.0) / 3.0;
     let colors = (base.blend(c.text.to_color32().gamma_multiply(0.06)), c.text.to_color32(), c.danger.to_color32(), (Color32::TRANSPARENT, Color32::TRANSPARENT));
     let cam = cx.state.voice.video.camera_on;
     // Linux / macOS: no camera or screen capture yet (disabled with the reason).
@@ -301,12 +301,16 @@ fn voice_panel(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
     let share = cx.state.voice.video.sharing();
     let screen = super::super::call::MediaButton { icon: Icon::Screen, tip: if !SUPPORTED { NO_SHARE } else if share { "Stop streaming" } else { "Share your screen" }, on: share, red: false, slashed: false, enabled: SUPPORTED };
     let radius = cx.theme.layout.corner_radius;
+    let sound_tip = super::super::call::soundboard::tip(cx, ui.ctx());
+    let sound = super::super::call::MediaButton { icon: Icon::Voice, tip: &sound_tip, on: false, red: false, slashed: false, enabled: true };
     if camera.show(ui, Rect::from_min_size(pos2(row.left(), row.bottom() + 8.0), vec2(w, 32.0)), radius, "voice_camera", colors).clicked() {
         super::super::call::toggle_camera(cx);
     }
-    if screen.show(ui, Rect::from_min_size(pos2(row.right() - w, row.bottom() + 8.0), vec2(w, 32.0)), radius, "voice_screen", colors).clicked() {
+    if screen.show(ui, Rect::from_min_size(pos2(row.left() + w + 8.0, row.bottom() + 8.0), vec2(w, 32.0)), radius, "voice_screen", colors).clicked() {
         super::super::call::toggle_share(cx);
     }
+    let resp = sound.show(ui, Rect::from_min_size(pos2(row.right() - w, row.bottom() + 8.0), vec2(w, 32.0)), radius, "voice_sounds", colors);
+    super::super::call::soundboard::attach(ui, cx, &resp, false);
 }
 
 /// The voice panel's noise suppression button: its icon, crossed out in red while it is off.
@@ -378,9 +382,9 @@ fn voice_ghost(ui: &mut egui::Ui, cx: &UiCx<'_>, rect: Rect) {
     ui.painter().rect_filled(button, CornerRadius::from(cx.theme.layout.corner_radius), base);
     icons::paint(ui.painter(), Icon::Hangup, button.shrink(6.0), c.danger.to_color32(), base);
     if info.connected {
-        let w = (row.width() - 8.0) / 2.0;
+        let w = (row.width() - 16.0) / 3.0;
         let tint = base.blend(c.text.to_color32().gamma_multiply(0.06));
-        for (x, icon) in [(row.left(), Icon::Camera), (row.right() - w, Icon::Screen)] {
+        for (x, icon) in [(row.left(), Icon::Camera), (row.left() + w + 8.0, Icon::Screen), (row.right() - w, Icon::Voice)] {
             let r = Rect::from_min_size(pos2(x, row.bottom() + 8.0), vec2(w, 32.0));
             ui.painter().rect_filled(r, CornerRadius::from(cx.theme.layout.corner_radius), tint);
             icons::paint(ui.painter(), icon, Rect::from_center_size(r.center(), Vec2::splat(20.0)), c.text.to_color32(), tint);

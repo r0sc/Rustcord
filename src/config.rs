@@ -173,7 +173,7 @@ pub struct Settings {
     pub status_presets: Vec<StatusPreset>,
     /// GIF picker favourites (local only), newest first, at most `MAX_FAVORITE_GIFS`.
     pub favorite_gifs: Vec<crate::model::GifItem>,
-    /// Soundboard favourites (sound ids; local only, newest first), at most 50.
+    /// Soundboard favourites (sound ids; local only, newest first), at most `MAX_FAVORITE_SOUNDS`.
     pub favorite_sounds: Vec<u64>,
     /// UI text in Discord's font (gg sans, downloaded from discord.com into the cache dir;
     /// off or unavailable: Segoe UI). `theme::set_discord_font`.
@@ -396,6 +396,8 @@ pub struct StatusPreset {
 
 /// Bound of `Settings::favorite_gifs`.
 pub const MAX_FAVORITE_GIFS: usize = 100;
+/// Bound of `Settings::favorite_sounds`.
+pub const MAX_FAVORITE_SOUNDS: usize = 50;
 
 impl Default for Settings {
     fn default() -> Self {

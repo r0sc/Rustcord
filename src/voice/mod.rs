@@ -314,6 +314,7 @@ impl Manager {
             Msg::Attach(gateway) => {
                 if gateway.is_none() {
                     self.hang_up(None, false);
+                    soundboard::forget();
                 }
                 (self.gateway, self.session_id) = (gateway, None);
             }

@@ -688,6 +688,7 @@ impl Gateway {
         // Soundboard sounds played in my call, and the events that keep the picker's list current.
         match crate::voice::soundboard::observe(t, bytes) {
             crate::voice::soundboard::Observed::Effect(e) => self.voice.effect(e),
+            crate::voice::soundboard::Observed::Changed => self.sink.wake(),
             crate::voice::soundboard::Observed::Nothing => {}
         }
         match t {

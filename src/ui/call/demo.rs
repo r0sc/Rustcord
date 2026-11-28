@@ -91,6 +91,9 @@ pub(in crate::ui) fn demo(cx: &mut UiCx<'_>) {
             "hidevoice" => cx.view.call_ui.hide_voice_only = true,
             "hidestrip" => cx.view.call_ui.hide_strip = true,
             "connecting" => cx.state.voice.connected = false,
+            // The soundboard picker open with fixture sounds (`soundboard::demo_open`).
+            "soundboard" | "soundboard-nitro" => super::soundboard::demo_open(cx, flag == "soundboard-nitro", ""),
+            s if s.starts_with("soundboard-search:") => super::soundboard::demo_open(cx, true, &s["soundboard-search:".len()..]),
             "connect" => {}
             "picker" => {
                 let v = &mut cx.state.voice.video;

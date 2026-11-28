@@ -20,6 +20,7 @@ pub enum Bind {
     Search,
     Pins,
     AcceptCall,
+    Soundboard,
     QuickSwitcher,
     Shortcuts,
     PrevChannel,
@@ -33,7 +34,7 @@ pub enum Bind {
 }
 
 impl Bind {
-    pub(super) const ALL: [Bind; 17] = [
+    pub(super) const ALL: [Bind; 18] = [
         Bind::ToggleMute,
         Bind::ToggleDeafen,
         Bind::ToggleStreamerMode,
@@ -41,6 +42,7 @@ impl Bind {
         Bind::Search,
         Bind::Pins,
         Bind::AcceptCall,
+        Bind::Soundboard,
         Bind::QuickSwitcher,
         Bind::Shortcuts,
         Bind::PrevChannel,
@@ -63,6 +65,7 @@ impl Bind {
             Bind::Search => "search",
             Bind::Pins => "pins",
             Bind::AcceptCall => "accept_call",
+            Bind::Soundboard => "soundboard",
             Bind::QuickSwitcher => "quick_switcher",
             Bind::Shortcuts => "shortcuts",
             Bind::PrevChannel => "prev_channel",
@@ -85,6 +88,7 @@ impl Bind {
             Bind::Search => "Search the Channel",
             Bind::Pins => "Pinned messages",
             Bind::AcceptCall => "Answer incoming call",
+            Bind::Soundboard => "Open soundboard",
             Bind::QuickSwitcher => "Open quick switcher",
             Bind::Shortcuts => "Show keyboard shortcuts",
             Bind::PrevChannel => "Previous channel",
@@ -107,6 +111,7 @@ impl Bind {
             Bind::Search => "Ctrl+F",
             Bind::Pins => "Ctrl+P",
             Bind::AcceptCall => "Ctrl+Enter",
+            Bind::Soundboard => "Ctrl+Shift+B",
             Bind::QuickSwitcher => "Ctrl+K",
             Bind::Shortcuts => "Ctrl+Slash",
             Bind::PrevChannel => "Alt+Up",

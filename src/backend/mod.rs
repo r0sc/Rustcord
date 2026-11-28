@@ -86,6 +86,13 @@ pub enum Command {
     /// Camera, screen share, Go Live (docs/VIDEO_DESIGN.md); answered with
     /// `BackendEvent::Voice(VoiceEvent::Video(..))`. Frames: `BackendHandle::video`.
     Video(crate::voice::video::VideoCommand),
+    /// The soundboard picker's list: Discord's default sounds (`GET /soundboard-default-sounds`) or
+    /// one server's (`GET /guilds/{g}/soundboard-sounds`). The answer goes into
+    /// `voice::soundboard::store` and wakes the UI; a failure is kept there for the picker.
+    LoadSounds(crate::voice::soundboard::Source),
+    /// One click on a sound in the picker: `POST /channels/{c}/send-soundboard-sound`
+    /// (`source_guild_id` when the sound is another server's). Failures: `ActionFailed`.
+    PlaySound { channel_id: Id, sound_id: Id, source_guild_id: Option<Id> },
     /// Chat essentials (uploads, typing, status, pins, search, GIFs, message extras); answered
     /// with `BackendEvent::Chat`. docs/CHAT_ESSENTIALS_DESIGN.md.
     Chat(ChatCommand),
@@ -1104,6 +1111,30 @@ async fn run(
             Command::ListVoiceDevices => voice.list_devices(),
             Command::MicTest(on) => voice.mic_test(on),
             Command::Video(cmd) => voice.video(cmd),
+            Command::LoadSounds(src) => {
+                let wake = sink.clone();
+                rest(
+                    &mut session,
+                    &sink,
+                    |api| async move {
+                        match src {
+                            crate::voice::soundboard::Source::Defaults => api.soundboard_defaults().await,
+                            crate::voice::soundboard::Source::Guild(g) => api.guild_sounds(g).await,
+                        }
+                    },
+                    move |r| {
+                        crate::voice::soundboard::store(|s| s.answered(src, r));
+                        wake.wake();
+                        None
+                    },
+                );
+            }
+            Command::PlaySound { channel_id, sound_id, source_guild_id } => rest(
+                &mut session,
+                &sink,
+                |api| async move { api.send_sound(channel_id, sound_id, source_guild_id).await },
+                failed("Could not play the sound"),
+            ),
             Command::Chat(c) => handle_chat(c, &mut session, &sink, &props, &mut chat),
             Command::Social(c) => handle_social(c, &mut session, &sink),
             Command::Account(c) => handle_account(c, &mut session, &sink, None),

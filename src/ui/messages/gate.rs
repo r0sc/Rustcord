@@ -22,9 +22,7 @@ fn source<'a>(state: &'a AppState, ch: &'a Channel) -> &'a Channel {
 /// Which gate stands in front of `src` for an account that is (`minor`) or is not allowed adult
 /// content, given what was already acknowledged. DMs have none.
 pub(super) fn needed(src: &Channel, minor: bool, acked: impl Fn(Gate) -> bool) -> Option<Gate> {
-    if src.guild_id.is_none() {
-        return None;
-    }
+    src.guild_id?;
     if src.nsfw {
         if minor {
             return Some(Gate::Blocked);
