@@ -119,9 +119,12 @@ pub(super) fn merge_frequent(local: &[(String, u32)], account: Vec<(String, u32)
 }
 
 /// The account's favourites in front, each with the local picture of the same GIF when there is
-/// one (the account stores no still preview); at most `MAX_FAVORITE_GIFS`.
+/// one (the account stores no still preview), then the local-only ones (not yet written, or the
+/// account sent a partial list); at most `MAX_FAVORITE_GIFS`.
 pub(super) fn merge_gifs(local: &[GifItem], account: Vec<GifItem>) -> Vec<GifItem> {
     let mut out: Vec<GifItem> = account.into_iter().map(|g| local.iter().find(|l| l.url == g.url).cloned().unwrap_or(g)).collect();
+    let extra: Vec<GifItem> = local.iter().filter(|l| !out.iter().any(|g| g.url == l.url)).cloned().collect();
+    out.extend(extra);
     out.truncate(MAX_FAVORITE_GIFS);
     out
 }
@@ -134,6 +137,8 @@ pub(in crate::ui) fn tick(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         let values = gif_values(&field(cx, FAVORITE_GIFS).unwrap_or_default(), &q.gifs);
         q.gifs.clear();
         save(cx, FAVORITE_GIFS, values);
+        // `set_local` rewrote the field: that echo is mine, not the account's list.
+        q.seen.0 = hash(field(cx, FAVORITE_GIFS).as_ref());
     }
     if let Some(first) = q.first_use {
         let due = USES_DELAY.saturating_sub(first.elapsed());
@@ -147,6 +152,7 @@ pub(in crate::ui) fn tick(ctx: &egui::Context, cx: &mut UiCx<'_>) {
                 q.uses.clear();
                 q.first_use = None;
                 save(cx, EMOJI_FRECENCY, values);
+                q.seen.1 = hash(field(cx, EMOJI_FRECENCY).as_ref());
             }
         }
     }
@@ -207,6 +213,8 @@ mod tests {
 
         let merged = merge_gifs(&[gif("u1", "still1")], vec![gif("u2", ""), gif("u1", "")]);
         assert_eq!(merged.iter().map(|g| (g.url.as_str(), g.preview.as_str())).collect::<Vec<_>>(), [("u2", ""), ("u1", "still1")]);
+        let kept = merge_gifs(&[gif("a", ""), gif("b", ""), gif("c", "")], vec![gif("d", "")]);
+        assert_eq!(kept.iter().map(|g| g.url.as_str()).collect::<Vec<_>>(), ["d", "a", "b", "c"]);
     }
 
     #[test]
