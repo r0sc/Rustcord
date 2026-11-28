@@ -90,27 +90,20 @@ More lines so the dialog has to scroll: one, two, three, four, five, six, seven,
 }
 
 /// The whole topic of the open channel, as markdown with working links, in a dialog.
-fn topic_dialog(ctx: &egui::Context, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, name: &str, topic: &str) {
+fn topic_dialog(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, name: &str, topic: &str) {
     if ctx.data(|d| d.get_temp::<Id>(topic_id())) != Some(ch) {
         ctx.data_mut(|d| d.remove_temp::<Id>(topic_id()));
         return;
     }
     let guild_id = cx.state.channels.get(&ch).and_then(|c| c.guild_id);
-    let frame = Frame::popup(&ctx.global_style()).fill(pal.surface).corner_radius(pal.card_radius()).inner_margin(Margin::same(24));
-    let id = egui::Id::unique("rc_topic_dialog");
-    let resp = super::super::motion::modal(ctx, egui::Modal::default_area(id), frame, pal.tk.scrim, |ui| {
-        ui.set_width(460.0);
-        ui.label(RichText::new(format!("#{name}")).family(bold_family()).size(pal.size + 3.0).color(pal.text));
-        ui.label(RichText::new("Channel topic").color(pal.muted));
-        ui.add_space(8.0);
+    let theme = cx.theme.clone();
+    let resp = super::super::dialog(ctx, &theme, "rc_topic", 520.0, &format!("#{name}"), |ui| {
         egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
             let opts = MdOpts { guild_id, mentions: &[], id_salt: Id(ch.0 ^ 0x70), color: None, highlight: &[], bg: None };
             markdown::render(ui, cx, topic, &opts);
         });
-        ui.add_space(8.0);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| button(ui, pal, Btn::Secondary, "Close", true).clicked()).inner
     });
-    if resp.inner || resp.should_close() {
+    if resp.should_close() {
         ctx.data_mut(|d| d.remove_temp::<Id>(topic_id()));
         ctx.request_repaint();
     }
@@ -223,7 +216,7 @@ pub fn chat_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         });
     let r = panel.response.rect;
     ui.painter().hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, pal.tk.rule));
-    topic_dialog(ui.ctx(), cx, pal, ch, name, topic);
+    topic_dialog(ui.ctx(), cx, ch, name, topic);
 }
 
 #[cfg(test)]
