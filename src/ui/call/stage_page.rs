@@ -219,8 +219,27 @@ fn header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, head: Rect, topic: &str,
             cx.view.call_ui.stage.topic = topic.to_owned();
             cx.view.call_ui.stage.editing = true;
         }
-        Some(_) => send(cx, ch, StageAction::End),
+        Some(_) => ask_end(cx, ch),
         None => {}
+    }
+}
+
+/// End stage asks first, as Discord does: it ends the stage for everyone in it. The question's
+/// button sends the command; one that could not be sent anyway says why instead.
+fn ask_end(cx: &mut UiCx<'_>, ch: Id) {
+    let Some(guild_id) = cx.state.channels.get(&ch).and_then(|c| c.guild_id) else { return };
+    let cmd = CommunityCommand::Stage { guild_id, channel_id: ch, action: StageAction::End };
+    match cmd.check(cx.state) {
+        Ok(()) => {
+            cx.view.confirm = Some(crate::ui::Confirm {
+                title: "End the stage?".to_owned(),
+                body: "The stage ends for everyone in it. The channel stays, and you can start a new stage there.".to_owned(),
+                button: "End stage".to_owned(),
+                danger: true,
+                then: Command::Community(cmd),
+            });
+        }
+        Err(why) => cx.view.toast(why, true),
     }
 }
 
