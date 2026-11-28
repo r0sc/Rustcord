@@ -31,10 +31,12 @@ mod extras;
 mod integrations;
 mod links;
 mod raw;
+mod soundboard;
 
 use raw::{Failed, Payload};
 
 pub use integrations::{AddedBy, Integration, IntegrationApp, MAX_INTEGRATIONS, Webhook, WebhookSource, webhook_problem};
+pub use soundboard::{SoundFile, read_sound, sound_name_problem, soundboard_slots};
 pub use links::{Requirement, RoleLinks, comparison, is_flag};
 pub use extras::{EmojiInfo, Extra, ExtraKind, ServerExtras, Sticker, Template, Vanity, Widget, sticker_problem, sticker_slots, vanity_allowed, vanity_problem};
 

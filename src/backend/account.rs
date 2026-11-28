@@ -250,6 +250,14 @@ pub enum AccountCommand {
     /// `PUT /guilds/{g}/roles/{r}/connections/configuration` with `body` (`RoleLinks::body`: the
     /// answer read before, its requirements edited). Manage Roles. UNCONFIRMED wire format.
     SetRoleLinks { guild_id: Id, role_id: Id, body: serde_json::Value },
+    /// `POST /guilds/{g}/soundboard-sounds` (an MP3 or Ogg file of at most 512 KB and 5.2 s, checked
+    /// first; `volume` 0.0-1.0; `emoji` a unicode emoji). Create Expressions. The gateway's
+    /// GUILD_SOUNDBOARD_SOUND_CREATE updates the store the page reads.
+    UploadSound { guild_id: Id, name: String, path: PathBuf, volume: f32, emoji: Option<String> },
+    /// `PATCH /guilds/{g}/soundboard-sounds/{id}` (Manage Expressions); `emoji` None clears it.
+    UpdateSound { guild_id: Id, sound_id: Id, name: String, volume: f32, emoji: Option<String> },
+    /// `DELETE /guilds/{g}/soundboard-sounds/{id}` (confirm first).
+    DeleteSound { guild_id: Id, sound_id: Id },
 }
 
 /// Fields of `AccountCommand::UpdateGuild`; None = unchanged.
@@ -476,6 +484,9 @@ pub enum OpKind {
     UpdateWebhook,
     DeleteWebhook,
     SetRoleLinks,
+    UploadSound,
+    UpdateSound,
+    DeleteSound,
 }
 
 impl AccountCommand {
@@ -571,6 +582,9 @@ impl AccountCommand {
             C::UpdateWebhook { webhook_id, .. } => (OpKind::UpdateWebhook, Some(*webhook_id)),
             C::DeleteWebhook { webhook_id } => (OpKind::DeleteWebhook, Some(*webhook_id)),
             C::SetRoleLinks { role_id, .. } => (OpKind::SetRoleLinks, Some(*role_id)),
+            C::UploadSound { guild_id, .. } => (OpKind::UploadSound, Some(*guild_id)),
+            C::UpdateSound { sound_id, .. } => (OpKind::UpdateSound, Some(*sound_id)),
+            C::DeleteSound { sound_id, .. } => (OpKind::DeleteSound, Some(*sound_id)),
         };
         AccountOp { kind, target }
     }
@@ -627,6 +641,9 @@ impl AccountCommand {
                 | C::UpdateWebhook { .. }
                 | C::DeleteWebhook { .. }
                 | C::SetRoleLinks { .. }
+                | C::UploadSound { .. }
+                | C::UpdateSound { .. }
+                | C::DeleteSound { .. }
                 | C::DeleteInvite { .. }
                 | C::SyncChannelPermissions { .. }
                 | C::SetPermissionOverwrite { .. }
@@ -1215,6 +1232,21 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
             move |api| async move { api.set_role_links(guild_id, role_id, body).await },
             done(op, "Could not save the role's links"),
         ),
+        C::UploadSound { guild_id, name, path, volume, emoji } => rest(
+            session,
+            sink,
+            move |api| async move { api.upload_sound(guild_id, &name, path, volume, emoji.as_deref()).await },
+            done(op, "Could not upload the sound"),
+        ),
+        C::UpdateSound { guild_id, sound_id, name, volume, emoji } => rest(
+            session,
+            sink,
+            move |api| async move { api.update_sound(guild_id, sound_id, &name, volume, emoji.as_deref()).await },
+            done(op, "Could not save the sound"),
+        ),
+        C::DeleteSound { guild_id, sound_id } => {
+            rest(session, sink, move |api| async move { api.delete_sound(guild_id, sound_id).await }, done(op, "Could not delete the sound"));
+        }
         C::SubmitJoinRequest { guild_id, version, form_fields } => rest(
             session,
             sink,
@@ -1319,6 +1351,9 @@ mod tests {
             AccountCommand::UpdateWebhook { webhook_id: u, name: "a".into(), channel_id: g, avatar: None },
             AccountCommand::DeleteWebhook { webhook_id: u },
             AccountCommand::SetRoleLinks { guild_id: g, role_id: u, body: serde_json::Value::Null },
+            AccountCommand::UploadSound { guild_id: g, name: "a".into(), path: PathBuf::new(), volume: 1.0, emoji: None },
+            AccountCommand::UpdateSound { guild_id: g, sound_id: u, name: "a".into(), volume: 1.0, emoji: None },
+            AccountCommand::DeleteSound { guild_id: g, sound_id: u },
             AccountCommand::UpdateEmoji { guild_id: g, emoji_id: u, name: "a".into(), roles: Vec::new() },
             AccountCommand::DeleteInvite { code: "x".into() },
         ] {

@@ -42,6 +42,8 @@ pub enum Page {
     Roles,
     Emoji,
     Stickers,
+    /// Sounds members can play in voice channels.
+    Soundboard,
     /// The server widget's switch and invite channel.
     Widget,
     /// Create, sync or delete the server template.
@@ -63,7 +65,7 @@ pub enum Page {
 
 impl Page {
     /// Nav groups: the server's own pages, then User Management.
-    const SERVER: [Page; 6] = [Page::Overview, Page::Roles, Page::Emoji, Page::Stickers, Page::Widget, Page::Template];
+    const SERVER: [Page; 7] = [Page::Overview, Page::Roles, Page::Emoji, Page::Stickers, Page::Soundboard, Page::Widget, Page::Template];
     const PEOPLE: [Page; 3] = [Page::Members, Page::Invites, Page::Bans];
     const MODERATION: [Page; 1] = [Page::Safety];
     const APPS: [Page; 2] = [Page::Integrations, Page::Webhooks];
@@ -74,6 +76,7 @@ impl Page {
             Page::Roles | Page::Role(_) => "Roles",
             Page::Emoji => "Emoji",
             Page::Stickers => "Stickers",
+            Page::Soundboard => "Soundboard",
             Page::Widget => "Widget",
             Page::Template => "Server template",
             Page::Integrations => "Integrations",
@@ -92,6 +95,7 @@ impl Page {
             Page::Roles | Page::Role(_) => Icon::Shield,
             Page::Emoji => Icon::Smile,
             Page::Stickers => Icon::Star,
+            Page::Soundboard => Icon::Soundboard,
             Page::Widget => Icon::Puzzle,
             Page::Template => Icon::Copy,
             Page::Integrations => Icon::Desktop,
@@ -103,7 +107,7 @@ impl Page {
         }
     }
 
-    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, roles, emoji, stickers, widget, template, integrations, webhooks, members, invites, bans, safety,
+    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, roles, emoji, stickers, soundboard, widget, template, integrations, webhooks, members, invites, bans, safety,
     /// `role-<id>` (Edit Role), `channel-<id>` (Edit Channel).
     pub fn from_name(name: &str) -> Option<Page> {
         let id = |prefix: &str| name.strip_prefix(prefix)?.parse().ok().map(Id);
@@ -121,6 +125,7 @@ impl Page {
             Page::Roles | Page::Role(_) => ok(AccountCommand::CreateRole { guild_id, role: RolePatch::default() }),
             Page::Emoji => ok(AccountCommand::UploadEmoji { guild_id, name: String::new(), path: PathBuf::new() }),
             Page::Stickers => ok(AccountCommand::UploadSticker { guild_id, name: String::new(), description: String::new(), tags: String::new(), path: PathBuf::new() }),
+            Page::Soundboard => soundboard::allowed(state, guild_id).is_ok(),
             Page::Widget => ok(AccountCommand::SetWidget { guild_id, enabled: false, channel_id: None }),
             Page::Template => ok(AccountCommand::CreateTemplate { guild_id, name: String::new(), description: String::new() }),
             Page::Integrations => integrations::allowed(state, guild_id).is_ok(),
@@ -167,6 +172,8 @@ pub struct ServerSettingsUi {
     vanity_asked: bool,
     /// Stickers: the one being added or edited.
     sticker: stickers::Draft,
+    /// Soundboard: the sound being added or edited.
+    sound: soundboard::Draft,
     /// Widget: the unsaved edits.
     widget: widget::Draft,
     /// Server template: the form of a new one.
@@ -269,6 +276,7 @@ fn enter(cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
         }
         Page::Overview | Page::Safety => fetch_config(cx, guild_id),
         Page::Stickers => stickers::fetch(cx, guild_id),
+        Page::Soundboard => soundboard::fetch(cx, guild_id),
         Page::Emoji => fetch_emoji_roles(cx, guild_id),
         Page::Widget => widget::fetch(cx, guild_id),
         Page::Template => template::fetch(cx, guild_id),
@@ -428,6 +436,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
             Page::Role(r) => role_editor(ui, cx, guild_id, r),
             Page::Emoji => emoji(ui, cx, guild_id),
             Page::Stickers => stickers::stickers(ui, cx, guild_id),
+            Page::Soundboard => soundboard::soundboard(ui, cx, guild_id),
             Page::Widget => widget::widget(ui, cx, guild_id),
             Page::Template => template::template(ui, cx, guild_id),
             Page::Integrations => integrations::integrations(ui, cx, guild_id),
@@ -630,6 +639,7 @@ mod integrations;
 mod members;
 mod overview;
 mod roles;
+mod soundboard;
 mod stickers;
 mod template;
 mod webhooks;
@@ -654,6 +664,9 @@ mod tests {
         assert_eq!(Page::from_name("Safety Setup"), Some(Page::Safety));
         assert_eq!(Page::from_name("server template"), Some(Page::Template));
         assert_eq!(Page::from_name("widget"), Some(Page::Widget));
+        assert_eq!(Page::from_name("soundboard"), Some(Page::Soundboard));
+        assert_eq!(Page::from_name("integrations"), Some(Page::Integrations));
+        assert_eq!(Page::from_name("webhooks"), Some(Page::Webhooks));
         assert_eq!(Page::from_name("role-42"), Some(Page::Role(Id(42))));
         assert_eq!(Page::from_name("channel-7"), Some(Page::Channel(Id(7))));
         assert_eq!(Page::from_name(""), None);
