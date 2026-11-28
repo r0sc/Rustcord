@@ -2643,6 +2643,7 @@ pub(super) fn overlay_open(ctx: &egui::Context, cx: &UiCx<'_>) -> bool {
         || egui::Popup::is_any_open(ctx)
         || composer::emoji_picker_open(ctx)
         || cx.view.modal == Some(super::Modal::Media)
+        || header::topic_open(ctx)
 }
 
 fn reactions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg: &Message, hovered: bool) {

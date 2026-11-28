@@ -61,10 +61,66 @@ fn dm_status(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user: Id, tools_w:
     hover.on_hover_text(tip);
 }
 
+fn topic_id() -> egui::Id {
+    egui::Id::unique("rc_topic_open")
+}
+
+/// The topic dialog is open (Esc closes it and nothing else).
+pub(super) fn topic_open(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<Id>(topic_id())).is_some()
+}
+
+/// `RUSTCORD_MSG_DEMO=topic` (offline only): the open channel gets a long topic with a link and
+/// markdown, and its dialog opens (once per run).
+fn topic_demo(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if !crate::config::offline_mode() || !super::demo("topic") {
+        return;
+    }
+    ONCE.call_once(|| {
+        if let Some(c) = cx.state.channels.get_mut(&ch) {
+            c.topic = Some("**Welcome!** Talk about anything Rust.
+Read the [book](https://doc.rust-lang.org/book/) first, rules at https://www.rust-lang.org/policies - be kind, no spoilers for the _next_ release.
+- Questions go in #help
+- Show-and-tell in #showcase
+More lines so the dialog has to scroll: one, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve, thirteen.".into());
+        }
+        ctx.data_mut(|d| d.insert_temp(topic_id(), ch));
+    });
+}
+
+/// The whole topic of the open channel, as markdown with working links, in a dialog.
+fn topic_dialog(ctx: &egui::Context, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, name: &str, topic: &str) {
+    if ctx.data(|d| d.get_temp::<Id>(topic_id())) != Some(ch) {
+        ctx.data_mut(|d| d.remove_temp::<Id>(topic_id()));
+        return;
+    }
+    let guild_id = cx.state.channels.get(&ch).and_then(|c| c.guild_id);
+    let frame = Frame::popup(&ctx.global_style()).fill(pal.surface).corner_radius(pal.card_radius()).inner_margin(Margin::same(24));
+    let id = egui::Id::unique("rc_topic_dialog");
+    let resp = super::super::motion::modal(ctx, egui::Modal::default_area(id), frame, pal.tk.scrim, |ui| {
+        ui.set_width(460.0);
+        ui.label(RichText::new(format!("#{name}")).family(bold_family()).size(pal.size + 3.0).color(pal.text));
+        ui.label(RichText::new("Channel topic").color(pal.muted));
+        ui.add_space(8.0);
+        egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
+            let opts = MdOpts { guild_id, mentions: &[], id_salt: Id(ch.0 ^ 0x70), color: None, highlight: &[], bg: None };
+            markdown::render(ui, cx, topic, &opts);
+        });
+        ui.add_space(8.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| button(ui, pal, Btn::Secondary, "Close", true).clicked()).inner
+    });
+    if resp.inner || resp.should_close() {
+        ctx.data_mut(|d| d.remove_temp::<Id>(topic_id()));
+        ctx.request_repaint();
+    }
+}
+
 pub fn chat_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     view_as_bar(ui, cx);
     let Some(ch) = cx.state.selected_channel.filter(|_| !cx.view.settings_open) else { return };
     super::super::friends::demo_wave(cx.state, ch);
+    topic_demo(ui.ctx(), cx, ch);
     let Some(channel) = cx.state.channels.get(&ch) else { return };
     let (kind, topic) = (channel.kind, channel.topic.clone().unwrap_or_default());
     let dm_user = channel.recipient_ids.first().copied().filter(|_| kind == channel_type::DM);
@@ -127,7 +183,12 @@ pub fn chat_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
                     ui.scope(|ui| {
                         ui.set_max_width(w);
                         let text = RichText::new(first).size(pal.ui()).color(pal.muted);
-                        ui.add(Label::new(text).selectable(false).truncate()).on_hover_text(topic);
+                        // A click reads it in full (`topic_dialog`).
+                        let r = ui.add(Label::new(text).selectable(false).truncate().sense(Sense::click())).on_hover_cursor(CursorIcon::PointingHand).on_hover_text(topic);
+                        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Channel topic"));
+                        if r.clicked() {
+                            ui.ctx().data_mut(|d| d.insert_temp(topic_id(), ch));
+                        }
                     });
                 }
                 if let Some(u) = dm_user.filter(|_| first.is_empty() && ui.available_width() > tools_w + 80.0) {
@@ -162,6 +223,7 @@ pub fn chat_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         });
     let r = panel.response.rect;
     ui.painter().hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, pal.tk.rule));
+    topic_dialog(ui.ctx(), cx, pal, ch, name, topic);
 }
 
 #[cfg(test)]
