@@ -17,6 +17,8 @@ use serde_json::{Value, json};
 
 mod events;
 pub use events::{Cover, EventDraft, check_draft};
+mod applicant;
+pub use applicant::{JoinRequest, JoinStatus};
 mod guide;
 pub use guide::{Guide, GuideItem, WelcomeMessage};
 mod onboarding;

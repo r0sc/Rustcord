@@ -5,9 +5,11 @@
 //! server (discoverable), Apply to join (applications open; the form is
 //! `server_menu::join_application_modal`), or none (invite only, private). Join and apply are
 //! sent only on their click; a captcha Discord asks for is shown for the user to solve (`captcha`), never solved
-//! or skipped by Rustcord.
+//! or skipped by Rustcord. Under Apply to join and Application sent the applicant's side
+//! (`applicant`): Check status, Withdraw application, Apply again, each one click.
 //! OWNERSHIP: profile engineer.
 
+mod applicant;
 pub mod captcha;
 pub mod invite;
 
@@ -294,8 +296,8 @@ pub(in crate::ui) fn action(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, g: 
         })
         .inner
         .clicked();
-    if which == Cta::Applied {
-        ui.label(RichText::new("The server's moderators will review it.").size(pal.meta()).color(pal.muted));
+    if matches!(which, Cta::Applied | Cta::Apply) {
+        applicant::section(ui, cx, pal, g, which == Cta::Applied);
     }
     for op in [join, apply] {
         if let Some(OpState::Failed(e)) = op {

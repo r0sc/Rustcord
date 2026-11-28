@@ -12,6 +12,8 @@ use std::sync::{Mutex, PoisonError};
 
 mod events;
 pub use events::{EventChange, EventsSlot, can_create_events, can_manage_event};
+mod applicant;
+pub use applicant::JoinStatusSlot;
 mod guide;
 pub use guide::GuideSlot;
 mod onboarding;
@@ -89,6 +91,10 @@ pub enum CommunityCommand {
     SaveOnboarding { guild_id: Id, body: serde_json::Value, reply: Reply },
     /// Load a server's Server guide (a click on its entry).
     Guide { guild_id: Id, slot: GuideSlot },
+    /// Where my application to a server stands (a click on Check status on its card).
+    JoinStatus { guild_id: Id, slot: JoinStatusSlot },
+    /// Take my application back (a click on Withdraw); `reply` says how it ended.
+    WithdrawJoin { guild_id: Id, reply: Reply },
 }
 
 /// Writes the answer of a request into the `reply` the UI waits on and wakes it.
@@ -198,6 +204,22 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
             let wake = sink.clone();
             rest(session, sink, move |api| async move { api.onboarding_answers(guild_id).await }, move |r| {
                 put(&slot, |v| v.answers = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::JoinStatus { guild_id, slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.join_request_status(guild_id).await }, move |r| {
+                put(&slot, |v| *v = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::WithdrawJoin { guild_id, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.withdraw_join_request(guild_id).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r));
                 wake.wake();
                 None
             });
@@ -320,7 +342,7 @@ impl CommunityCommand {
             C::ModView { guild_id, .. } => can_mod_view(s, *guild_id),
             C::SaveEvent { guild_id, old, .. } => events::can_save(s, *guild_id, old.as_ref().map(|e| e.id)),
             C::ChangeEvent { guild_id, event_id, .. } => events::can_save(s, *guild_id, Some(*event_id)),
-            C::InviteFriend { .. } | C::Events { .. } | C::Interested { .. } | C::Onboarding { .. } | C::SaveOnboarding { .. } | C::Guide { .. } => Ok(()),
+            C::InviteFriend { .. } | C::Events { .. } | C::Interested { .. } | C::Onboarding { .. } | C::SaveOnboarding { .. } | C::Guide { .. } | C::JoinStatus { .. } | C::WithdrawJoin { .. } => Ok(()),
         }
     }
 }
