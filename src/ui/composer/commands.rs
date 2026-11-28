@@ -1,0 +1,487 @@
+//! The slash command picker: typing `/` at the start of the box lists the commands usable in
+//! this channel (the channel's index plus my own apps), filtered as you type with skipped letters
+//! allowed (`/r a` finds `/role add`), a rail of app icons down the left to narrow the list to
+//! one app, Up / Down / Tab / Enter / Esc like the other pickers. Commands I may not run (member
+//! permissions, where the app allows them, age-restricted outside an age-restricted channel)
+//! are left out. Picking one writes `/name ` into the box.
+//! OWNERSHIP: composer engineer.
+
+use super::{AC_HEADER_H, AC_ROW_H};
+use crate::api::cdn;
+use crate::backend::{ChatCommand, Command, IndexApp, Slash};
+use crate::model::{perm, Id};
+use crate::state::AppState;
+use crate::ui::messages::{small_button, Pal};
+use crate::ui::{avatar_at, one_line, UiCx};
+use egui::text::{CCursor, CCursorRange};
+use egui::{pos2, vec2, Align2, FontId, Frame, Margin, Order, Rect, ScrollArea, Sense, Stroke, UiBuilder, Vec2};
+
+/// Rows listed at most; a big server has thousands and nobody scrolls that far.
+const MAX_HITS: usize = 80;
+/// The width of the app rail.
+const RAIL_W: f32 = 44.0;
+const APP_ICON: f32 = 28.0;
+/// An app's heading in the list.
+const APP_HEAD_H: f32 = 24.0;
+
+/// Where the box is, for the rules of what may run there.
+#[derive(Debug, Default)]
+pub(super) struct Place {
+    guild: bool,
+    perms: u64,
+    nsfw: bool,
+    /// "Allow age-restricted app commands in DMs" (a synced setting).
+    nsfw_in_dms: bool,
+    /// The one other person of a 1:1 DM.
+    dm_with: Option<Id>,
+}
+
+impl Place {
+    pub(super) fn of(state: &AppState, ch: Id) -> Self {
+        let Some(c) = state.channels.get(&ch) else { return Self::default() };
+        // A thread is as age-restricted as the channel it hangs from.
+        let nsfw = c.nsfw || c.parent_id.and_then(|p| state.channels.get(&p)).is_some_and(|p| p.nsfw);
+        Self {
+            guild: c.guild_id.is_some(),
+            perms: state.channel_permissions(ch),
+            nsfw,
+            nsfw_in_dms: state.account.settings.proto_varint(6, &[23], true) == Some(1),
+            dm_with: (c.kind == crate::model::channel_type::DM).then(|| c.recipient_ids.first().copied()).flatten(),
+        }
+    }
+
+    fn allows(&self, c: &Slash, app: Option<&IndexApp>) -> bool {
+        if self.guild {
+            let in_servers = c.contexts.as_ref().is_none_or(|x| x.contains(&0));
+            // Needed permissions; "0" means administrators only (Discord's own meaning).
+            let may = c.needs.is_none_or(|n| self.perms & perm::ADMINISTRATOR != 0 || (n != 0 && self.perms & n == n));
+            in_servers && may && (!c.nsfw || self.nsfw)
+        } else {
+            let in_dms = match &c.contexts {
+                Some(x) => x.contains(&2) || (x.contains(&1) && self.dm_with.is_some_and(|u| app.and_then(|a| a.bot_id).is_none_or(|b| b == u))),
+                None => c.dm_permission,
+            };
+            in_dms && (!c.nsfw || self.nsfw_in_dms || self.nsfw)
+        }
+    }
+}
+
+/// One listed command with its app.
+#[derive(Debug, Clone)]
+pub(super) struct Hit {
+    pub slash: Slash,
+    pub app: Option<IndexApp>,
+}
+
+/// The text after the `/` while the box holds a command being named: a draft that starts with
+/// `/` on one line, nothing but a name (and its subcommands) so far.
+pub(super) fn query(draft: &str) -> Option<&str> {
+    let q = draft.strip_prefix('/')?;
+    (!q.starts_with(char::is_whitespace) && !q.contains('\n') && !q.starts_with('/')).then_some(q)
+}
+
+/// 0 equal, 1 prefix, 2+ the letters of `t` appear in order in `cand` (the skipped ones cost).
+fn token_score(t: &str, cand: &str) -> Option<u32> {
+    let c = cand.to_lowercase();
+    if c == t {
+        return Some(0);
+    }
+    if c.starts_with(t) {
+        return Some(1);
+    }
+    let mut rest = c.chars();
+    t.chars().all(|ch| rest.any(|x| x == ch)).then(|| 2 + (c.chars().count().saturating_sub(t.chars().count()) as u32).min(30))
+}
+
+/// How well `c` fits the typed words (lower is better); None when it does not. Words line up with
+/// the command's own words: `r a` is `role add`. A space after the words asks for what comes next.
+fn fit(c: &Slash, words: &[String], trailing_space: bool) -> Option<u32> {
+    let (n, k) = (c.path.len(), words.len());
+    if trailing_space && !(k < n && words.iter().enumerate().all(|(i, w)| token_score(w, &c.shown[i]) == Some(0) || token_score(w, &c.path[i]) == Some(0))) {
+        return None;
+    }
+    if k > n {
+        return None;
+    }
+    let mut total = (n - k) as u32;
+    for (i, w) in words.iter().enumerate() {
+        total += token_score(w, &c.shown[i]).into_iter().chain(token_score(w, &c.path[i])).min()? * 4;
+    }
+    Some(total)
+}
+
+/// The commands that fit `typed` here, best first and grouped by app (an app's best fit decides
+/// where its group goes), plus every app that has a hit (the rail; `only` narrows the list, not
+/// the rail).
+pub(super) fn hits(state: &AppState, ch: Id, typed: &str, only: Option<Id>) -> (Vec<Hit>, Vec<IndexApp>) {
+    let place = Place::of(state, ch);
+    let words: Vec<String> = typed.split_whitespace().map(str::to_lowercase).collect();
+    let trailing = typed.ends_with(char::is_whitespace);
+    let mut found: Vec<(u32, Hit)> = Vec::new();
+    for index in state.channel_commands(ch).ready {
+        for c in &index.commands {
+            let app = index.app(c.app);
+            if !place.allows(c, app) || found.iter().any(|(_, h)| h.slash.id == c.id && h.slash.path == c.path) {
+                continue;
+            }
+            if let Some(score) = fit(c, &words, trailing) {
+                found.push((score, Hit { slash: c.clone(), app: app.cloned() }));
+            }
+        }
+    }
+    found.sort_by_cached_key(|(score, h)| (*score, h.slash.path.len(), h.slash.display()));
+    let mut order: Vec<Id> = Vec::new();
+    for (_, h) in &found {
+        if !order.contains(&h.slash.app) {
+            order.push(h.slash.app);
+        }
+    }
+    let rail = order.iter().map(|id| found.iter().find(|(_, h)| h.slash.app == *id).and_then(|(_, h)| h.app.clone()).unwrap_or(IndexApp { id: *id, ..Default::default() })).collect();
+    let mut out: Vec<Hit> = found.into_iter().map(|(_, h)| h).filter(|h| only.is_none_or(|a| a == h.slash.app)).collect();
+    out.sort_by_key(|h| order.iter().position(|id| *id == h.slash.app));
+    out.truncate(MAX_HITS);
+    (out, rail)
+}
+
+/// What the popup says when it has no commands to list.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Status {
+    Loading,
+    Failed,
+    /// Nothing usable in this channel at all (shown for a bare `/` only).
+    Empty,
+}
+
+/// Why the list is empty, if that is worth a popup: still loading, failed, or (for a bare `/`)
+/// genuinely nothing. A typed name that matches nothing says nothing, so `/shrug` keeps working.
+pub(super) fn status(state: &AppState, ch: Id, typed: &str) -> Option<Status> {
+    if typed.contains(char::is_whitespace) || typed.contains('/') {
+        return None;
+    }
+    let c = state.channel_commands(ch);
+    if c.loading {
+        Some(Status::Loading)
+    } else if c.failed.is_some() {
+        Some(Status::Failed)
+    } else {
+        (typed.is_empty() && !c.ready.is_empty()).then_some(Status::Empty)
+    }
+}
+
+/// The app the rail narrows the list to (per box; temp memory, gone with the session).
+fn filter_id(edit_id: egui::Id) -> egui::Id {
+    edit_id.with("slash_app")
+}
+
+pub(super) fn app_filter(ctx: &egui::Context, edit_id: egui::Id) -> Option<Id> {
+    ctx.data(|d| d.get_temp::<Option<Id>>(filter_id(edit_id))).flatten()
+}
+
+/// The box holds `/name ` and the cursor behind it.
+pub(super) fn accept(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, edit_id: egui::Id, hit: &Hit) {
+    let text = format!("{} ", hit.slash.display());
+    let at = text.chars().count();
+    *cx.view.drafts.entry(ch).or_default() = text;
+    let mut state = egui::text_edit::TextEditState::load(ctx, edit_id).unwrap_or_default();
+    state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));
+    state.store(ctx, edit_id);
+    ctx.memory_mut(|m| m.request_focus(edit_id));
+    ctx.data_mut(|d| d.insert_temp(filter_id(edit_id), None::<Id>));
+    ctx.request_repaint();
+}
+
+/// What the user did in the popup this pass.
+#[derive(Default)]
+pub(super) struct Out {
+    pub pick: Option<usize>,
+    pub retry: bool,
+}
+
+/// Everything the popup shows.
+pub(super) struct View<'a> {
+    pub typed: &'a str,
+    pub hits: &'a [Hit],
+    pub rail: &'a [IndexApp],
+    pub status: Option<Status>,
+    pub only: Option<Id>,
+    /// The arrow keys moved the selection: scroll it into view.
+    pub reveal: bool,
+}
+
+/// The popup above the box (`anchor`), as wide as the box: header, the app rail and the list.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn popup(ctx: &egui::Context, cx: &mut UiCx<'_>, pal: &Pal, id: egui::Id, edit_id: egui::Id, anchor: Rect, max_h: f32, v: &View<'_>, selected: &mut usize) -> Out {
+    let frame = Frame::popup(&ctx.global_style()).fill(pal.tk.raised).stroke(Stroke::new(1.0, pal.tk.rule)).corner_radius(pal.card_radius()).inner_margin(Margin::same(8));
+    let margin = frame.total_margin().sum();
+    let mut out = Out::default();
+    let mut only = v.only;
+    egui::Area::new(id).order(Order::Foreground).fixed_pos(anchor.left_top() - vec2(0.0, 8.0)).pivot(Align2::LEFT_BOTTOM).fade_in(false).show(ctx, |ui| {
+        crate::ui::motion::own(ctx, ui.layer_id());
+        frame.show(ui, |ui| {
+            let w = anchor.width() - margin.x;
+            ui.set_width(w);
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            let title = if v.typed.is_empty() { "Commands".to_owned() } else { format!("Commands matching /{}", v.typed.trim_end()) };
+            let (head, _) = ui.allocate_exact_size(vec2(w, AC_HEADER_H), Sense::hover());
+            let font = FontId::new(pal.label(), crate::theme::semibold_family());
+            ui.painter().text(pos2(head.left() + 8.0, head.center().y - 2.0), Align2::LEFT_CENTER, title, font, pal.muted);
+            if v.hits.is_empty() {
+                out.retry = message(ui, pal, w, v.status.as_ref());
+                return;
+            }
+            // Headings and rows, in list order: a heading wherever the app changes.
+            let heads = v.hits.iter().enumerate().filter(|(i, h)| *i == 0 || v.hits[i - 1].slash.app != h.slash.app).count();
+            let content_h = v.hits.len() as f32 * AC_ROW_H + heads as f32 * APP_HEAD_H;
+            let list_h = content_h.min((max_h - margin.y - AC_HEADER_H).max(AC_ROW_H + APP_HEAD_H));
+            let (area, _) = ui.allocate_exact_size(vec2(w, list_h), Sense::hover());
+            let down = egui::Layout::top_down(egui::Align::Min);
+            let mut left = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(area.min, vec2(RAIL_W, list_h))).layout(down));
+            rail(&mut left, cx, pal, v.rail, &mut only, list_h);
+            let w = w - RAIL_W;
+            let mut right = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(area.min + vec2(RAIL_W, 0.0), vec2(w, list_h))).layout(down));
+            let ui = &mut right;
+            let moving = ui.input(|i| i.pointer.is_moving());
+            let hot = ui.visuals().widgets.hovered.weak_bg_fill;
+            ScrollArea::vertical().id_salt("rc_slash_list").max_height(list_h).auto_shrink([false, true]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                for (i, h) in v.hits.iter().enumerate() {
+                    if i == 0 || v.hits[i - 1].slash.app != h.slash.app {
+                        app_heading(ui, pal, w, h);
+                    }
+                    let (rect, resp) = ui.allocate_exact_size(vec2(w, AC_ROW_H), Sense::click());
+                    let name = h.slash.display();
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, i == *selected, &name));
+                    if resp.hovered() && moving {
+                        *selected = i;
+                    }
+                    if resp.clicked() {
+                        out.pick = Some(i);
+                    }
+                    let on = i == *selected;
+                    if on && v.reveal {
+                        resp.scroll_to_me(None);
+                    }
+                    if ui.is_rect_visible(rect) {
+                        let fill = if on { hot } else { pal.tk.raised };
+                        ui.painter().rect_filled(rect, pal.radius, fill);
+                        command_row(ui, pal, h, rect, &name);
+                    }
+                }
+            });
+        });
+    });
+    if only != v.only {
+        ctx.data_mut(|d| d.insert_temp(filter_id(edit_id), only));
+        *selected = 0;
+        ctx.request_repaint();
+    }
+    out
+}
+
+/// One line of text where the list would be; true when its "Try again" was clicked.
+fn message(ui: &mut egui::Ui, pal: &Pal, w: f32, status: Option<&Status>) -> bool {
+    let (rect, _) = ui.allocate_exact_size(vec2(w, AC_ROW_H + 8.0), Sense::hover());
+    let text = match status {
+        Some(Status::Loading) => "Loading commands…",
+        Some(Status::Failed) => "Couldn't load the commands.",
+        _ => "No app commands here. Add an app to this server to use its commands.",
+    };
+    let g = one_line(ui, text, FontId::proportional(pal.size), pal.muted, w - 24.0 - if matches!(status, Some(Status::Failed)) { 96.0 } else { 0.0 });
+    let end = rect.left() + 8.0 + g.size().x;
+    ui.painter().galley(pos2(rect.left() + 8.0, rect.center().y - g.size().y / 2.0), g, pal.muted);
+    if matches!(status, Some(Status::Failed)) {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(end + 12.0, rect.center().y - 12.0), vec2(90.0, 24.0))));
+        return small_button(&mut child, pal, "Try again", pal.text).clicked();
+    }
+    false
+}
+
+/// The rail: one icon per app with hits; a click narrows the list to that app, a second shows all.
+fn rail(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, apps: &[IndexApp], only: &mut Option<Id>, height: f32) {
+    ScrollArea::vertical().id_salt("rc_slash_rail").max_height(height).auto_shrink([false, false]).show(ui, |ui| {
+        ui.set_width(RAIL_W);
+        for app in apps {
+            let (rect, resp) = ui.allocate_exact_size(vec2(RAIL_W, APP_ICON + 8.0), Sense::click());
+            let name = if app.name.is_empty() { "App" } else { app.name.as_str() };
+            let on = *only == Some(app.id);
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
+            let resp = resp.on_hover_text(if on { format!("{name}: show all apps") } else { format!("Only {name}") });
+            if resp.clicked() {
+                *only = if on { None } else { Some(app.id) };
+            }
+            let icon = Rect::from_center_size(rect.center(), Vec2::splat(APP_ICON));
+            if ui.is_rect_visible(rect) {
+                app_icon(ui, cx, pal, app, icon);
+                if on || resp.hovered() {
+                    let color = if on { pal.tk.focus } else { pal.tk.edge };
+                    ui.painter().circle_stroke(icon.center(), APP_ICON / 2.0 + 2.0, Stroke::new(2.0, color));
+                }
+            }
+        }
+    });
+}
+
+/// The app's picture, or its first letter on a quiet disc.
+fn app_icon(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, app: &IndexApp, rect: Rect) {
+    match app.icon.as_deref().and_then(|h| cdn::app_icon_url(app.id, h, 64)) {
+        Some(url) => avatar_at(ui, cx.images, &url, rect, false, 1.0),
+        None => {
+            ui.painter().circle_filled(rect.center(), rect.width() / 2.0, pal.tk.selected);
+            let letter = app.name.chars().next().map_or('?', |c| c.to_ascii_uppercase()).to_string();
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, letter, FontId::new(pal.size, crate::theme::semibold_family()), pal.muted);
+        }
+    }
+}
+
+fn app_heading(ui: &mut egui::Ui, pal: &Pal, w: f32, h: &Hit) {
+    let (rect, _) = ui.allocate_exact_size(vec2(w, APP_HEAD_H), Sense::hover());
+    let name = h.app.as_ref().map(|a| a.name.as_str()).filter(|n| !n.is_empty()).unwrap_or("App");
+    let g = one_line(ui, name, FontId::new(pal.meta(), crate::theme::semibold_family()), pal.muted, w - 24.0);
+    ui.painter().galley(pos2(rect.left() + 12.0, rect.center().y - g.size().y / 2.0 + 2.0), g, pal.muted);
+}
+
+/// `/name`, the options it needs as `<name>` and the description on the right.
+fn command_row(ui: &mut egui::Ui, pal: &Pal, h: &Hit, rect: Rect, name: &str) {
+    let x = rect.left() + 12.0;
+    let semibold = FontId::new(pal.size, crate::theme::semibold_family());
+    let max_name = rect.width() * 0.5;
+    let g = one_line(ui, name, semibold, pal.text, max_name);
+    let mut end = x + g.size().x;
+    let at = pos2(x, rect.center().y - g.size().y / 2.0);
+    ui.painter().galley(at, g, pal.text);
+    if !h.slash.required.is_empty() {
+        let hint = h.slash.required.iter().map(|o| format!("<{o}>")).collect::<Vec<_>>().join(" ");
+        let g = one_line(ui, hint, FontId::proportional(pal.meta()), pal.muted, (rect.width() * 0.3).max(40.0));
+        ui.painter().galley(pos2(end + 8.0, rect.center().y - g.size().y / 2.0), g.clone(), pal.muted);
+        end += 8.0 + g.size().x;
+    }
+    let room = rect.right() - 12.0 - end - 16.0;
+    if room > 40.0 && !h.slash.description.is_empty() {
+        let g = one_line(ui, h.slash.description.clone(), FontId::proportional(pal.meta()), pal.muted, room);
+        ui.painter().galley(pos2(rect.right() - 12.0 - g.size().x, rect.center().y - g.size().y / 2.0), g, pal.muted);
+    }
+}
+
+/// The index fetches this pass asks for: one request per scope the cache lacks.
+pub(super) fn fetch(cx: &mut UiCx<'_>, ch: Id, retry: bool) {
+    let scopes = if retry { cx.state.retry_command_index(ch) } else { cx.state.want_command_index(ch) };
+    for scope in scopes {
+        cx.cmd.send(Command::Chat(ChatCommand::FetchCommandIndex { scope }));
+    }
+}
+
+/// Offline demo: an index with a few apps and commands for the open channel's server (the
+/// `slash*` hooks, test-only); `slash-loading` and `slash-failed` leave it unanswered or failed.
+pub(super) fn demo_index(state: &mut AppState, ch: Id, hook: &str) {
+    use crate::backend::{CommandIndex, IndexScope};
+    let cmd = |id: u64, app: u64, path: &[&str], description: &str, required: &[&str]| Slash {
+        id: Id(id),
+        app: Id(app),
+        path: path.iter().map(|s| (*s).to_owned()).collect(),
+        shown: path.iter().map(|s| (*s).to_owned()).collect(),
+        description: description.into(),
+        required: required.iter().map(|s| (*s).to_owned()).collect(),
+        dm_permission: true,
+        ..Default::default()
+    };
+    let app = |id: u64, name: &str| IndexApp { id: Id(id), name: name.into(), icon: None, bot_id: None };
+    let index = CommandIndex {
+        commands: vec![
+            cmd(1, 10, &["role", "add"], "Give a member a role", &["member", "role"]),
+            cmd(2, 10, &["role", "remove"], "Take a role from a member", &["member", "role"]),
+            cmd(3, 10, &["warn"], "Warn a member and keep the note", &["member"]),
+            cmd(4, 20, &["poll"], "Start a quick poll in this channel", &["question"]),
+            cmd(5, 20, &["remind"], "Remind you of something later", &["when", "what"]),
+            cmd(6, 30, &["help"], "Show what this app can do", &[]),
+        ],
+        apps: vec![app(10, "Guardian"), app(20, "Quickies"), app(30, "Helper")],
+    };
+    for scope in state.command_scopes(ch) {
+        match hook {
+            "slash-loading" => drop(state.want_command_index(ch)),
+            "slash-failed" => state.apply_command_index(scope, Err("offline".into())),
+            _ => state.apply_command_index(scope, Ok(std::sync::Arc::new(if scope == IndexScope::User { CommandIndex::default() } else { index.clone() }))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn slash(id: u64, app: u64, path: &[&str]) -> Slash {
+        let p: Vec<String> = path.iter().map(|s| (*s).to_owned()).collect();
+        Slash { id: Id(id), app: Id(app), shown: p.clone(), path: p, dm_permission: true, ..Default::default() }
+    }
+
+    fn words(s: &str) -> Vec<String> {
+        s.split_whitespace().map(str::to_lowercase).collect()
+    }
+
+    #[test]
+    fn only_a_command_being_named_opens_the_picker() {
+        assert_eq!(query("/"), Some(""));
+        assert_eq!(query("/ro"), Some("ro"));
+        assert_eq!(query("/role add "), Some("role add "));
+        for no in ["", "hi /ro", "/ x", "//x", "/a\nb", " /x"] {
+            assert_eq!(query(no), None, "{no:?}");
+        }
+    }
+
+    #[test]
+    fn skipped_letters_and_word_positions_match() {
+        let c = slash(1, 1, &["role", "add"]);
+        let score = |q: &str| fit(&c, &words(q), q.ends_with(' '));
+        assert!(score("").is_some() && score("ro").is_some() && score("r a").is_some() && score("rl ad").is_some());
+        assert!(score("add").is_none(), "words line up with the command's words: `add` is not its first word");
+        assert!(score("role add x").is_none(), "more words than the command has");
+        assert!(score("role ").is_some(), "a space asks for the subcommands");
+        assert!(score("role add ").is_none(), "a finished command lists nothing, so the text goes on to its options");
+        assert!(score("z").is_none());
+        assert!(score("role") < score("rl"), "prefixes beat skipped letters");
+        assert!(fit(&slash(2, 1, &["role"]), &words("ro"), false) < score("ro"), "a shorter command first on a tie");
+    }
+
+    #[test]
+    fn a_translated_name_matches_by_both_names() {
+        let mut c = slash(1, 1, &["joke"]);
+        c.shown = vec!["witz".into()];
+        assert!(fit(&c, &words("wi"), false).is_some() && fit(&c, &words("jo"), false).is_some());
+        assert_eq!(c.display(), "/witz");
+    }
+
+    #[test]
+    fn permissions_contexts_and_age_limits_hide_commands() {
+        let admin = Place { guild: true, perms: perm::ADMINISTRATOR, ..Default::default() };
+        let member = Place { guild: true, perms: perm::SEND_MESSAGES, ..Default::default() };
+        let mut c = slash(1, 1, &["ban"]);
+        assert!(member.allows(&c, None), "no requirement: everyone");
+        c.needs = Some(perm::BAN_MEMBERS);
+        assert!(!member.allows(&c, None) && admin.allows(&c, None));
+        assert!(Place { guild: true, perms: perm::BAN_MEMBERS, ..Default::default() }.allows(&c, None));
+        c.needs = Some(0);
+        assert!(!Place { guild: true, perms: perm::ALL & !perm::ADMINISTRATOR, ..Default::default() }.allows(&c, None), "zero is administrators only");
+        assert!(admin.allows(&c, None));
+        c.needs = None;
+        c.contexts = Some(vec![1, 2]);
+        assert!(!member.allows(&c, None), "an app that is not for servers");
+        c.contexts = None;
+        c.nsfw = true;
+        assert!(!member.allows(&c, None) && Place { nsfw: true, ..member }.allows(&c, None), "age-restricted: only in an age-restricted channel");
+
+        let dm = Place { dm_with: Some(Id(9)), ..Default::default() };
+        let mut d = slash(2, 1, &["hi"]);
+        assert!(dm.allows(&d, None));
+        d.dm_permission = false;
+        assert!(!dm.allows(&d, None), "the older flag");
+        d.contexts = Some(vec![1]);
+        let bot = IndexApp { id: Id(1), bot_id: Some(Id(9)), ..Default::default() };
+        let other = IndexApp { id: Id(1), bot_id: Some(Id(8)), ..Default::default() };
+        assert!(dm.allows(&d, Some(&bot)) && !dm.allows(&d, Some(&other)), "context 1 is the DM with that app's bot");
+        assert!(!Place::default().allows(&d, Some(&bot)), "and not a group DM");
+        d.contexts = Some(vec![2]);
+        assert!(Place::default().allows(&d, None), "context 2: any DM");
+        d.nsfw = true;
+        assert!(!dm.allows(&d, None) && Place { nsfw_in_dms: true, ..dm }.allows(&d, None), "age-restricted in DMs follows the setting");
+    }
+}

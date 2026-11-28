@@ -12,6 +12,9 @@ use crate::model::*;
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
+mod commands;
+pub use commands::CommandState;
+
 /// A typing indicator lasts this long after the last TYPING_START (UD).
 pub const TYPING_TIMEOUT: Duration = Duration::from_secs(10);
 /// Presence entries kept (~150 B each); far above friends + one member list.
@@ -50,6 +53,8 @@ pub struct ChatState {
     /// Marked unread by the user: `mark_read` (automatic acks) skips this channel until the
     /// user opens another channel or sends a message here.
     pub ack_paused: Option<Id>,
+    /// Slash command indexes (`chat/commands.rs`).
+    pub commands: CommandState,
 }
 
 #[derive(Debug, Clone)]
@@ -243,6 +248,7 @@ impl AppState {
                 self.set_my_poll_votes(channel_id, message_id, &restore);
                 return Some(format!("Could not vote: {error}"));
             }
+            E::CommandIndex { scope, result } => self.apply_command_index(scope, result),
             // Answered by the UI (ui/mod.rs).
             E::Forwarded { .. } | E::PollPosted { .. } => {}
         }

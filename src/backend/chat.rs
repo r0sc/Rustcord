@@ -1,6 +1,7 @@
 //! Chat requests, answers and the handler behind `Command::Chat`.
 
 use super::*;
+pub use crate::api::apps::{CommandIndex, IndexApp, IndexScope, Slash};
 
 #[derive(Debug, Clone)]
 pub struct ReplyTo {
@@ -77,6 +78,9 @@ pub enum ChatCommand {
     /// Create a poll: `POST /channels/{c}/messages` with `poll` and no content -> `PollPosted`
     /// (MESSAGE_CREATE brings the poll).
     SendPoll { channel_id: Id, nonce: String, poll: PollDraft },
+    /// The slash command index of a server, a DM or my own apps: `GET …/application-command-index`
+    /// -> `CommandIndex`. Sent when the user types `/` and nothing is cached or loading for it.
+    FetchCommandIndex { scope: IndexScope },
 }
 
 /// A poll as the create dialog sends it: trimmed, empty answers dropped.
@@ -198,6 +202,8 @@ pub enum ChatEvent {
     PollVoters { channel_id: Id, message_id: Id, answer_id: u32, after: Option<Id>, result: Result<Vec<User>, String> },
     /// Answer of `SendPoll`.
     PollPosted { channel_id: Id, result: Result<(), String> },
+    /// Answer of `FetchCommandIndex`.
+    CommandIndex { scope: IndexScope, result: Result<std::sync::Arc<CommandIndex>, String> },
 }
 
 
@@ -390,5 +396,8 @@ pub(super) fn handle_chat(cmd: ChatCommand, session: &mut Option<Session>, sink:
                 move |result| Some(chat_ev(ChatEvent::PollPosted { channel_id, result })),
             );
         }
+        C::FetchCommandIndex { scope } => rest(session, sink, move |api| async move { api.command_index(scope).await }, move |result| {
+            Some(chat_ev(ChatEvent::CommandIndex { scope, result: result.map(std::sync::Arc::new) }))
+        }),
     }
 }

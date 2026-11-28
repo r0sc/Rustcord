@@ -1,5 +1,6 @@
 //! Game detection and activity icons (crate::activity): the detectable-games list and public
-//! application metadata (icons), both GETs the official client makes too, through the limiter.
+//! application metadata (icons), both GETs the official client makes too, through the limiter;
+//! `apps/commands.rs`: the slash command index.
 //!
 //! OWNERSHIP: activities engineer.
 
@@ -8,6 +9,9 @@ use crate::auth::Secret;
 use crate::model::Id;
 use reqwest::{Method, Url};
 use serde::Deserialize;
+
+mod commands;
+pub use commands::{CommandIndex, IndexApp, IndexScope, Slash};
 
 /// Application ids per `/applications/public` request.
 // shortcut: 25 like `/games`; the server's own limit is unconfirmed.

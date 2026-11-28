@@ -9,12 +9,14 @@
 //! the pickers, Ctrl+Shift+U the file dialog. On Enter (`composer/tools.rs`): `@silent ` first sends
 //! without notifications, `+:emoji:` reacts to the last message, `s/old/new` edits mine, emoticons become
 //! emoji (synced setting), over-long text goes out as `message.txt`. Right-click: Cut, Copy, Paste,
-//! Select all (`composer/text_menu.rs`).
+//! Select all (`composer/text_menu.rs`). A draft that is only `/name` opens the slash command picker
+//! (`composer/commands.rs`; the index is fetched once per server, DM and my own apps).
 //! Test hooks (`RUSTCORD_MSG_DEMO`, see `messages::demo`): `attach` (tray with sample files and
 //! an error), `upload` (an upload in flight), `typing` (two people typing), `gif` (GIF tab with
 //! placeholder categories and results), `ac` / `ac-channel` / `ac-emoji` (`@` / `#` / `:`
 //! autocomplete open), `cooldown` (send cooldown), `drop` (the drag-and-drop overlay), `online` (no
-//! "Offline" chip, for README screenshots), `select` (a draft with "brave" selected, for the keys).
+//! "Offline" chip, for README screenshots), `select` (a draft with "brave" selected, for the keys),
+//! `slash` / `slash-fuzzy` / `slash-none` / `slash-loading` / `slash-failed` (the slash picker with a fixture index, or none).
 //! OWNERSHIP: composer engineer.
 
 use super::autocomplete::{self, Row};
@@ -40,6 +42,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod keys;
 pub(in crate::ui) use keys::chat_keys;
+mod commands;
 mod handoff;
 mod text_menu;
 mod tools;
@@ -103,7 +106,7 @@ impl AcState {
     }
 
     /// The rows for `word` after `keys`, and the row Enter/Tab accepted.
-    fn update(&mut self, word: &str, keys: &AcKeys, rows: impl FnOnce() -> Vec<Row>) -> (Vec<Row>, Option<usize>) {
+    fn update<R>(&mut self, word: &str, keys: &AcKeys, rows: impl FnOnce() -> Vec<R>) -> (Vec<R>, Option<usize>) {
         if keys.dismiss {
             self.dismissed = Some(word.to_owned());
         }
@@ -126,6 +129,18 @@ struct AcView {
     rows: Vec<Row>,
     range: std::ops::Range<usize>,
     title: String,
+    accepted: Option<usize>,
+    moved: bool,
+    focused: bool,
+}
+
+/// The open slash picker of this pass (`composer/commands.rs`).
+struct SlashView {
+    typed: String,
+    hits: Vec<commands::Hit>,
+    rail: Vec<crate::backend::IndexApp>,
+    status: Option<commands::Status>,
+    only: Option<Id>,
     accepted: Option<usize>,
     moved: bool,
     focused: bool,
@@ -264,6 +279,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
     let ac_area = ac_id.with("popup");
     let mut ac: AcState = ctx.data(|d| d.get_temp(ac_id)).unwrap_or_default();
     let mut ac_view = None;
+    let mut slash_view = None;
     // One calm card: reply bar, the tray, then the input row.
     let shown = card.show(ui, |ui| {
         // The box's outer top (the content starts inside its 1 px border).
@@ -366,6 +382,25 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
                                     word.clear();
                                 }
                                 let glyph = |s: &str| pickers::drawable(&ctx, s);
+                                // A draft that is just a command's name opens the slash picker instead.
+                                if let Some(typed) = commands::query(draft) {
+                                    let only = commands::app_filter(&ctx, edit_id);
+                                    let mut rail = Vec::new();
+                                    let (hits, accepted) = ac.update(&format!("/{typed}"), &keys, || {
+                                        let (hits, apps) = commands::hits(state, ch, typed, only);
+                                        rail = apps;
+                                        hits
+                                    });
+                                    let status = hits.is_empty().then(|| commands::status(state, ch, typed)).flatten();
+                                    // Only a list takes Enter and Tab; a message ("Loading…") must never swallow a send.
+                                    if status.is_some() && ctx.input(|i| i.key_pressed(Key::Escape)) {
+                                        ac.dismissed = Some(format!("/{typed}"));
+                                    }
+                                    if !hits.is_empty() || (status.is_some() && ac.dismissed.as_deref() != Some(&format!("/{typed}"))) {
+                                        slash_view = Some(SlashView { typed: typed.to_owned(), hits, rail, status, only, accepted, moved: keys.down != keys.up, focused: resp.has_focus() });
+                                    }
+                                    return resp;
+                                }
                                 let (rows, accepted) = ac.update(&word, &keys, || {
                                     if let Some(autocomplete::Trigger::Member(m)) = autocomplete::trigger(&word) {
                                         member_query = Some(m.to_owned());
@@ -410,6 +445,26 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
             ac.selected = 0;
         }
     }
+    if let Some(v) = slash_view {
+        let mut pick = v.accepted;
+        let mut retry = false;
+        if pick.is_none() && v.focused {
+            let max_h = (frame_rect.top() - chat_top - 16.0).max(AC_HEADER_H + AC_ROW_H + 16.0);
+            let view = commands::View { typed: &v.typed, hits: &v.hits, rail: &v.rail, status: v.status, only: v.only, reveal: v.moved };
+            let out = commands::popup(&ctx, cx, &pal, ac_area, edit_id, frame_rect, max_h, &view, &mut ac.selected);
+            (pick, retry) = (out.pick, out.retry);
+            // Only a list takes Enter and Tab; a message ("Loading…") never swallows a send.
+            ac_open = pick.is_none() && !v.hits.is_empty();
+        }
+        if let Some(hit) = pick.and_then(|i| v.hits.get(i)) {
+            commands::accept(&ctx, cx, ch, edit_id, hit);
+            ac.dismissed = None;
+            ac.selected = 0;
+        }
+        if retry {
+            commands::fetch(cx, ch, true);
+        }
+    }
     ac.open = ac_open;
     ctx.data_mut(|d| d.insert_temp(ac_id, ac));
 
@@ -426,6 +481,10 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
     }
     if empty {
         forget_mentions(&ctx, ch);
+    }
+    // `/` typed at the start: the command index of this channel, once (the user's own keystroke).
+    if resp.changed() && cx.view.drafts.get(&ch).is_some_and(|d| commands::query(d).is_some()) {
+        commands::fetch(cx, ch, false);
     }
     if let (Some(q), Some(g)) = (member_query, guild_id) {
         search_members(&ctx, cx, g, q);
@@ -1006,6 +1065,12 @@ fn demo_setup(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id) {
         for (flag, draft) in [("ac", "@"), ("ac-channel", "see #"), ("ac-emoji", "nice :sm")] {
             if demo(flag) {
                 cx.view.drafts.insert(ch, draft.into());
+            }
+        }
+        for (flag, draft) in [("slash", "/"), ("slash-fuzzy", "/r a"), ("slash-none", "/zzz"), ("slash-loading", "/"), ("slash-failed", "/he")] {
+            if demo(flag) {
+                cx.view.drafts.insert(ch, draft.into());
+                commands::demo_index(cx.state, ch, flag);
             }
         }
         if demo("cooldown") {
