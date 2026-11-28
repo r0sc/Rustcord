@@ -1049,6 +1049,8 @@ impl eframe::App for RustcordApp {
             self.selection_effects(ctx);
             // Plugins (CustomIdle): auto-idle, also while minimized.
             crate::plugins::idle::logic(ctx, &self.state, &self.backend.cmd);
+            // A status I set for a time goes back to Online when it is up.
+            user_settings::end_timed_status(ctx, &mut self.state, &self.backend.cmd);
             // My detected game and Rustcord's own presence in op 3, batched app-icon requests.
             crate::activity::logic(&mut self.state, &self.settings, &self.backend.cmd);
             // People who updated from 0.1.4 hear once that Rustcord now shows as their activity.

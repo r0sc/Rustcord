@@ -6,7 +6,7 @@
 use super::{Page, finish_op, op_line, op_state};
 use crate::api::cdn;
 use crate::api::settings_proto::SettingValue;
-use crate::backend::{AccountCommand, ChatCommand, Command, OpKind};
+use crate::backend::{AccountCommand, ChatCommand, Command, CommandSender, OpKind};
 use crate::config::{MAX_STATUS_PRESETS, StatusPreset};
 use crate::model::{CustomStatus, Emoji, UserStatus};
 use crate::state::AppState;
@@ -154,6 +154,58 @@ fn timed(s: UserStatus) -> bool {
 /// The settings-proto write of a timed status: 11.1 and 11.4 (`ends` None = no end).
 fn timed_values(status: UserStatus, ends: Option<u64>) -> Vec<(Vec<u32>, SettingValue)> {
     vec![(vec![1], SettingValue::Str(status.as_str().to_owned())), (vec![4], SettingValue::Fixed64(ends.unwrap_or(0)))]
+}
+
+/// How long Discord is given to end a timed status itself before Rustcord does (UNCONFIRMED
+/// which side does it, docs/FEATURES_NOTES.md §3.1).
+const END_GRACE_MS: u64 = 15_000;
+
+/// The end that Rustcord already acted on (or tried), so a failed write is not repeated every frame.
+static ENDED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// What a timed status needs at `now_ms`: nothing, a wait of this many ms, or to be ended.
+#[derive(Debug, PartialEq)]
+enum Timed {
+    Nothing,
+    Wait(u64),
+    End,
+}
+
+fn timed_step(ends: Option<u64>, now_ms: u64, already: u64) -> Timed {
+    match ends {
+        Some(at) if at != already => match (at + END_GRACE_MS).checked_sub(now_ms) {
+            Some(left) if left > 0 => Timed::Wait(left),
+            _ => Timed::End,
+        },
+        _ => Timed::Nothing,
+    }
+}
+
+/// Called every frame on the main screen. When the time I chose for Idle, Do not disturb or
+/// Invisible is up, I am back to Online: Discord is left `END_GRACE_MS` to do it, then the one
+/// op 3 and the one settings write that carry out my own choice go out (and the status shows
+/// Online at once, like any synced option). Nothing else is ever changed this way.
+pub(in crate::ui) fn end_timed(ctx: &egui::Context, state: &mut AppState, cmd: &CommandSender) {
+    use std::sync::atomic::Ordering;
+    if !state.account.settings.loaded || state.conn != crate::backend::ConnState::Connected {
+        return;
+    }
+    let ends = state.account.settings.status_expires_at_ms();
+    match timed_step(ends, now_ms(), ENDED.load(Ordering::Relaxed)) {
+        Timed::Nothing => {}
+        Timed::Wait(ms) => ctx.request_repaint_after(std::time::Duration::from_millis(ms)),
+        Timed::End => {
+            let write = AccountCommand::SetSetting { top: 11, values: timed_values(UserStatus::Online, None) };
+            if state.account.begin(write.op()) {
+                ENDED.store(ends.unwrap_or(0), Ordering::Relaxed);
+                cmd.send(Command::Chat(ChatCommand::SetStatus { status: UserStatus::Online, afk: false }));
+                if let AccountCommand::SetSetting { top, values } = &write {
+                    state.account.settings.set_local(*top, values);
+                }
+                cmd.send(Command::Account(write));
+            }
+        }
+    }
 }
 
 /// When my timed status ends, if it hasn't yet.
@@ -744,5 +796,33 @@ mod tests {
         s.account.settings.status.custom_status_expires_at_ms = Some(100);
         assert_eq!(current(&s, 99), (s.account.settings.status.custom_status.as_ref(), Some(100)));
         assert_eq!(current(&s, 100), (None, None));
+    }
+
+    #[test]
+    fn a_timed_status_is_ended_once_after_the_grace() {
+        assert_eq!(timed_step(None, 1_000, 0), Timed::Nothing);
+        assert_eq!(timed_step(Some(10_000), 4_000, 0), Timed::Wait(21_000), "waits for the end plus the grace");
+        assert_eq!(timed_step(Some(10_000), 24_999, 0), Timed::Wait(1));
+        assert_eq!(timed_step(Some(10_000), 25_000, 0), Timed::End);
+        assert_eq!(timed_step(Some(10_000), 99_000, 10_000), Timed::Nothing, "already acted on: no second write");
+        assert_eq!(timed_step(Some(70_000), 99_000, 10_000), Timed::End, "a newer timed status is ended too");
+    }
+
+    #[test]
+    fn a_status_whose_time_is_up_goes_back_to_online_once() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let cmd = CommandSender(tx);
+        let mut s = AppState::default();
+        s.conn = crate::backend::ConnState::Connected;
+        s.account.settings.loaded = true;
+        // Do not disturb that ended long ago (the end is a time in the past, unlike the 1_800_000_000_000 above).
+        s.account.settings.set_local(11, &timed_values(UserStatus::Dnd, Some(1_700_000_000_000)));
+        let ctx = egui::Context::default();
+        end_timed(&ctx, &mut s, &cmd);
+        assert!(matches!(rx.try_recv(), Ok(Command::Chat(ChatCommand::SetStatus { status: UserStatus::Online, afk: false }))));
+        assert!(matches!(rx.try_recv(), Ok(Command::Account(AccountCommand::SetSetting { top: 11, .. }))));
+        assert_eq!(s.account.settings.status_expires_at_ms(), None, "shown as ended at once");
+        end_timed(&ctx, &mut s, &cmd);
+        assert!(rx.try_recv().is_err(), "once");
     }
 }
