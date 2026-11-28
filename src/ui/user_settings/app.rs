@@ -81,6 +81,9 @@ pub(super) fn accessibility(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         }
     });
 
+    section(ui, cx.theme, "Chat box");
+    changed |= switch_row(ui, cx.theme, "Show a Send button", Some("A button at the end of the chat box that sends the message. Enter still sends it."), &mut s.show_send_button);
+
     section(ui, cx.theme, "Motion");
     if switch_row(ui, cx.theme, "Reduced motion", Some(if cfg!(windows) { "No UI animations; animated avatars, emoji and effects only while hovered. Also on while Windows' Animation effects are off." } else { "No UI animations; animated avatars, emoji and effects only while hovered." }), &mut s.reduced_motion) {
         changed = true;

@@ -191,6 +191,8 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
     let hint = format!("Message {}{}", channel_prefix(kind), cx.state.channel_name(ch));
     // While (re)connecting, sends still go out over REST.
     let offline = cx.state.conn == ConnState::Offline && !demo("online");
+    let show_send = cx.settings.show_send_button;
+    let mut send_click = false;
     let wait_ms = slowmode_wait(cx, ch).max(cooldown_ms(cx, ch, Instant::now()));
     let can_attach = cx.state.channels.get(&ch).is_some_and(|c| c.guild_id.is_none()) || cx.state.channel_permissions(ch) & perm::ATTACH_FILES != 0;
     let can_poll = cx.state.channel_permissions(ch) & perm::SEND_POLLS != 0;
@@ -336,6 +338,10 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     // Right-to-left: the first item ends up rightmost.
+                    if show_send {
+                        let send = slot_button(ui, row_h, |ui| painted_button(ui, &pal, "Send message", false, paint_send));
+                        send_click = send.clicked();
+                    }
                     let emoji = slot_button(ui, row_h, |ui| icon_button(ui, &pal, "☺", "Emoji", 24.0, picker_tab == Some(Tab::Emoji), pal.text));
                     let gif = slot_button(ui, row_h, |ui| painted_button(ui, &pal, "GIF", picker_tab == Some(Tab::Gif), paint_gif_badge));
                     crate::plugins::chat::silent_button(ui, row_h, (pal.text, pal.muted, pal.tint()));
@@ -531,7 +537,10 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
     if field_back {
         resp.request_focus();
     }
-    if (field_run || resp.has_focus() && enter) && chosen.is_some() && cx.state.chat.commands.chosen.contains_key(&ch) {
+    // The Send button is Enter for a click (the box lost the focus to it).
+    let enter = enter || send_click;
+    let typing = resp.has_focus() || send_click;
+    if (field_run || typing && enter) && chosen.is_some() && cx.state.chat.commands.chosen.contains_key(&ch) {
         // A picked command runs as an interaction, never as the text `/name`. The fields may have
         // changed since the frame began: run what the state holds now.
         match cx.state.chat.commands.chosen.get(&ch).cloned().map_or(Ok(()), |c| commands::run(&ctx, cx, ch, guild_id, &c)) {
@@ -546,7 +555,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
         if !field_run || !cx.state.chat.commands.chosen.contains_key(&ch) {
             resp.request_focus();
         }
-    } else if resp.has_focus() && enter && let Some(typed) = commands::typed_command(&ctx, cx, ch, edit_id) {
+    } else if typing && enter && let Some(typed) = commands::typed_command(&ctx, cx, ch, edit_id) {
         // `/name` with no command picked is not sent as text when the name is a command here.
         match typed {
             commands::Typed::Picked => tray.error = None,
@@ -556,7 +565,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
         if typed != commands::Typed::Picked {
             resp.request_focus();
         }
-    } else if resp.has_focus() && enter {
+    } else if typing && enter {
         let text = autocomplete::expand(cx.view.drafts.get(&ch).map_or("", |d| d), &mentions(&ctx, ch));
         // Plugins (TextReplace): the user's rules, once, on this send.
         let text = crate::plugins::compose::text_replace(text);
@@ -733,6 +742,14 @@ fn paint_plus(p: &egui::Painter, r: Rect, color: Color32, pal: &Pal) {
     let s = Stroke::new(2.0, pal.surface);
     p.line_segment([c - vec2(5.0, 0.0), c + vec2(5.0, 0.0)], s);
     p.line_segment([c - vec2(0.0, 5.0), c + vec2(0.0, 5.0)], s);
+}
+
+/// The Send button: a paper arrow pointing right, with a notch.
+fn paint_send(p: &egui::Painter, r: Rect, color: Color32, _: &Pal) {
+    let c = r.center();
+    let (tip, top, notch, bottom) = (c + vec2(9.0, 0.0), c + vec2(-8.0, -7.0), c + vec2(-4.0, 0.0), c + vec2(-8.0, 7.0));
+    p.add(egui::Shape::convex_polygon(vec![tip, top, notch], color, Stroke::NONE));
+    p.add(egui::Shape::convex_polygon(vec![tip, notch, bottom], color, Stroke::NONE));
 }
 
 /// "GIF" in a rounded outline.

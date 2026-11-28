@@ -213,6 +213,8 @@ pub struct Settings {
     pub flash_taskbar: bool,
     /// Accessibility > Chat box: the member list that opens while typing `@` (off: none).
     pub mention_suggestions: bool,
+    /// Accessibility > Chat box: a Send button at the end of the box (off: Enter only).
+    pub show_send_button: bool,
     /// Accessibility > Text-to-speech: which `/tts` messages are read aloud.
     pub tts_scope: TtsScope,
     /// Accessibility > Text-to-speech rate, -10 (slow) to 10 (fast), 0 = the voice's own.
@@ -462,6 +464,7 @@ impl Default for Settings {
             tray_hint_shown: false,
             flash_taskbar: true,
             mention_suggestions: true,
+            show_send_button: false,
             tts_scope: TtsScope::default(),
             tts_rate: 0,
             auto_update: true,
@@ -631,10 +634,11 @@ mod tests {
     #[test]
     fn chat_box_and_speech_options_default_on_for_old_files() {
         let old: Settings = toml::from_str("theme = \"Ember Dark\"").unwrap();
-        assert!(old.mention_suggestions);
+        assert!(old.mention_suggestions && !old.show_send_button, "the Send button is opt-in");
         assert_eq!((old.tts_scope, old.tts_rate), (TtsScope::Current, 0));
         let off: Settings = toml::from_str("mention_suggestions = false\ntts_scope = \"current\"\ntts_rate = -3").unwrap();
         assert!(!off.mention_suggestions);
+        assert!(toml::from_str::<Settings>("show_send_button = true").unwrap().show_send_button);
         assert_eq!((off.tts_scope, off.tts_rate), (TtsScope::Current, -3));
     }
 
