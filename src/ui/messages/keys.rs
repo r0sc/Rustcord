@@ -1,6 +1,6 @@
 //! Keyboard message mode. With nothing focused, Up/Down pick a message of the open chat (the
 //! newest first, or Tab onto the list); then R replies, E edits (own), Q quotes, P pins or unpins and
-//! Backspace deletes (each after the menu's question; Shift+P skips it), Alt+Enter marks it unread, Ctrl+C copies its text, Esc or a click leaves.
+//! Backspace deletes (each after the menu's question; Shift+P skips it), + opens the reaction picker for it, Alt+Enter marks it unread, Ctrl+C copies its text, Esc or a click leaves.
 //! The decisions (`step`, `action`) are pure and tested; `handle` reads the keys and acts.
 
 use super::*;
@@ -14,6 +14,7 @@ pub(super) enum Act {
     Pin,
     Delete,
     MarkUnread,
+    React,
 }
 
 /// What may be done to the focused message (the menu's own conditions).
@@ -24,11 +25,12 @@ pub(super) struct Facts {
     pub quote: bool,
     pub pin: bool,
     pub delete: bool,
+    pub react: bool,
 }
 
 /// The action of a key press, if the message allows it.
 pub(super) fn action(key: egui::Key, mods: egui::Modifiers, f: Facts) -> Option<Act> {
-    use egui::Key::{Backspace, Delete, E, Enter, P, Q, R};
+    use egui::Key::{Backspace, Delete, E, Enter, P, Plus, Q, R};
     let plain = !mods.any();
     match key {
         R if plain && f.reply => Some(Act::Reply),
@@ -36,6 +38,8 @@ pub(super) fn action(key: egui::Key, mods: egui::Modifiers, f: Facts) -> Option<
         Q if plain && f.quote => Some(Act::Quote),
         P if (plain || mods == egui::Modifiers::SHIFT) && f.pin => Some(Act::Pin),
         Backspace | Delete if plain && f.delete => Some(Act::Delete),
+        // `+` is Shift+= on many layouts, a plain key on others.
+        Plus if (plain || mods == egui::Modifiers::SHIFT) && f.react => Some(Act::React),
         Enter if mods.alt && !mods.ctrl && !mods.shift => Some(Act::MarkUnread),
         _ => None,
     }
@@ -208,6 +212,7 @@ fn act_on(ctx: &egui::Context, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, id:
         quote: lc.can_send && !system && !msg.content.trim().is_empty(),
         pin: lc.can_pin && !system,
         delete: menu::can_delete(own, menu::is_moderator(cx.state, lc), msg.kind),
+        react: lc.can_react && !system,
     };
     let Some((key, mods)) = key else {
         if !msg.content.is_empty() {
@@ -227,6 +232,8 @@ fn act_on(ctx: &egui::Context, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, id:
             menu::mark_unread(cx, lc.ch, id);
             memo.bar_closed = false;
         }
+        // The list opens the picker under the message once it knows where the row is.
+        Act::React => memo.react_key = Some(id),
     }
     // The composer or the inline box takes over the keys; the mode ends with the action (not on Pin).
     if !matches!(act, Act::Pin | Act::MarkUnread) {
@@ -241,7 +248,7 @@ mod tests {
     use super::*;
     use egui::{Key, Modifiers as M};
 
-    const ALL: Facts = Facts { reply: true, edit: true, quote: true, pin: true, delete: true };
+    const ALL: Facts = Facts { reply: true, edit: true, quote: true, pin: true, delete: true, react: true };
 
     #[test]
     fn keys_map_to_actions_the_message_allows() {
@@ -252,6 +259,9 @@ mod tests {
         assert_eq!(action(Key::Backspace, M::NONE, ALL), Some(Act::Delete));
         assert_eq!(action(Key::Delete, M::NONE, ALL), Some(Act::Delete));
         assert_eq!(action(Key::Enter, M::ALT, ALL), Some(Act::MarkUnread));
+        assert_eq!((action(Key::Plus, M::NONE, ALL), action(Key::Plus, M::SHIFT, ALL)), (Some(Act::React), Some(Act::React)));
+        assert_eq!(action(Key::Plus, M::NONE, Facts { react: false, ..ALL }), None, "no Add Reactions here");
+        assert_eq!(action(Key::Plus, M::CTRL, ALL), None, "Ctrl++ zooms");
         assert_eq!(action(Key::P, M::SHIFT, ALL), Some(Act::Pin), "Shift+P pins without the question");
         // Not allowed, or with a modifier (Ctrl+R reloads, Ctrl+E is search in some themes): nothing.
         assert_eq!(action(Key::E, M::NONE, Facts { edit: false, ..ALL }), None, "not my message");

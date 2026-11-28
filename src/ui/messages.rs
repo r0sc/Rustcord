@@ -876,6 +876,8 @@ struct Memo {
     menu: Option<MsgMenu>,
     /// The message keyboard mode has focused (`keys.rs`).
     kbd: Option<Id>,
+    /// `+` in keyboard mode: the message whose reaction picker opens under its row this pass.
+    react_key: Option<Id>,
     /// Hidden-word messages the user clicked open, until the channel is left.
     unhidden: HashSet<Id>,
     /// The newest shown message of the last pass, ctx time of the last arrival, and the arrival
@@ -1604,6 +1606,11 @@ fn list_contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo
         if hovered.is_some() {
             hover_row = hovered;
         }
+    }
+    if let Some(id) = memo.react_key.take() {
+        let left = ui.max_rect().left() + 56.0;
+        let at = rows.iter().find(|r| r.0 == id).map(|r| Rect::from_min_size(pos2(left, origin + r.1), vec2(0.0, r.2)));
+        open_picker(cx, memo, lc.ch, id, at.unwrap_or_else(|| Rect::from_center_size(ctx.content_rect().center(), Vec2::ZERO)), ctx.cumulative_pass_nr());
     }
     // Keyboard mode moved to a message: bring it into view (a row off screen kept its height, so its place is known).
     if kbd_moved && let Some(r) = memo.kbd.and_then(|k| rows.iter().find(|r| r.0 == k)) {
@@ -3972,6 +3979,17 @@ mod tests {
         }
         h.view.confirm_delete = None;
         h.frame(); // the modal layer of the last pass goes
+        // + opens the reaction picker for the focused message (when reactions are allowed here).
+        enter(&mut h);
+        h.frame_with(key(Key::Plus, M::SHIFT));
+        assert_eq!(h.view.reaction_picker.is_some(), h.state.can_react(ch), "{:?}", h.view.reaction_picker);
+        if let Some((c, m)) = h.view.reaction_picker {
+            assert_eq!((c, m), (ch, mine.id));
+            assert!(h.memo().picker.is_some(), "anchored under the row");
+            h.frame_with(key(Key::Escape, M::NONE));
+            assert!(h.view.reaction_picker.is_none() && h.memo().picker.is_none(), "Esc closes it");
+        }
+        h.frame();
         // E edits it.
         enter(&mut h);
         h.frame_with(key(Key::E, M::NONE));
