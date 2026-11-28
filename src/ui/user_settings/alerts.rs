@@ -36,6 +36,10 @@ fn text_to_speech(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
 /// presence changes (op 3), on this device; Windows and macOS read the idle time.
 fn away(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     use crate::plugins::idle::{IDLE_CHOICES, PUSH_CHOICES, set_timeouts, timeouts};
+    // Linux has no idle time to read: the choices would do nothing.
+    if !cfg!(any(windows, target_os = "macos")) {
+        return;
+    }
     let label = |m: u32, never: &str| if m == 0 { never.to_owned() } else if m == 60 { "1 hour".to_owned() } else { format!("{m} minutes").replace("1 minutes", "1 minute") };
     section(ui, cx.theme, "While you're away");
     let mut t = timeouts();
