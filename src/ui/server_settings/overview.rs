@@ -6,7 +6,8 @@ mod vanity;
 mod safety;
 mod system;
 
-pub(super) use danger::{delete_dialog, delete_open, open_delete};
+pub(super) use danger::{delete_dialog, delete_open, open_delete, open_transfer};
+pub(in crate::ui) use danger::can_hand_to;
 pub(super) use emoji_edit::{Edit as EmojiEdit, fetch as fetch_emoji_roles};
 pub(super) use safety::safety;
 pub(super) use system::{channel_combo, channels_of, demo_config, waiting_text};

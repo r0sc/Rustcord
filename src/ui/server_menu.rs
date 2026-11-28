@@ -631,10 +631,12 @@ pub fn member_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, use
     let (can_kick, can_ban) = (cx.state.account_check(&kick).is_ok(), cx.state.account_check(&ban).is_ok());
     let can_timeout = moderation::can_timeout(cx.state, guild_id, user_id);
     let can_view = crate::backend::can_mod_view(cx.state, guild_id).is_ok();
+    let can_transfer = super::server_settings::can_hand_to(cx.state, guild_id, user_id);
     let voice = moderation::voice_actions(cx.state, guild_id, user_id).filter(moderation::VoiceActions::any);
     if roles.is_empty() && !can_nick && !can_kick && !can_ban && !can_timeout
         && voice.is_none()
         && !(can_view && !me)
+        && !can_transfer
     {
         return;
     }
@@ -664,6 +666,10 @@ pub fn member_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, use
     }
     if can_ban && menu_item(ui, &format!("Ban {name}"), MenuIcon::Icon(Icon::Ban), danger) {
         open(cx, Modal::Moderate { guild_id, user_id, ban: true });
+    }
+    // Only the server's owner, and never to a bot or themselves: its own dialog (Server settings > Overview) asks first.
+    if can_transfer && menu_item(ui, "Transfer ownership", MenuIcon::Icon(Icon::Crown), cx.theme.colors.text.to_color32()) {
+        super::server_settings::open_transfer(&ui.ctx().clone(), cx, guild_id, user_id);
     }
 }
 

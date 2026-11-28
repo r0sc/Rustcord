@@ -174,6 +174,13 @@ pub fn open(cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
     cx.view.server_settings = Some((guild_id, page));
 }
 
+/// Opens Transfer ownership for `user_id` from the member menu: the Overview page, with its dialog
+/// already asking about that member (the owner's own action; nothing is sent before its button).
+pub fn open_transfer(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, user_id: Id) {
+    open(cx, guild_id, Page::Overview);
+    overview::open_transfer(ctx, guild_id, user_id);
+}
+
 /// Closes the layer and drops what its pages loaded.
 pub fn close(cx: &mut UiCx<'_>) {
     leave_page(cx);
@@ -596,6 +603,7 @@ mod widget;
 pub(in crate::ui) use channel::SLOWMODE;
 use channel::{channel_overview, channel_permissions};
 use members::{bans, invites, members};
+pub(in crate::ui) use overview::can_hand_to;
 use overview::{EMOJI_PX, EmojiEdit, delete_dialog, delete_open, emoji, fetch_emoji_roles, open_delete, overview, reset, safety};
 use roles::{PERMS, PermRow, T, V, role_editor, roles};
 

@@ -33,6 +33,20 @@ pub(in crate::ui::server_settings) fn open_delete(ctx: &egui::Context, guild_id:
     ctx.data_mut(|d| d.insert_temp(delete_id(guild_id), Some(String::new())));
 }
 
+/// Opens Transfer ownership with `user_id` already picked (the member menu's entry): the Overview page
+/// draws the dialog, so the caller opens that page too (`server_settings::open_transfer`). The member
+/// need not be in the loaded member list.
+pub(in crate::ui::server_settings) fn open_transfer(ctx: &egui::Context, guild_id: Id, user_id: Id) {
+    let form = Form { transfer: Some(Transfer { pick: Some(user_id), ..Transfer::default() }) };
+    ctx.data_mut(|d| d.insert_temp(form_id(guild_id), form));
+}
+
+/// Whether the server's owner (me) may hand it to this member: not a bot, not me.
+pub(in crate::ui) fn can_hand_to(state: &AppState, guild_id: Id, user_id: Id) -> bool {
+    let user = state.users.get(&user_id).or_else(|| state.find_member(guild_id, user_id).and_then(|m| m.user.as_ref()));
+    state.account_check(&AccountCommand::TransferOwnership { guild_id, user_id }).is_ok() && !user.is_some_and(|u| u.bot)
+}
+
 /// Members I could hand the server to: not me, not a bot, matching `q` by name, nick or id.
 fn candidates(state: &AppState, guild_id: Id, q: &str) -> Vec<Id> {
     let q = q.trim().to_lowercase();
@@ -63,6 +77,16 @@ pub(super) fn ownership(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     hint(ui, cx.theme, "Give this server to another member. Only they can give it back.");
     ui.add_space(8.0);
     let fid = form_id(guild_id);
+    // `RUSTCORD_TRANSFER_DEMO=1` (offline only): once, the dialog opens as the member menu's entry opens it,
+    // for the first cached user who is not me or a bot.
+    if crate::config::offline_mode() && std::env::var_os("RUSTCORD_TRANSFER_DEMO").is_some() && !ui.data(|d| d.get_temp::<bool>(fid.with("demo")).unwrap_or(false)) {
+        ui.data_mut(|d| d.insert_temp(fid.with("demo"), true));
+        let mut users: Vec<Id> = cx.state.users.values().filter(|u| !u.bot && !cx.state.is_me(u.id)).map(|u| u.id).collect();
+        users.sort();
+        if let Some(&id) = users.first() {
+            open_transfer(ui.ctx(), guild_id, id);
+        }
+    }
     let mut form: Form = ui.data(|d| d.get_temp(fid)).unwrap_or_default();
     if button(ui, &pal, Btn::Secondary, "Transfer ownership", true).on_hover_text("Choose the new owner").clicked() {
         form.transfer = Some(Transfer::default());
@@ -150,10 +174,15 @@ fn transfer_dialog(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, form: &
     let mut query_changed = false;
     let esc = !cx.view.dialog_open() && !busy && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     let mut shown: Vec<(Id, String, String)> = Vec::new();
-    for &id in ids.iter().take(8) {
-        let Some(m) = super::super::members::member_of(cx.state, guild_id, id) else { continue };
-        let Some(u) = m.user.as_ref().or_else(|| cx.state.users.get(&id)) else { continue };
-        shown.push((id, cx.state.member_display_name(Some(guild_id), u, Some(m)), format!("@{}", u.username)));
+    // The member the menu picked comes first, even when the loaded list or the search lacks them.
+    let picked = t.pick;
+    for id in picked.into_iter().chain(ids.iter().copied().filter(|i| Some(*i) != picked)).take(8) {
+        let m = super::super::members::member_of(cx.state, guild_id, id);
+        match m.and_then(|m| m.user.as_ref()).or_else(|| cx.state.users.get(&id)) {
+            Some(u) => shown.push((id, cx.state.member_display_name(Some(guild_id), u, m), format!("@{}", u.username))),
+            None if picked == Some(id) => shown.push((id, id.to_string(), String::new())),
+            None => {}
+        }
     }
     let resp = dialog_closable(ctx, &theme, "rc_transfer_owner", 520.0, "Transfer ownership", !busy, |ui| {
         dialog_text(ui, &theme, &format!("Choose who owns {server} from now on."));
@@ -205,6 +234,31 @@ mod tests {
         assert!(name_matches("  Rust Workshop ", "Rust Workshop"));
         assert!(!name_matches("rust workshop", "Rust Workshop"));
         assert!(!name_matches("", ""));
+    }
+
+    #[test]
+    fn the_owner_may_hand_the_server_to_a_member_who_is_not_a_bot() {
+        let mut state = AppState::default();
+        let user = |id: u64, bot: bool| crate::model::User { id: Id(id), bot, ..Default::default() };
+        state.me = Some(user(1, false));
+        state.guilds.push(crate::model::Guild { id: Id(10), owner_id: Id(1), ..Default::default() });
+        state.guilds.push(crate::model::Guild { id: Id(11), owner_id: Id(2), ..Default::default() });
+        state.users.insert(Id(2), user(2, false));
+        state.users.insert(Id(3), user(3, true));
+        assert!(can_hand_to(&state, Id(10), Id(2)));
+        assert!(!can_hand_to(&state, Id(10), Id(3)), "a bot cannot own a server");
+        assert!(!can_hand_to(&state, Id(10), Id(1)), "not to myself");
+        assert!(!can_hand_to(&state, Id(11), Id(2)), "only the owner may");
+        assert!(can_hand_to(&state, Id(10), Id(99)), "a member nobody has loaded is still a member");
+    }
+
+    #[test]
+    fn the_menu_opens_the_dialog_with_that_member_picked() {
+        let ctx = egui::Context::default();
+        open_transfer(&ctx, Id(10), Id(99));
+        let form: Form = ctx.data(|d| d.get_temp(form_id(Id(10)))).expect("the form");
+        assert_eq!(form.transfer.map(|t| (t.pick, t.ack)), Some((Some(Id(99)), false)));
+        assert!(ctx.data(|d| d.get_temp::<Form>(form_id(Id(11)))).is_none());
     }
 
     #[test]
