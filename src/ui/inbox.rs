@@ -180,11 +180,13 @@ fn pill(ui: &mut egui::Ui, pal: &Pal, text: &str, selected: bool, role: egui::Ro
     let (rect, resp) = ui.allocate_exact_size(g.size() + vec2(16.0, 10.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(role, ui.is_enabled(), selected, text));
     let hot = resp.hovered() || resp.has_focus();
-    let fill = if selected { pal.text.gamma_multiply(0.14) } else if hot { pal.tint() } else { egui::Color32::TRANSPARENT };
+    // A switch that is on takes the chip fill and the accent edge, as a reaction of mine does.
+    let switch = role == egui::Role::CheckBox;
+    let fill = if selected && switch { pal.tk.chip } else if selected { pal.text.gamma_multiply(0.14) } else if hot { pal.tint() } else { egui::Color32::TRANSPARENT };
     ui.painter().rect_filled(rect, pal.radius, fill);
     // A switch keeps an edge when off, so it never reads as a bare label.
-    if role == egui::Role::CheckBox {
-        ui.painter().rect_stroke(rect, pal.radius, Stroke::new(1.0, pal.tk.rule), egui::StrokeKind::Inside);
+    if switch {
+        ui.painter().rect_stroke(rect, pal.radius, Stroke::new(1.0, if selected { pal.tk.accent_ink } else { pal.tk.rule }), egui::StrokeKind::Inside);
     }
     let color = if selected || hot { pal.text } else { pal.muted };
     ui.painter().galley(rect.center() - g.size() / 2.0, g, if ui.is_enabled() { color } else { color.gamma_multiply(0.45) });
@@ -252,7 +254,7 @@ fn mentions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
                 jump = Some((msg.channel_id, msg.id));
             }
             let muted = cx.state.is_channel_muted(msg.channel_id);
-            let bell = icon_button(&mut bar, pal, if muted { "🔕" } else { "🔔" }, "Mute", 24.0, false, pal.text);
+            let bell = icon_button(&mut bar, pal, if muted { "🔕" } else { "🔔" }, if muted { "Muted" } else { "Mute" }, 24.0, false, pal.text);
             let open = egui::Popup::menu(&bell).show(|ui| mute_menu(ui, cx, guild_id, msg.channel_id)).is_some();
             if open {
                 cx.view.inbox_ui.bell = Some(msg.id);
@@ -337,9 +339,9 @@ fn mute_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, channel
     menu_setup(ui);
     let thread = cx.state.channels.get(&channel).filter(|c| c.is_thread() && c.member.is_some()).is_some();
     let (noun, muted) = match (thread, guild_id) {
-        (true, _) => ("thread".to_owned(), cx.state.is_channel_muted(channel)),
-        (false, Some(_)) => (place_name(cx, channel).1, cx.state.is_channel_muted(channel)),
-        (false, None) => ("conversation".to_owned(), cx.state.is_channel_muted(channel)),
+        (true, _) => ("thread".to_owned(), own_muted(cx.state, guild_id, channel)),
+        (false, Some(_)) => (place_name(cx, channel).1, own_muted(cx.state, guild_id, channel)),
+        (false, None) => ("conversation".to_owned(), own_muted(cx.state, guild_id, channel)),
     };
     if let Some(p) = mute_rows(ui, cx, &noun, muted) {
         let cmd = if thread {
@@ -355,6 +357,16 @@ fn mute_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, channel
             cx.cmd.send(Command::Account(AccountCommand::UpdateGuildNotifications { guild_id: Some(g), patch: p }));
         }
     }
+}
+
+/// Whether the channel's own setting mutes it (a joined thread: my thread member), the one a
+/// click here can undo; a muted parent or category does not count.
+fn own_muted(state: &crate::state::AppState, guild_id: Option<Id>, channel: Id) -> bool {
+    if let Some(m) = state.channels.get(&channel).and_then(|c| c.member.as_ref()) {
+        return super::threads::mute_on(m.muted, m.mute_config.as_ref());
+    }
+    let o = state.guild_settings.get(&guild_id).and_then(|s| s.channel_overrides.iter().find(|o| o.channel_id == channel));
+    o.is_some_and(|o| super::threads::mute_on(o.muted, o.mute_config.as_ref()))
 }
 
 /// "Mute X ▸" with the durations, or "Unmute X" while muted: what the click asks for.
