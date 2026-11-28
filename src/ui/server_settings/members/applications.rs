@@ -38,7 +38,11 @@ pub(in crate::ui::server_settings) fn fetch(cx: &mut UiCx<'_>, guild_id: Id) {
         cx.state.account.extras.apply(guild_id, ExtraKind::JoinRequests(filter), Ok(Extra::JoinRequests(filter, demo(filter))));
         return;
     }
-    cx.state.account.extras.start(guild_id, ExtraKind::JoinRequests(filter));
+    // After an answer the shown list stays until the new one lands (no jump to "Loading…").
+    let shown = matches!(&cx.state.account.extras, x if x.guild_id == guild_id && matches!(&x.join_requests, Some((f, Ok(_))) if *f == filter));
+    if !shown {
+        cx.state.account.extras.start(guild_id, ExtraKind::JoinRequests(filter));
+    }
     cx.cmd.send(Command::Account(AccountCommand::FetchServerExtra { guild_id, kind: ExtraKind::JoinRequests(filter) }));
 }
 
