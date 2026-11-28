@@ -3,7 +3,8 @@
 //! `s/old/new` (edit my last message), emoticons to emoji, and over-long text as `message.txt`.
 
 use super::super::{pickers, UiCx};
-use super::{check_size, PendingFile, Tray};
+use super::tray::check_size;
+use super::{PendingFile, Tray};
 use crate::api::upload::MAX_FILES;
 use crate::backend::{Command, UploadFile, UploadSource};
 use crate::model::{perm, Emoji, Id};
