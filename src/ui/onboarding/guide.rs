@@ -31,7 +31,7 @@ fn known_id() -> egui::Id {
 
 /// Does the Server guide entry show: a community whose guide is not known to be empty.
 pub fn entry_shown(ctx: &egui::Context, cx: &UiCx<'_>, guild_id: Id) -> bool {
-    super::is_community(cx, guild_id) && !known_hidden(ctx, known_id(), guild_id)
+    super::has_feature(cx, guild_id, "GUILD_SERVER_GUIDE") && !known_hidden(ctx, known_id(), guild_id)
 }
 
 /// Opens the guide and asks for it (one request).
@@ -195,7 +195,7 @@ fn demo(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         };
         keep_known(ctx, known_id(), guild_id, true);
         if let Some(g) = cx.state.guilds.iter_mut().find(|g| g.id == guild_id) {
-            g.rules_channel_id = g.rules_channel_id.or(channels.first().copied());
+            g.features.push("GUILD_SERVER_GUIDE".into());
         }
         let d = Dialog { guild_id, slot: GuideSlot::default(), guide: Some(Some(guide)), error: None };
         ctx.data_mut(|m| m.insert_temp(dialog_id(), d));

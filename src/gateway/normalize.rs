@@ -355,9 +355,13 @@ impl GuildWire {
             g.rules_channel_id = p.rules_channel_id;
         }
         // Only what the UI reads: a big guild lists ~40 features.
-        // Server marks, role looks, Stage and Media channels (COMMUNITY), sticker and sound slots.
+        // Server marks, role looks, Stage and Media channels (COMMUNITY), sticker and sound slots,
+        // the Channels & roles and Server guide rows.
         g.features.retain(|f| {
-            matches!(f.as_str(), "VERIFIED" | "PARTNERED" | "ROLE_ICONS" | "ENHANCED_ROLE_COLORS" | "COMMUNITY" | "MORE_STICKERS" | "MORE_SOUNDBOARD")
+            matches!(
+                f.as_str(),
+                "VERIFIED" | "PARTNERED" | "ROLE_ICONS" | "ENHANCED_ROLE_COLORS" | "COMMUNITY" | "MORE_STICKERS" | "MORE_SOUNDBOARD" | "GUILD_ONBOARDING" | "GUILD_SERVER_GUIDE"
+            )
         });
         // Channels and voice states inside guild dispatches may lack guild_id.
         for c in &mut g.channels {

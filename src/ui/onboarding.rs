@@ -75,16 +75,16 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A community has a rules channel; only those can run onboarding (the guild's feature list is
-/// not kept, so this is the cheap check before the first click).
-fn is_community(cx: &UiCx<'_>, guild_id: Id) -> bool {
-    cx.state.guild(guild_id).is_some_and(|g| g.rules_channel_id.is_some())
+/// Does the server list this feature (GUILD_ONBOARDING, GUILD_SERVER_GUIDE): the cheap check
+/// before the first click.
+fn has_feature(cx: &UiCx<'_>, guild_id: Id, feature: &str) -> bool {
+    cx.state.guild(guild_id).is_some_and(|g| g.features.iter().any(|f| f == feature))
 }
 
 /// Does the Channels & roles entry show for this server: a community whose onboarding is not
 /// known to be empty (a first click finds out).
 pub fn entry_shown(ctx: &egui::Context, cx: &UiCx<'_>, guild_id: Id) -> bool {
-    is_community(cx, guild_id) && !known_hidden(ctx, known_id(), guild_id)
+    has_feature(cx, guild_id, "GUILD_ONBOARDING") && !known_hidden(ctx, known_id(), guild_id)
 }
 
 /// Has a click on this entry found nothing behind it (`keep_known` false) for the server?
@@ -124,7 +124,7 @@ fn watch_joins(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         return;
     }
     ctx.data_mut(|d| d.insert_temp(seen_id(), now.clone()));
-    if let Some(g) = joined_now(&before, &now, cx.state.selected_guild).filter(|g| is_community(cx, *g)) {
+    if let Some(g) = joined_now(&before, &now, cx.state.selected_guild).filter(|g| has_feature(cx, *g, "GUILD_ONBOARDING")) {
         start(ctx, cx, g, Mode::Joining, Page::Questions);
     }
 }
@@ -572,10 +572,9 @@ fn demo(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             ],
         };
         keep_known(ctx, known_id(), guild_id, true);
-        // The fixture's server is no community: give it a rules channel so the entry shows.
-        let rules = channels.first().copied();
+        // The fixture's server has no onboarding: give it the feature so the entry shows.
         if let Some(g) = cx.state.guilds.iter_mut().find(|g| g.id == guild_id) {
-            g.rules_channel_id = g.rules_channel_id.or(rules);
+            g.features.push("GUILD_ONBOARDING".into());
         }
         let (mode, page) = if on("onboarding-join") { (Mode::Joining, Page::Questions) } else if on("onboarding-browse") { (Mode::Settings, Page::Browse) } else { (Mode::Settings, Page::Questions) };
         let picks: HashSet<Id> = if mode == Mode::Settings { [Id(9_102)].into() } else { HashSet::new() };
