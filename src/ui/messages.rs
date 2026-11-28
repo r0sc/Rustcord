@@ -2581,8 +2581,25 @@ fn forwarded(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
     ui.painter().rect_filled(Rect::from_min_max(r.min, pos2(r.left() + 3.0, r.bottom())), 2, pal.muted.gamma_multiply(0.45));
 }
 
+/// The ids behind the names the edit box shows for the message being edited (`edit_mentions`).
+fn edit_map_id() -> egui::Id {
+    egui::Id::unique("rc_edit_mentions")
+}
+
 fn edit_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg: &Message) {
     let pal = lc.pal;
+    if memo.edit_focus != Some(msg.id) {
+        // First look at this edit: mentions read as names, remembered for the save.
+        let state: &AppState = cx.state;
+        let name_of = |m: edit_mentions::Mention| match m {
+            edit_mentions::Mention::User(id) => msg.mentions.iter().find(|u| u.id == id).or_else(|| state.users.get(&id)).map(|u| state.real_display_name(lc.guild_id, u, None)),
+            edit_mentions::Mention::Role(id) => lc.guild_id.filter(|g| *g != id).and_then(|g| state.guild(g)).and_then(|g| g.roles.iter().find(|r| r.id == id)).map(|r| r.name.clone()),
+            edit_mentions::Mention::Channel(id) => state.channels.get(&id).and_then(|c| c.name.clone()),
+        };
+        let (shown, map) = edit_mentions::collapse(&cx.view.edit_text, &name_of);
+        cx.view.edit_text = shown;
+        ui.ctx().data_mut(|d| d.insert_temp(edit_map_id(), (msg.id, map)));
+    }
     let id = ui.make_persistent_id("rc_inline_edit");
     let focused = ui.memory(|m| m.has_focus(id));
     let out = Frame::new()
@@ -2618,10 +2635,12 @@ fn edit_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg
     let max_len = crate::plugins::compose::max_len(cx.state.me.as_ref().map_or(0, |u| u.premium_type));
     let (enter, esc) = ui.input(|i| (i.key_pressed(Key::Enter) && !i.modifiers.shift, i.key_pressed(Key::Escape)));
     let mut close = esc && !overlay_open(ui.ctx(), cx);
-    if enter && resp.has_focus() && len <= max_len {
-        let new = cx.view.edit_text.trim();
+    // What is sent: the names put back as the ids they came from.
+    let map = ui.ctx().data(|d| d.get_temp::<(Id, Vec<(String, String)>)>(edit_map_id())).filter(|(m, _)| *m == msg.id).map(|(_, map)| map).unwrap_or_default();
+    let new = crate::ui::autocomplete::expand(cx.view.edit_text.trim(), &map);
+    if enter && resp.has_focus() && new.chars().count() <= max_len {
         if !new.is_empty() && new != msg.content {
-            cx.cmd.send(Command::EditMessage { channel_id: lc.ch, message_id: msg.id, content: crate::plugins::chat::outgoing(new.to_string()) });
+            cx.cmd.send(Command::EditMessage { channel_id: lc.ch, message_id: msg.id, content: crate::plugins::chat::outgoing(new) });
         }
         close = true;
     }
@@ -3306,6 +3325,7 @@ fn local_format(iso: &str, fmt: &str) -> String {
 }
 
 mod automod;
+mod edit_mentions;
 pub(super) mod gate;
 mod header;
 mod keys;

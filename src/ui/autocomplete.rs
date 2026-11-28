@@ -280,7 +280,7 @@ fn expand_plain(text: &str, keys: &[&(String, String)], out: &mut String) {
 
 /// Byte ranges of code in `text`, delimiters included: ``` blocks and `inline` / ``double``
 /// spans. Unclosed backticks are plain text, as Discord renders them.
-fn code_spans(text: &str) -> Vec<Range<usize>> {
+pub(in crate::ui) fn code_spans(text: &str) -> Vec<Range<usize>> {
     let b = text.as_bytes();
     let run_at = |i: usize| b[i..].iter().take_while(|&&c| c == b'`').count();
     let mut out = Vec::new();
