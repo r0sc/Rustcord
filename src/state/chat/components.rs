@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 
 /// How long a clicked control waits for the app (Discord gives apps three seconds).
 pub const CLICK_WAIT: Duration = Duration::from_secs(3);
+/// How long a failure waits for its message to be drawn.
+const FAILED_KEPT: Duration = Duration::from_secs(30);
 /// Clicks kept at once.
 const MAX_CLICKS: usize = 8;
 
@@ -37,6 +39,8 @@ pub struct FollowDraft {
 #[derive(Debug, Default)]
 pub struct ComponentState {
     pub clicks: Vec<Click>,
+    /// Messages whose click the gateway reported as failed, until the UI has said so.
+    pub failed: Vec<(Id, Instant)>,
     pub follow: Option<FollowDraft>,
 }
 
@@ -64,6 +68,27 @@ impl AppState {
         let error = result.as_ref().err()?;
         clicks.remove(at);
         Some(format!("The app did not take that: {error}"))
+    }
+
+    /// The gateway ended a click: an answer ends the dim early, a failure (the app never
+    /// answered) is kept for `take_click_failure`.
+    pub fn click_ended(&mut self, nonce: &str, stage: crate::model::InteractionStage) {
+        use crate::model::InteractionStage as S;
+        let c = &mut self.chat.components;
+        let Some(at) = c.clicks.iter().position(|k| k.nonce == nonce).filter(|_| stage != S::Created) else { return };
+        let click = c.clicks.remove(at);
+        if stage == S::Failed {
+            c.failed.retain(|(_, t)| t.elapsed() < FAILED_KEPT);
+            c.failed.push((click.message_id, Instant::now()));
+        }
+    }
+
+    /// Whether a click on this message failed, once: the UI says so with a toast.
+    pub fn take_click_failure(&mut self, message_id: Id) -> bool {
+        let failed = &mut self.chat.components.failed;
+        let before = failed.len();
+        failed.retain(|(m, t)| *m != message_id && t.elapsed() < FAILED_KEPT);
+        failed.len() < before
     }
 
     /// "Dismiss message" on an app reply only I see: gone from my view, nothing is sent.
@@ -111,6 +136,23 @@ mod tests {
         assert_eq!(s.click_sent("zzz", &Err("x".into())), None, "no click of a component");
         assert!(s.click_sent("a", &Err("Unknown interaction".into())).is_some_and(|t| t.contains("Unknown interaction")));
         assert!(s.click_wait_left(Id(5), "ok").is_none());
+    }
+
+    #[test]
+    fn the_gateway_ends_a_click_and_a_failure_is_said_once() {
+        use crate::model::InteractionStage as S;
+        let mut s = AppState::default();
+        s.start_click(click("a", 5, "ok"));
+        s.click_ended("a", S::Created);
+        assert!(s.click_wait_left(Id(5), "ok").is_some(), "created is not the end");
+        s.click_ended("a", S::Succeeded);
+        assert!(s.click_wait_left(Id(5), "ok").is_none() && !s.take_click_failure(Id(5)));
+        s.start_click(click("b", 5, "ok"));
+        s.click_ended("zzz", S::Failed);
+        assert!(!s.take_click_failure(Id(5)), "no click of a component");
+        s.click_ended("b", S::Failed);
+        assert!(s.click_wait_left(Id(5), "ok").is_none());
+        assert!(!s.take_click_failure(Id(6)) && s.take_click_failure(Id(5)) && !s.take_click_failure(Id(5)));
     }
 
     #[test]

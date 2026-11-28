@@ -13,6 +13,9 @@ const GAP: f32 = 8.0;
 
 /// The rows of `msg`, drawn under its other parts. No rows, no space.
 pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
+    if cx.state.take_click_failure(msg.id) {
+        cx.view.toast("This interaction failed", true);
+    }
     for row in msg.component_rows() {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(GAP, GAP);

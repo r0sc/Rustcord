@@ -312,8 +312,8 @@ impl AppState {
             .into_iter()
             .filter_map(|id| {
                 let msgs = &self.messages.get(&id)?.msgs;
-                // MessageLogger's deleted messages stay in memory only.
-                let kept = msgs[msgs.len().saturating_sub(SNAPSHOT_MESSAGES)..].iter().filter(|m| !crate::plugins::message_logger::is_deleted(m.id));
+                // MessageLogger's deleted messages and replies only I see stay in memory only.
+                let kept = msgs[msgs.len().saturating_sub(SNAPSHOT_MESSAGES)..].iter().filter(|m| !crate::plugins::message_logger::is_deleted(m.id) && !m.is_ephemeral() && !m.is_loading());
                 let kept: Vec<Message> = kept.cloned().collect();
                 (!kept.is_empty()).then_some((id, kept))
             })
@@ -416,7 +416,10 @@ impl AppState {
                     remove_reaction(&mut m.reactions, &emoji, burst, me);
                 }
             }
-            GatewayEvent::Interaction { nonce, stage } => self.on_interaction(&nonce, stage),
+            GatewayEvent::Interaction { nonce, stage } => {
+                self.click_ended(&nonce, stage);
+                self.on_interaction(&nonce, stage)
+            }
             GatewayEvent::AutocompleteChoices { nonce, choices } => self.on_autocomplete(&nonce, choices),
             GatewayEvent::PollVote { channel_id, message_id, user_id, answer_id, add } => {
                 let me = self.is_me(user_id);
@@ -1521,6 +1524,10 @@ impl AppState {
         }
         if let Some(v) = u.embeds {
             m.embeds = v;
+        }
+        // An app answers a click by editing the message: its buttons and menus change in place.
+        if let Some(v) = u.components {
+            m.components = v;
         }
         if let Some(v) = u.pinned {
             m.pinned = v;
@@ -2971,6 +2978,23 @@ mod tests {
         assert_eq!(s.voice.moved_to, None);
         s.apply_voice(V::Devices { inputs: vec!["Mic".into()], outputs: vec![] });
         assert_eq!(s.voice.inputs, ["Mic"]);
+    }
+
+    #[test]
+    fn an_apps_edit_replaces_the_components_and_a_reply_only_i_see_is_not_cached() {
+        let mut s = state();
+        let btn = |l: &str| crate::model::Component { kind: 1, components: vec![crate::model::Component { kind: 2, label: Some(l.into()), ..Default::default() }], ..Default::default() };
+        let list = s.messages.entry(TEXT).or_default();
+        list.msgs.push(Message { id: Id(5), channel_id: TEXT, components: vec![btn("Old")], ..Default::default() });
+        list.msgs.push(Message { id: Id(6), channel_id: TEXT, flags: 64, ..Default::default() });
+        list.msgs.push(Message { id: Id(7), channel_id: TEXT, flags: 128, ..Default::default() });
+        s.on_message_update(MessageUpdate { id: Id(5), channel_id: TEXT, content: Some("x".into()), ..Default::default() });
+        assert_eq!(s.messages[&TEXT].msgs[0].components[0].components[0].label.as_deref(), Some("Old"), "no `components` keeps them");
+        s.on_message_update(MessageUpdate { id: Id(5), channel_id: TEXT, components: Some(vec![btn("New")]), ..Default::default() });
+        assert_eq!(s.messages[&TEXT].msgs[0].components[0].components[0].label.as_deref(), Some("New"));
+        let snap = s.to_snapshot();
+        let kept: Vec<Id> = snap.recent_messages.iter().filter(|(c, _)| *c == TEXT).flat_map(|(_, v)| v.iter().map(|m| m.id)).collect();
+        assert!(kept.contains(&Id(5)) && !kept.contains(&Id(6)) && !kept.contains(&Id(7)));
     }
 
     #[test]
