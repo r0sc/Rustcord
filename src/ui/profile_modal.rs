@@ -415,13 +415,14 @@ fn list_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, salt: impl egui::As
 
 /// The Note box (≤ 256 chars, only I see it): saved with `SetNote` when it loses focus and
 /// changed; `saved` is the loaded note.
-pub(super) fn note_field(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user_id: Id, saved: &str) {
+pub(super) fn note_field(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user_id: Id, saved: &str) -> Option<egui::Response> {
     let draft = &mut cx.view.profile_modal_ui.note;
     if draft.as_ref().is_none_or(|(u, _)| *u != user_id) {
         *draft = Some((user_id, saved.to_owned()));
     }
-    let Some((_, text)) = draft.as_mut() else { return };
-    let edit = egui::TextEdit::multiline(text).hint_text("Click to add a note").char_limit(256).desired_rows(1).desired_width(f32::INFINITY).frame(Frame::NONE);
+    let (_, text) = draft.as_mut()?;
+    // A stable id: an auto id shifts when the card above it changes, and a focus asked for it is lost.
+    let edit = egui::TextEdit::multiline(text).id_salt(("rc_note", user_id.0)).hint_text("Click to add a note").char_limit(256).desired_rows(1).desired_width(f32::INFINITY).frame(Frame::NONE);
     let resp = ui.add(edit);
     // Frameless, so egui draws no focused border: the house ring shows the field has focus.
     if resp.has_focus() {
@@ -431,6 +432,7 @@ pub(super) fn note_field(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user_id: Id, save
         let text = text.clone();
         send_note(cx, user_id, &text);
     }
+    Some(resp)
 }
 
 /// A note still focused when its card / modal closes: saved like on blur.

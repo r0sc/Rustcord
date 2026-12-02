@@ -414,10 +414,10 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user: &User, member: Op
                 }
                 if let Some(note) = note {
                     section(ui, pal, "Note");
-                    let field = ui.next_auto_id();
-                    profile_modal::note_field(ui, cx, user.id, &note);
-                    if take_note_focus(ui.ctx(), user.id) {
-                        ui.memory_mut(|m| m.request_focus(field));
+                    if let Some(field) = profile_modal::note_field(ui, cx, user.id, &note)
+                        && take_note_focus(ui.ctx(), user.id)
+                    {
+                        field.request_focus();
                     }
                 }
             });
