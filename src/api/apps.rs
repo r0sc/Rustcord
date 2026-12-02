@@ -10,11 +10,13 @@ use crate::model::Id;
 use reqwest::{Method, Url};
 use serde::Deserialize;
 
+mod authorize;
 mod commands;
 mod install;
 mod interactions;
 mod options;
 pub use install::{data_access, install_url};
+pub use authorize::{parse_link, AuthLink, Grant, GrantSlot, Preview, PreviewSlot, GUILD_INSTALL, USER_INSTALL};
 pub use commands::{CommandIndex, IndexApp, IndexScope, Slash};
 pub use interactions::{kind as option_kind, OptionValue, RunCommand};
 pub use options::{check_all, values, Choice, CommandOption, Entry};

@@ -6,6 +6,7 @@
 //! the sub-module `pub fn` signatures are a shared contract between the ui implementers; add
 //! fields freely, don't remove/rename. Which file owns which surface: docs/SOCIAL_UI_DESIGN.md.
 
+pub mod app_authorize;
 pub mod app_modal;
 pub mod aura;
 pub mod light;
@@ -1678,6 +1679,7 @@ pub fn show_modals(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     }
     onboarding::show(ctx, cx);
     app_modal::show(ctx, cx);
+    app_authorize::show(ctx, cx);
     game_invite::show(ctx, cx);
     confirm_dialog(ctx, cx);
 }

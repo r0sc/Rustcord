@@ -96,6 +96,10 @@ pub enum ChatCommand {
     ModalSubmit { nonce: String, channel_id: Id, body: serde_json::Value, files: Vec<UploadFile> },
     /// Follow an announcement channel: `POST /channels/{source}/followers` -> `Followed`.
     FollowChannel { source: Id, target: Id },
+    /// Add app: `GET /oauth2/authorize` for the authorize screen; the answer goes into the slot the screen polls. Nothing is added.
+    AuthorizePreview { link: crate::api::apps::AuthLink, slot: crate::api::apps::PreviewSlot },
+    /// Add app: the user clicked Authorize: the one `POST /oauth2/authorize`; the answer goes into the slot.
+    Authorize { link: crate::api::apps::AuthLink, grant: crate::api::apps::Grant, slot: crate::api::apps::GrantSlot },
 }
 
 /// One click on a component of an app's message.
@@ -451,6 +455,22 @@ pub(super) fn handle_chat(cmd: ChatCommand, session: &mut Option<Session>, sink:
             rest(session, sink, move |api| async move { crate::api::upload::submit_modal(&api, channel_id, body, files).await }, move |result| Some(chat_ev(ChatEvent::InteractionSent { nonce, result })));
         }
         C::FollowChannel { source, target } => rest(session, sink, move |api| async move { api.follow_channel(source, target).await }, move |result| Some(chat_ev(ChatEvent::Followed { source, target, result }))),
+        C::AuthorizePreview { link, slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.authorize_preview(&link).await }, move |r| {
+                *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(r);
+                wake.wake();
+                None
+            });
+        }
+        C::Authorize { link, grant, slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.authorize_grant(&link, &grant).await }, move |r| {
+                *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(r);
+                wake.wake();
+                None
+            });
+        }
         C::RunCommand(run) => {
             let nonce = run.nonce.clone();
             rest(session, sink, move |api| async move { api.interaction(&run).await }, move |result| Some(chat_ev(ChatEvent::InteractionSent { nonce, result })));

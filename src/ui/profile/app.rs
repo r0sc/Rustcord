@@ -70,11 +70,14 @@ pub(super) fn show(ui: &mut Ui, cx: &mut UiCx<'_>, pal: &Pal, user: &User) {
         // The app's own install page is another host: say so, and ask first like any other outside link.
         let host = url.host_str().unwrap_or_default().to_owned();
         let own = host == "discord.com";
-        let tip = if own { "Opens Discord's page where you pick a server for this app".to_owned() } else { format!("Opens {host}, the app's own page for adding it") };
+        let tip = if own { "Pick a server for this app and see what it asks for".to_owned() } else { format!("Opens {host}, the app's own page for adding it") };
         let add = button(ui, pal, Btn::Secondary, "Add app", true).on_hover_text(tip);
         if add.clicked() {
             if own || link_guard::trusted(&cx.settings.trusted_domains, url.as_str()) {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(url.as_str()));
+                // Discord's own add link opens the authorize screen here; the app's own page opens in the browser.
+                if !(own && crate::ui::app_authorize::open_link(ui.ctx(), url.as_str())) {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(url.as_str()));
+                }
             } else {
                 link_guard::ask(ui.ctx(), url.as_str());
             }
