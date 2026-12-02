@@ -119,31 +119,16 @@ pub(super) fn banner(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
         .show_separator_line(false)
         .frame(frame)
         .show(ui, |ui| {
-            let area = ui.max_rect();
+            // A running Activity (gateway only, read-only as in a server's call) gets its own strip above
+            // the people, so the chip never covers a tile.
+            if !cx.state.voice_activities(ch).is_empty() {
+                egui::Panel::top("rc_dm_call_activity").exact_size(40.0).resizable(false).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| {
+                    let r = ui.max_rect();
+                    call::activity::chip(ui, cx, ch, r.left() + 12.0, r.center().y, r.right() - 12.0);
+                });
+            }
             if mine { call::stage(ui, cx, ch) } else { waiting(ui, cx, ch) }
-            activity_chip(ui, cx, ch, area);
         });
-}
-
-/// The running Activity of this call, top left of the call area: the app's name and how many are in
-/// it ("+n" for more apps), the people on hover. Read-only, as in a server's call (`call/activity.rs`);
-/// it comes from the gateway only and joining one needs the official app.
-fn activity_chip(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, area: Rect) {
-    let list = cx.state.voice_activities(ch);
-    let Some(first) = list.first() else { return };
-    let more = if list.len() > 1 { format!(" +{}", list.len() - 1) } else { String::new() };
-    let label = format!("{}{more}", call::activity::text(&call::activity::name(cx, first.app), first.users.len()));
-    let g = one_line(ui, label.as_str(), egui::FontId::proportional(cx.theme.font.size - 1.0), FG, (area.width() - 48.0).max(40.0));
-    let rect = Rect::from_min_size(area.min + vec2(12.0, 12.0), vec2(g.size().x + 24.0, 28.0));
-    let p = ui.painter();
-    p.rect_filled(rect, 8, STAGE.gamma_multiply(0.85));
-    p.rect_stroke(rect, 8, Stroke::new(1.0, BUTTON), egui::StrokeKind::Inside);
-    p.galley(pos2(rect.left() + 12.0, rect.center().y - g.size().y / 2.0), g, FG);
-    let people = call::activity::who(cx, None, first);
-    let resp = ui.interact(rect, ui.make_persistent_id(("dm_call_activity", ch)), Sense::hover());
-    resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("Running Activity: {label}")));
-    resp.on_hover_text(format!("In it: {people}
-Join it in the official Discord app."));
 }
 
 /// One avatar of the call area.
