@@ -57,7 +57,7 @@ pub(super) fn listing(state: &AppState, ch: Id, uses: &[CommandUse]) -> Listing 
     // Every command id with its app, slash and message ones, to find the app of a use.
     let mut owner: Vec<(Id, Id)> = Vec::new();
     for index in &state.channel_commands(ch).ready {
-        owner.extend(index.commands.iter().chain(&index.messages).map(|c| (c.id, c.app)));
+        owner.extend(index.commands.iter().chain(&index.messages).chain(&index.users).map(|c| (c.id, c.app)));
         for c in index.commands.iter().filter(|c| place.allows(c, index.app(c.app))) {
             let app = index.app(c.app);
             let at = match rows.iter().position(|r| r.app.id == c.app) {
@@ -282,6 +282,7 @@ mod tests {
             commands: vec![slash(1, 1, "zap"), slash(2, 1, "apple"), slash(3, 2, "help"), slash(4, 3, "warn"), server_only],
             apps: vec![app(1, "Zeta"), app(2, "Alpha"), app(3, "Mid"), app(4, "Servers")],
             messages: vec![slash(7, 2, "Sepia")],
+            ..Default::default()
         };
         let s = state(index);
         let none = listing(&s, Id(5), &[]);
@@ -302,7 +303,7 @@ mod tests {
         let commands: Vec<Slash> = (1..=7).map(|i| slash(i, i, "c")).collect();
         let apps: Vec<IndexApp> = (1..=7).map(|i| app(i, &format!("App {i}"))).collect();
         let uses: Vec<CommandUse> = (1..=7).map(|i| CommandUse { id: Id(i), runs: 10 - i as u32 }).collect();
-        let l = listing(&state(CommandIndex { commands, apps, messages: vec![] }), Id(5), &uses);
+        let l = listing(&state(CommandIndex { commands, apps, messages: vec![], users: vec![] }), Id(5), &uses);
         assert_eq!((l.used.len(), l.rest.len()), (MAX_USED, 2));
         assert!(listing(&AppState::default(), Id(5), &uses).is_empty());
     }

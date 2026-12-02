@@ -16,6 +16,7 @@ pub fn user_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id) {
     invite_submenu(ui, cx, user);
     note_row(ui, cx, user);
     name_submenu(ui, cx, user);
+    apps_submenu(ui, cx, user);
     relationship_items(ui, cx, user, ContextLocation::ContextMenu);
     group_owner_items(ui, cx, user);
 }
@@ -163,6 +164,51 @@ fn invite_targets(state: &AppState) -> Vec<(Id, Id)> {
         (state.guild(g).is_some_and(|g| !g.unavailable) && allowed.is_ok()).then_some((g, channel_id))
     })
     .collect()
+}
+
+/// Apps ▸: the user commands (type 2) of the apps usable in the open channel, the ones I ran most
+/// first, from the command index already fetched. Opening the menu sends nothing; with no index
+/// the item offers "Load apps" (one request on the click); with an index and no command it is not
+/// shown. Not shown without an open channel (the Friends page): the app answers in a channel. A
+/// click runs one command on this person.
+fn apps_submenu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id) {
+    use super::super::composer::commands as cmds;
+    let Some(ch) = cx.state.selected_channel else { return };
+    let guild_id = cx.state.channels.get(&ch).and_then(|c| c.guild_id);
+    let mut hits = cmds::user_commands(cx.state, ch);
+    let index = cx.state.channel_commands(ch);
+    if hits.is_empty() && !index.ready.is_empty() && !index.loading {
+        return;
+    }
+    cmds::most_run_first(&mut hits, &cx.settings.command_uses);
+    let (text, muted) = (cx.theme.colors.text.to_color32(), cx.theme.colors.text_muted.to_color32());
+    let (mut run, mut load) = (None, false);
+    egui::containers::menu::SubMenuButton::new(RichText::new("Apps").color(text)).ui(ui, |ui| {
+        menu_setup(ui);
+        if !hits.is_empty() {
+            egui::ScrollArea::vertical().max_height(320.0).auto_shrink([true, true]).show(ui, |ui| {
+                for h in &hits {
+                    if menu_item(ui, &h.menu_label(), MenuIcon::Glyph(""), text) {
+                        run = Some(h.clone());
+                    }
+                }
+            });
+        } else if index.loading {
+            ui.label(RichText::new("Loading apps…").color(muted));
+        } else if index.failed.is_some() {
+            ui.label(RichText::new("Could not load apps").color(muted));
+            load = menu_item(ui, "Try again", MenuIcon::Glyph(""), text);
+        } else {
+            // Nothing is asked for on hover: the click asks, once.
+            load = menu_item(ui, "Load apps", MenuIcon::Glyph(""), text);
+        }
+    });
+    if load {
+        cmds::fetch(cx, ch, index.failed.is_some());
+    }
+    if let Some(h) = run {
+        cmds::run_on_user(cx, ch, guild_id, &h, user);
+    }
 }
 
 /// Invite to server ▸: my servers I may invite to; one click sends one invite message to that

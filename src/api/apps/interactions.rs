@@ -50,7 +50,8 @@ pub struct RunCommand {
     pub options: Vec<OptionValue>,
     /// Asking the app for suggestions for this option (type 4) instead of running (type 2).
     pub focused: Option<String>,
-    /// A message command (type 3) run on this message; its name is its only text.
+    /// A message command (type 3) run on this message, or a user command (type 2, `command.user`)
+    /// run on this person; its name is its only text.
     pub target: Option<Id>,
 }
 
@@ -58,7 +59,12 @@ impl RunCommand {
     /// The request body.
     pub fn body(&self) -> Value {
         let c = &self.command;
-        let kind = if self.target.is_some() { 3 } else { 1 };
+        // A target is a message (type 3) or, for a user command, a person (type 2).
+        let kind = match (self.target.is_some(), c.user) {
+            (false, _) => 1,
+            (true, false) => 3,
+            (true, true) => 2,
+        };
         let mut body = json!({
             "type": if self.focused.is_some() { 4 } else { 2 },
             "application_id": c.app,
@@ -150,6 +156,19 @@ mod tests {
         assert_eq!((d["type"].as_u64(), d["target_id"].as_str(), d["name"].as_str()), (Some(3), Some("77"), Some("Make it sepia")));
         assert!(d.get("options").is_none());
         assert_eq!(d["application_command"]["type"], 3);
+    }
+
+    #[test]
+    fn a_user_command_names_its_person_and_has_command_type_2() {
+        let mut r = run(&["Report"], vec![]);
+        r.command.user = true;
+        r.target = Some(Id(42));
+        let b = r.body();
+        assert_eq!(b["type"], 2);
+        let d = &b["data"];
+        assert_eq!((d["type"].as_u64(), d["target_id"].as_str(), d["name"].as_str()), (Some(2), Some("42"), Some("Report")));
+        assert!(d.get("options").is_none());
+        assert_eq!(d["application_command"]["type"], 2);
     }
 
     #[test]

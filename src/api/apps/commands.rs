@@ -19,6 +19,7 @@ use serde_json::Value;
 const MAX_COMMANDS: usize = 6000;
 /// Command and option kinds (Discord's numbers).
 const CHAT_INPUT: u8 = 1;
+const USER: u8 = 2;
 const MESSAGE: u8 = 3;
 const SUB_COMMAND: u8 = 1;
 const SUB_COMMAND_GROUP: u8 = 2;
@@ -66,6 +67,8 @@ pub struct Slash {
     pub contexts: Option<Vec<u8>>,
     pub dm_permission: bool,
     pub nsfw: bool,
+    /// A user command (type 2: "Apps" in a person's menu); `path` holds its one name.
+    pub user: bool,
 }
 
 impl Slash {
@@ -82,6 +85,8 @@ pub struct CommandIndex {
     /// The message commands (type 3: "Apps" in a message's menu, and on an image): one entry
     /// each, the name as the app wrote it (it may hold spaces), no options.
     pub messages: Vec<Slash>,
+    /// The user commands (type 2: "Apps" in a person's menu): like `messages`, one entry each.
+    pub users: Vec<Slash>,
 }
 
 impl CommandIndex {
@@ -97,10 +102,17 @@ impl CommandIndex {
         let apps = list("applications").iter().filter_map(app_of).collect();
         let mut commands = Vec::new();
         let mut messages = Vec::new();
+        let mut users = Vec::new();
         for c in list("application_commands") {
-            if c.get("type").and_then(Value::as_u64) == Some(u64::from(MESSAGE)) {
-                messages.extend(message_command(c));
+            let kind = c.get("type").and_then(Value::as_u64);
+            if kind == Some(u64::from(MESSAGE)) {
+                messages.extend(target_command(c, false));
                 messages.truncate(MAX_COMMANDS);
+                continue;
+            }
+            if kind == Some(u64::from(USER)) {
+                users.extend(target_command(c, true));
+                users.truncate(MAX_COMMANDS);
                 continue;
             }
             flatten(c, &mut commands);
@@ -109,7 +121,7 @@ impl CommandIndex {
                 break;
             }
         }
-        Ok(Self { commands, apps, messages })
+        Ok(Self { commands, apps, messages, users })
     }
 }
 
@@ -135,13 +147,13 @@ fn app_of(v: &Value) -> Option<IndexApp> {
     })
 }
 
-/// A message command: its own name (a space is fine, there is nothing to type), who may use it
-/// and where, like a slash command's.
-fn message_command(c: &Value) -> Option<Slash> {
+/// A message or user command: its own name (a space is fine, there is nothing to type), who may
+/// use it and where, like a slash command's.
+fn target_command(c: &Value, user: bool) -> Option<Slash> {
     let name = text(c, "name").filter(|n| !n.trim().is_empty() && n.chars().count() <= 32)?;
     let shown = text(c, "name_localized").filter(|n| !n.trim().is_empty()).unwrap_or_else(|| name.clone());
     let (version, needs, contexts, dm_permission, nsfw) = rules(c);
-    Some(Slash { id: id_of(c.get("id"))?, app: id_of(c.get("application_id"))?, version, path: vec![name], shown: vec![shown], needs, contexts, dm_permission, nsfw, ..Slash::default() })
+    Some(Slash { id: id_of(c.get("id"))?, app: id_of(c.get("application_id"))?, version, path: vec![name], shown: vec![shown], needs, contexts, dm_permission, nsfw, user, ..Slash::default() })
 }
 
 /// The version, the permissions needed, the contexts, the DM flag and the age restriction of a
@@ -264,6 +276,7 @@ mod tests {
         let names: Vec<String> = i.commands.iter().map(Slash::display).collect();
         assert_eq!(names, ["/ban", "/role add", "/role bulk clear", "/witz"], "user commands and bad names are left out");
         assert!(i.messages.is_empty(), "type 2 is a user command, not a message one");
+        assert_eq!(i.users.iter().map(|c| (c.shown[0].as_str(), c.user)).collect::<Vec<_>>(), [("Report", true)], "kept apart, with the flag");
         let ban = &i.commands[0];
         assert_eq!((ban.id, ban.app, ban.needs), (Id(1), Id(10), Some(4)));
         assert_eq!(ban.required, ["user", "purge"]);

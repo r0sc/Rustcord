@@ -75,6 +75,16 @@ pub(in crate::ui) struct Hit {
     pub app: Option<IndexApp>,
 }
 
+impl Hit {
+    /// "Command (App)" for a menu row: two apps may share a command's name.
+    pub(in crate::ui) fn menu_label(&self) -> String {
+        match self.app.as_ref().map(|a| a.name.as_str()).filter(|n| !n.is_empty()) {
+            Some(app) => format!("{} ({app})", self.slash.shown[0]),
+            None => self.slash.shown[0].clone(),
+        }
+    }
+}
+
 /// The text after the `/` while the box holds a command being named: a draft that starts with
 /// `/` on one line, nothing but a name (and its subcommands) so far.
 pub(super) fn query(draft: &str) -> Option<&str> {
@@ -619,10 +629,20 @@ pub(in crate::ui) fn fetch(cx: &mut UiCx<'_>, ch: Id, retry: bool) {
 /// The message commands that may run on a message of `ch`, by app name then command name (the
 /// "Edit image with apps" list).
 pub(in crate::ui) fn message_commands(state: &AppState, ch: Id) -> Vec<Hit> {
+    target_commands(state, ch, |i| &i.messages)
+}
+
+/// The user commands that may run from a person's menu in `ch`, by app name then command name
+/// (the "Apps" list of a user's menu).
+pub(in crate::ui) fn user_commands(state: &AppState, ch: Id) -> Vec<Hit> {
+    target_commands(state, ch, |i| &i.users)
+}
+
+fn target_commands(state: &AppState, ch: Id, of: fn(&crate::backend::CommandIndex) -> &[Slash]) -> Vec<Hit> {
     let place = Place::of(state, ch);
     let mut out: Vec<Hit> = Vec::new();
     for index in &state.channel_commands(ch).ready {
-        for c in &index.messages {
+        for c in of(index) {
             let app = index.app(c.app);
             if place.allows(c, app) && !out.iter().any(|h| h.slash.id == c.id) {
                 out.push(Hit { slash: c.clone(), app: app.cloned() });
@@ -644,6 +664,16 @@ pub(in crate::ui) fn most_run_first(hits: &mut [Hit], uses: &[crate::config::Com
 /// `message`, and a row under the messages that shows its progress. The app's answer is a new
 /// message.
 pub(in crate::ui) fn run_on_message(cx: &mut UiCx<'_>, ch: Id, guild_id: Option<Id>, hit: &Hit, message: Id) {
+    run_on(cx, ch, guild_id, hit, message);
+}
+
+/// A click on a user command: one `POST /interactions` (type 2, command type 2) naming `user`, and
+/// a row under the messages that shows its progress, like a message command's.
+pub(in crate::ui) fn run_on_user(cx: &mut UiCx<'_>, ch: Id, guild_id: Option<Id>, hit: &Hit, user: Id) {
+    run_on(cx, ch, guild_id, hit, user);
+}
+
+fn run_on(cx: &mut UiCx<'_>, ch: Id, guild_id: Option<Id>, hit: &Hit, target: Id) {
     let session_id = cx.state.rpc.session_id.clone();
     if session_id.is_empty() {
         cx.view.toast("Not connected", true);
@@ -654,7 +684,7 @@ pub(in crate::ui) fn run_on_message(cx: &mut UiCx<'_>, ch: Id, guild_id: Option<
         cx.view.toast(format!("Could not save settings: {e}"), true);
     }
     let nonce = crate::ui::composer::new_nonce();
-    let run = RunCommand { guild_id, channel_id: ch, session_id, nonce: nonce.clone(), command: hit.slash.clone(), options: Vec::new(), focused: None, target: Some(message) };
+    let run = RunCommand { guild_id, channel_id: ch, session_id, nonce: nonce.clone(), command: hit.slash.clone(), options: Vec::new(), focused: None, target: Some(target) };
     cx.cmd.send(Command::Chat(ChatCommand::RunCommand(run)));
     cx.state.start_run(CommandRun { nonce, channel_id: ch, name: hit.slash.shown[0].clone(), app: hit.app.clone(), status: RunStatus::Sending, since: std::time::Instant::now() });
 }
@@ -694,6 +724,7 @@ pub(in crate::ui) fn demo_index(state: &mut AppState, ch: Id, hook: &str) {
         ],
         apps: vec![app(10, "Guardian"), app(20, "Quickies"), app(30, "Helper")],
         messages: vec![message(7, 20, "Make it sepia"), message(8, 20, "Add a caption"), message(9, 30, "Describe this image")],
+        users: vec![Slash { user: true, ..message(12, 20, "Send a wave") }, Slash { user: true, ..message(13, 30, "Show profile card") }],
     };
     if hook == "slash-mention" {
         // The newest message names two commands: a click on one fills it into the box.
@@ -769,8 +800,8 @@ mod tests {
         use crate::backend::CommandIndex;
         let mut joke = slash(3, 2, &["joke"]);
         joke.shown = vec!["witz".into()];
-        let a = std::sync::Arc::new(CommandIndex { commands: vec![slash(1, 1, &["role", "add"]), slash(2, 1, &["help"]), joke], apps: vec![], messages: vec![] });
-        let b = std::sync::Arc::new(CommandIndex { commands: vec![slash(9, 5, &["help"])], apps: vec![], messages: vec![] });
+        let a = std::sync::Arc::new(CommandIndex { commands: vec![slash(1, 1, &["role", "add"]), slash(2, 1, &["help"]), joke], apps: vec![], messages: vec![], users: vec![] });
+        let b = std::sync::Arc::new(CommandIndex { commands: vec![slash(9, 5, &["help"])], apps: vec![], messages: vec![], users: vec![] });
         let place = Place { guild: true, perms: perm::USE_APPLICATION_COMMANDS, ..Default::default() };
         let w = |s: &str| s.split(' ').map(str::to_owned).collect::<Vec<_>>();
         assert_eq!(by_words(std::slice::from_ref(&a), &place, &w("role add")).map(|c| c.0.id), Ok(Id(1)));
@@ -782,7 +813,7 @@ mod tests {
         assert!(by_words(&[a.clone(), b], &place, &w("help")).is_err_and(|many| many), "two apps: ask");
         assert!(by_words(&[a.clone(), a], &place, &w("help")).is_ok(), "the same command twice is one");
         let muted = Place { guild: true, perms: perm::SEND_MESSAGES, ..Default::default() };
-        assert!(by_words(&[std::sync::Arc::new(CommandIndex { commands: vec![slash(2, 1, &["help"])], apps: vec![], messages: vec![] })], &muted, &w("help")).is_err(), "not allowed to use commands here");
+        assert!(by_words(&[std::sync::Arc::new(CommandIndex { commands: vec![slash(2, 1, &["help"])], apps: vec![], messages: vec![], users: vec![] })], &muted, &w("help")).is_err(), "not allowed to use commands here");
     }
 
     #[test]
@@ -790,7 +821,7 @@ mod tests {
         use crate::backend::CommandIndex;
         let mut ban = slash(7, 1, &["mod", "ban"]);
         ban.needs = Some(perm::BAN_MEMBERS);
-        let index = std::sync::Arc::new(CommandIndex { commands: vec![slash(5, 1, &["mod", "kick"]), ban], apps: vec![IndexApp { id: Id(1), name: "Mod".into(), ..Default::default() }], messages: vec![] });
+        let index = std::sync::Arc::new(CommandIndex { commands: vec![slash(5, 1, &["mod", "kick"]), ban], apps: vec![IndexApp { id: Id(1), name: "Mod".into(), ..Default::default() }], messages: vec![], users: vec![] });
         let member = Place { guild: true, perms: perm::USE_APPLICATION_COMMANDS, ..Default::default() };
         let hit = resolve(std::slice::from_ref(&index), &member, Id(5), "mod kick").unwrap();
         assert_eq!((hit.0.display().as_str(), hit.1.map(|a| a.name)), ("/mod kick", Some("Mod".to_owned())));
@@ -813,6 +844,22 @@ mod tests {
         s.apply_command_index(IndexScope::User, Ok(std::sync::Arc::new(index)));
         let names: Vec<String> = message_commands(&s, Id(5)).iter().map(|h| h.slash.shown[0].clone()).collect();
         assert_eq!(names, ["Zoom", "blur", "Sepia"], "Alpha's first, then Pix's in name order; the server-only one and the copies are left out");
+    }
+
+    #[test]
+    fn user_commands_are_listed_apart_from_message_ones_by_the_same_rules() {
+        use crate::backend::{CommandIndex, IndexScope};
+        let mut s = AppState::default();
+        s.channels.insert(Id(5), crate::model::Channel { id: Id(5), guild_id: None, ..Default::default() });
+        let user = |id: u64, app: u64, name: &str| Slash { user: true, ..slash(id, app, &[name]) };
+        let mut server_only = user(3, 1, "Server only");
+        server_only.contexts = Some(vec![0]);
+        let index = CommandIndex { users: vec![user(1, 2, "Wave"), user(2, 1, "Report"), server_only], messages: vec![slash(9, 1, &["Sepia"])], apps: vec![IndexApp { id: Id(1), name: "Pix".into(), ..Default::default() }, IndexApp { id: Id(2), name: "Alpha".into(), ..Default::default() }], ..Default::default() };
+        s.apply_command_index(IndexScope::Channel(Id(5)), Ok(std::sync::Arc::new(index.clone())));
+        s.apply_command_index(IndexScope::User, Ok(std::sync::Arc::new(index)));
+        let hits = user_commands(&s, Id(5));
+        assert_eq!(hits.iter().map(Hit::menu_label).collect::<Vec<_>>(), ["Wave (Alpha)", "Report (Pix)"], "by app name; the server-only one, the message command and the copies are left out");
+        assert_eq!(message_commands(&s, Id(5)).len(), 1);
     }
 
     #[test]
