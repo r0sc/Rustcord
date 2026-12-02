@@ -131,7 +131,8 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, me: &User) {
         let (title, tip) = if avatar { ("Server avatar", "PNG, JPG, GIF or WebP, cropped to a square. A GIF keeps moving with Nitro.") } else { ("Server banner", "Cropped to 1024×409.") };
         ui.horizontal(|ui| {
             crate::ui::button_row(ui);
-            field_label(ui, &pal, title);
+            // Locked like the fields below: the label dims with them.
+            ui.add_enabled_ui(ready, |ui| field_label(ui, &pal, title));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if has {
                     let r = crate::ui::messages::button(ui, &pal, Btn::Ghost, "Remove", ready).on_hover_text(if avatar { "Use your account avatar here" } else { "Remove the server banner" });
