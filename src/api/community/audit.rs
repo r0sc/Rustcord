@@ -175,7 +175,8 @@ fn value_text(v: &Value) -> Option<String> {
     }
 }
 
-fn id_of(v: Option<&Value>) -> Option<Id> {
+/// A snowflake sent as a string; "0" counts as none.
+pub(super) fn id_of(v: Option<&Value>) -> Option<Id> {
     v.and_then(Value::as_str).and_then(|s| s.parse().ok()).map(Id).filter(|i| !i.is_zero())
 }
 

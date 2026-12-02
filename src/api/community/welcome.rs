@@ -7,6 +7,7 @@
 // WELCOME_SCREEN_ENABLED feature. A 404 on the GET means no welcome screen is set up yet.
 
 use super::*;
+use super::audit::id_of;
 
 /// Channels a welcome screen lists.
 pub const MAX_CHANNELS: usize = 5;
@@ -32,10 +33,6 @@ pub struct WelcomeScreen {
     pub enabled: Option<bool>,
     pub description: String,
     pub channels: Vec<WelcomeChannel>,
-}
-
-fn id_of(v: Option<&Value>) -> Option<Id> {
-    v.and_then(Value::as_str).and_then(|s| s.parse().ok()).map(Id).filter(|i| !i.is_zero())
 }
 
 /// Reads `GET /guilds/{g}/welcome-screen`; a channel without an id is dropped.
