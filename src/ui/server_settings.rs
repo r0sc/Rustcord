@@ -110,7 +110,7 @@ impl Page {
             Page::Overview | Page::Channel(_) => Icon::Gear,
             Page::Boost => Icon::Boost,
             Page::Profile => Icon::IdCard,
-            Page::Tag => Icon::Verified,
+            Page::Tag => Icon::At,
             Page::Roles | Page::Role(_) => Icon::Shield,
             Page::Emoji => Icon::Smile,
             Page::Stickers => Icon::Star,
@@ -133,7 +133,7 @@ impl Page {
     pub fn from_name(name: &str) -> Option<Page> {
         let id = |prefix: &str| name.strip_prefix(prefix)?.parse().ok().map(Id);
         (Page::SERVER.into_iter().chain(Page::APPS).chain(Page::PEOPLE).chain(Page::MODERATION))
-            .find(|p| p.title().eq_ignore_ascii_case(name) || (*p == Page::Safety && name.eq_ignore_ascii_case("safety")) || (*p == Page::Boost && name.eq_ignore_ascii_case("boost")) || (*p == Page::Template && name.eq_ignore_ascii_case("template")))
+            .find(|p| p.title().eq_ignore_ascii_case(name) || (*p == Page::Safety && name.eq_ignore_ascii_case("safety")) || (*p == Page::Boost && name.eq_ignore_ascii_case("boost")) || (*p == Page::Template && name.eq_ignore_ascii_case("template")) || (*p == Page::Profile && name.eq_ignore_ascii_case("profile")) || (*p == Page::Tag && name.eq_ignore_ascii_case("tag")))
             .or_else(|| id("role-").map(Page::Role))
             .or_else(|| id("channel-").map(Page::Channel))
     }

@@ -96,6 +96,7 @@ impl ProfilePatch {
             return Some("The colour must look like #3D6F8E.");
         }
         if let Some(t) = &self.tag
+            && !t.trim().is_empty() // an empty tag takes the tag away
             && let Some(why) = tag_problem(t)
         {
             return Some(why);
@@ -121,7 +122,10 @@ impl ProfilePatch {
         if let Some(g) = &self.game_application_ids {
             m.insert("game_application_ids".into(), json!(g));
         }
-        for (key, v) in [("tag", &self.tag), ("badge_color_primary", &self.badge_color_primary), ("badge_color_secondary", &self.badge_color_secondary)] {
+        if let Some(t) = self.tag.as_deref().map(str::trim) {
+            m.insert("tag".into(), if t.is_empty() { Value::Null } else { json!(t) });
+        }
+        for (key, v) in [("badge_color_primary", &self.badge_color_primary), ("badge_color_secondary", &self.badge_color_secondary)] {
             if let Some(v) = v {
                 m.insert(key.into(), json!(v.trim()));
             }
@@ -221,7 +225,7 @@ mod tests {
         assert!(p(|p| p.traits = Some(vec![Trait::new("🦀", &"x".repeat(31))])).is_some());
         assert!(p(|p| p.game_application_ids = Some(vec![Id(1); 6])).is_some());
         assert_eq!(p(|p| p.tag = Some("CRAB".into())), None);
-        assert!(p(|p| p.tag = Some("CRABS".into())).is_some() && p(|p| p.tag = Some("  ".into())).is_some() && p(|p| p.tag = Some("C-B".into())).is_some());
+        assert!(p(|p| p.tag = Some("CRABS".into())).is_some() && p(|p| p.tag = Some("C-B".into())).is_some());
         assert!(p(|p| p.badge_color_secondary = Some("red".into())).is_some());
     }
 
@@ -231,5 +235,12 @@ mod tests {
         let b = patch.body();
         assert_eq!((b["tag"].as_str(), b["badge_color_primary"].as_str()), (Some("CRAB"), Some("#32a070")));
         assert_eq!(b.as_object().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn an_empty_tag_takes_the_tag_away() {
+        let patch = ProfilePatch { tag: Some("  ".into()), ..ProfilePatch::default() };
+        assert_eq!(patch.problem(), None);
+        assert!(patch.body()["tag"].is_null());
     }
 }
