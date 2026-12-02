@@ -196,7 +196,7 @@ fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.label(RichText::new("Channel").color(pal.muted));
-        egui::ComboBox::from_id_salt("rc_join_voice_channel").selected_text(shown).width(280.0).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("rc_join_voice_channel").selected_text(shown).width(280.0).icon(super::combo_icon).show_ui(ui, |ui| {
             if list.is_empty() {
                 ui.label(RichText::new("No voice channels in your servers").color(pal.muted));
             }
