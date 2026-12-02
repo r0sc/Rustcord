@@ -13,6 +13,7 @@ pub(super) mod security;
 
 use super::{Page, field_label, finish_op, my_op, op_line, op_state, primary_button};
 mod format;
+mod server_tag;
 
 use crate::api::account::{BIO_MAX, ImageKind, animated_ok};
 use crate::api::cdn;
@@ -433,6 +434,8 @@ pub(super) fn profiles(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     // Uploading a banner needs Nitro (§3.2); removing one never does.
     let banner_ok = if me.premium_type != 0 { Ok(()) } else { Err("Profile banners need Nitro") };
     image_row(ui, cx, &pal, OpKind::UpdateBanner, me.banner.is_some(), banner_ok);
+    ui.add_space(12.0);
+    server_tag::section(ui, cx, &pal, &me);
     ui.add_space(12.0);
     // My account's own profile theme for the preview (never my local one).
     let theme = crate::ui::profile_modal::loaded(cx, me.id, None).and_then(|p| p.theme_colors());

@@ -104,6 +104,9 @@ pub enum AccountCommand {
     /// (`CosmeticsPatch`; only owned items, name style / theme only with Nitro: the editor
     /// checks). Only on the editor's "Apply to account" / "Remove" click.
     UpdateCosmetics { patch: crate::api::collectibles::CosmeticsPatch },
+    /// `PUT /users/@me/clan`: wear the tag of this server (`Some`) or none (`None`). USER_UPDATE follows.
+    /// The route is unconfirmed.
+    SetServerTag { guild_id: Option<Id> },
     // ----- guilds (§3.3)
     /// `POST /guilds` (name 2-100, optional icon file) -> `Done(Some(guild id))`; the state
     /// opens the guild when its GUILD_CREATE arrives.
@@ -324,6 +327,7 @@ pub enum OpKind {
     MfaSms,
     CancelMfa,
     UpdateCosmetics,
+    SetServerTag,
     CreateGuild,
     LeaveGuild,
     UpdateGuild,
@@ -426,6 +430,7 @@ impl AccountCommand {
             C::MfaSms => (OpKind::MfaSms, None),
             C::CancelMfa => (OpKind::CancelMfa, None),
             C::UpdateCosmetics { .. } => (OpKind::UpdateCosmetics, None),
+            C::SetServerTag { .. } => (OpKind::SetServerTag, None),
             C::CreateGuild { .. } => (OpKind::CreateGuild, None),
             C::LeaveGuild { guild_id } => (OpKind::LeaveGuild, Some(*guild_id)),
             C::UpdateGuild { guild_id, .. } => (OpKind::UpdateGuild, Some(*guild_id)),
@@ -771,6 +776,7 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
             move |api| async move { api.set_accent_color(color).await },
             done(op, "Could not save your banner colour"),
         ),
+        C::SetServerTag { guild_id } => rest(session, sink, move |api| async move { api.set_server_tag(guild_id).await }, done(op, "Could not change your server tag")),
         C::UpdateCosmetics { patch } => {
             rest(session, sink, move |api| async move { api.update_cosmetics(&patch).await }, done(op, "Could not update your profile"));
         }

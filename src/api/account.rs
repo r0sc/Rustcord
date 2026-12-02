@@ -395,6 +395,15 @@ impl ApiClient {
         self.patch_me(true, json!({ "accent_color": color })).await.map_err(|(e, _)| e)
     }
 
+    /// `PUT /users/@me/clan {"identity_guild_id", "identity_enabled"}`: wear the tag of that server,
+    /// or none (`None` sends a null guild and `false`). Needs a server I am in that has a tag;
+    /// USER_UPDATE carries the new `primary_guild`.
+    // UNCONFIRMED: route and body follow what is known of the web client; no payload was captured.
+    pub async fn set_server_tag(&self, guild_id: Option<Id>) -> Result<(), ApiError> {
+        let body = json!({ "identity_guild_id": guild_id.map(|g| g.to_string()), "identity_enabled": guild_id.is_some() });
+        self.send_coded(Method::PUT, Self::url(&["users", "@me", "clan"]), Some(body), &[]).await.map(drop).map_err(|(e, _)| e)
+    }
+
     /// `PATCH /users/@me {"username","password"}` (2-32 chars). The password is only exposed
     /// into the request body; 50035 field errors via `discord_message`, 60003 ->
     /// `MfaRequired`. The answer's `token` is ignored (only a password change rotates it).
