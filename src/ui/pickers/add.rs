@@ -14,6 +14,8 @@ use std::path::PathBuf;
 pub(super) struct Draft {
     path: PathBuf,
     name: String,
+    /// An animated GIF: it takes one of the server's animated emoji slots.
+    animated: bool,
 }
 
 /// An emoji name from a file name: `[A-Za-z0-9_]`, 2-32 characters.
@@ -55,7 +57,7 @@ pub(super) fn footer(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut 
     // Test hook (`RUSTCORD_OFFLINE=1 RUSTCORD_MSG_DEMO=emoji,emoji-add[-failed]`): once, a file is already picked.
     static DEMO: std::sync::Once = std::sync::Once::new();
     if mem.add.is_none() && std::env::var_os("RUSTCORD_OFFLINE").is_some() && super::super::messages::demo("emoji-add") && !DEMO.is_completed() {
-        DEMO.call_once(|| mem.add = Some(Draft { path: PathBuf::from("party parrot.gif"), name: "party_parrot".into() }));
+        DEMO.call_once(|| mem.add = Some(Draft { path: PathBuf::from("party parrot.gif"), name: "party_parrot".into(), animated: true }));
         if super::super::messages::demo("emoji-add-failed") {
             cx.state.account.ops.insert(op_of(guild), OpState::Failed("Could not add the emoji: this image is too large.".into()));
         }
@@ -79,13 +81,13 @@ pub(super) fn footer(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut 
         {
             let name = name_from(&path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
             cx.state.account.ops.remove(&op);
-            mem.add = Some(Draft { path, name });
+            let animated = crate::api::account::is_animated_gif(&path);
+            mem.add = Some(Draft { path, name, animated });
         }
         return (false, b.rect.width() + 12.0);
     };
     let busy = state == Some(OpState::Pending);
-    // shortcut: a GIF goes up as a still (`animated_ok` is false for emoji), so it takes a static slot; count animated ones once the upload keeps animation.
-    let room = full(cx.state, guild, false);
+    let room = full(cx.state, guild, draft.animated);
     let ok = valid_name(&draft.name) && !busy && room.is_none();
     let (mut upload, mut cancel) = (false, false);
     cancel |= super::super::messages::vector_button(&mut child, pal, Vector::Close, "Cancel", 28.0, false, pal.text).clicked() && !busy;

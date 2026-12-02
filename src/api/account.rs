@@ -130,14 +130,14 @@ impl ImageKind {
 /// Reads a file the user picked (never any other path), refuses it over `MAX_IMAGE_FILE` or
 /// when it is no image, crops/downscales it for `kind` with the `image` crate on a blocking
 /// thread, encodes PNG and returns `data:image/png;base64,…`. Errors are user-facing text.
-/// A GIF stays animated (re-encoded frame by frame, `data:image/gif`) only for an avatar or banner
-/// on an account whose Nitro allows it (`animated_ok`); everything else is flattened to its
-/// first frame.
+/// A GIF stays animated (re-encoded frame by frame, `data:image/gif`) for an avatar or banner on
+/// an account whose Nitro allows it and for a GIF emoji with more than one frame (`animated_ok`);
+/// everything else is flattened to its first frame.
 pub async fn image_data_uri(path: PathBuf, kind: ImageKind) -> Result<String, ApiError> {
     let animated = animated_ok(kind, PREMIUM_TYPE.load(Ordering::Relaxed));
     let (mime, bytes) = tokio::task::spawn_blocking(move || -> Result<(&'static str, Vec<u8>), ApiError> {
         let bytes = read_picked(&path)?;
-        if animated && bytes.starts_with(b"GIF8") {
+        if animated && bytes.starts_with(b"GIF8") && (kind != ImageKind::Emoji || gif_frames(&bytes) > 1) {
             return to_gif(&bytes, kind).map(|g| ("gif", g));
         }
         to_png(&bytes, kind).map(|p| ("png", p))
@@ -167,14 +167,27 @@ pub fn server_profile_problem(premium_type: u8) -> Option<&'static str> {
 }
 
 /// Animated avatars need Nitro or Nitro Classic; an animated banner only full Nitro (type 2).
-/// Nitro Basic (3) and no Nitro (0) never animate. Anything else (emoji, icons) is a still.
+/// Nitro Basic (3) and no Nitro (0) never animate. A GIF emoji needs no Nitro: the server's
+/// animated emoji slots are the limit. Anything else (icons, server images) is a still.
 pub fn animated_ok(kind: ImageKind, premium_type: u8) -> bool {
     match kind {
         ImageKind::Avatar => matches!(premium_type, 1 | 2),
         ImageKind::Banner => premium_type == 2,
+        ImageKind::Emoji => true,
         // shortcut: a level 3 server's banner may be animated; it is flattened here, add when wanted.
-        ImageKind::GuildIcon | ImageKind::Emoji | ImageKind::GuildBanner | ImageKind::InviteBackground => false,
+        ImageKind::GuildIcon | ImageKind::GuildBanner | ImageKind::InviteBackground => false,
     }
+}
+
+/// Frames in a GIF (counting stops at 2: more than one is animated); 0 when it can't be read.
+fn gif_frames(bytes: &[u8]) -> usize {
+    use image::AnimationDecoder as _;
+    image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)).map_or(0, |d| d.into_frames().take(2).filter(Result::is_ok).count())
+}
+
+/// Whether the picked file is an animated GIF (an animated emoji takes an animated slot).
+pub fn is_animated_gif(path: &std::path::Path) -> bool {
+    read_picked(path).is_ok_and(|b| b.starts_with(b"GIF8") && gif_frames(&b) > 1)
 }
 
 /// `classifications[]` of the safety hub answer as violations: `description` (else `name`) and
@@ -220,6 +233,9 @@ fn to_gif(bytes: &[u8], kind: ImageKind) -> Result<Vec<u8>, ApiError> {
     }
     if out.is_empty() {
         return Err(not_image());
+    }
+    if kind == ImageKind::Emoji && out.len() > MAX_EMOJI_BYTES {
+        return Err(local("That emoji is too large (over 256 KB) once resized. Try a shorter or smaller animation."));
     }
     if out.len() as u64 > MAX_IMAGE_FILE {
         return Err(local("That animation is too large (over 10 MB) once resized."));
@@ -864,7 +880,7 @@ mod tests {
             assert_eq!(animated_ok(ImageKind::Avatar, premium), avatar, "avatar, type {premium}");
             assert_eq!(animated_ok(ImageKind::Banner, premium), banner, "banner, type {premium}");
         }
-        assert!(!animated_ok(ImageKind::GuildIcon, 2) && !animated_ok(ImageKind::Emoji, 2));
+        assert!(!animated_ok(ImageKind::GuildIcon, 2) && animated_ok(ImageKind::Emoji, 0), "a GIF emoji needs no Nitro");
     }
 
     #[test]
@@ -884,6 +900,14 @@ mod tests {
         assert_eq!(frames.len(), 2);
         assert_eq!((frames[0].buffer().width(), frames[0].buffer().height()), (512, 512));
         assert!(to_gif(b"GIF89a-not-really", ImageKind::Avatar).is_err());
+        // An emoji is 128x128 and counts as animated only with a second frame.
+        let emoji = to_gif(&gif, ImageKind::Emoji).unwrap();
+        assert_eq!(gif_frames(&emoji), 2);
+        assert_eq!(gif_frames(&gif), 2);
+        let mut still = Vec::new();
+        GifEncoder::new(&mut still).encode_frame(Frame::new(RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 255])))).unwrap();
+        assert_eq!(gif_frames(&still), 1, "one frame is no animation");
+        assert_eq!(gif_frames(b"GIF89a-not-really"), 0);
     }
 
     #[test]
