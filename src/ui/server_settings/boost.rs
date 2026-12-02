@@ -7,7 +7,7 @@
 //! per-server switch (`premium_progress_bar_enabled`, Overview) that the gateway guild carries.
 
 use super::*;
-use crate::api::guild_admin::{soundboard_slots, sticker_slots};
+use crate::api::guild_admin::{emoji_slots, soundboard_slots, sticker_slots};
 use crate::theme::Theme;
 
 /// Boosts a server needs for level 1, 2 and 3.
@@ -40,7 +40,7 @@ pub(in crate::ui) fn bar_shown(g: &crate::model::Guild) -> bool {
 /// What each level adds, as Discord lists it. Slots come from the same tables the Emoji,
 /// Stickers and Soundboard pages count with.
 fn perks(level: u8) -> Vec<String> {
-    let emoji = [50, 100, 150, 250][usize::from(level.min(3))];
+    let emoji = emoji_slots(level);
     let slots = |what: &str, n: usize| format!("{n} {what} slots");
     match level {
         1 => vec![

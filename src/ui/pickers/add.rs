@@ -4,6 +4,7 @@
 //! GUILD_EMOJIS_UPDATE and joins the grid). One request per click on Upload.
 
 use super::*;
+use crate::api::guild_admin::emoji_slots;
 use crate::backend::AccountCommand;
 use crate::state::account::OpState;
 use std::path::PathBuf;
@@ -13,11 +14,6 @@ use std::path::PathBuf;
 pub(super) struct Draft {
     path: PathBuf,
     name: String,
-}
-
-/// Emoji slots of each kind (static, animated) by boost tier.
-pub(super) fn slots(premium_tier: u8) -> usize {
-    [50, 100, 150, 250][usize::from(premium_tier.min(3))]
 }
 
 /// An emoji name from a file name: `[A-Za-z0-9_]`, 2-32 characters.
@@ -36,7 +32,7 @@ fn valid_name(n: &str) -> bool {
 /// Why no emoji of this kind fits in `guild` (all slots of it taken), None while there is room.
 pub(super) fn full(state: &AppState, guild: Id, animated: bool) -> Option<String> {
     let g = state.guild(guild)?;
-    let (used, slots) = (g.emojis.iter().filter(|e| e.animated == animated).count(), slots(g.premium_tier));
+    let (used, slots) = (g.emojis.iter().filter(|e| e.animated == animated).count(), emoji_slots(g.premium_tier));
     (used >= slots).then(|| format!("All {slots} {}emoji slots are taken. Boosts add more.", if animated { "animated " } else { "" }))
 }
 
@@ -129,7 +125,7 @@ mod tests {
 
     #[test]
     fn slots_follow_the_boost_tier_per_kind() {
-        assert_eq!([0, 1, 2, 3, 9].map(slots), [50, 100, 150, 250, 250]);
+        assert_eq!([0, 1, 2, 3, 9].map(emoji_slots), [50, 100, 150, 250, 250]);
         let mut s = AppState::default();
         let emoji = |id, animated| CustomEmoji { id: Id(id), animated, available: true, ..Default::default() };
         s.guilds.push(crate::model::Guild { id: Id(10), emojis: (0..50).map(|i| emoji(i, false)).chain([emoji(99, true)]).collect(), ..Default::default() });

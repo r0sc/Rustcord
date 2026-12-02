@@ -186,6 +186,11 @@ impl ServerExtras {
     }
 }
 
+/// Emoji slots of each kind (static, animated) by boost level.
+pub fn emoji_slots(premium_tier: u8) -> usize {
+    [50, 100, 150, 250][usize::from(premium_tier.min(3))]
+}
+
 /// Sticker slots by boost level (`MORE_STICKERS` gives the top amount).
 pub fn sticker_slots(premium_tier: u8, features: &[String]) -> usize {
     if features.iter().any(|f| f == "MORE_STICKERS") { 60 } else { [5, 15, 30, 60][usize::from(premium_tier.min(3))] }

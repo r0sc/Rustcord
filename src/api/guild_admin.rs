@@ -43,7 +43,7 @@ pub use automod::{Rule, RuleForm, RuleKind};
 pub use integrations::{AddedBy, Integration, IntegrationApp, MAX_INTEGRATIONS, Webhook, WebhookSource, webhook_problem};
 pub use soundboard::{SoundFile, read_sound, sound_name_problem, soundboard_slots};
 pub use links::{Requirement, RoleLinks, comparison, is_flag};
-pub use extras::{EmojiInfo, Extra, ExtraKind, ServerExtras, Sticker, Template, Vanity, Widget, sticker_problem, sticker_slots, vanity_allowed, vanity_problem};
+pub use extras::{EmojiInfo, Extra, ExtraKind, ServerExtras, Sticker, Template, Vanity, Widget, emoji_slots, sticker_problem, sticker_slots, vanity_allowed, vanity_problem};
 
 const MAX_REASON_CHARS: usize = 512;
 const MAX_BAN_DELETE_SECS: u32 = 604_800;

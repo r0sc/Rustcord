@@ -183,7 +183,7 @@ pub(super) fn emoji(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     if cancel {
         s.emoji = None;
     }
-    let slots = [50, 100, 150, 250][usize::from(g.premium_tier.min(3))];
+    let slots = crate::api::guild_admin::emoji_slots(g.premium_tier);
     for animated in [false, true] {
         let list: Vec<_> = g.emojis.iter().filter(|e| e.animated == animated).collect();
         section(ui, theme, if animated { "Animated emoji" } else { "Emoji" });
