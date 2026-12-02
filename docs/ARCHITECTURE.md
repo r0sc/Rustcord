@@ -31,8 +31,8 @@ directly as a **user** client. Not a port of the official client.
 - **Login secrets** (password, 2FA code, MFA/QR tickets): `auth::Secret` only (zeroized,
   redacted Debug); never logged, persisted or put into error text. Login calls go through
   `api::auth::AuthClient` (no `Authorization`, no `RateLimiter`, one request per user action,
-  429 is reported, never retried). A captcha response is shown to the user inside the login card, or for a server join in a
-  card over the current screen (`src/captcha.rs`, `ui/guild_card/captcha.rs`; Windows and macOS),
+  429 is reported, never retried). A captcha response is shown to the user inside the login card, or for a server join, a friend request, a new DM or a send in a
+  card over the current screen (`src/captcha.rs`, `ui/guild_card/captcha.rs`, `backend/captcha_desk.rs`; Windows and macOS),
   and the request is sent again with the answer the *user* solved; elsewhere the attempt stops
   with a message. Never solve, bypass or automate one. Any
   token a login produces re-enters via `Command::Login`.
@@ -157,7 +157,7 @@ cargo check
 | chat essentials | `src/api/chat.rs`, `src/api/upload.rs`, `src/state/chat.rs` (+ `state/chat/components.rs`: component clicks, dismissed replies only I see, Follow results), `src/emoji.rs`, gateway typing/presence/op 3/op 8: split in `docs/CHAT_ESSENTIALS_DESIGN.md` |
 | social | `src/api/social.rs`, `src/state/social.rs`, gateway thread/recipient/note dispatches: split in `docs/SOCIAL_DESIGN.md` |
 | account & server | `src/api/account.rs`, `src/api/settings_proto.rs`, `src/api/guild_admin.rs` (+ `guild_admin/{automod,requests}.rs`: AutoMod rules, join applications; their pages `ui/server_settings/automod.rs`, `ui/server_settings/members/applications.rs`), `src/state/account.rs`, frequent emoji and favourite GIFs (`api/settings_proto/frecency.rs`, settings-proto type 2; `ui/pickers/sync.rs`; favourite emoji, field 5), Add emoji in the emoji picker (`ui/pickers/add.rs`), gateway settings-proto/ban dispatches: split in `docs/ACCOUNT_SERVER_DESIGN.md` |
-| apps | `src/api/apps/commands.rs` (the application command index), `src/state/chat/commands.rs` (index cache per server / DM / my apps, the picked command per channel) |
+| apps | `src/api/apps/commands.rs` (the application command index), `src/api/apps/install.rs` + `src/backend/app_info.rs` + `src/ui/profile/app.rs` (a bot's Add app and Data access: `GET /applications/public`, once per bot), `src/ui/messages/chip.rs` (the APP tag and its check), `src/state/chat/commands.rs` (index cache per server / DM / my apps, the picked command per channel) |
 | events | scheduled events: `src/model/event.rs`, `src/gateway/normalize/events.rs`, `src/state/events.rs`, `src/api/community/events.rs`, `src/backend/community/events.rs`, `src/ui/sidebar/channels/events.rs` (+ `events/editor.rs`: create and edit) |
 | stages | `src/gateway/normalize/stage.rs`, `src/state/voice.rs` (voice states, stage instances, `join_block` / `can_speak` / `can_video` / `can_use_vad`), `src/api/community/stage.rs`, `src/backend/community/stage.rs`, `src/ui/call/stage_page.rs`, `src/ui/server_menu/stage.rs` (Invite to speak, Move to audience in a member's menu) |
 | activities | `src/activity/*` (game detection thread, detectable-games table, my game in op 3, app icons), `src/now_playing/spotify.rs` + `src/backend/spotify.rs` (my Spotify track as my activity while the connection shows it, Listen along; the token only in memory), `src/api/apps.rs`, `src/ui/user_settings/games.rs`; activity art and cards in `ui/members.rs` (`art_slot`) and `ui/profile.rs` (`activity_section`) |
@@ -413,7 +413,7 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   server that may set a custom invite link / its dialog), `RUSTCORD_TEMPLATE_DEMO=none` (no template
   yet: the form), `RUSTCORD_TRANSFER_DEMO=1` (with `:overview`: Transfer ownership open as the member
   menu opens it). `RUSTCORD_JOIN_CAPTCHA_DEMO=1`: once, a join asks for a captcha (hCaptcha's test
-  sitekey): the card over the screen (its webview is a native window, empty in screenshots).
+  sitekey): the card over the screen (its webview is a native window, empty in screenshots). `RUSTCORD_ACTION_CAPTCHA_DEMO=1`: the same for a send, a friend request or a new DM (nothing is sent). `RUSTCORD_APP_DEMO=1`: a fixture app answers for every bot's profile (Add app, Data access).
   `RUSTCORD_OS_HIGH_CONTRAST=1`: as if Windows' High Contrast mode were on. `RUSTCORD_IMAGE_LATE=1`:
   every picture counts as arriving late (its fade-in). `RUSTCORD_TEST_VORBIS=<file.ogg>` (cargo test
   only): the Ogg Vorbis decode test reads that file, else it checks nothing.
