@@ -85,12 +85,15 @@ fn demo_shot(title: &str) -> Option<PathBuf> {
     Some(path.with_file_name(format!("{stem}-overlay-{which}.png")))
 }
 
+/// A video pane texture: the frame generation it shows, and when it was last uploaded.
+type Tex = (u64, TextureHandle, Instant);
+
 #[derive(Default)]
 pub struct Overlay {
     voice: Pane,
     video: Pane,
     /// The video pane's textures and the frame generation each shows; dropped with the pane.
-    video_tex: HashMap<VideoKey, (u64, TextureHandle)>,
+    video_tex: HashMap<VideoKey, Tex>,
     toast: Pane,
     toasts: Vec<Toast>,
     demo_toast: bool,
@@ -551,7 +554,7 @@ fn video_candidates(state: &AppState) -> Vec<(VideoKey, String)> {
 }
 
 /// The tiles of the received videos that have a picture; the call keeps them decoded while the pane shows.
-fn received_tiles(ctx: &egui::Context, state: &AppState, view: &ViewState, tex: &mut HashMap<VideoKey, (u64, TextureHandle)>) -> Vec<VideoTile> {
+fn received_tiles(ctx: &egui::Context, state: &AppState, view: &ViewState, tex: &mut HashMap<VideoKey, Tex>) -> Vec<VideoTile> {
     let cands = video_candidates(state);
     crate::ui::call::overlay_videos(cands.iter().map(|(k, _)| k.clone()).collect());
     tex.retain(|k, _| cands.iter().any(|(c, _)| c == k));
@@ -560,24 +563,27 @@ fn received_tiles(ctx: &egui::Context, state: &AppState, view: &ViewState, tex: 
 }
 
 /// `key`'s latest frame as a texture (kept in `tex` so the pane's handle outlives a pass).
-fn upload(ctx: &egui::Context, frames: &VideoFrames, key: VideoKey, name: String, tex: &mut HashMap<VideoKey, (u64, TextureHandle)>) -> Option<VideoTile> {
+fn upload(ctx: &egui::Context, frames: &VideoFrames, key: VideoKey, name: String, tex: &mut HashMap<VideoKey, Tex>) -> Option<VideoTile> {
     // None while a writer holds the slot: keep the last texture then.
-    if let Some((generation, image)) = frames.latest(&key) {
+    // A 160x90 thumbnail needs no more than the pane's own repaint rate, not every decoded frame.
+    let fresh = tex.get(&key).is_some_and(|t| t.2.elapsed() < MIN_GAP);
+    if let Some((generation, image)) = frames.latest(&key).filter(|_| !fresh) {
         match tex.get_mut(&key) {
-            Some((g, t)) if *g != generation => {
+            Some((g, t, at)) if *g != generation => {
                 *g = generation;
+                *at = Instant::now();
                 t.set(image, egui::TextureOptions::LINEAR);
             }
             Some(_) => {}
-            None => _ = tex.insert(key.clone(), (generation, ctx.load_texture("overlay_video", image, egui::TextureOptions::LINEAR))),
+            None => _ = tex.insert(key.clone(), (generation, ctx.load_texture("overlay_video", image, egui::TextureOptions::LINEAR), Instant::now())),
         }
     }
-    let (generation, t) = tex.get(&key)?;
+    let (generation, t, _) = tex.get(&key)?;
     Some(VideoTile { name, tex: t.id(), size: t.size_vec2(), generation: *generation, stream: matches!(key, VideoKey::Stream(_)) })
 }
 
 /// `RUSTCORD_OVERLAY_DEMO`: a made-up stream and camera picture (nothing is received or captured).
-fn demo_tiles(ctx: &egui::Context, tex: &mut HashMap<VideoKey, (u64, TextureHandle)>) -> Vec<VideoTile> {
+fn demo_tiles(ctx: &egui::Context, tex: &mut HashMap<VideoKey, Tex>) -> Vec<VideoTile> {
     [(VideoKey::Media(1), "Cara", true), (VideoKey::Media(2), "dan_ops", false)]
         .into_iter()
         .map(|(key, name, stream)| {
@@ -598,7 +604,7 @@ fn demo_tiles(ctx: &egui::Context, tex: &mut HashMap<VideoKey, (u64, TextureHand
                             Color32::from_rgb(rgb[0], rgb[1], rgb[2])
                         })
                         .collect();
-                    (1, ctx.load_texture("overlay_video_demo", egui::ColorImage::new([w, h], px), egui::TextureOptions::LINEAR))
+                    (1, ctx.load_texture("overlay_video_demo", egui::ColorImage::new([w, h], px), egui::TextureOptions::LINEAR), Instant::now())
                 })
                 .1;
             VideoTile { name: name.into(), tex: t.id(), size: t.size_vec2(), generation: 1, stream }
