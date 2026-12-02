@@ -333,7 +333,7 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
 - `RUSTCORD_MOTION_SCALE=<f>` (ui/motion.rs): every UI animation duration x f; with `RUSTCORD_SCREENSHOT_FRAME` it catches a menu, modal or toast mid-animation.
 - `RUSTCORD_OVERLAY_DEMO=1` (Windows, ui/overlay): the game overlay with fake call members and a
   notification over Rustcord's own window (it plays the game); with `RUSTCORD_SCREENSHOT=<png>`
-  each pane also saves `<stem>-overlay-voice.png` / `-overlay-toast.png` (over grey) and the run
+  each pane also saves `<stem>-overlay-voice.png` / `-overlay-video.png` / `-overlay-toast.png` (over grey) and the run
   ends after them. `=gated` shows the panes only while a registered game is in front (real
   foreground detection; stderr says `overlay: voice shown|hidden`); try it with Registered
   games = `charmap.exe`. `RUSTCORD_OPEN=voice:<channel id>` fills the call.

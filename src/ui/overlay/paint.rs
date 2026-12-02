@@ -2,7 +2,7 @@
 //! show it, draw the scene. Runs on the UI thread in the overlay's own pass, so the root UI
 //! does not re-run for it. docs/OVERLAY_DESIGN.md §5.3 and §6.
 
-use super::live::{Colors, GAP, NAME_MAX, PAD, PaneState, RING, Row, SHOTS_PENDING, Scene, TOAST_H, ToastRow, VoiceScene, Want, dims, place_want, slots, visible};
+use super::live::{Colors, GAP, NAME_MAX, PAD, PaneState, RING, Row, SHOTS_PENDING, Scene, TOAST_H, ToastRow, VIDEO_H, VIDEO_W, VideoTile, VoiceScene, Want, dims, place_want, slots, visible};
 use super::win32;
 use crate::config::{Corner, Show};
 use crate::ui::icons::{self, Icon};
@@ -77,6 +77,7 @@ fn draw(ui: &egui::Ui, w: &Want) {
     let rect = ui.max_rect();
     match &w.scene {
         Scene::Voice(v) => draw_voice(ui, rect, w.corner, v, &w.colors),
+        Scene::Video(tiles) => draw_video(ui, rect, tiles, &w.colors),
         Scene::Toasts(rows) => draw_toasts(ui, rect, rows, &w.colors),
     }
 }
@@ -128,6 +129,28 @@ fn draw_voice(ui: &egui::Ui, rect: Rect, corner: Corner, v: &VoiceScene, pal: &C
     }
     if more > 0 && v.names != Show::Never {
         pill(format!("{more} more"), pal.on_media_muted, row_cy(base + rows.len()));
+    }
+}
+
+/// Thumbnails of the videos I receive, stacked from the top: the picture letterboxed on black, its owner's name in a pill.
+fn draw_video(ui: &egui::Ui, rect: Rect, tiles: &[VideoTile], pal: &Colors) {
+    let p = ui.painter();
+    let round = 6;
+    for (i, t) in tiles.iter().enumerate() {
+        let tile = Rect::from_min_size(pos2(rect.left(), rect.top() + i as f32 * (VIDEO_H + GAP)), vec2(VIDEO_W, VIDEO_H));
+        p.rect_filled(tile, round, Color32::BLACK);
+        let scale = (tile.width() / t.size.x).min(tile.height() / t.size.y);
+        let pic = Rect::from_center_size(tile.center(), t.size * scale);
+        let r = if pic.width() >= tile.width() - 0.5 && pic.height() >= tile.height() - 0.5 { round } else { 0 };
+        egui::Image::from_texture(SizedTexture::new(t.tex, t.size)).corner_radius(r).paint_at(ui, pic);
+        // High Contrast outlines the thumbnail, as it does every surface.
+        let stroke = if pal.hc { Stroke::new(1.5, pal.muted) } else { Stroke::new(1.0, pal.rule) };
+        p.rect_stroke(tile, round, stroke, StrokeKind::Inside);
+        let text = if t.stream { format!("{}'s stream", t.name) } else { t.name.clone() };
+        let galley = crate::ui::one_line(ui, text, FontId::new(12.0, crate::theme::medium_family()), pal.on_media, VIDEO_W - 28.0);
+        let pill = Rect::from_min_size(pos2(tile.left() + 6.0, tile.bottom() - 6.0 - 20.0), vec2(galley.size().x + 12.0, 20.0));
+        p.rect_filled(pill, 4, pal.pill);
+        p.galley(pos2(pill.left() + 6.0, pill.center().y - galley.size().y / 2.0), galley, pal.on_media);
     }
 }
 

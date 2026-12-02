@@ -38,6 +38,13 @@ Linux/macOS. On Linux and macOS the page is hidden and the module compiles to a 
     - show users: always, while speaking
     - avatar size: small or large
   - At most 10 rows. With "always" and more than 10 people, an 11th row says "N more".
+- **Video widget** (pane `video`, `live.rs` `video_candidates`): under the voice widget in its corner while it shows,
+  up to 3 thumbnails (160 x 90) of videos the call already receives (`state.voice.video.remote`): streams I watch first,
+  then cameras by name, never my own. Each has its owner's name in a pill. The overlay starts no watch and subscribes
+  to nothing: it only keeps those videos decoded (`ui::call::overlay_videos`, merged into the call view's wanted set)
+  while it shows them, and a tile appears with the video's first frame. It follows the voice widget's corner
+  (Off hides it) and the capture exclusion. Demo: `RUSTCORD_OVERLAY_DEMO` shows a made-up stream and camera picture
+  (`-overlay-video.png`).
 - **Notifications** (pane `toast`): exactly the notifications that would go to the desktop now.
   The existing DND check, the OnePingPerDM plugin and `Settings::notification` come first, with
   Streamer Mode's masking. While a game is in front and the notification corner is not Off, the
@@ -48,7 +55,7 @@ Linux/macOS. On Linux and macOS the page is hidden and the module compiles to a 
   - Taskbar flashing is unchanged.
 - **Placement**: corners of the game window's client area, intersected with its monitor, with a
   16 pt margin. In borderless fullscreen that is the monitor's corner. If the voice widget and
-  the notifications share a corner, the toast stack starts 8 pt past the voice widget.
+  the notifications share a corner, the toast stack starts 8 pt past the voice widget (and the video widget).
 - Streamer Mode's "Hide window from screen capture" also hides the overlay windows from capture
   (`WDA_EXCLUDEFROMCAPTURE`).
 

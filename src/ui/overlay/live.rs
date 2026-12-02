@@ -12,7 +12,9 @@ use crate::state::AppState;
 use crate::theme::Theme;
 use crate::ui::ViewState;
 use crate::ui::images::{ImageCache, user_avatar_url};
-use egui::{Color32, TextureId, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
+use crate::voice::video::{VideoFrames, VideoKey};
+use egui::{Color32, TextureHandle, TextureId, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -37,9 +39,16 @@ const DEMO_TOAST_FOR: Duration = Duration::from_secs(3600);
 /// A demo screenshot run ends itself after this, whatever the panes did.
 const DEMO_SHOT_LIMIT: Duration = Duration::from_secs(20);
 
+/// One video tile of the video pane (a 16:9 thumbnail) and how many fit.
+pub(super) const VIDEO_W: f32 = 160.0;
+pub(super) const VIDEO_H: f32 = 90.0;
+const MAX_VIDEOS: usize = 3;
+
 const VOICE_ID: &str = "rc_overlay_voice";
+const VIDEO_ID: &str = "rc_overlay_video";
 const TOAST_ID: &str = "rc_overlay_toast";
 pub(super) const VOICE_TITLE: &str = "Rustcord voice overlay";
+pub(super) const VIDEO_TITLE: &str = "Rustcord video overlay";
 pub(super) const TOAST_TITLE: &str = "Rustcord notification overlay";
 
 /// Demo panes still waiting for their screenshot (`paint::show` counts them down).
@@ -68,18 +77,25 @@ fn demo_shot(title: &str) -> Option<PathBuf> {
     demo()?;
     let path = PathBuf::from(std::env::var_os("RUSTCORD_SCREENSHOT")?);
     let stem = path.file_stem()?.to_string_lossy().into_owned();
-    let which = if title == VOICE_TITLE { "voice" } else { "toast" };
+    let which = match title {
+        VOICE_TITLE => "voice",
+        VIDEO_TITLE => "video",
+        _ => "toast",
+    };
     Some(path.with_file_name(format!("{stem}-overlay-{which}.png")))
 }
 
 #[derive(Default)]
 pub struct Overlay {
     voice: Pane,
+    video: Pane,
+    /// The video pane's textures and the frame generation each shows; dropped with the pane.
+    video_tex: HashMap<VideoKey, (u64, TextureHandle)>,
     toast: Pane,
     toasts: Vec<Toast>,
     demo_toast: bool,
     /// Last shown state per pane, for the `gated` demo's log lines.
-    logged: [bool; 2],
+    logged: [bool; 3],
     /// Demo screenshot runs: when the first pass ran, and whether a pane waited for its shot.
     started: Option<Instant>,
     shots_seen: bool,
@@ -127,6 +143,7 @@ pub(super) struct Want {
 #[derive(Clone, PartialEq)]
 pub(super) enum Scene {
     Voice(VoiceScene),
+    Video(Vec<VideoTile>),
     Toasts(Vec<ToastRow>),
 }
 
@@ -147,6 +164,18 @@ pub(super) struct Row {
     pub muted: bool,
     pub deaf: bool,
     pub by_server: bool,
+}
+
+/// A watched stream or someone's camera, as the call already receives it.
+#[derive(Clone, PartialEq)]
+pub(super) struct VideoTile {
+    pub name: String,
+    pub tex: TextureId,
+    /// The picture's size, for letterboxing.
+    pub size: Vec2,
+    /// A changed frame repaints the pane (at most 10 Hz, like everything here).
+    pub generation: u64,
+    pub stream: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -205,6 +234,9 @@ impl Overlay {
         let demo = demo();
         if !active(settings) {
             self.voice.sync(ctx, VOICE_ID, VOICE_TITLE, None);
+            self.video.sync(ctx, VIDEO_ID, VIDEO_TITLE, None);
+            self.video_tex.clear();
+            crate::ui::call::overlay_videos(Vec::new());
             self.toast.sync(ctx, TOAST_ID, TOAST_TITLE, None);
             self.toasts.clear();
             return;
@@ -250,6 +282,21 @@ impl Overlay {
             let scene = Scene::Voice(VoiceScene { rows, names: o.show_names, users: o.show_users, large: o.large_avatars });
             Some(Want { scene, colors, area, size, corner: o.voice_corner, offset: 0.0, hide_from_capture })
         });
+        // Under the voice widget, in its corner: only video the call already receives (no watch is started for it).
+        let video_want = voice_want.as_ref().and_then(|v| {
+            let tiles = match demo {
+                Some(_) => demo_tiles(ctx, &mut self.video_tex),
+                None => received_tiles(ctx, state, view, &mut self.video_tex),
+            };
+            let n = tiles.len() as f32;
+            (n > 0.0).then(|| Want { scene: Scene::Video(tiles), size: Vec2::new(VIDEO_W, n * VIDEO_H + (n - 1.0) * GAP), offset: v.size.y + GAP, ..v.clone() })
+        });
+        if voice_want.is_none() {
+            crate::ui::call::overlay_videos(Vec::new());
+        }
+        if video_want.is_none() {
+            self.video_tex.clear();
+        }
         let toast_want = area.filter(|_| o.notification_corner != Corner::Off && !self.toasts.is_empty()).map(|area| {
             let bottom = matches!(o.notification_corner, Corner::BottomLeft | Corner::BottomRight);
             let mut rows: Vec<ToastRow> = self
@@ -263,12 +310,12 @@ impl Overlay {
             }
             let n = rows.len() as f32;
             let size = Vec2::new(TOAST_W, n * TOAST_H + (n - 1.0) * GAP);
-            let offset = voice_want.as_ref().filter(|v| v.corner == o.notification_corner).map_or(0.0, |v| v.size.y + GAP);
+            let offset = [&voice_want, &video_want].into_iter().flatten().filter(|v| v.corner == o.notification_corner).map(|v| v.size.y + GAP).sum();
             Want { scene: Scene::Toasts(rows), colors, area, size, corner: o.notification_corner, offset, hide_from_capture }
         });
 
         if demo.is_some() {
-            for (i, (name, want)) in [("voice", &voice_want), ("toast", &toast_want)].into_iter().enumerate() {
+            for (i, (name, want)) in [("voice", &voice_want), ("toast", &toast_want), ("video", &video_want)].into_iter().enumerate() {
                 if self.logged[i] != want.is_some() {
                     self.logged[i] = want.is_some();
                     eprintln!("overlay: {name} {}", if want.is_some() { "shown" } else { "hidden" });
@@ -276,6 +323,7 @@ impl Overlay {
             }
         }
         self.voice.sync(ctx, VOICE_ID, VOICE_TITLE, voice_want);
+        self.video.sync(ctx, VIDEO_ID, VIDEO_TITLE, video_want);
         self.toast.sync(ctx, TOAST_ID, TOAST_TITLE, toast_want);
         if demo.is_some() && screenshot_run() {
             self.end_demo_run(ctx, now);
@@ -477,6 +525,87 @@ fn demo_rows(state: &AppState) -> Vec<Row> {
     rows
 }
 
+/// Who the video pane would show: streams I watch first, then cameras (by name), at most `MAX_VIDEOS`.
+/// Only what `remote` lists, the videos the call receives; my own camera never.
+fn video_candidates(state: &AppState) -> Vec<(VideoKey, String)> {
+    let me = state.me.as_ref().map(|u| u.id);
+    let ch = state.voice.channel_id;
+    let guild_id = ch.and_then(|c| state.channels.get(&c)).and_then(|c| c.guild_id);
+    let name = |id: Id| {
+        let vs = ch.and_then(|c| state.voice_states.get(&c)).and_then(|m| m.get(&id));
+        state.users.get(&id).map_or_else(|| "Unknown user".into(), |u| state.member_display_name(guild_id, u, vs.and_then(|v| v.member.as_ref())))
+    };
+    let mut list: Vec<(bool, String, VideoKey)> = state
+        .voice
+        .video
+        .remote
+        .keys()
+        .filter_map(|k| match k {
+            VideoKey::User(id) if Some(*id) != me => Some((false, name(*id), k.clone())),
+            VideoKey::Stream(s) => crate::voice::video::stream::parse_stream_key(s).filter(|&(_, _, o)| Some(o) != me).map(|(_, _, o)| (true, name(o), k.clone())),
+            _ => None,
+        })
+        .collect();
+    list.sort_by_cached_key(|(stream, name, _)| (!stream, name.to_lowercase()));
+    list.into_iter().take(MAX_VIDEOS).map(|(_, name, k)| (k, name)).collect()
+}
+
+/// The tiles of the received videos that have a picture; the call keeps them decoded while the pane shows.
+fn received_tiles(ctx: &egui::Context, state: &AppState, view: &ViewState, tex: &mut HashMap<VideoKey, (u64, TextureHandle)>) -> Vec<VideoTile> {
+    let cands = video_candidates(state);
+    crate::ui::call::overlay_videos(cands.iter().map(|(k, _)| k.clone()).collect());
+    tex.retain(|k, _| cands.iter().any(|(c, _)| c == k));
+    let Some(frames) = view.call_ui.frames() else { return Vec::new() };
+    cands.into_iter().filter_map(|(key, name)| upload(ctx, frames, key, name, tex)).collect()
+}
+
+/// `key`'s latest frame as a texture (kept in `tex` so the pane's handle outlives a pass).
+fn upload(ctx: &egui::Context, frames: &VideoFrames, key: VideoKey, name: String, tex: &mut HashMap<VideoKey, (u64, TextureHandle)>) -> Option<VideoTile> {
+    // None while a writer holds the slot: keep the last texture then.
+    if let Some((generation, image)) = frames.latest(&key) {
+        match tex.get_mut(&key) {
+            Some((g, t)) if *g != generation => {
+                *g = generation;
+                t.set(image, egui::TextureOptions::LINEAR);
+            }
+            Some(_) => {}
+            None => _ = tex.insert(key.clone(), (generation, ctx.load_texture("overlay_video", image, egui::TextureOptions::LINEAR))),
+        }
+    }
+    let (generation, t) = tex.get(&key)?;
+    Some(VideoTile { name, tex: t.id(), size: t.size_vec2(), generation: *generation, stream: matches!(key, VideoKey::Stream(_)) })
+}
+
+/// `RUSTCORD_OVERLAY_DEMO`: a made-up stream and camera picture (nothing is received or captured).
+fn demo_tiles(ctx: &egui::Context, tex: &mut HashMap<VideoKey, (u64, TextureHandle)>) -> Vec<VideoTile> {
+    [(VideoKey::Media(1), "Cara", true), (VideoKey::Media(2), "dan_ops", false)]
+        .into_iter()
+        .map(|(key, name, stream)| {
+            let t = &tex
+                .entry(key)
+                .or_insert_with(|| {
+                    let (w, h) = (320usize, 180usize);
+                    let px = (0..w * h)
+                        .map(|i| {
+                            let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+                            let rgb = if stream && x > 0.1 && x < 0.6 && y > 0.12 && y < 0.7 {
+                                [235, 235, 240]
+                            } else if stream {
+                                [(30.0 + 60.0 * x) as u8, 90, 140]
+                            } else {
+                                [(170.0 - 50.0 * y) as u8, 120, (90.0 + 40.0 * x) as u8]
+                            };
+                            Color32::from_rgb(rgb[0], rgb[1], rgb[2])
+                        })
+                        .collect();
+                    (1, ctx.load_texture("overlay_video_demo", egui::ColorImage::new([w, h], px), egui::TextureOptions::LINEAR))
+                })
+                .1;
+            VideoTile { name: name.into(), tex: t.id(), size: t.size_vec2(), generation: 1, stream }
+        })
+        .collect()
+}
+
 /// Window rows for `n` people: at most `MAX_ROWS`, plus the "N more" row unless only speakers show.
 pub(super) fn slots(n: usize, users: Show) -> usize {
     let shown = n.min(MAX_ROWS);
@@ -581,6 +710,30 @@ mod tests {
         // An unknown user keeps a row.
         st.voice_states.entry(ch).or_default().insert(Id(9), VoiceState { user_id: Id(9), channel_id: Some(ch), ..Default::default() });
         assert!(voice_rows(&st, &view).iter().any(|r| r.name == "Unknown user"));
+    }
+
+    #[test]
+    fn the_video_pane_lists_received_videos_streams_first_never_mine() {
+        let mut st = AppState::default();
+        let ch = Id(500);
+        st.me = Some(user(1, "zed"));
+        st.voice.channel_id = Some(ch);
+        for (id, name) in [(2, "Bob"), (3, "alice"), (4, "Cara"), (5, "dan"), (6, "eve")] {
+            st.users.insert(Id(id), user(id, name));
+        }
+        assert!(video_candidates(&st).is_empty(), "nothing received");
+        let stream = |owner: u64| VideoKey::Stream(format!("call:500:{owner}"));
+        let v = &mut st.voice.video.remote;
+        v.insert(VideoKey::User(Id(1)), (640, 480));
+        v.insert(stream(1), (1280, 720));
+        v.insert(VideoKey::Media(7), (1, 1));
+        v.insert(VideoKey::User(Id(2)), (640, 480));
+        v.insert(VideoKey::User(Id(3)), (640, 480));
+        v.insert(stream(4), (1280, 720));
+        v.insert(VideoKey::User(Id(5)), (640, 480));
+        let got = video_candidates(&st);
+        assert_eq!(got.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>(), ["Cara", "alice", "Bob"], "the stream, then cameras by name, at most three");
+        assert_eq!(got[0].0, stream(4));
     }
 
     #[test]

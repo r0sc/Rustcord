@@ -136,6 +136,23 @@ pub fn chat_w(view: &ViewState, width: f32) -> f32 {
     if view.call_ui.chat && width >= super::MEMBER_LIST_MIN_WINDOW_W { CHAT_W } else { 0.0 }
 }
 
+/// The videos the game overlay shows (`overlay/live.rs`): decoded like the painted ones while it does. Received
+/// videos only; the overlay starts no watch.
+static OVERLAY_VIDEOS: std::sync::Mutex<Vec<VideoKey>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) fn overlay_videos(keys: Vec<VideoKey>) {
+    *OVERLAY_VIDEOS.lock().unwrap_or_else(|e| e.into_inner()) = keys;
+}
+
+impl CallUi {
+    /// The shared frame slots, once `sync` has handed them over.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(super) fn frames(&self) -> Option<&Arc<VideoFrames>> {
+        self.frames.as_ref()
+    }
+}
+
 fn video(cmd: VideoCommand) -> Command {
     Command::Video(cmd)
 }
@@ -162,6 +179,7 @@ pub fn sync(view: &mut ViewState, state: &mut AppState, cmd: &CommandSender, fra
     let ui = &mut view.call_ui;
     ui.frames.get_or_insert_with(|| frames.clone());
     let mut want = std::mem::take(&mut ui.want);
+    want.extend(OVERLAY_VIDEOS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|k| state.voice.video.remote.contains_key(k)).cloned());
     ui.remote = 0;
     // Ended videos start over: a camera back on (even within this batch of events) is asked
     // for again once painted, and never shows the frame from before it went off.
