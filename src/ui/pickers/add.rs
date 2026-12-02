@@ -72,6 +72,8 @@ pub(super) fn footer(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut 
     }
     let inner = rect.shrink2(vec2(12.0, 8.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    // The picker packs its grid without gaps; the form's parts need the usual 8 px between them.
+    child.spacing_mut().item_spacing.x = 8.0;
     let Some(draft) = mem.add.as_mut() else {
         let why = full(cx.state, guild, false);
         let b = button(&mut child, pal, Btn::Secondary, "Add emoji", why.is_none());
