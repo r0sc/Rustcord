@@ -155,7 +155,8 @@ impl Page {
             Page::Webhooks => webhooks::allowed(state, guild_id).is_ok(),
             Page::AutoMod => automod::allowed(state, guild_id).is_ok(),
             Page::Members => state.guild_permissions(guild_id) & (perm::KICK_MEMBERS | perm::BAN_MEMBERS | perm::MANAGE_ROLES | perm::MANAGE_NICKNAMES) != 0,
-            Page::Applications => members::applications::allowed(state, guild_id).is_ok(),
+            // Only a server that reviews new members has applications.
+            Page::Applications => members::applications::allowed(state, guild_id).is_ok() && state.guild(guild_id).is_some_and(|g| g.features.iter().any(|f| f == "MEMBER_VERIFICATION_MANUAL_APPROVAL")),
             Page::Invites => ok(AccountCommand::FetchGuildInvites { guild_id }),
             Page::Bans => ok(AccountCommand::FetchBans { guild_id, after: None }),
             Page::Channel(channel_id) => ok(AccountCommand::UpdateChannel { channel_id, patch: ChannelPatch::default() }),
@@ -743,7 +744,32 @@ mod tests {
         assert_eq!(Page::from_name("applications"), Some(Page::Applications));
         assert_eq!(Page::from_name("role-42"), Some(Page::Role(Id(42))));
         assert_eq!(Page::from_name("channel-7"), Some(Page::Channel(Id(7))));
+        assert_eq!(Page::from_name("boost"), Some(Page::Boost));
+        assert_eq!(Page::from_name("Server profile"), Some(Page::Profile));
+        assert_eq!(Page::from_name("server tag"), Some(Page::Tag));
         assert_eq!(Page::from_name(""), None);
         assert_eq!(Page::from_name("role-x"), None);
+    }
+
+    /// A server where I hold `bits`, with the given features.
+    fn member(bits: u64, features: &[&str]) -> AppState {
+        use crate::model::{Guild, Member, Perms, User};
+        let mut s = AppState::default();
+        s.me = Some(User { id: Id(1), ..Default::default() });
+        let role = GuildRole { id: Id(5), permissions: Perms(bits), ..Default::default() };
+        s.guilds = vec![Guild { id: Id(10), owner_id: Id(99), roles: vec![role], features: features.iter().map(|f| (*f).to_owned()).collect(), ..Default::default() }];
+        s.my_members.insert(Id(10), Member { roles: vec![Id(5)], ..Default::default() });
+        s
+    }
+
+    #[test]
+    fn applications_show_only_where_the_server_reviews_new_members() {
+        let g = Id(10);
+        let kick = |features: &[&str]| member(perm::KICK_MEMBERS, features);
+        assert!(Page::Applications.allowed(&kick(&["MEMBER_VERIFICATION_MANUAL_APPROVAL"]), g));
+        assert!(!Page::Applications.allowed(&kick(&["COMMUNITY"]), g), "kick rights alone are no reason");
+        let plain = member(0, &[]);
+        assert!(Page::Boost.allowed(&plain, g) && !Page::Profile.allowed(&plain, g), "boost is for everyone, the profile for managers");
+        assert_eq!(first_page(&plain, g), None, "the boost page alone doesn't make Server Settings appear");
     }
 }
