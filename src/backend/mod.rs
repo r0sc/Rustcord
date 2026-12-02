@@ -45,6 +45,8 @@ pub enum Command {
     /// How the widget of a friend request, a new DM or a send ended (`captcha_desk`): that request goes
     /// out once more with the answer, or fails when the user gave up.
     CaptchaFor { id: u64, reply: CaptchaReply },
+    /// A bot's profile asks for its app (where to add it, what data it reads): the answer lands in `slot`.
+    AppInfo { app: Id, slot: AppInfoSlot },
     /// Start a QR-code (remote auth) login; replaces a running one.
     StartQrLogin { remember: bool },
     /// Stop the QR login (other tab chosen / login screen left).
@@ -142,7 +144,9 @@ pub use chat::*;
 pub use community::*;
 pub use social::*;
 pub use spotify::SpotifyCommand;
+mod app_info;
 mod captcha_desk;
+pub use app_info::AppInfoSlot;
 use account::handle_account;
 use chat::{ChatBackend, handle_chat};
 use community::handle_community;
@@ -1014,6 +1018,7 @@ async fn run(
                     }
                 });
             }
+            Command::AppInfo { app, slot } => app_info::handle(app, slot, &mut session, &sink),
             Command::CaptchaFor { id, reply } => {
                 if let Some(s) = &session {
                     s.captchas.reply(id, reply);

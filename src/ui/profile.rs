@@ -409,6 +409,7 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user: &User, member: Op
                     role_pills_in(ui, cx.images, pal, &roles, 3, pills_edit.as_mut());
                 }
                 if !account {
+                    app::show(ui, cx, pal, user);
                     // Plugins: Friends Since, In Voice, Mutual Groups, Connections, Online On, permissions.
                     crate::plugins::people::profile_sections(ui, cx, user, guild_id, true, &|ui, list| cosmetics::connections_grid(ui, pal, list));
                 }
@@ -1174,6 +1175,8 @@ pub(super) fn cover_uv(tex: Vec2, target: Vec2) -> Rect {
         Rect::from_min_max(pos2(0.0, (1.0 - h) / 2.0), pos2(1.0, (1.0 + h) / 2.0))
     }
 }
+
+mod app;
 
 #[cfg(test)]
 mod tests {

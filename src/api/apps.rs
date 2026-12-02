@@ -11,8 +11,10 @@ use reqwest::{Method, Url};
 use serde::Deserialize;
 
 mod commands;
+mod install;
 mod interactions;
 mod options;
+pub use install::{data_access, install_url};
 pub use commands::{CommandIndex, IndexApp, IndexScope, Slash};
 pub use interactions::{kind as option_kind, OptionValue, RunCommand};
 pub use options::{check_all, values, Choice, CommandOption, Entry};
@@ -21,13 +23,30 @@ pub use options::{check_all, values, Choice, CommandOption, Entry};
 // shortcut: 25 like `/games`; the server's own limit is unconfirmed.
 pub const MAX_APP_IDS: usize = 25;
 
-/// `/applications/public` entry; the icon and the name are used.
-#[derive(Debug, Default, Deserialize)]
+/// `/applications/public` entry; the icon and the name are used by the activity code, the rest by a
+/// bot's profile (`install`; unconfirmed live: a field Discord leaves out reads as not known).
+#[derive(Debug, Default, Clone, Deserialize)]
 #[serde(default)]
 pub struct PublicApp {
     pub id: Id,
     pub icon: Option<String>,
     pub name: Option<String>,
+    pub description: Option<String>,
+    /// Application flags: the gateway intent bits (`install::data_access`).
+    pub flags: Option<u64>,
+    /// False for an app only its owner can add.
+    pub bot_public: Option<bool>,
+    pub custom_install_url: Option<String>,
+    pub install_params: Option<InstallParams>,
+}
+
+/// What the app asks when it is added to a server.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default)]
+pub struct InstallParams {
+    pub scopes: Option<Vec<String>>,
+    /// Permission bits as Discord sends them: a decimal string (a number is read too).
+    pub permissions: Option<serde_json::Value>,
 }
 
 impl ApiClient {
