@@ -807,6 +807,7 @@ pub fn title_bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         icons::sheet(ui.ctx(), cx.theme.colors.text_muted.to_color32(), cx.theme.colors.background.to_color32());
     }
     let rect = ui.max_rect();
+    super::history::buttons(ui, cx, rect);
     if !cx.view.chat_hidden() {
         let pal = super::messages::Pal::new(cx.theme);
         let slot = Rect::from_center_size(pos2(rect.right() - 8.0 - 14.0, rect.center().y), Vec2::splat(28.0));

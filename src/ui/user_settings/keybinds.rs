@@ -42,10 +42,12 @@ pub enum Bind {
     FocusMode,
     MemberList,
     LastServer,
+    Back,
+    Forward,
 }
 
 impl Bind {
-    pub(super) const ALL: [Bind; 26] = [
+    pub(super) const ALL: [Bind; 28] = [
         Bind::ToggleMute,
         Bind::ToggleDeafen,
         Bind::ToggleStreamerMode,
@@ -72,6 +74,8 @@ impl Bind {
         Bind::FocusMode,
         Bind::MemberList,
         Bind::LastServer,
+        Bind::Back,
+        Bind::Forward,
     ];
 
     /// Key in `Settings::keybinds`.
@@ -103,6 +107,8 @@ impl Bind {
             Bind::FocusMode => "focus_mode",
             Bind::MemberList => "member_list",
             Bind::LastServer => "last_server",
+            Bind::Back => "back",
+            Bind::Forward => "forward",
         }
     }
 
@@ -134,6 +140,8 @@ impl Bind {
             Bind::FocusMode => "Focus mode",
             Bind::MemberList => "Toggle member list",
             Bind::LastServer => "Switch between the last server and Direct messages",
+            Bind::Back => "Go back",
+            Bind::Forward => "Go forward",
         }
     }
 
@@ -162,6 +170,8 @@ impl Bind {
             Bind::FocusMode => "Ctrl+Shift+F",
             Bind::MemberList => "Ctrl+U",
             Bind::LastServer => "Ctrl+Alt+Right",
+            Bind::Back => "Alt+Left",
+            Bind::Forward => "Alt+Right",
         }
     }
 }
@@ -333,6 +343,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
             ),
             Bind::ToggleVad => hint(ui, cx.theme, "Switches between voice activity and push to talk. Push to talk needs a key on Voice & video."),
             Bind::JoinVoice => changed |= channel_row(ui, cx, &pal),
+            Bind::Forward => hint(ui, cx.theme, "The side buttons of a mouse (4 and 5) go back and forward too. Back and forward keep the last 50 places you opened in this session."),
             _ => {}
         }
     }

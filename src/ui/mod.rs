@@ -24,6 +24,7 @@ pub mod frame_stats;
 pub mod game_invite;
 pub mod friends;
 pub mod guild_card;
+mod history;
 pub mod icons;
 pub mod images;
 pub mod inbox;
@@ -1148,6 +1149,7 @@ impl eframe::App for RustcordApp {
             overrides: &mut self.overrides,
         };
         // Zoom, reduced motion, global keybinds, capture exclusion.
+        history::frame(&ctx, &mut cx);
         user_settings::frame(&ctx, &mut cx);
         let up = update::status();
         match cx.view.screen {
