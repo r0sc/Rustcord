@@ -131,6 +131,10 @@ impl CommunityCommand {
             C::CreateChannel { guild_id, name, kind, parent_id, private } => {
                 Some(C::CreateChannel { guild_id: *guild_id, name: name.clone(), kind: *kind, parent_id: *parent_id, private: *private })
             }
+            C::Incident { guild_id, invites, dms, reply } => Some(C::Incident { guild_id: *guild_id, invites: invites.clone(), dms: dms.clone(), reply: reply.clone() }),
+            C::RaidAlerts { guild_id, on, features, reply } => Some(C::RaidAlerts { guild_id: *guild_id, on: *on, features: features.clone(), reply: reply.clone() }),
+            C::AlertsChannel { guild_id, channel_id, reply } => Some(C::AlertsChannel { guild_id: *guild_id, channel_id: *channel_id, reply: reply.clone() }),
+            C::ProfileSave { guild_id, patch, reply } => Some(C::ProfileSave { guild_id: *guild_id, patch: patch.clone(), reply: reply.clone() }),
             _ => None,
         }
     }
@@ -537,6 +541,11 @@ mod tests {
         let clone = CommunityCommand::CloneChannel { guild_id: G, channel_id: VC1, name: "x".into() };
         let create = CommunityCommand::CreateChannel { guild_id: G, name: "x".into(), kind: 16, parent_id: None, private: true };
         assert!(timeout(7).mfa_retry().is_some() && clone.mfa_retry().is_some() && create.mfa_retry().is_some());
+        let reply: Reply = Default::default();
+        let alerts = CommunityCommand::AlertsChannel { guild_id: G, channel_id: None, reply: reply.clone() };
+        let raid = CommunityCommand::RaidAlerts { guild_id: G, on: true, features: vec![], reply: reply.clone() };
+        let save = CommunityCommand::ProfileSave { guild_id: G, patch: Default::default(), reply };
+        assert!(alerts.mfa_retry().is_some() && raid.mfa_retry().is_some() && save.mfa_retry().is_some());
         let mute = CommunityCommand::VoiceMember { guild_id: G, user_id: Id(7), change: VoiceChange::Mute(true) };
         assert!(mute.mfa_retry().is_none());
     }
