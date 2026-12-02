@@ -31,6 +31,65 @@ pub const BIO_MAX: usize = 300;
 const FILE_TOO_LARGE: u64 = 50045;
 const INVALID_FILE: u64 = 50046;
 
+/// The email categories Discord lets you switch: (wire key, label, what it covers).
+pub const EMAIL_CATEGORIES: [(&str, &str, &str); 5] = [
+    ("communication", "Communication emails", "Messages and requests from other people that you missed."),
+    ("social", "Social emails", "What your friends are up to, and friends who joined."),
+    ("recommendations_and_events", "Recommendations and events", "Servers, events and communities you might like."),
+    ("tips", "Tips", "Ways to get more out of the app."),
+    ("updates_and_announcements", "Announcements", "News about new features and policy changes."),
+];
+
+/// What `GET /users/@me/email-settings` says about each category in `EMAIL_CATEGORIES`.
+/// UNVERIFIED wire format (`{"categories":{"tips":true,...}}`): a category the answer does not
+/// list is not offered.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EmailSettings {
+    pub categories: Vec<(&'static str, bool)>,
+}
+
+impl EmailSettings {
+    pub fn parse(v: &Value) -> Self {
+        let cats = v.get("categories");
+        let categories = EMAIL_CATEGORIES.iter().filter_map(|(key, ..)| Some((*key, cats?.get(*key)?.as_bool()?))).collect();
+        Self { categories }
+    }
+
+    pub fn get(&self, key: &str) -> Option<bool> {
+        self.categories.iter().find(|c| c.0 == key).map(|c| c.1)
+    }
+
+    fn set(&mut self, changes: &[(&'static str, bool)]) {
+        for (key, on) in changes {
+            if let Some(c) = self.categories.iter_mut().find(|c| c.0 == *key) {
+                c.1 = *on;
+            }
+        }
+    }
+}
+
+/// The last read or written email settings (the backend leaves them here, the settings page
+/// picks them up when the request's answer arrives).
+static EMAIL: std::sync::Mutex<Option<EmailSettings>> = std::sync::Mutex::new(None);
+
+pub fn email_settings_known() -> Option<EmailSettings> {
+    EMAIL.lock().ok()?.clone()
+}
+
+/// The page opened again: what was kept is stale.
+pub fn forget_email_settings() {
+    if let Ok(mut known) = EMAIL.lock() {
+        *known = None;
+    }
+}
+
+/// Test hook `RUSTCORD_NAV_DEMO=email` (offline): sample settings instead of a read.
+pub fn seed_email_settings(e: EmailSettings) {
+    if let Ok(mut known) = EMAIL.lock() {
+        known.get_or_insert(e);
+    }
+}
+
 /// A check that failed before anything was sent (user-facing text).
 fn local(message: &str) -> ApiError {
     ApiError::Http { status: 0, message: message.into() }
@@ -104,6 +163,7 @@ pub fn animated_ok(kind: ImageKind, premium_type: u8) -> bool {
     match kind {
         ImageKind::Avatar => matches!(premium_type, 1 | 2),
         ImageKind::Banner => premium_type == 2,
+        // shortcut: a level 3 server's banner may be animated; it is flattened here, add when wanted.
         ImageKind::GuildIcon | ImageKind::Emoji => false,
     }
 }
@@ -352,6 +412,37 @@ impl ApiClient {
     pub async fn set_consents(&self, grant: &[String], revoke: &[String]) -> Result<(), ApiError> {
         let body = json!({ "grant": grant, "revoke": revoke });
         self.send(Method::POST, Self::url(&["users", "@me", "consent"]), Some(body)).await.map(drop)
+    }
+
+    /// `GET /users/@me/email-settings`; the answer is kept for `email_settings_known`.
+    pub async fn email_settings(&self) -> Result<(), ApiError> {
+        let v: Value = self.send_json(Method::GET, Self::url(&["users", "@me", "email-settings"]), None).await?;
+        if let Ok(mut known) = EMAIL.lock() {
+            *known = Some(EmailSettings::parse(&v));
+        }
+        Ok(())
+    }
+
+    /// `PATCH /users/@me/email-settings {"categories":{"<key>":bool,...}}`: one request for one
+    /// click ("Unsubscribe from all" sends every category). The answer, if it lists categories,
+    /// replaces what is kept, else the change is applied to it.
+    pub async fn set_email_settings(&self, changes: &[(&'static str, bool)]) -> Result<(), ApiError> {
+        let cats: serde_json::Map<String, Value> = changes.iter().map(|(k, on)| ((*k).to_owned(), Value::Bool(*on))).collect();
+        let resp = self.send(Method::PATCH, Self::url(&["users", "@me", "email-settings"]), Some(json!({ "categories": cats }))).await?;
+        // An empty answer is fine: the change is then applied to what is kept.
+        let v: Value = match resp.bytes().await {
+            Ok(b) => serde_json::from_slice(&b).unwrap_or(Value::Null),
+            Err(_) => Value::Null,
+        };
+        let answer = EmailSettings::parse(&v);
+        if let Ok(mut known) = EMAIL.lock() {
+            match (answer.categories.is_empty(), known.as_mut()) {
+                (false, _) => *known = Some(answer),
+                (true, Some(k)) => k.set(changes),
+                (true, None) => {}
+            }
+        }
+        Ok(())
     }
 
     // ----- my profile (§3.2). USER_UPDATE carries the result.
@@ -731,6 +822,17 @@ mod tests {
     fn dims(png: &[u8]) -> (u32, u32) {
         let img = image::load_from_memory(png).unwrap();
         (img.width(), img.height())
+    }
+
+    #[test]
+    fn email_settings_list_only_the_known_categories_they_answer() {
+        let v = json!({"categories":{"tips":false,"social":true,"surprise":true,"communication":null},"initialized":true});
+        let mut e = EmailSettings::parse(&v);
+        assert_eq!(e.categories, [("social", true), ("tips", false)]);
+        assert_eq!((e.get("tips"), e.get("communication")), (Some(false), None));
+        e.set(&[("tips", true), ("nope", true)]);
+        assert_eq!(e.get("tips"), Some(true));
+        assert!(EmailSettings::parse(&json!({})).categories.is_empty());
     }
 
     #[test]

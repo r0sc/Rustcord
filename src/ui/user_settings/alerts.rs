@@ -1,5 +1,8 @@
 //! Notifications > Quiet hours (and, below it, Keyword alerts): Rustcord's own sections for this
-//! device (`crate::alerts`, docs/FEATURES_NOTES.md §2.7). Nothing is sent anywhere.
+//! device (`crate::alerts`, docs/FEATURES_NOTES.md §2.7); nothing there is sent anywhere. The Email
+//! section (`email.rs`) is the account's own: Discord's email categories.
+
+mod email;
 
 use super::{Pal, combo_icon, hint, section, setting_row, switch_row};
 use crate::alerts::{Keyword, MAX_KEYWORD_CHARS, MAX_PLACES, add_word, hhmm};
@@ -14,7 +17,9 @@ use egui::{ComboBox, Key, RichText, TextEdit, WidgetInfo, vec2};
 pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     text_to_speech(ui, cx);
     away(ui, cx);
-    quiet_hours(ui, cx) | keyword_alerts(ui, cx)
+    let changed = quiet_hours(ui, cx) | keyword_alerts(ui, cx);
+    email::show(ui, cx);
+    changed
 }
 
 /// Text-to-speech notifications: read every message aloud (all channels, the open channel, never).

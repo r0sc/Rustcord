@@ -200,6 +200,11 @@ pub enum AccountCommand {
     /// Same route with `{"channel_overrides":{"<c>":{…}}}`; `guild_id` = the channel's guild
     /// (None for a DM). `suppress_*` are ignored here.
     UpdateChannelOverride { guild_id: Option<Id>, channel_id: Id, patch: NotificationPatch },
+    /// `GET /users/@me/email-settings` when the Notifications page opens; the answer waits in
+    /// `api::account::email_settings_known` (UNCONFIRMED wire format).
+    FetchEmailSettings,
+    /// `PATCH /users/@me/email-settings`: the categories one click switched (one request).
+    SetEmailSettings { changes: Vec<(&'static str, bool)> },
     // ----- server tag card (docs/GUILD_CARD_NOTES.md), each on the user's click.
     /// `GET /guilds/{g}/profile` -> `GuildProfileLoaded`. Gated by
     /// `AppState::request_guild_profile`.
@@ -367,6 +372,8 @@ pub enum OpKind {
     DeleteInvite,
     FetchGuildInvites,
     UpdateGuildNotifications,
+    FetchEmailSettings,
+    SetEmailSettings,
     UpdateChannelOverride,
     FetchGuildProfile,
     JoinGuild,
@@ -472,6 +479,8 @@ impl AccountCommand {
             C::FetchGuildInvites { guild_id } => (OpKind::FetchGuildInvites, Some(*guild_id)),
             C::UpdateGuildNotifications { guild_id, .. } => (OpKind::UpdateGuildNotifications, *guild_id),
             C::UpdateChannelOverride { channel_id, .. } => (OpKind::UpdateChannelOverride, Some(*channel_id)),
+            C::FetchEmailSettings => (OpKind::FetchEmailSettings, None),
+            C::SetEmailSettings { .. } => (OpKind::SetEmailSettings, None),
             C::FetchGuildProfile { guild_id } => (OpKind::FetchGuildProfile, Some(*guild_id)),
             C::JoinGuild { guild_id } => (OpKind::JoinGuild, Some(*guild_id)),
             C::FetchMemberVerification { guild_id } => (OpKind::FetchMemberVerification, Some(*guild_id)),
@@ -1070,6 +1079,8 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
             move |api| async move { api.update_notifications(guild_id, Some(channel_id), &patch).await },
             done(op, "Could not save the notification settings"),
         ),
+        C::FetchEmailSettings => rest(session, sink, move |api| async move { api.email_settings().await }, done(op, "Could not load the email settings")),
+        C::SetEmailSettings { changes } => rest(session, sink, move |api| async move { api.set_email_settings(&changes).await }, done(op, "Could not save the email settings")),
         C::FetchGuildProfile { guild_id } => rest(session, sink, move |api| async move { api.guild_profile(guild_id).await }, move |result| {
             Some(ev(AccountEvent::GuildProfileLoaded { guild_id, result }))
         }),
