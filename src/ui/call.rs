@@ -19,7 +19,7 @@ mod demo;
 mod preview;
 mod previews;
 pub(in crate::ui) mod activity;
-mod status;
+pub(in crate::ui) mod status;
 mod tile;
 mod viewers;
 mod zoom;

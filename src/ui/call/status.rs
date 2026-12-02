@@ -10,7 +10,7 @@ pub(super) const MAX_CHARS: usize = 500;
 
 /// Whether I may set the status of this voice channel from the call (connected, server voice
 /// channel, Set Voice Channel Status).
-pub(super) fn can_set(state: &AppState, ch: Id) -> bool {
+pub(in crate::ui) fn can_set(state: &AppState, ch: Id) -> bool {
     state.channels.get(&ch).is_some_and(|c| c.kind == crate::model::channel_type::GUILD_VOICE && c.guild_id.is_some())
         && state.voice.connected
         && state.channel_permissions(ch) & perm::SET_VOICE_CHANNEL_STATUS != 0
@@ -21,7 +21,7 @@ pub(super) fn to_send(draft: &str) -> Option<String> {
     Some(draft.trim().chars().take(MAX_CHARS).collect::<String>()).filter(|s| !s.is_empty())
 }
 
-fn draft_id(ch: Id) -> egui::Id {
+pub(in crate::ui) fn draft_id(ch: Id) -> egui::Id {
     egui::Id::unique(("rc_voice_status_draft", ch))
 }
 
@@ -48,10 +48,14 @@ pub(super) fn chip(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, x: f32, cy: f32
     };
     resp.widget_info(|| WidgetInfo::labeled(if can { Role::Button } else { Role::Label }, true, &label));
     if resp.clicked() {
-        let draft = status.unwrap_or_default();
+        let draft = status.clone().unwrap_or_default();
         ui.data_mut(|d| d.insert_temp(draft_id(ch), draft));
     }
-    let resp = if can { resp.on_hover_text(status_tip(&text)).on_hover_cursor(CursorIcon::PointingHand) } else { resp.on_hover_text(text) };
+    let resp = match (can, status.is_some()) {
+        (true, true) => resp.on_hover_text(status_tip(&text)).on_hover_cursor(CursorIcon::PointingHand),
+        (true, false) => resp.on_hover_cursor(CursorIcon::PointingHand),
+        _ => resp.on_hover_text(text),
+    };
     if can {
         editor(cx, ch, &resp);
     }
@@ -63,7 +67,7 @@ fn status_tip(text: &str) -> String {
     format!("{text}\nClick to change the channel status")
 }
 
-fn editor(cx: &mut UiCx<'_>, ch: Id, anchor: &egui::Response) {
+pub(in crate::ui) fn editor(cx: &mut UiCx<'_>, ch: Id, anchor: &egui::Response) {
     let mut sent = None;
     egui::Popup::menu(anchor).align(egui::RectAlign::BOTTOM_START).gap(4.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         messages::menu_setup(ui);

@@ -28,14 +28,30 @@ pub(super) fn rows(ui: &mut egui::Ui, cx: &mut UiCx<'_>, channel_id: Id) {
     demo(cx.state);
     let muted = cx.theme.colors.text_muted.to_color32();
     let font = FontId::proportional(cx.theme.font.size - 2.0);
-    if let Some(status) = cx.state.voice_status(channel_id).map(str::to_owned) {
+    // My own connected channel with the permission: the row opens the status editor (also when empty).
+    let can = cx.state.voice.channel_id == Some(channel_id) && crate::ui::call::status::can_set(cx.state, channel_id);
+    let status = cx.state.voice_status(channel_id).map(str::to_owned);
+    if status.is_some() || can {
         let row = info_row(ui);
         if in_view(ui, row) {
-            let g = one_line(ui, status.as_str(), font.clone(), muted, row.width() - 36.0 - ROW_INSET - 8.0);
-            ui.painter().galley(pos2(row.left() + 36.0, row.center().y - g.size().y / 2.0), g.clone(), muted);
-            let tip = ui.interact(row, ui.make_persistent_id(("voice_status", channel_id)), Sense::hover());
-            tip.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("Channel status: {status}")));
-            tip.on_hover_text(status);
+            let id = ui.make_persistent_id(("voice_status", channel_id));
+            let resp = ui.interact(row, id, if can { Sense::click() } else { Sense::hover() });
+            let color = if can && (resp.hovered() || resp.has_focus()) { cx.theme.colors.text.to_color32() } else { muted };
+            let g = one_line(ui, status.as_deref().unwrap_or("Set a channel status"), font.clone(), color, row.width() - 36.0 - ROW_INSET - 8.0);
+            ui.painter().galley(pos2(row.left() + 36.0, row.center().y - g.size().y / 2.0), g, color);
+            let label = status.as_ref().map_or_else(|| "Set a channel status".to_owned(), |s| format!("Channel status: {s}"));
+            resp.widget_info(|| WidgetInfo::labeled(if can { Role::Button } else { Role::Label }, true, &label));
+            if can && resp.clicked() {
+                let draft = status.clone().unwrap_or_default();
+                ui.data_mut(|d| d.insert_temp(crate::ui::call::status::draft_id(channel_id), draft));
+            }
+            let resp = if can { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
+            if can {
+                crate::ui::call::status::editor(cx, channel_id, &resp);
+            }
+            if let Some(s) = status {
+                resp.on_hover_text(s);
+            }
         }
     }
     if let Some(secs) = cx.state.voice_active_secs(channel_id, now_ms()) {
