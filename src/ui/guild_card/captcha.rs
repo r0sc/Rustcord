@@ -31,10 +31,15 @@ pub fn lead(server: Option<&str>) -> String {
 }
 
 pub fn show(ctx: &egui::Context, theme: &Theme, server: Option<&str>) -> Card {
+    card(ctx, theme, "rc_join_captcha", &lead(server))
+}
+
+/// The same card with its own id and words (a friend request, a new DM or a send).
+pub fn card(ctx: &egui::Context, theme: &Theme, id: &str, text: &str) -> Card {
     let pal = Pal::new(theme);
     let mut card = Card::default();
-    let resp = dialog_closable(ctx, theme, "rc_join_captcha", 440.0, "Confirm you're a person", true, |ui| {
-        dialog_text(ui, theme, &lead(server));
+    let resp = dialog_closable(ctx, theme, id, 440.0, "Confirm you're a person", true, |ui| {
+        dialog_text(ui, theme, text);
         ui.add_space(12.0);
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), SLOT_H), Sense::hover());
         card.slot = Some((rect, ui.clip_rect().contains_rect(rect)));

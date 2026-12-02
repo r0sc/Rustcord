@@ -396,17 +396,7 @@ document.head.appendChild(s);
 
     /// The card around an action's widget: what the check is for.
     fn action_card(ctx: &egui::Context, theme: &Theme) -> crate::ui::guild_card::captcha::Card {
-        let mut card = crate::ui::guild_card::captcha::Card::default();
-        let resp = crate::ui::dialog_closable(ctx, theme, "rc_action_captcha", 440.0, "Confirm you're a person", true, |ui| {
-            crate::ui::dialog_text(ui, theme, "Discord wants a quick check before it sends this. Solve it here, it only takes a moment.");
-            ui.add_space(12.0);
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 78.0), egui::Sense::hover());
-            card.slot = Some((rect, ui.clip_rect().contains_rect(rect)));
-            ui.add_space(8.0);
-            crate::ui::dialog_footer(ui, |ui| ui.button("Cancel").clicked())
-        });
-        card.cancel = resp.inner || resp.should_close();
-        card
+        crate::ui::guild_card::captcha::card(ctx, theme, "rc_action_captcha", "Discord wants a quick check before it sends this. Solve it here, it only takes a moment.")
     }
 
     /// `RUSTCORD_ACTION_CAPTCHA_DEMO=1` (offline only): once, a send asks for a captcha (the test
