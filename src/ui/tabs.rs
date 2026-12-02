@@ -455,7 +455,7 @@ pub(super) fn take_focus_request(ctx: &egui::Context, edit: egui::Id) -> bool {
     ctx.data_mut(|d| d.get_temp::<egui::Id>(focus_request_key()).filter(|e| *e == edit).inspect(|_| d.remove::<egui::Id>(focus_request_key())).is_some())
 }
 
-fn composer_id(ctx: &egui::Context, ch: Id) -> Option<egui::Id> {
+pub(super) fn composer_id(ctx: &egui::Context, ch: Id) -> Option<egui::Id> {
     ctx.data(|d| d.get_temp(composer_key(ch)))
 }
 

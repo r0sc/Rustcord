@@ -310,7 +310,11 @@ pub(super) fn incoming(ctx: &egui::Context, cx: &mut UiCx<'_>, accept: bool) {
     }
     // Esc declines, as in Discord, but only when it closes nothing else: no dialog, settings page, menu
     // or focused field is up, and every page that wanted the key has had it by now.
-    if action.is_none() && esc_declines(ctx, cx.view) {
+    // The channel's own composer counts as free while it is idle: no text, no reply or edit bar.
+    let idle_box = cx.state.selected_channel.is_some_and(|c| {
+        cx.view.drafts.get(&c).is_none_or(|d| d.is_empty()) && cx.view.reply_to.is_none_or(|r| r.0 != c) && cx.view.editing.is_none_or(|e| e.0 != c) && super::tabs::composer_id(ctx, c).is_some_and(|id| ctx.memory(|m| m.focused() == Some(id)))
+    });
+    if action.is_none() && esc_declines(ctx, cx.view, idle_box) {
         action = Some(None);
     }
     match action {
@@ -324,8 +328,8 @@ pub(super) fn incoming(ctx: &egui::Context, cx: &mut UiCx<'_>, accept: bool) {
 }
 
 /// Esc is pressed with nothing else open that would use it.
-fn esc_declines(ctx: &egui::Context, view: &super::ViewState) -> bool {
-    let free = !view.dialog_open() && !view.chat_hidden() && view.profile_card.is_none() && !egui::Popup::is_any_open(ctx) && ctx.memory(|m| m.focused().is_none());
+fn esc_declines(ctx: &egui::Context, view: &super::ViewState, idle_box: bool) -> bool {
+    let free = !view.dialog_open() && !view.chat_hidden() && view.profile_card.is_none() && !egui::Popup::is_any_open(ctx) && (idle_box || ctx.memory(|m| m.focused().is_none()));
     free && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
 }
 
@@ -421,7 +425,7 @@ mod tests {
                 let mut text = String::new();
                 ui.add(egui::TextEdit::singleline(&mut text).id_salt("rc_test_field")).request_focus();
             }
-            out = esc_declines(ui.ctx(), view);
+            out = esc_declines(ui.ctx(), view, false);
         });
         pass.textures_delta.clear();
         out
@@ -441,5 +445,9 @@ mod tests {
         view.settings_open = false;
         declines(&ctx, &view, false, true);
         assert!(!declines(&ctx, &view, true, true), "a focused field owns Esc");
+        let mut out = false;
+        let mut pass = ctx.run_ui(egui::RawInput { events: vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }], ..Default::default() }, |ui| out = esc_declines(ui.ctx(), &view, true));
+        pass.textures_delta.clear();
+        assert!(out, "an idle composer holds focus but does not need Esc");
     }
 }
