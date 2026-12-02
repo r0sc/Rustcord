@@ -378,11 +378,13 @@ pub struct StreamerMode {
     pub disable_sounds: bool,
     /// The window is left out of screen capture (Windows `WDA_EXCLUDEFROMCAPTURE`).
     pub hide_from_capture: bool,
+    /// Turn on by itself while OBS or XSplit runs (and off again when it quits). Off until the user allows it.
+    pub auto_on: bool,
 }
 
 impl Default for StreamerMode {
     fn default() -> Self {
-        Self { enabled: false, hide_personal_info: true, hide_invite_links: true, disable_notifications: true, disable_sounds: true, hide_from_capture: false }
+        Self { enabled: false, hide_personal_info: true, hide_invite_links: true, disable_notifications: true, disable_sounds: true, hide_from_capture: false, auto_on: false }
     }
 }
 

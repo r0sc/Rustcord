@@ -266,10 +266,11 @@ fn updates(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     toggled
 }
 
-/// Streamer Mode (no OBS auto-enable: no process scan).
+/// Streamer Mode, and its switch to follow OBS and XSplit (`activity::ActivityState::streamer_step`).
 pub(super) fn streamer(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     let s = &mut cx.settings.streamer;
     let mut changed = switch_row(ui, cx.theme, "Streamer mode", Some("Hides what you pick below while you stream. Also on a keybind (Keybinds)."), &mut s.enabled);
+    changed |= switch_row(ui, cx.theme, "Turn on automatically", Some("While OBS or XSplit runs, and off again when it quits. Rustcord only looks at the program names on this device."), &mut s.auto_on);
     section(ui, cx.theme, "Options");
     let theme = &*cx.theme;
     ui.add_enabled_ui(s.enabled, |ui| {
@@ -312,6 +313,11 @@ pub(in crate::ui) fn frame(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     if cx.view.screen == super::super::Screen::Main && !keybinds::recording(ctx) && !crate::lock::locked() {
         save |= global_keys(ctx, cx);
         region_keys(ctx, cx);
+    }
+    if let Some(on) = cx.state.activity.streamer_step(cx.settings.streamer.auto_on, cx.settings.streamer.enabled) {
+        cx.settings.streamer.enabled = on;
+        cx.view.toast(if on { "Streamer mode is on while OBS or XSplit runs" } else { "Streamer mode is off" }.to_owned(), false);
+        save = true;
     }
     exclude_from_capture(ctx, cx.settings.streamer.enabled && cx.settings.streamer.hide_from_capture);
     if save

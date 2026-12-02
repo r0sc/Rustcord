@@ -145,6 +145,8 @@ pub enum ActivityEvent {
     /// Button URLs (None: the request failed, so a later click asks again).
     Buttons(ButtonKey, Option<Vec<String>>),
     Windows(Vec<Window>),
+    /// A broadcasting program (OBS, XSplit) started or stopped running.
+    Broadcaster(bool),
 }
 
 /// `AppState::activity`.
@@ -156,6 +158,11 @@ pub struct ActivityState {
     pub added: Vec<AddedGame>,
     /// The detected game's eye is closed (Registered games): it is not shared; set each frame by `logic`.
     pub hidden: bool,
+    /// OBS or XSplit runs (from the process scan; local, never sent anywhere).
+    pub broadcaster: bool,
+    /// What `streamer_step` last saw of `broadcaster`, and whether it turned the mode on.
+    streamer_seen: bool,
+    streamer_by_scan: bool,
     /// The "Add it!" picker's list, once answered.
     pub windows: Option<Vec<Window>>,
     /// `/applications/public` answers; None = no icon, or asked and not answered yet.
@@ -173,6 +180,32 @@ pub struct ActivityState {
 }
 
 impl ActivityState {
+    /// Streamer mode follows OBS or XSplit when `allowed` (the user's switch): on when one starts
+    /// running (or the switch turns on while one runs), off again when it quits, but only a mode
+    /// this turned on. A mode the user turned off while it runs stays off. Returns the new
+    /// `streamer.enabled` when it changes.
+    pub fn streamer_step(&mut self, allowed: bool, enabled: bool) -> Option<bool> {
+        if !enabled {
+            self.streamer_by_scan = false;
+        }
+        if !allowed {
+            self.streamer_seen = false;
+            self.streamer_by_scan = false;
+            return None;
+        }
+        let (rising, falling) = (self.broadcaster && !self.streamer_seen, !self.broadcaster && self.streamer_seen);
+        self.streamer_seen = self.broadcaster;
+        if rising && !enabled {
+            self.streamer_by_scan = true;
+            return Some(true);
+        }
+        if falling && self.streamer_by_scan {
+            self.streamer_by_scan = false;
+            return Some(false);
+        }
+        None
+    }
+
     /// Returns a clicked button's URL to open now, once its answer came in time.
     pub fn apply(&mut self, ev: ActivityEvent) -> Option<String> {
         match ev {
@@ -186,6 +219,7 @@ impl ActivityState {
                 self.icons.extend(list);
             }
             ActivityEvent::Windows(w) => self.windows = Some(w),
+            ActivityEvent::Broadcaster(on) => self.broadcaster = on,
             ActivityEvent::Buttons(key, urls) => {
                 let click = self.opening.take_if(|(k, ..)| *k == key);
                 let urls = urls?;
@@ -404,6 +438,26 @@ mod tests {
         s.activity.sent = Default::default();
         logic(&mut s, &cfg, &cmd);
         assert!(sent(&mut rx).is_empty() && s.activity.app.is_some());
+    }
+
+    #[test]
+    fn streamer_mode_follows_a_broadcaster_only_when_allowed_and_only_what_it_turned_on() {
+        let mut a = ActivityState::default();
+        let run = |a: &mut ActivityState, on, allowed, enabled| {
+            a.apply(ActivityEvent::Broadcaster(on));
+            a.streamer_step(allowed, enabled)
+        };
+        assert_eq!(run(&mut a, true, false, false), None, "not allowed: nothing");
+        assert_eq!(run(&mut a, true, true, false), Some(true), "allowed while it runs: on");
+        assert_eq!(run(&mut a, true, true, true), None);
+        assert_eq!(run(&mut a, false, true, true), Some(false), "it quits: off again");
+        // The user turned the mode on himself: quitting leaves it on.
+        assert_eq!(run(&mut a, true, true, true), None);
+        assert_eq!(run(&mut a, false, true, true), None);
+        // Turned off by hand while it runs: stays off.
+        assert_eq!(run(&mut a, true, true, false), Some(true));
+        assert_eq!(run(&mut a, true, true, false), None);
+        assert_eq!(run(&mut a, false, true, false), None);
     }
 
     #[test]

@@ -97,16 +97,25 @@ fn run(rx: &mpsc::Receiver<Msg>, sink: &EventSink) {
     send(ActivityEvent::Added(added.clone()));
     // Test hook: that game, started 47 minutes ago.
     let fake = std::env::var("RUSTCORD_FAKE_GAME").ok().filter(|n| !n.is_empty()).map(|n| (n, super::now_ms().saturating_sub(47 * 60_000)));
+    // Test hook: a broadcasting program is running.
+    let fake_broadcaster = std::env::var_os("RUSTCORD_FAKE_BROADCASTER").is_some();
     let mut current: Option<GameActivity> = None;
+    let mut broadcasting = false;
     let mut scan = true;
     loop {
         if scan {
+            let procs = os::processes();
+            let running = fake_broadcaster || broadcaster(&procs);
+            if running != broadcasting {
+                send(ActivityEvent::Broadcaster(running));
+                broadcasting = running;
+            }
             let found = match &fake {
                 Some((name, start_ms)) => {
                     let application_id = table.as_ref().and_then(|t| t.by_name(name)).map(|a| a.id);
                     Some(GameActivity { name: name.clone(), application_id, start_ms: *start_ms })
                 }
-                None => pick(&os::processes(), table.as_deref(), &added, current.as_ref(), os::image),
+                None => pick(&procs, table.as_deref(), &added, current.as_ref(), os::image),
             };
             if found != current {
                 send(ActivityEvent::Detected(found.clone()));
@@ -142,6 +151,14 @@ fn run(rx: &mpsc::Receiver<Msg>, sink: &EventSink) {
             Err(RecvTimeoutError::Disconnected) => return,
         };
     }
+}
+
+/// File names (lowercase) of broadcasting programs: Streamer mode may follow them.
+const BROADCASTERS: &[&str] = &["obs64.exe", "obs32.exe", "obs.exe", "obs", "xsplit.core.exe", "xsplit.gamecaster.exe", "xsplit.broadcaster.exe"];
+
+/// OBS or XSplit is among `procs`.
+fn broadcaster(procs: &[(u32, String)]) -> bool {
+    procs.iter().any(|(_, n)| BROADCASTERS.contains(&n.as_str()))
 }
 
 /// My game among `procs` (pid, lowercase file name): an added game (by its full path) before
@@ -328,6 +345,13 @@ mod tests {
         let hidden = |_| None;
         assert_eq!(pick(&procs[1..2], Some(&t), &[], Some(&shown), hidden), Some(shown.clone()));
         assert_eq!(pick(&procs[2..3], Some(&t), &[], None, hidden), None);
+    }
+
+    #[test]
+    fn finds_obs_and_xsplit_by_file_name() {
+        let procs = |names: &[&str]| names.iter().enumerate().map(|(i, n)| (i as u32, (*n).to_owned())).collect::<Vec<_>>();
+        assert!(broadcaster(&procs(&["explorer.exe", "obs64.exe"])) && broadcaster(&procs(&["xsplit.core.exe"])));
+        assert!(!broadcaster(&procs(&["explorer.exe", "obsidian.exe", "obs-notes.exe"])) && !broadcaster(&[]));
     }
 
     #[test]
