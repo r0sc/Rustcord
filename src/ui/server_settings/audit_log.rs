@@ -36,6 +36,30 @@ pub(super) struct State {
     error: Option<(String, bool)>,
     /// Rows opened to show their changes.
     open: HashSet<Id>,
+    /// The user picker's search box, and the text a member search was last asked for.
+    user_query: String,
+    user_asked: String,
+}
+
+/// Members whose name contains `q` (lowercase, not empty): the loaded member list first, then
+/// what the member search answered, each person once, at most `limit`.
+fn member_matches(state: &AppState, guild_id: Id, q: &str, limit: usize) -> Vec<AuditUser> {
+    use crate::model::MemberListItem;
+    let listed = state.member_lists.get(&guild_id).into_iter().flat_map(|l| &l.items).filter_map(|it| match it {
+        MemberListItem::Member { member, .. } => Some(member),
+        _ => None,
+    });
+    let found = state.chat.member_search.iter().rev().filter(|s| s.guild_id == guild_id).flat_map(|s| &s.members);
+    let mut out: Vec<AuditUser> = Vec::new();
+    for m in listed.chain(found) {
+        let Some(u) = &m.user else { continue };
+        let name = m.nick.as_deref().filter(|n| !n.is_empty()).unwrap_or_else(|| u.display_name());
+        let hit = [name, u.username.as_str()].iter().any(|n| n.to_lowercase().contains(q));
+        if hit && out.len() < limit && !out.iter().any(|o| o.id == u.id) {
+            out.push(AuditUser { id: u.id, name: u.display_name().to_owned(), avatar: u.avatar.clone() });
+        }
+    }
+    out
 }
 
 /// May I read the log?
@@ -252,6 +276,25 @@ pub(super) fn audit_log(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                 if ui.selectable_label(filter.user_id.is_none(), "All users").clicked() {
                     filter.user_id = None;
                 }
+                // Anyone on the server, not only people already in the log: the existing member
+                // search answers for what is typed (one request per text).
+                ui.add(egui::TextEdit::singleline(&mut s.user_query).hint_text("Search members").desired_width(f32::INFINITY));
+                let q = s.user_query.trim().to_lowercase();
+                if !q.is_empty() && s.user_asked != q {
+                    if !crate::config::offline_mode() && state.need_member_search(guild_id, &q, crate::ui::autocomplete::SEARCH_LIMIT) {
+                        cx.cmd.send(Command::Chat(crate::backend::ChatCommand::SearchMembers { guild_id, query: q.clone(), limit: crate::ui::autocomplete::SEARCH_LIMIT }));
+                    }
+                    s.user_asked.clone_from(&q);
+                }
+                if !q.is_empty() {
+                    for u in member_matches(state, guild_id, &q, 25) {
+                        if ui.selectable_label(filter.user_id == Some(u.id), &u.name).clicked() {
+                            filter.user_id = Some(u.id);
+                            s.users.entry(u.id).or_insert(u);
+                        }
+                    }
+                    ui.separator();
+                }
                 let mut people: Vec<(String, Id)> = s.actors.iter().chain(filter.user_id.iter()).map(|id| (s.users.get(id).map_or_else(|| format!("User {id}"), |u| u.name.clone()), *id)).collect();
                 people.sort();
                 people.dedup();
@@ -412,6 +455,21 @@ mod tests {
         // A second page adds rows and keeps the earlier people.
         apply(&mut s, AuditPage { entries: vec![AuditEntry { id: Id(1), user_id: Some(Id(9)), ..AuditEntry::default() }], ..AuditPage::default() }, true);
         assert_eq!((s.entries.len(), s.actors.len(), s.more), (10, 3, true));
+    }
+
+    #[test]
+    fn the_user_picker_finds_members_the_search_answered() {
+        use crate::model::{Member, User};
+        let g = Id(1);
+        let member = |id: u64, name: &str, nick: Option<&str>| Member { user: Some(User { id: Id(id), username: name.to_owned(), ..User::default() }), nick: nick.map(str::to_owned), ..Member::default() };
+        let mut state = AppState::default();
+        assert!(member_matches(&state, g, "ann", 25).is_empty());
+        state.chat.member_search.push_back(crate::state::chat::MemberSearch { guild_id: g, query: "an".into(), members: vec![member(7, "ann", None), member(8, "joanna", Some("Jo")), member(9, "bob", None)] });
+        state.chat.member_search.push_back(crate::state::chat::MemberSearch { guild_id: Id(2), query: "an".into(), members: vec![member(10, "anya", None)] });
+        let names = |q: &str, limit| member_matches(&state, g, q, limit).into_iter().map(|u| u.id.0).collect::<Vec<_>>();
+        assert_eq!(names("ann", 25), [7, 8], "username or nick contains it, other servers are not searched");
+        assert_eq!(names("jo", 25), [8], "a nickname counts");
+        assert_eq!(names("ann", 1).len(), 1, "at most the limit");
     }
 
     #[test]
