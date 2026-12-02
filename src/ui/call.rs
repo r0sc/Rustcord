@@ -93,6 +93,8 @@ pub struct CallUi {
     remote: usize,
     /// Zoomed watched streams (`zoom.rs`).
     zoom: HashMap<VideoKey, zoom::Zoom>,
+    /// Resets and key moves of those still gliding (`zoom::shown`).
+    glide: HashMap<VideoKey, zoom::Glide>,
     /// Texture and frame generation of each visible video.
     textures: HashMap<VideoKey, (u64, TextureHandle)>,
     /// `BackendHandle::video`, handed over by `sync` (a reset view gets it again).
@@ -274,13 +276,13 @@ pub(super) fn paint_video(p: &egui::Painter, call: &mut CallUi, key: &VideoKey, 
             }
         }
     }
+    // A zoomed stream (never my own preview): the part of the enlarged picture inside the tile.
+    let zoom = if mine { None } else { zoom::shown(call, p.ctx(), key) };
     let Some((_, tex)) = call.textures.get(key) else { return false };
     p.rect_filled(rect, 8, Color32::BLACK);
     let fitted = fit(rect, tex.size_vec2());
-    // A zoomed stream (never my own preview): the part of the enlarged picture inside the tile.
-    let zoom = call.zoom.get(key).filter(|_| !mine);
     // The tile may have changed size since the pan was set (focus, resize): keep the picture over it.
-    let full = zoom.map_or(fitted, |z| zoom::Zoom { pan: crate::ui::viewer::clamp_pan(z.pan, fitted.size() * z.scale, rect.size()), ..*z }.image(fitted));
+    let full = zoom.map_or(fitted, |z| zoom::Zoom { pan: crate::ui::viewer::clamp_pan(z.pan, fitted.size() * z.scale, rect.size()), ..z }.image(fitted));
     let img = full.intersect(rect);
     // Rounded only when it covers the tile; letterboxed edges stay square inside the bars.
     let round = if img.width() >= rect.width() - 0.5 && img.height() >= rect.height() - 0.5 { 8 } else { 0 };
