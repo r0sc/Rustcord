@@ -479,15 +479,30 @@ pub fn clip(mix: &mut [f32]) {
     }
 }
 
-/// The send encoder: 48 kHz stereo, VOIP, 64 kbit/s, in-band FEC for ~15 % loss.
+/// What the send encoder runs at: Discord's default until the UI says the channel's bitrate
+/// (`set_bitrate`, every pass while in a call).
+static BITRATE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(DEFAULT_BITRATE);
+pub const DEFAULT_BITRATE: u32 = 64_000;
+
+/// The voice channel's bitrate in bit/s, kept within what Opus takes (8 to 384 kbit/s); the
+/// encoder follows it from the next frame.
+pub fn set_bitrate(bps: u32) {
+    BITRATE.store(bps.clamp(8_000, 384_000), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The send encoder: 48 kHz stereo, VOIP, the channel's bitrate (64 kbit/s by default), in-band FEC for ~15 % loss.
 pub fn encoder() -> Result<OpusEncoder, &'static str> {
     let mut enc = OpusEncoder::new(SAMPLE_RATE as i32, CHANNELS, Application::Voip)?;
-    (enc.bitrate_bps, enc.use_inband_fec, enc.packet_loss_perc) = (64_000, true, 15);
+    (enc.bitrate_bps, enc.use_inband_fec, enc.packet_loss_perc) = (BITRATE.load(std::sync::atomic::Ordering::Relaxed) as i32, true, 15);
     Ok(enc)
 }
 
 /// One 20 ms mono frame as a stereo Opus packet (the mic is duplicated to both channels).
 pub fn encode(enc: &mut OpusEncoder, mono: &[f32; FRAME_SAMPLES]) -> Option<Vec<u8>> {
+    let want = BITRATE.load(std::sync::atomic::Ordering::Relaxed) as i32;
+    if enc.bitrate_bps != want {
+        enc.bitrate_bps = want;
+    }
     let mut stereo = [0.0; FRAME_SAMPLES * CHANNELS];
     for (pair, &s) in stereo.as_chunks_mut::<CHANNELS>().0.iter_mut().zip(mono) {
         *pair = [s; CHANNELS];
@@ -499,6 +514,21 @@ pub fn encode(enc: &mut OpusEncoder, mono: &[f32; FRAME_SAMPLES]) -> Option<Vec<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_encoder_follows_the_channels_bitrate_within_opus_limits() {
+        use std::sync::atomic::Ordering::Relaxed;
+        // The setting is shared with the other encoder tests, which never read the bitrate.
+        let mut enc = super::encoder().unwrap();
+        super::set_bitrate(24_000);
+        super::encode(&mut enc, &[0.0; super::FRAME_SAMPLES]);
+        assert_eq!(enc.bitrate_bps, 24_000, "a running encoder follows");
+        super::set_bitrate(1_000_000);
+        assert_eq!(super::BITRATE.load(Relaxed), 384_000);
+        super::set_bitrate(100);
+        assert_eq!(super::BITRATE.load(Relaxed), 8_000);
+        super::set_bitrate(super::DEFAULT_BITRATE);
+    }
+
     use super::*;
     use opus_rs::OpusDecoder;
 

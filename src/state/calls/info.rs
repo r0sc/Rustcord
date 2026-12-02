@@ -2,7 +2,8 @@
 //! name and the time since the channel became active (op 43 / CHANNEL_INFO and the live updates,
 //! docs/VOICE_NOTES.md §1.3). Not cached; READY empties it (it sits in `CallState`).
 
-use crate::model::{Id, VoiceInfoEvent};
+use crate::model::{Id, MIN_VOICE_BITRATE, VoiceInfoEvent, max_voice_bitrate};
+use crate::voice::audio::DEFAULT_BITRATE;
 use crate::state::{AppState, Notification};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -68,6 +69,16 @@ impl AppState {
     /// The Activities running in a voice channel or call, with their people.
     pub fn voice_activities(&self, channel_id: Id) -> &[ActivityInfo] {
         self.calls.info.activities.get(&channel_id).map_or(&[], Vec::as_slice)
+    }
+
+    /// What the voice task should use now: the connected channel's bitrate (bit/s) and video
+    /// quality mode (0 = not known). The bitrate is the channel's, held to the server's boost tier
+    /// (a DM call and a channel without one: 64 kbit/s); Discord has no further cap by Nitro.
+    pub fn voice_quality(&self) -> (u32, u8) {
+        let Some(ch) = self.voice.channel_id.and_then(|c| self.channels.get(&c)) else { return (DEFAULT_BITRATE, 0) };
+        let Some(g) = ch.guild_id.and_then(|g| self.guild(g)) else { return (DEFAULT_BITRATE, 0) };
+        let bps = ch.bitrate.unwrap_or(DEFAULT_BITRATE).clamp(MIN_VOICE_BITRATE, max_voice_bitrate(g.premium_tier));
+        (bps, ch.video_quality_mode.unwrap_or(1))
     }
 
     /// Who watches this stream and whether it is paused, as far as Discord told.
@@ -173,6 +184,26 @@ mod tests {
         _ = s.on_voice_info(act("b", &[]));
         assert!(s.voice_activities(Id(5)).is_empty());
         assert!(s.voice_activities(Id(6)).is_empty());
+    }
+
+    #[test]
+    fn the_voice_task_gets_the_channels_bitrate_held_to_the_boost_tier() {
+        use crate::model::{Channel, Guild, channel_type};
+        let mut s = AppState::default();
+        assert_eq!(s.voice_quality(), (64_000, 0), "no call");
+        s.guilds.push(Guild { id: Id(1), premium_tier: 0, ..Default::default() });
+        let mut ch = Channel { id: Id(5), kind: channel_type::GUILD_VOICE, guild_id: Some(Id(1)), bitrate: Some(256_000), video_quality_mode: Some(2), ..Default::default() };
+        s.channels.insert(Id(5), ch.clone());
+        s.voice.channel_id = Some(Id(5));
+        assert_eq!(s.voice_quality(), (96_000, 2), "a free server cannot go past 96 kbit/s");
+        s.guilds[0].premium_tier = 2;
+        assert_eq!(s.voice_quality().0, 256_000);
+        ch.bitrate = None;
+        ch.video_quality_mode = None;
+        s.channels.insert(Id(5), ch);
+        assert_eq!(s.voice_quality(), (64_000, 1), "the defaults: 64 kbit/s, auto");
+        s.voice.channel_id = Some(Id(99));
+        assert_eq!(s.voice_quality(), (64_000, 0), "a channel nobody knows");
     }
 
     #[test]

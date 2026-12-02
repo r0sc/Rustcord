@@ -177,6 +177,10 @@ pub fn sync(view: &mut ViewState, state: &mut AppState, cmd: &CommandSender, fra
         cmd.send(video(VideoCommand::StopCameraPreview));
     }
     crate::voice::audio::set_priority_allowed(can_prioritize(state));
+    // The voice channel's bitrate and video quality (also after its CHANNEL_UPDATE) go to the voice task.
+    let (bitrate, quality) = state.voice_quality();
+    crate::voice::audio::set_bitrate(bitrate);
+    crate::voice::video::set_camera_quality(quality);
     let here = state.voice.channel_id.filter(|_| state.voice.connected);
     crate::voice::audio::set_input_permissions(here.is_none_or(|c| state.can_use_vad(c)), here.is_none_or(|c| state.can_speak(c)) && !in_audience(state));
     let ui = &mut view.call_ui;

@@ -170,6 +170,14 @@ pub fn set_camera_preview(on: bool) {
     CAMERA_PREVIEW.store(on, Ordering::Relaxed);
 }
 
+/// The call's voice channel's video quality mode (1 auto, 2 full 720p; 0 = not known: a DM call),
+/// set by the UI every pass, read when the camera starts.
+static CAMERA_QUALITY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_camera_quality(mode: u8) {
+    CAMERA_QUALITY.store(mode, Ordering::Relaxed);
+}
+
 /// Send caps of one video (op 12 `max_*`, encoder settings).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SendLimits {
@@ -187,6 +195,16 @@ impl SendLimits {
 
     /// Camera: 720p30 at 2.5 Mbit/s (VOICE_NOTES §5.2).
     pub const CAMERA: SendLimits = SendLimits { max_width: 1280, max_height: 720, fps: 30, max_bitrate: 2_500_000 };
+
+    /// The camera in the channel's video quality: Full (and a DM call) is `CAMERA`; Auto keeps
+    /// 720p30 but encodes up to 1.5 Mbit/s, so a big call is cheaper to take part in.
+    // shortcut: Discord does not publish what Auto sends; this is the cheaper end of 720p. Tune when a live call shows it.
+    pub fn camera() -> SendLimits {
+        match CAMERA_QUALITY.load(Ordering::Relaxed) {
+            1 => SendLimits { max_bitrate: 1_500_000, ..SendLimits::CAMERA },
+            _ => SendLimits::CAMERA,
+        }
+    }
 
     /// Screen share: `fps` 1..=60, height 360..=2160 lines in a 16:9 box; 2.5 Mbit/s up to
     /// 720p30, 4 Mbit/s for 60 fps or up to 1080p, 8 Mbit/s above (the caps are UNCONFIRMED,
@@ -553,6 +571,11 @@ mod tests {
         assert_eq!(SendLimits::screen(60, 720).max_bitrate, 4_000_000);
         assert_eq!(SendLimits::screen(0, 100), SendLimits { max_width: 640, max_height: 360, fps: 1, max_bitrate: 2_500_000 });
         assert_eq!(SendLimits::screen(15, 720).max_width, 1280);
+        set_camera_quality(1);
+        assert_eq!(SendLimits::camera(), SendLimits { max_bitrate: 1_500_000, ..SendLimits::CAMERA });
+        set_camera_quality(2);
+        assert_eq!(SendLimits::camera(), SendLimits::CAMERA);
+        set_camera_quality(0);
     }
 
     #[test]

@@ -449,7 +449,7 @@ impl Video {
         self.stop_camera(ctx.me, None); // another device: off, then on
         let (id, tx) = (next_id(), self.tx.clone());
         let failed = move |reason: String| post(&tx, StreamMsg::CaptureFailed { kind: StreamKind::Camera, id, reason });
-        match capture::start(Source::Camera { device }, SendLimits::CAMERA, failed) {
+        match capture::start(Source::Camera { device }, SendLimits::camera(), failed) {
             Ok((sending, send)) => {
                 let _ = ctl.send(VideoCtl::Send(send));
                 sending.set_preview(self.preview(&VideoKey::User(ctx.me)));

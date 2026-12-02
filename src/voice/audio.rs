@@ -227,6 +227,13 @@ pub fn set_agc(on: bool) {
     AGC_ON.store(on, Relaxed);
 }
 
+pub use dsp::DEFAULT_BITRATE;
+
+/// The call's voice channel bitrate (bit/s) for the send encoder, from the channel and the server's boost tier.
+pub fn set_bitrate(bps: u32) {
+    dsp::set_bitrate(bps);
+}
+
 /// Noise suppression on/off (Settings > Voice & Video, the voice panel's button), read for every frame.
 /// On until the saved choice says otherwise.
 static NOISE_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
