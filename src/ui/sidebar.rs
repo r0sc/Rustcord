@@ -839,7 +839,7 @@ fn location(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
         (None, None) => "Direct messages".to_owned(),
     };
     // The ui role, 600 (docs/DESIGN.md §10.6).
-    let g = one_line(ui, name, super::semibold(cx.theme.font.size - 1.0), muted, rect.width() - 64.0);
+    let g = one_line(ui, name, super::semibold(cx.theme.font.size - 1.0), muted, rect.width() - 2.0 * 76.0);
     let icon = Rect::from_min_size(pos2(rect.center().x - (24.0 + g.size().x) / 2.0, rect.center().y - 8.0), Vec2::splat(16.0));
     match (guild, dm) {
         (Some(i), _) => paint_guild_icon(ui, cx, i, icon, 4.0, 0.0, false),
