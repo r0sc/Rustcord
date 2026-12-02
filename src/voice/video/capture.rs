@@ -14,6 +14,7 @@
 //! builds: every function returns an error.
 #![cfg_attr(not(windows), allow(dead_code, unused_imports, reason = "the capture sources exist on Windows only"))]
 
+pub mod audio;
 #[cfg(windows)]
 mod camera;
 #[cfg(windows)]

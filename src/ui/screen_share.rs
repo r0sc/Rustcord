@@ -2,8 +2,9 @@
 //! share): Screens / Windows tabs filled by the `ListScreenSources` its opening sends (⟳ lists
 //! again), the sources by name (no thumbnails), quality (720p / 1080p / Source, 15 / 30 / 60 fps;
 //! what the account's Nitro and the server's boost level do not allow is dimmed with a lock and
-//! the plan that unlocks it as its tooltip, still focusable, `go_live_caps`) and Go Live → `StartScreenShare` (no application audio). The user picks the source; nothing is
-//! preselected.
+//! the plan that unlocks it as its tooltip, still focusable, `go_live_caps`), the Sound switch (the window's app, or a screen without
+//! Rustcord's own sound; off for capture cards and where capture has no sound yet) and Go Live → `StartScreenShare`. The user picks the
+//! source; nothing is preselected.
 //! OWNERSHIP: video-ui engineer.
 
 use super::messages::{Pal, vector_button};
@@ -30,6 +31,8 @@ pub struct ShareForm {
     /// Lines (720, 1080 or `SOURCE_HEIGHT`).
     height: u32,
     fps: u8,
+    /// Sound: share the source's audio with the stream.
+    sound: bool,
     /// The thumbnail textures, with the `Thumb::seq` each shows.
     textures: HashMap<ScreenSource, (u64, egui::TextureHandle)>,
     /// When (egui time) the thumbnails were last asked for.
@@ -43,7 +46,7 @@ pub struct ShareForm {
 
 impl Default for ShareForm {
     fn default() -> Self {
-        ShareForm { tab: Tab::Screens, pick: None, height: 720, fps: 30, textures: HashMap::new(), asked: None, page: 0, switching: false }
+        ShareForm { tab: Tab::Screens, pick: None, height: 720, fps: 30, sound: false, textures: HashMap::new(), asked: None, page: 0, switching: false }
     }
 }
 
@@ -131,6 +134,18 @@ fn to_switch(cx: &mut UiCx<'_>) {
             ScreenSource::Device(_) => Tab::Devices,
         };
         (f.height, f.fps) = (height, fps);
+        f.sound = cx.view.call_ui.live_sound;
+    }
+}
+
+/// Why Sound cannot be switched on here, or None when it can.
+fn no_sound(tab: Tab) -> Option<&'static str> {
+    if !crate::voice::video::capture::audio::SUPPORTED {
+        Some(crate::voice::video::capture::audio::NO_SOUND)
+    } else if tab == Tab::Devices {
+        Some("A capture card shares its picture only.")
+    } else {
+        None
     }
 }
 
@@ -225,6 +240,7 @@ pub fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let f = &mut cx.view.call_ui.share;
     let mut refresh = false;
     let (switching, live) = (f.switching, cx.view.call_ui.live);
+    let live_sound = cx.view.call_ui.live_sound;
     let f = &mut cx.view.call_ui.share;
     let resp = dialog(ctx, theme, "rc_screen_share", 640.0, if switching { "Change what you stream" } else { "Share your screen" }, |ui| {
         ui.horizontal(|ui| {
@@ -280,10 +296,11 @@ pub fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
                 chip(ui, &pal, &mut f.fps, fps, label, fps <= caps.fps, needs);
             }
         });
+        sound_row(ui, &pal, f);
         // A picked source must still be listed (⟳ may have dropped it).
         let listed = connected && f.pick.is_some_and(|p| rows.iter().any(|r| r.source == p));
         // Switching to what is already running changes nothing: no button.
-        let same = switching && live == f.pick.map(|p| (p, f.height.min(caps.max_height), f.fps.min(caps.fps)));
+        let same = switching && live == f.pick.map(|p| (p, f.height.min(caps.max_height), f.fps.min(caps.fps))) && live_sound == (f.sound && no_sound(f.tab).is_none());
         dialog_buttons(ui, theme, if switching { "Switch" } else { "Go live" }, false, listed && !same)
     });
     if refresh {
@@ -296,14 +313,35 @@ pub fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         Some(true) if let Some(source) = f.pick => {
             // Clamped again: the call (and its server) may have changed since the picker opened.
             let (fps, max_height) = (f.fps.min(caps.fps), f.height.min(caps.max_height));
-            cx.cmd.send(Command::Video(VideoCommand::StartScreenShare { source, fps, max_height, audio: false }));
+            let audio = f.sound && no_sound(f.tab).is_none();
+            cx.cmd.send(Command::Video(VideoCommand::StartScreenShare { source, fps, max_height, audio }));
             cx.view.call_ui.live = Some((source, max_height, fps));
+            cx.view.call_ui.live_sound = audio;
             cx.state.voice.video.share_starting |= !switching;
             close(cx);
         }
         Some(_) => close(cx),
         None if resp.should_close() => close(cx),
         None => {}
+    }
+}
+
+/// The Sound switch and what it shares; dimmed with the reason as its tooltip when it cannot be on.
+fn sound_row(ui: &mut egui::Ui, pal: &Pal, f: &mut ShareForm) {
+    let blocked = no_sound(f.tab);
+    let mut on = f.sound && blocked.is_none();
+    ui.horizontal(|ui| {
+        ui.set_min_height(28.0);
+        let r = ui.add_enabled_ui(blocked.is_none(), |ui| super::messages::switch(ui, pal, &mut on, "Sound")).inner;
+        ui.label(egui::RichText::new("Sound").color(if blocked.is_none() { pal.text } else { pal.muted }));
+        let hint = blocked.unwrap_or(if f.tab == Tab::Windows { "Viewers hear this window's app." } else { "Viewers hear everything on this computer except Rustcord." });
+        ui.label(egui::RichText::new(hint).color(pal.muted));
+        if let Some(why) = blocked {
+            r.on_disabled_hover_text(why);
+        }
+    });
+    if blocked.is_none() {
+        f.sound = on;
     }
 }
 

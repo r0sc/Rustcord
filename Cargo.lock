@@ -5238,6 +5238,7 @@ dependencies = [
  "tray-icon",
  "windows",
  "windows-capture",
+ "windows-core",
  "windows-sys 0.61.2",
  "winit",
  "wry",

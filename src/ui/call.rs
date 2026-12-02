@@ -96,6 +96,8 @@ pub struct CallUi {
     /// What my running Go Live was started with (source, lines, fps): what the picker's switch
     /// mode starts from. Only meaningful while I share.
     pub(super) live: Option<(ScreenSource, u32, u8)>,
+    /// Whether that Go Live shares the source's sound.
+    pub(super) live_sound: bool,
     /// People whose camera I turned off for myself ("Disable video"): their tile shows the avatar and
     /// their video is not asked for. Only for this call.
     video_off: HashSet<Id>,

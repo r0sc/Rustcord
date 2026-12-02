@@ -84,6 +84,8 @@ pub(in crate::voice) enum StreamMsg {
     Timeout { stream_key: String, id: u64 },
     /// A capture stopped by itself (`capture::start`'s `failed`).
     CaptureFailed { kind: StreamKind, id: u64, reason: String },
+    /// The shared sound stopped by itself (the app closed, Windows ended the loopback); the video goes on.
+    AudioFailed { id: u64, reason: String },
 }
 
 /// Attempt and capture ids, unique for the process.
@@ -119,8 +121,11 @@ struct GoLive {
 /// A running Go Live connection. Dropping it stops the transport and my screen capture.
 struct StreamConn {
     _stop: oneshot::Sender<()>,
-    /// Kept open and unused: no application audio is sent.
-    _audio: mpsc::Sender<Captured>,
+    /// The connection's audio queue: what the shared app's sound (`sound`) writes, and kept open
+    /// while it does not, so the transport keeps running.
+    audio: mpsc::Sender<Captured>,
+    /// The shared sound (Go Live with Sound on, once connected) and the id its failure reports with.
+    sound: Option<(capture::audio::AppAudio, u64)>,
     ctl: mpsc::UnboundedSender<VideoCtl>,
     rx: VideoRx,
     connected: bool,
@@ -172,6 +177,8 @@ struct Share {
     live: GoLive,
     source: ScreenSource,
     limits: SendLimits,
+    /// Sound on: the source's audio goes along (`capture::audio`).
+    audio: bool,
 }
 
 /// Toast text for a STREAM_DELETE reason; None when I asked for it.
@@ -328,6 +335,13 @@ impl Video {
                     self.error(reason);
                 }
             }
+            StreamMsg::AudioFailed { id, reason } => {
+                let conn = self.share.as_mut().and_then(|s| s.live.conn.as_mut());
+                if let Some(conn) = conn.filter(|c| c.sound.as_ref().is_some_and(|s| s.1 == id)) {
+                    conn.sound = None;
+                    self.error(reason);
+                }
+            }
             StreamMsg::CaptureFailed { kind: StreamKind::Screen, id, reason } => {
                 let capturing = |s: &&Share| s.live.conn.as_ref().and_then(|c| c.capture.as_ref()).is_some_and(|c| c.id == id);
                 if let Some(key) = self.share.as_ref().filter(capturing).map(|s| s.live.key.clone()) {
@@ -460,20 +474,20 @@ impl Video {
     }
 
     fn start_share(&mut self, source: ScreenSource, limits: SendLimits, audio: bool, ctx: &Ctx) {
-        if audio {
-            return self.error("Sharing application audio is not supported yet.");
+        if audio && !capture::audio::SUPPORTED {
+            return self.error(capture::audio::NO_SOUND);
         }
         let (Some(gw), Some((guild_id, channel_id))) = (&ctx.gateway, ctx.call) else { return self.error(NOT_IN_CALL) };
         if let Some(share) = &mut self.share {
             // Another source while sharing: same stream, new capture.
-            (share.source, share.limits) = (source, limits);
+            (share.source, share.limits, share.audio) = (source, limits, audio);
             return self.start_capture(ctx);
         }
         let key = stream_key(guild_id, channel_id, ctx.me);
         let _ = gw.send(GatewayCommand::Stream(StreamOp::Create { guild_id, channel_id }));
         // Other clients follow op 18 with "not paused" (whether it is needed is UNCONFIRMED).
         let _ = gw.send(GatewayCommand::Stream(StreamOp::SetPaused { stream_key: key.clone(), paused: false }));
-        self.share = Some(Share { live: GoLive::new(key, &self.tx), source, limits });
+        self.share = Some(Share { live: GoLive::new(key, &self.tx), source, limits, audio });
     }
 
     /// My share's connection is up or its source changed: (re)start the screen capture on it.
@@ -481,15 +495,34 @@ impl Video {
         let Some(key) = self.share.as_ref().filter(|s| s.live.connected()).map(|s| s.live.key.clone()) else { return };
         let preview = self.preview(&VideoKey::Stream(key.clone()));
         let (id, tx) = (next_id(), self.tx.clone());
+        let (sound_id, sound_tx) = (next_id(), self.tx.clone());
         let failed = move |reason: String| post(&tx, StreamMsg::CaptureFailed { kind: StreamKind::Screen, id, reason });
-        let Some(Share { live: GoLive { conn: Some(conn), .. }, source, limits }) = &mut self.share else { return };
+        let Some(Share { live: GoLive { conn: Some(conn), .. }, source, limits, audio }) = &mut self.share else { return };
         conn.capture = None; // a new source replaces the running capture
+        conn.sound = None;
         match capture::start(Source::Screen(*source), *limits, failed) {
             Ok((sending, send)) => {
                 let _ = conn.ctl.send(VideoCtl::Send(send));
                 sending.set_preview(preview);
                 conn.capture = Some(Capture { sending, id });
+                // The sound is a courtesy: when it cannot start, the picture goes on and the user is told.
+                let mut sound_error = None;
+                if *audio {
+                    match capture::audio::scope_of(*source) {
+                        None => sound_error = Some("That source has no sound to share.".to_string()),
+                        Some(scope) => {
+                            let failed = move |reason: String| post(&sound_tx, StreamMsg::AudioFailed { id: sound_id, reason });
+                            match capture::audio::start(scope, conn.audio.clone(), failed) {
+                                Ok(sound) => conn.sound = Some((sound, sound_id)),
+                                Err(e) => sound_error = Some(e),
+                            }
+                        }
+                    }
+                }
                 self.send(VideoEvent::ScreenShareStarted { stream_key: key });
+                if let Some(e) = sound_error {
+                    self.error(e);
+                }
             }
             Err(e) => self.end_live(&key, ctx, Some(e), true),
         }
@@ -527,9 +560,9 @@ impl Video {
             let _ = ctl.send(VideoCtl::Wants);
         }
         info.video = Some(VideoLink { kind: StreamKind::Screen, rx: rx.clone(), ctl: ctl_rx });
-        let (audio, captured) = mpsc::channel(1);
+        let (audio, captured) = mpsc::channel(crate::voice::audio::CAPTURE_QUEUE);
         let stop = spawn(tx, info, MediaLink { captured, playback: playback.as_stream() }, key.to_owned(), live.id);
-        live.conn = Some(StreamConn { _stop: stop, _audio: audio, ctl, rx, connected: false, capture: None });
+        live.conn = Some(StreamConn { _stop: stop, audio, sound: None, ctl, rx, connected: false, capture: None });
     }
 
     /// Ends my share or a watched stream: op 19 (unless the server ended it), stops its
@@ -713,17 +746,30 @@ mod tests {
         assert!(v.shown.contains(&user(6)) && rx.is_wanted(&user(6)));
     }
 
+    /// Sound is part of the share: switching source can turn it on or off without a second stream.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn the_sound_choice_rides_the_running_share() {
+        let (mut v, _ui) = video();
+        let (gw_tx, _gw) = mpsc::unbounded_channel();
+        let share = |audio| VideoCommand::StartScreenShare { source: ScreenSource::Window(3), fps: 30, max_height: 720, audio };
+        v.command(share(true), ctx(&gw_tx));
+        assert!(v.share.as_ref().is_some_and(|s| s.audio));
+        v.command(share(false), ctx(&gw_tx));
+        assert!(v.share.as_ref().is_some_and(|s| !s.audio));
+    }
+
     #[tokio::test]
     async fn screen_share_signalling() {
         let (mut v, ui) = video();
         let (gw_tx, mut gw) = mpsc::unbounded_channel();
         let share = |audio| VideoCommand::StartScreenShare { source: ScreenSource::Monitor(1), fps: 60, max_height: 1080, audio };
 
-        v.command(share(true), ctx(&gw_tx));
+        v.command(share(true), Ctx { call: None, playback: None, ..ctx(&gw_tx) });
         v.command(share(false), Ctx { call: None, playback: None, ..ctx(&gw_tx) });
         v.command(VideoCommand::StartCamera { device: None }, ctx(&gw_tx));
         let evs = events(&ui);
-        assert!(evs.len() == 3 && evs.iter().all(is_error), "audio, no call, no voice link: {evs:?}");
+        assert!(evs.len() == 3 && evs.iter().all(is_error), "no call, no call, no voice link: {evs:?}");
         assert!(ops(&mut gw).is_empty() && !v.camera_on());
         v.command(VideoCommand::StopCamera, ctx(&gw_tx));
         v.command(VideoCommand::StopScreenShare, ctx(&gw_tx));

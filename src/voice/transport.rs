@@ -500,7 +500,8 @@ impl Conn {
             v.start_media(&mut self.tasks, sock.clone(), crypt.clone(), self.dave.clone());
         }
         if let (Some(captured), Some(speaking)) = (self.captured.take(), self.speaking_tx.take()) {
-            let tx = Sender { sock, ssrc, crypt, dave: self.dave.clone(), clock: RtpClock::new(), speaking, priority: false };
+            let base = if self.video.as_ref().is_some_and(|v| v.kind() == StreamKind::Screen) { SPEAKING_SOUNDSHARE } else { SPEAKING_VOICE };
+            let tx = Sender { sock, ssrc, crypt, dave: self.dave.clone(), clock: RtpClock::new(), speaking, priority: false, base };
             self.tasks.spawn(tx.run(captured));
         }
     }
@@ -642,8 +643,10 @@ fn select_protocol_payload(ip: &str, port: u16, mode: Mode, rtc_connection_id: &
     .to_string()
 }
 
-/// Op 5 speaking flags: 1 = voice, 4 = priority speaker (0 = not speaking).
+/// Op 5 speaking flags: 1 = voice, 2 = soundshare (a Go Live stream's application audio), 4 = priority
+/// speaker (0 = not speaking).
 const SPEAKING_VOICE: u8 = 1;
+const SPEAKING_SOUNDSHARE: u8 = 2;
 const SPEAKING_PRIORITY: u8 = 4;
 
 /// Op 5 with `flags`.
@@ -781,6 +784,8 @@ struct Sender {
     speaking: watch::Sender<u8>,
     /// The priority key is held (`Captured::Priority`): flag 4 joins the next op 5.
     priority: bool,
+    /// What the frames are: `SPEAKING_VOICE` on the call, `SPEAKING_SOUNDSHARE` on my Go Live.
+    base: u8,
 }
 
 impl Sender {
@@ -823,7 +828,7 @@ impl Sender {
 
     /// The op 5 flags while I transmit.
     fn flags(&self) -> u8 {
-        SPEAKING_VOICE | if self.priority { SPEAKING_PRIORITY } else { 0 }
+        self.base | if self.priority { SPEAKING_PRIORITY } else { 0 }
     }
 
     /// Builds the encrypted packet for one Opus frame into `pkt`; false = drop the frame (DAVE
@@ -989,6 +994,7 @@ mod tests {
             clock: RtpClock::new(),
             speaking,
             priority: false,
+            base: SPEAKING_VOICE,
         };
         let task = tokio::spawn(sender.run(captured));
         frames.send(Captured::Frame(vec![1, 2, 3])).await.unwrap();
@@ -1027,7 +1033,7 @@ mod tests {
         dave.on_session_description(1); // DAVE on, no group key yet
         let (speaking, speaking_rx) = watch::channel(0u8);
         let crypt = Arc::new(Mutex::new(Crypt::new(Mode::XChaCha20, &[5; 32])));
-        let sender = Sender { sock: Arc::new(sock), ssrc: 77, crypt, dave: Arc::new(Mutex::new(dave)), clock: RtpClock::new(), speaking, priority: false };
+        let sender = Sender { sock: Arc::new(sock), ssrc: 77, crypt, dave: Arc::new(Mutex::new(dave)), clock: RtpClock::new(), speaking, priority: false, base: SPEAKING_VOICE };
         let (frames, captured) = mpsc::channel(4);
         let task = tokio::spawn(sender.run(captured));
         frames.send(Captured::Frame(vec![1, 2, 3])).await.unwrap();
@@ -1055,7 +1061,7 @@ mod tests {
         let (playback, mut speaker) = test_hooks::speaker();
         let users = Arc::new(Mutex::new(HashMap::from([(77, Id(5))])));
         let receiver = Receiver { sock: rx_sock.clone(), crypt: crypt(), dave: dave.clone(), users, playback, video: None };
-        let sender = Sender { sock: tx_sock, ssrc: 77, crypt: crypt(), dave, clock: RtpClock::new(), speaking: watch::channel(0u8).0, priority: false };
+        let sender = Sender { sock: tx_sock, ssrc: 77, crypt: crypt(), dave, clock: RtpClock::new(), speaking: watch::channel(0u8).0, priority: false, base: SPEAKING_VOICE };
         let (frames, captured) = mpsc::channel(CAPTURE_QUEUE);
         let mut tasks = JoinSet::new();
         tasks.spawn(receiver.run());
@@ -1086,6 +1092,72 @@ mod tests {
             sleep(Duration::from_millis(5)).await;
         }
         assert!((0.3..=0.8).contains(&peak), "the 0.5 tone comes out of the mixer, peak {peak}");
+    }
+
+    /// Go Live sound through a fake SFU: a synthetic app (a tone, never a real device) -> the
+    /// share's framer and Opus -> a soundshare `Sender` (op 5 flag 2) -> UDP relay -> `Receiver`
+    /// -> the mixer; and the pause after the tone ends op 5 with 0.
+    #[tokio::test]
+    async fn app_audio_loopback_is_flagged_soundshare_and_plays() {
+        use crate::voice::audio::{CAPTURE_QUEUE, test_hooks};
+        use crate::voice::video::capture::audio::{Tone, pump};
+        let sfu = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let mut socks = Vec::new();
+        for _ in 0..2 {
+            let s = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            s.connect(sfu.local_addr().unwrap()).await.unwrap();
+            socks.push(Arc::new(s));
+        }
+        let (rx_sock, tx_sock) = (socks.pop().unwrap(), socks.pop().unwrap());
+        let crypt = || Arc::new(Mutex::new(Crypt::new(Mode::Aes256Gcm, &[9; 32])));
+        let dave = Arc::new(Mutex::new(Dave::new(Id(1), Id(2))));
+        let (playback, mut speaker) = test_hooks::speaker();
+        let users = Arc::new(Mutex::new(HashMap::from([(77, Id(5))])));
+        let receiver = Receiver { sock: rx_sock.clone(), crypt: crypt(), dave: dave.clone(), users, playback, video: None };
+        let (speaking, mut speaking_rx) = watch::channel(0u8);
+        let sender = Sender { sock: tx_sock, ssrc: 77, crypt: crypt(), dave, clock: RtpClock::new(), speaking, priority: false, base: SPEAKING_SOUNDSHARE };
+        let (frames, captured) = mpsc::channel(CAPTURE_QUEUE);
+        let mut tasks = JoinSet::new();
+        tasks.spawn(receiver.run());
+        tasks.spawn(sender.run(captured));
+        let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop = stopped.clone();
+        let app = std::thread::spawn(move || pump(Tone { frames: 40, sent: 0, phase: 0 }, &frames, &stop));
+
+        let relay = async {
+            let mut buf = [0u8; MTU];
+            loop {
+                let n = sfu.recv(&mut buf).await.unwrap();
+                if buf[..n.min(4)] != [0x13, 0x37, 0xCA, 0xFE] {
+                    sfu.send_to(&buf[..n], rx_sock.local_addr().unwrap()).await.unwrap();
+                }
+            }
+        };
+        let check = async {
+            speaking_rx.changed().await.unwrap();
+            assert_eq!(*speaking_rx.borrow_and_update(), SPEAKING_SOUNDSHARE, "the sound is announced as soundshare, not as voice");
+            let mut peak = 0f32;
+            for _ in 0..400 {
+                if let Some(mix) = speaker() {
+                    peak = mix.iter().fold(peak, |p, s| p.max(s.abs()));
+                }
+                if peak > 0.3 {
+                    break;
+                }
+                sleep(Duration::from_millis(5)).await;
+            }
+            assert!((0.3..=0.8).contains(&peak), "the tone comes out of the mixer, peak {peak}");
+            // The tone ends: the pause hands out End, and op 5 goes back to 0.
+            while *speaking_rx.borrow_and_update() != 0 {
+                speaking_rx.changed().await.unwrap();
+            }
+        };
+        tokio::select! {
+            () = relay => unreachable!(),
+            r = tokio::time::timeout(Duration::from_secs(10), check) => r.expect("the pause after the tone ends the transmission"),
+        }
+        stopped.store(true, std::sync::atomic::Ordering::Release);
+        app.join().unwrap().unwrap();
     }
 
     /// The WebSocket loop against a local fake voice server: Identify, Hello, Ready + IP
