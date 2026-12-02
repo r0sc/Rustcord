@@ -175,6 +175,9 @@ pub struct Settings {
     /// DMs and group DMs pinned to the top of the DM list, oldest pin first. Local: the field
     /// Discord syncs pins in is not confirmed, so none is read or written.
     pub pinned_dms: Vec<crate::model::Id>,
+    /// Favorites: channels and DMs (up to 200, oldest first) listed at the top of the DM list.
+    /// Local, like `pinned_dms`: the synced field is not confirmed.
+    pub favorites: Vec<crate::model::Id>,
     /// Account popout > status flyout: custom statuses saved on this device (newest first), at most
     /// `MAX_STATUS_PRESETS`. Never synced to Discord.
     pub status_presets: Vec<StatusPreset>,
@@ -496,6 +499,7 @@ impl Default for Settings {
             frequent_emoji: Vec::new(),
             favorite_emoji: Vec::new(),
             pinned_dms: Vec::new(),
+            favorites: Vec::new(),
             status_presets: Vec::new(),
             favorite_gifs: Vec::new(),
             favorite_sounds: Vec::new(),

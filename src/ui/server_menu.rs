@@ -39,6 +39,7 @@ use egui::{Align2, Button, Color32, PopupCloseBehavior, Rect, RichText, Role, Se
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+mod favorites;
 mod invite_friends;
 mod join;
 mod mod_view;
@@ -49,6 +50,7 @@ mod stage;
 pub use join::{Answer, join_application_modal, join_server_modal};
 pub(super) use join::{check_row, open_application};
 pub use rail_menu::folder_menu;
+pub(in crate::ui) use favorites::favorite_item;
 pub(in crate::ui) use rail_menu::whole_list;
 
 pub(super) use moderation::{VoiceDrag, can_drag_voice, can_drop_voice, drop_voice, voice_drag_ghost};
@@ -565,6 +567,9 @@ pub fn channel_menu_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, channel_id: Id) 
     let category = kind == ct::GUILD_CATEGORY;
     let noun = if category { "category" } else { "channel" };
     ui.separator();
+    if !category {
+        favorites::favorite_item(ui, cx, channel_id);
+    }
     if !category && can_invite(cx.state, channel_id) && menu_item(ui, "Invite people", MenuIcon::Icon(Icon::PersonAdd), text) {
         open(cx, Modal::Invite { guild_id, channel_id });
     }

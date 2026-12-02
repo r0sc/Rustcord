@@ -1,5 +1,7 @@
 use super::*;
 
+mod favorites;
+
 /// DM rows under a "Direct messages" header, filtered by the header field; closed DMs are
 /// left out until a new message arrives in them.
 pub(super) fn dm_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>, area: egui::ScrollArea) -> Option<egui::containers::scroll_area::ScrollAreaOutput<()>> {
@@ -9,12 +11,16 @@ pub(super) fn dm_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>, area: egui::ScrollAr
     }
     let query = cx.view.dm_filter.trim().to_lowercase();
     crate::plugins::sidebar::sync_pins(&cx.settings.pinned_dms);
-    let (ids, pins) = listed_dms(cx.state, cx.view);
+    let favs = favorites::listed(cx, &query);
+    let (mut ids, _) = listed_dms(cx.state, cx.view);
+    // A favourite DM is listed once, under Favorites.
+    ids.retain(|id| !cx.settings.favorites.contains(id));
+    let pins = ids.iter().take_while(|id| cx.settings.pinned_dms.contains(id)).count();
     let (requests, spam) = cx.state.request_counts();
     // The "Message requests" row, while there are any or its page is open.
     let req = usize::from(requests + spam > 0 || cx.view.requests_ui.open);
     let plate_id = egui::Id::unique(("rc_plate", 0u64));
-    if ids.is_empty() {
+    if ids.is_empty() && favs.is_empty() {
         let mut plate = Plate::new(ui, plate_id, DM_ROW_H, ui.max_rect().top());
         friends_row(ui, cx, Home::Friends, &mut plate);
         friends_row(ui, cx, Home::Quests, &mut plate);
@@ -22,31 +28,58 @@ pub(super) fn dm_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>, area: egui::ScrollAr
             friends_row(ui, cx, Home::Requests, &mut plate);
         }
         plate.finish(ui, cx);
-        dm_header(ui, cx, false);
+        dm_header(ui, cx, Head::Dms);
         empty_state(ui, cx, 24.0, if query.is_empty() { "No direct messages yet. Start one from your friends list." } else { "No conversations match that name." });
         return None;
     }
-    // Rows are uniform (Friends, Quests, [Message requests], ["Pinned", the pinned DMs],
-    // "Direct messages", the rest): only the visible ones are laid out.
-    let head = usize::from(pins > 0);
-    let top = 2 + req;
-    Some(area.show_rows(ui, DM_ROW_H, ids.len() + 3 + req + head, |ui, range| {
+    // Rows are uniform (Friends, Quests, [Message requests], ["Favorites", the favourites],
+    // ["Pinned", the pinned DMs], "Direct messages", the rest): only the visible ones are laid out.
+    let mut rows = vec![Row::Home(Home::Friends), Row::Home(Home::Quests)];
+    if req == 1 {
+        rows.push(Row::Home(Home::Requests));
+    }
+    if !favs.is_empty() {
+        rows.push(Row::Head(Head::Favorites));
+        rows.extend(favs.iter().map(|id| Row::Fav(*id)));
+    }
+    if pins > 0 {
+        rows.push(Row::Head(Head::Pinned));
+        rows.extend(ids[..pins].iter().map(|id| Row::Dm(*id)));
+    }
+    rows.push(Row::Head(Head::Dms));
+    rows.extend(ids[pins..].iter().map(|id| Row::Dm(*id)));
+    Some(area.show_rows(ui, DM_ROW_H, rows.len(), |ui, range| {
         // The closure's ui starts at the first visible row: the content's top is above it.
         let origin = ui.max_rect().top() - range.start as f32 * (DM_ROW_H + ui.spacing().item_spacing.y);
         let mut plate = Plate::new(ui, plate_id, DM_ROW_H, origin);
-        for i in range {
-            match i {
-                0 => friends_row(ui, cx, Home::Friends, &mut plate),
-                1 => friends_row(ui, cx, Home::Quests, &mut plate),
-                2 if req == 1 => friends_row(ui, cx, Home::Requests, &mut plate),
-                i if i == top && head == 1 => dm_header(ui, cx, true),
-                i if i == top + head + pins => dm_header(ui, cx, false),
-                i if i < top + head + pins => dm_row(ui, cx, ids[i - top - head], &mut plate),
-                i => dm_row(ui, cx, ids[i - top - 1 - head], &mut plate),
+        for row in &rows[range] {
+            match *row {
+                Row::Home(h) => friends_row(ui, cx, h, &mut plate),
+                Row::Head(h) => dm_header(ui, cx, h),
+                Row::Dm(id) => dm_row(ui, cx, id, &mut plate),
+                Row::Fav(id) if cx.state.channels.get(&id).is_some_and(|c| c.guild_id.is_some()) => favorites::channel_row(ui, cx, id, &mut plate),
+                Row::Fav(id) => dm_row(ui, cx, id, &mut plate),
             }
         }
         plate.finish(ui, cx);
     }))
+}
+
+/// One row of the DM list.
+#[derive(Clone, Copy)]
+enum Row {
+    Home(Home),
+    Head(Head),
+    Dm(Id),
+    Fav(Id),
+}
+
+/// The list's section headers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Head {
+    Favorites,
+    Pinned,
+    Dms,
 }
 
 /// The DM ids as the list shows them (not closed, matching the filter, the pinned ones on
@@ -142,15 +175,19 @@ pub(super) fn dm_listed(state: &AppState, hidden: &HashMap<Id, Option<Id>>, id: 
 
 /// "Direct messages" with a "+" (Create DM: the group picker in friends.rs); PinDMs' "Pinned"
 /// above the pinned DMs in the same style, without the "+".
-fn dm_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pinned: bool) {
+fn dm_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, head: Head) {
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), DM_ROW_H), Sense::hover());
     let color = cx.theme.colors.text_muted.to_color32();
-    let title = if pinned { "Pinned" } else { "Direct messages" };
+    let title = match head {
+        Head::Favorites => "Favorites",
+        Head::Pinned => "Pinned",
+        Head::Dms => "Direct messages",
+    };
     let g = one_line(ui, title, super::super::semibold(cx.theme.font.size - 2.0), color, row.width() - 2.0 * PAD - 24.0);
     let text_y = row.bottom() - g.size().y - 6.0;
     let center_y = text_y + g.size().y / 2.0;
     ui.painter().galley(pos2(row.left() + PAD + 2.0, text_y), g, color);
-    if pinned {
+    if head != Head::Dms {
         return;
     }
     let pal = Pal::new(cx.theme);
@@ -350,6 +387,7 @@ pub(super) fn dm_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, anchor: egui
         close_dm(cx, id);
     }
     crate::plugins::sidebar::pin_item(ui, cx, id, &mut |ui, label, glyph| menu_item(ui, label, MenuIcon::Glyph(glyph), text));
+    server_menu::favorite_item(ui, cx, id);
     server_menu::sounds_item(ui, cx, id);
     server_menu::dm_mute_items(ui, cx, id);
     super::super::friends::dm_menu_items(ui, cx, id);
