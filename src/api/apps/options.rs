@@ -63,10 +63,11 @@ fn count(v: &Value, key: &str) -> Option<u32> {
 }
 
 /// One option, leniently; None for an entry without a name or with a kind that carries no value
-/// (subcommands) or that is not built (attachments).
+/// (subcommands). An attachment option's value is the picked file's path until the UI turns it
+/// into the file's number in the request.
 pub fn option_of(v: &Value) -> Option<CommandOption> {
     let kind = v.get("type").and_then(Value::as_u64)? as u8;
-    if !matches!(kind, kind::STRING | kind::INTEGER | kind::BOOLEAN | kind::USER | kind::CHANNEL | kind::ROLE | kind::MENTIONABLE | kind::NUMBER) {
+    if !matches!(kind, kind::STRING | kind::INTEGER | kind::BOOLEAN | kind::USER | kind::CHANNEL | kind::ROLE | kind::MENTIONABLE | kind::NUMBER | kind::ATTACHMENT) {
         return None;
     }
     let name = text(v, "name").filter(|n| !n.is_empty())?;
@@ -182,6 +183,10 @@ pub fn check(o: &CommandOption, e: &Entry, channel_kind: &dyn Fn(Id) -> Option<u
             }
             Ok(Some(Value::String(id.0.to_string())))
         }
+        kind::ATTACHMENT => match e.picked.as_ref().and_then(Value::as_str) {
+            Some(path) if !path.is_empty() => Ok(Some(Value::String(path.to_owned()))),
+            _ => Err("Choose a file".into()),
+        },
         _ => Err("Not supported".into()),
     }
 }
@@ -228,7 +233,8 @@ mod tests {
         assert_eq!(o.choices.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Fast", "Slow"], "a choice without a value is left out");
         let n = option_of(&json!({"type":4,"name":"n","min_value":1,"max_value":10.5,"channel_types":[0,5]})).unwrap();
         assert_eq!((n.min_value, n.max_value, n.channel_types.clone()), (Some(1.0), Some(10.5), vec![0, 5]));
-        assert!(option_of(&json!({"type":1,"name":"sub"})).is_none() && option_of(&json!({"type":11,"name":"file"})).is_none(), "subcommands and attachments carry no value here");
+        assert!(option_of(&json!({"type":1,"name":"sub"})).is_none(), "subcommands carry no value");
+        assert_eq!(option_of(&json!({"type":11,"name":"file","required":true})).map(|o| (o.kind, o.required)), Some((kind::ATTACHMENT, true)));
         assert!(option_of(&json!({"type":3})).is_none() && option_of(&json!(5)).is_none());
     }
 
@@ -293,6 +299,15 @@ mod tests {
         assert_eq!(check(&o, &Entry { text: "Nice".into(), picked: Some(json!("id-9")) }, &none), Ok(Some(json!("id-9"))));
         let n = CommandOption { autocomplete: true, ..opt(kind::INTEGER) };
         assert_eq!(check(&n, &Entry { text: "Seven".into(), picked: Some(json!(7)) }, &none), Ok(Some(json!(7))));
+    }
+
+    #[test]
+    fn a_file_option_needs_a_picked_file_and_carries_its_path() {
+        let o = CommandOption { required: true, ..opt(kind::ATTACHMENT) };
+        assert_eq!(check(&o, &typed(""), &none), Err("Required".into()));
+        assert_eq!(check(&o, &Entry { text: "cat.png".into(), picked: Some(json!("C:/pics/cat.png")) }, &none), Ok(Some(json!("C:/pics/cat.png"))));
+        assert_eq!(check(&o, &typed("cat.png"), &none), Err("Choose a file".into()), "typing a name picks nothing");
+        assert_eq!(check(&opt(kind::ATTACHMENT), &typed(""), &none), Ok(None), "an optional file may stay empty");
     }
 
     #[test]

@@ -17,7 +17,7 @@
 //! placeholder categories and results), `ac` / `ac-channel` / `ac-emoji` (`@` / `#` / `:`
 //! autocomplete open), `cooldown` (send cooldown), `drop` (the drag-and-drop overlay), `online` (no
 //! "Offline" chip, for README screenshots), `select` (a draft with "brave" selected, for the keys), `play` (a game with a joinable party, so "+" offers Invite to play),
-//! `style` (markdown in the draft, styled), `slash` / `slash-chosen` / `slash-fuzzy` / `slash-none` / `slash-loading` / `slash-failed` / `slash-run` / `slash-options` / `slash-pick` / `slash-mention` / `slash-restored` (the slash picker with a fixture index, or none).
+//! `style` (markdown in the draft, styled), `slash` / `slash-chosen` / `slash-fuzzy` / `slash-none` / `slash-loading` / `slash-failed` / `slash-run` / `slash-options` / `slash-pick` / `slash-file` / `slash-mention` / `slash-restored` (the slash picker with a fixture index, or none).
 //! OWNERSHIP: composer engineer.
 
 use super::autocomplete::{self, Row};
@@ -1166,7 +1166,7 @@ fn demo_setup(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id) {
                 cx.view.drafts.insert(ch, draft.into());
             }
         }
-        for (flag, draft) in [("slash", "/"), ("slash-chosen", "/role add "), ("slash-fuzzy", "/r a"), ("slash-none", "/zzz"), ("slash-loading", "/"), ("slash-failed", "/he"), ("slash-run", ""), ("slash-options", "/poll "), ("slash-pick", "/warn "), ("slash-builtin", "/"), ("slash-builtin-chosen", "/timeout "), ("slash-mention", ""), ("slash-restored", "/poll")] {
+        for (flag, draft) in [("slash", "/"), ("slash-chosen", "/role add "), ("slash-fuzzy", "/r a"), ("slash-none", "/zzz"), ("slash-loading", "/"), ("slash-failed", "/he"), ("slash-run", ""), ("slash-options", "/poll "), ("slash-pick", "/warn "), ("slash-file", "/describe "), ("slash-builtin", "/"), ("slash-builtin-chosen", "/timeout "), ("slash-mention", ""), ("slash-restored", "/poll")] {
             if demo(flag) {
                 cx.view.drafts.insert(ch, draft.into());
                 commands::demo_index(cx.state, ch, flag);

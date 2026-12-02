@@ -7,7 +7,7 @@
 //! required ones once Enter was pressed.
 //! OWNERSHIP: composer engineer.
 
-use crate::backend::{check_all, option_kind as kind, ChatCommand, Command, CommandOption, Entry, OptionValue, RunCommand};
+use crate::backend::{check_all, option_kind as kind, ChatCommand, Command, CommandOption, Entry, OptionValue, RunCommand, UploadFile, UploadSource};
 use crate::model::Id;
 use crate::state::chat::ChosenCommand;
 use crate::ui::messages::Pal;
@@ -172,6 +172,10 @@ fn ask_app(cx: &mut UiCx<'_>, ch: Id, guild_id: Option<Id>, c: &ChosenCommand, e
     let results = check_all(&c.slash.options, entries, &|id| cx.state.channels.get(&id).map(|c| c.kind));
     let mut options = Vec::new();
     for (j, o) in c.slash.options.iter().enumerate() {
+        // A picked file's path never goes to the app while I type.
+        if o.kind == kind::ATTACHMENT {
+            continue;
+        }
         let value = if j == i { Some(Value::String(entries[j].text.clone())) } else { results[j].as_ref().ok().cloned().flatten() };
         if let Some(value) = value {
             options.push(OptionValue { name: o.name.clone(), kind: o.kind, value });
@@ -229,7 +233,9 @@ fn field_row(ctx: &egui::Context, ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pa
             .vertical(|ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 2.0;
-                let rect = if !o.choices.is_empty() && !o.autocomplete || o.kind == kind::BOOLEAN {
+                let rect = if o.kind == kind::ATTACHMENT {
+                    file_field(ui, pal, o, &mut entries[i], cx.state.upload_limit(ch))
+                } else if !o.choices.is_empty() && !o.autocomplete || o.kind == kind::BOOLEAN {
                     list_field(ui, id, o, &mut entries[i])
                 } else {
                     text_field(ctx, ui, cx, pal, ch, guild_id, c, entries, i, o, out)
@@ -249,6 +255,59 @@ fn field_row(ctx: &egui::Context, ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pa
             ui.interact(area, id.with("label"), Sense::hover()).on_hover_text(&o.description);
         }
     });
+}
+
+/// A file option: a button that opens the dialog, then the chosen file's name and size with a ×
+/// that drops it. Only that one file is ever read, when the command runs.
+fn file_field(ui: &mut egui::Ui, pal: &Pal, o: &CommandOption, e: &mut Entry, limit: u64) -> egui::Rect {
+    use crate::ui::messages::{button, vector_button, Btn};
+    let path = e.picked.as_ref().and_then(Value::as_str).map(std::path::PathBuf::from);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let Some(path) = path else {
+            let r = button(ui, pal, Btn::Secondary, "Choose file", true).on_hover_text(format!("Pick a file, up to {}", super::human_size(limit)));
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &o.shown));
+            if r.clicked()
+                && let Some(path) = rfd::FileDialog::new().set_title("Choose a file").pick_file()
+            {
+                let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                if !name.is_empty() {
+                    (e.text, e.picked) = (name, Some(Value::String(path.to_string_lossy().into_owned())));
+                }
+            }
+            return;
+        };
+        let size = std::fs::metadata(&path).map_or(0, |m| m.len());
+        if vector_button(ui, pal, crate::ui::icons::Icon::Close, "Remove the file", 24.0, false, pal.text).clicked() {
+            *e = Entry::default();
+        }
+        let color = if size > limit { pal.danger } else { pal.text };
+        ui.add(egui::Label::new(egui::RichText::new(format!("{}  ({})", e.text, super::human_size(size))).color(color)).truncate());
+    })
+    .response
+    .rect
+}
+
+/// The files of a command's file options, in option order. Each such value (a path until now)
+/// becomes the file's number in the request (the attachment id its `attachments` list names), and
+/// the file is returned for the upload. `Err` is the words for the user: too many files, one over
+/// the limit, one that cannot be read.
+pub(super) fn take_files(values: &mut [OptionValue], limit: u64, size_of: impl Fn(&std::path::Path) -> std::io::Result<u64>) -> Result<Vec<UploadFile>, String> {
+    let mut files = Vec::new();
+    for v in values.iter_mut().filter(|v| v.kind == kind::ATTACHMENT) {
+        let Some(path) = v.value.as_str().map(std::path::PathBuf::from) else { continue };
+        let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        if files.len() >= crate::api::upload::MAX_FILES {
+            return Err(format!("A command takes at most {} files", crate::api::upload::MAX_FILES));
+        }
+        let size = size_of(&path).map_err(|_| format!("Could not read {name}"))?;
+        if size > limit {
+            return Err(format!("{name} is over the {} limit", super::human_size(limit)));
+        }
+        v.value = Value::from(files.len());
+        files.push(UploadFile { source: UploadSource::Path(path), filename: name, spoiler: false, description: None });
+    }
+    Ok(files)
 }
 
 /// Fixed choices or true / false.
@@ -399,6 +458,25 @@ fn suggestion_popup(ctx: &egui::Context, pal: &Pal, id: egui::Id, field: egui::R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn file_value(path: &str) -> OptionValue {
+        OptionValue { name: "f".into(), kind: kind::ATTACHMENT, value: Value::String(path.into()) }
+    }
+
+    #[test]
+    fn file_options_become_numbered_uploads_within_the_limit() {
+        let size = |p: &std::path::Path| if p.ends_with("gone.png") { Err(std::io::ErrorKind::NotFound.into()) } else { Ok(if p.ends_with("big.mov") { 900 } else { 10 }) };
+        let text = OptionValue { name: "why".into(), kind: kind::STRING, value: Value::String("because".into()) };
+        let mut v = vec![file_value("/x/one.png"), text.clone(), file_value("/x/two.png")];
+        let files = take_files(&mut v, 100, size).unwrap();
+        assert_eq!(files.iter().map(|f| f.filename.as_str()).collect::<Vec<_>>(), ["one.png", "two.png"]);
+        assert_eq!((v[0].value.clone(), v[1].value.clone(), v[2].value.clone()), (Value::from(0), text.value, Value::from(1)), "numbers in file order; other options untouched");
+        assert!(take_files(&mut [file_value("/x/big.mov")], 100, size).unwrap_err().starts_with("big.mov is over the"));
+        assert_eq!(take_files(&mut [file_value("/x/gone.png")], 100, size).unwrap_err(), "Could not read gone.png");
+        let mut many: Vec<OptionValue> = (0..11).map(|i| file_value(&format!("/x/{i}.png"))).collect();
+        assert!(take_files(&mut many, 100, size).unwrap_err().starts_with("A command takes at most"));
+        assert!(take_files(&mut [], 100, size).unwrap().is_empty());
+    }
 
     #[test]
     fn the_app_is_asked_after_a_pause_once_and_only_while_the_field_has_the_focus() {

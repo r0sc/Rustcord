@@ -92,6 +92,7 @@ pub enum ChatCommand {
     ComponentClick(ComponentClick),
     /// Submit an app's popup form: `POST /interactions` (type 5), once, no retry -> `InteractionSent`
     /// with this nonce. `files` (the form's upload fields) are uploaded first and named in the body.
+    /// Also how a slash command with file options goes out (its body is type 2).
     ModalSubmit { nonce: String, channel_id: Id, body: serde_json::Value, files: Vec<UploadFile> },
     /// Follow an announcement channel: `POST /channels/{source}/followers` -> `Followed`.
     FollowChannel { source: Id, target: Id },

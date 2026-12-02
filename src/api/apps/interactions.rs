@@ -26,6 +26,7 @@ pub mod kind {
     pub const ROLE: u8 = 8;
     pub const MENTIONABLE: u8 = 9;
     pub const NUMBER: u8 = 10;
+    pub const ATTACHMENT: u8 = 11;
 }
 
 /// One filled option: the canonical name, its kind and the value as the API wants it (ids as

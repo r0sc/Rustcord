@@ -346,11 +346,7 @@ pub(super) fn chosen_here(cx: &mut UiCx<'_>, ch: Id) -> Option<ChosenCommand> {
 /// retries) and a row under the messages that shows its progress. An `Err` is what the box
 /// says; the draft stays then.
 pub(super) fn run(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, guild_id: Option<Id>, c: &ChosenCommand) -> Result<(), String> {
-    // A required file option is not shown (apps-004), and Discord would refuse the run.
-    if c.slash.required.iter().any(|r| !c.slash.options.iter().any(|o| o.name == *r)) {
-        return Err("This command needs a file; Rustcord can't attach files to commands yet".into());
-    }
-    let options = match values(&c.slash.options, &c.entries, &|id| cx.state.channels.get(&id).map(|c| c.kind)) {
+    let mut options = match values(&c.slash.options, &c.entries, &|id| cx.state.channels.get(&id).map(|c| c.kind)) {
         Ok(v) => v,
         Err((i, why)) => {
             if let Some(chosen) = cx.state.chat.commands.chosen.get_mut(&ch) {
@@ -368,9 +364,15 @@ pub(super) fn run(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, guild_id: Opti
     if session_id.is_empty() {
         return Err("Not connected".into());
     }
+    let files = super::options::take_files(&mut options, cx.state.upload_limit(ch), |p| std::fs::metadata(p).map(|m| m.len()))?;
     let nonce = crate::ui::composer::new_nonce();
     let run = RunCommand { guild_id, channel_id: ch, session_id, nonce: nonce.clone(), command: c.slash.clone(), options, focused: None, target: None };
-    cx.cmd.send(Command::Chat(ChatCommand::RunCommand(run)));
+    if files.is_empty() {
+        cx.cmd.send(Command::Chat(ChatCommand::RunCommand(run)));
+    } else {
+        // The files go to storage first and are named in the request, like a popup form's.
+        cx.cmd.send(Command::Chat(ChatCommand::ModalSubmit { nonce: nonce.clone(), channel_id: ch, body: run.body(), files }));
+    }
     cx.state.start_run(CommandRun { nonce, channel_id: ch, name: c.slash.display(), app: c.app.clone(), status: RunStatus::Sending, since: std::time::Instant::now() });
     Ok(())
 }
@@ -683,6 +685,7 @@ pub(in crate::ui) fn demo_index(state: &mut AppState, ch: Id, hook: &str) {
             cmd(4, 20, &["poll"], "Start a quick poll in this channel", vec![opt(k::STRING, "question", true, "What to ask"), mode, days, opt(k::BOOLEAN, "anonymous", false, "Hide who voted")]),
             cmd(5, 20, &["remind"], "Remind you of something later", vec![when, opt(k::STRING, "what", true, "What to remember")]),
             cmd(6, 30, &["help"], "Show what this app can do", vec![]),
+            cmd(11, 30, &["describe"], "Describe a picture", vec![opt(k::ATTACHMENT, "image", true, "The picture to describe"), opt(k::STRING, "style", false, "Short or long")]),
         ],
         apps: vec![app(10, "Guardian"), app(20, "Quickies"), app(30, "Helper")],
         messages: vec![message(7, 20, "Make it sepia"), message(8, 20, "Add a caption"), message(9, 30, "Describe this image")],
@@ -703,6 +706,11 @@ pub(in crate::ui) fn demo_index(state: &mut AppState, ch: Id, hook: &str) {
     if hook == "slash-builtin-chosen" {
         let timeout = super::builtin::all().iter().find(|c| c.path[0] == "timeout").expect("built in").clone();
         state.choose_command(ch, ChosenCommand::new(timeout, Some(super::builtin::app().clone())));
+    }
+    if hook == "slash-file" {
+        let mut c = ChosenCommand::new(index.commands[6].clone(), Some(index.apps[2].clone()));
+        c.attempted = true;
+        state.choose_command(ch, c);
     }
     if hook == "slash-chosen" || hook == "slash-options" || hook == "slash-pick" {
         let (at, app) = match hook {
