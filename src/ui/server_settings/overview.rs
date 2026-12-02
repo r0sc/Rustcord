@@ -1,5 +1,6 @@
 use super::*;
 
+mod banner;
 mod danger;
 mod emoji_edit;
 mod vanity;
@@ -76,6 +77,7 @@ pub(super) fn overview(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     }
     hint(ui, theme, "For members who haven't chosen their own.");
     let retry = system::rows(ui, &pal, theme, cx.state, guild_id, s, can);
+    banner::rows(ui, &pal, theme, cx.state, cx.images, guild_id, s, can);
     let dirty = s.guild != GuildPatch::default();
     let name_ok = s.guild.name.as_ref().is_none_or(|n| (2..=100).contains(&n.trim().chars().count()));
     if retry {

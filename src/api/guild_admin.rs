@@ -124,6 +124,15 @@ impl ApiClient {
             };
             body.insert("icon".into(), json!(uri));
         }
+        for (field, image, kind) in [("banner", patch.banner, ImageKind::GuildBanner), ("splash", patch.splash, ImageKind::InviteBackground)] {
+            if let Some(image) = image {
+                let uri = match image {
+                    Some(path) => Some(image_data_uri(path, kind).await?),
+                    None => None,
+                };
+                body.insert(field.into(), json!(uri));
+            }
+        }
         if body.is_empty() {
             return Ok(());
         }

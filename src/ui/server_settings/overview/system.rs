@@ -47,6 +47,7 @@ pub(in crate::ui::server_settings) fn channels_of(state: &AppState, guild_id: Id
 /// Offline runs have no backend to ask: a sample of what `GET /guilds/{g}` answers, from the
 /// server's own channels (`RUSTCORD_OFFLINE=1` only, see `fetch_config`).
 pub(in crate::ui::server_settings) fn demo_config(state: &AppState, guild_id: Id) -> GuildConfig {
+    let banner_demo = std::env::var_os("RUSTCORD_BANNER_DEMO").is_some();
     GuildConfig {
         afk_channel_id: channels_of(state, guild_id, &[ct::GUILD_VOICE]).first().map(|c| c.0),
         afk_timeout: 900,
@@ -56,7 +57,9 @@ pub(in crate::ui::server_settings) fn demo_config(state: &AppState, guild_id: Id
         verification_level: 2,
         explicit_content_filter: 1,
         // `RUSTCORD_VANITY_DEMO` (offline only): a server that may have a custom invite link; `edit` opens its dialog.
-        features: ["COMMUNITY", "NEWS"].into_iter().chain(std::env::var_os("RUSTCORD_VANITY_DEMO").map(|_| "VANITY_URL")).map(Into::into).collect(),
+        features: ["COMMUNITY", "NEWS"].into_iter().chain(std::env::var_os("RUSTCORD_VANITY_DEMO").map(|_| "VANITY_URL")).chain(banner_demo.then_some("BANNER")).chain(banner_demo.then_some("INVITE_SPLASH")).map(Into::into).collect(),
+        // `RUSTCORD_BANNER_DEMO` (offline only): a server that has both images and may change them.
+        banner: banner_demo.then(|| "fixture".to_owned()),
         ..GuildConfig::default()
     }
 }

@@ -24,6 +24,10 @@ pub struct GuildPatch {
     /// The whole `system_channel_flags` field (each set bit SUPPRESSES one system message).
     pub system_channel_flags: Option<u64>,
     pub premium_progress_bar_enabled: Option<bool>,
+    /// The server banner (boost level 2); `Some(None)` removes it.
+    pub banner: Option<Option<PathBuf>>,
+    /// The invite background (boost level 1); `Some(None)` removes it.
+    pub splash: Option<Option<PathBuf>>,
 }
 
 /// Fields of `AccountCommand::UpdateChannel`; None = unchanged.

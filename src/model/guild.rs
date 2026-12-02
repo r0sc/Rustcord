@@ -179,6 +179,28 @@ pub struct GuildConfig {
     pub incidents_data: Option<Incidents>,
     /// The channel Discord's raid alerts go to.
     pub safety_alerts_channel_id: Option<Id>,
+    /// Server banner hash (`banners/{g}/{hash}`), None = no banner.
+    pub banner: Option<String>,
+    /// Invite background hash (`splashes/{g}/{hash}`), None = none.
+    pub splash: Option<String>,
+}
+
+/// Server banners by server (hash, None = no banner). The gateway guild does not carry the
+/// banner, so the server settings page, which reads `GET /guilds/{g}`, leaves it here for the
+/// channel list (kept for this run only).
+static BANNERS: std::sync::Mutex<Vec<(Id, Option<String>)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn remember_banner(guild_id: Id, hash: Option<String>) {
+    let Ok(mut all) = BANNERS.lock() else { return };
+    match all.iter_mut().find(|b| b.0 == guild_id) {
+        Some(b) if b.1 != hash => b.1 = hash,
+        Some(_) => {}
+        None => all.push((guild_id, hash)),
+    }
+}
+
+pub fn banner_of(guild_id: Id) -> Option<String> {
+    BANNERS.lock().ok()?.iter().find(|b| b.0 == guild_id)?.1.clone()
 }
 
 /// `incidents_data` of a guild: when each pause ends and when Discord last saw a raid or DM
@@ -417,6 +439,16 @@ pub struct Ban {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_remembered_banner_follows_the_latest_answer() {
+        let g = Id(900_001);
+        assert_eq!(banner_of(g), None);
+        remember_banner(g, Some("a".into()));
+        assert_eq!(banner_of(g).as_deref(), Some("a"));
+        remember_banner(g, None);
+        assert_eq!(banner_of(g), None, "removed on the server");
+    }
 
     #[test]
     fn view_settings_come_from_the_wire_and_survive_the_cache() {

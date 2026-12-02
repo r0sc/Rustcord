@@ -1,5 +1,6 @@
 use super::*;
 
+mod banner;
 mod boost;
 pub(super) mod events;
 mod pills;
@@ -42,6 +43,9 @@ pub fn channel_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
             }
             ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, edge);
         });
+    if let Some(g) = guild {
+        banner::show(ui, cx, g, edge);
+    }
     user_panel_space(ui, cx, "channel_list_panel_space");
 
     ui.spacing_mut().item_spacing.y = 2.0;

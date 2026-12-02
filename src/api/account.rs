@@ -106,6 +106,10 @@ pub enum ImageKind {
     GuildIcon,
     /// 128×128 PNG, ≤ 256 KiB.
     Emoji,
+    /// 960×540 PNG (server banner, 16:9).
+    GuildBanner,
+    /// 1920×1080 PNG (server invite background, 16:9).
+    InviteBackground,
 }
 
 impl ImageKind {
@@ -114,6 +118,8 @@ impl ImageKind {
             ImageKind::Avatar | ImageKind::GuildIcon => (512, 512),
             ImageKind::Banner => (1024, 409),
             ImageKind::Emoji => (128, 128),
+            ImageKind::GuildBanner => (960, 540),
+            ImageKind::InviteBackground => (1920, 1080),
         }
     }
 }
@@ -164,7 +170,7 @@ pub fn animated_ok(kind: ImageKind, premium_type: u8) -> bool {
         ImageKind::Avatar => matches!(premium_type, 1 | 2),
         ImageKind::Banner => premium_type == 2,
         // shortcut: a level 3 server's banner may be animated; it is flattened here, add when wanted.
-        ImageKind::GuildIcon | ImageKind::Emoji => false,
+        ImageKind::GuildIcon | ImageKind::Emoji | ImageKind::GuildBanner | ImageKind::InviteBackground => false,
     }
 }
 
