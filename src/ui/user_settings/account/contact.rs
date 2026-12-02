@@ -119,6 +119,8 @@ fn draw(ctx: &egui::Context, cx: &mut UiCx<'_>, form: &mut Form, flow: Flow, cur
         Flow::RemovePhone => "Remove your phone number",
     };
     let sent = form.sent;
+    // The account row masks the address until Reveal; so does this text.
+    let masked = current_email.map(super::mask_email);
     let action = match (flow, sent) {
         (Flow::RemovePhone, _) => "Remove",
         (_, false) => "Send code",
@@ -129,9 +131,10 @@ fn draw(ctx: &egui::Context, cx: &mut UiCx<'_>, form: &mut Form, flow: Flow, cur
     // Esc is this dialog's, not the settings layer's.
     let esc = !busy && cx.state.account.mfa.is_none() && !cx.view.dialog_open() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     let (value, code) = (&mut form.value, &mut form.code);
+    let value_empty = value.is_empty();
     let resp = dialog_closable(ctx, &theme, "rc_contact", 440.0, title, !busy, |ui| {
         let text = match (flow, sent) {
-            (Flow::Email, false) => format!("Discord emails a code to {}. You enter it next, with the new address.", current_email.unwrap_or("your current address")),
+            (Flow::Email, false) => format!("Discord emails a code to {}. You enter it next, with the new address.", masked.as_deref().unwrap_or("your current address")),
             (Flow::Email, true) => "Enter the code from your email and the new address.".to_owned(),
             (Flow::Phone, false) => "Discord texts a code to the number. Use the country code, like +49 151 2345678.".to_owned(),
             (Flow::Phone, true) => format!("Enter the code sent to {value}."),
@@ -141,19 +144,25 @@ fn draw(ctx: &egui::Context, cx: &mut UiCx<'_>, form: &mut Form, flow: Flow, cur
         ui.add_enabled_ui(!busy, |ui| match (flow, sent) {
             (Flow::Phone, false) => {
                 field_label(ui, &pal, "Phone number");
-                ui.add(TextEdit::singleline(value).hint_text("+49 151 2345678").char_limit(24).desired_width(f32::INFINITY));
+                let r = ui.add(TextEdit::singleline(value).hint_text("+49 151 2345678").char_limit(24).desired_width(f32::INFINITY));
+                if r.ctx.memory(|m| m.focused().is_none()) {
+                    r.request_focus();
+                }
             }
             (Flow::Email | Flow::Phone, true) => {
                 if flow == Flow::Email {
                     field_label(ui, &pal, "New email address");
-                    ui.add(TextEdit::singleline(value).hint_text("name@example.com").char_limit(256).desired_width(f32::INFINITY));
+                    let r = ui.add(TextEdit::singleline(value).hint_text("name@example.com").char_limit(256).desired_width(f32::INFINITY));
+                    if value_empty && r.ctx.memory(|m| m.focused().is_none()) {
+                        r.request_focus();
+                    }
                     ui.add_space(8.0);
                 }
                 field_label(ui, &pal, "Code");
                 let id = egui::Id::unique("rc_contact_code");
                 let r = ui.add(TextEdit::singleline(&mut **code).id(id).char_limit(12).hint_text("123456").desired_width(f32::INFINITY));
                 crate::ui::login::forget_history(ui.ctx(), id);
-                if r.ctx.memory(|m| m.focused().is_none()) {
+                if (flow == Flow::Phone || !value_empty) && r.ctx.memory(|m| m.focused().is_none()) {
                     r.request_focus();
                 }
             }
