@@ -55,7 +55,15 @@ pub struct Conn {
     user: Option<RpcUser>,
     ready: bool,
     subscribed: Vec<&'static str>,
+    /// The `party.id` of the activity the game set last.
+    party: Option<String>,
+    /// People whose Ask to Join was handed to this game and not answered yet (the game's
+    /// SEND_ACTIVITY_JOIN_INVITE / CLOSE_ACTIVITY_JOIN_REQUEST name one of them).
+    requests: Vec<Id>,
 }
+
+/// Join requests kept per game; the oldest is forgotten past this.
+const MAX_REQUESTS: usize = 20;
 
 impl Conn {
     pub fn new(id: ConnId, user: Option<RpcUser>) -> Conn {
@@ -65,7 +73,26 @@ impl Conn {
             user,
             ready: false,
             subscribed: Vec::new(),
+            party: None,
+            requests: Vec::new(),
         }
+    }
+
+    /// `ACTIVITY_JOIN_REQUEST` for someone who asked to join this game's party: only for a game of
+    /// `app` that subscribed and has `party_id` set. The person is remembered, so the game's
+    /// answer (an invite, or closing the request) can name them and nobody else.
+    pub fn join_request(&mut self, app: Id, party_id: &str, user: &RpcUser) -> Option<Frame> {
+        let listens = self.app == Some(app) && self.party.as_deref() == Some(party_id) && self.subscribed.contains(&"ACTIVITY_JOIN_REQUEST");
+        if !listens {
+            return None;
+        }
+        if !self.requests.contains(&user.id) {
+            if self.requests.len() >= MAX_REQUESTS {
+                self.requests.remove(0);
+            }
+            self.requests.push(user.id);
+        }
+        Some(Frame::json(frame::FRAME, &json!({"cmd": "DISPATCH", "evt": "ACTIVITY_JOIN_REQUEST", "data": {"user": user.json()}, "nonce": null})))
     }
 
     pub fn on_frame(&mut self, f: Frame, now: Instant) -> Out {
@@ -184,6 +211,7 @@ impl Conn {
                                 false,
                             )
                         });
+                        self.party = data["party"]["id"].as_str().map(str::to_owned);
                         let mut out = answer(data);
                         out.events.push(RpcEvent::Activity {
                             conn: self.id,
@@ -209,10 +237,25 @@ impl Conn {
                 });
                 out
             }
-            // The host side is not built: no join request is ever pending.
-            "SEND_ACTIVITY_JOIN_INVITE"
-            | "CLOSE_ACTIVITY_JOIN_REQUEST"
-            | "CLOSE_ACTIVITY_REQUEST" => error(4012, "No such join request"),
+            // The host's answer to an Ask to Join handed to this game: an invite for that person, or
+            // the request closed. Anyone else (or a request answered already) is no join request.
+            "SEND_ACTIVITY_JOIN_INVITE" | "CLOSE_ACTIVITY_JOIN_REQUEST" => {
+                let asked = match &v["args"]["user_id"] {
+                    Value::String(s) => s.parse().ok(),
+                    Value::Number(n) => n.as_u64(),
+                    _ => None,
+                };
+                let Some(at) = asked.and_then(|u| self.requests.iter().position(|r| r.0 == u)) else {
+                    return error(4012, "No such join request");
+                };
+                let user = self.requests.remove(at);
+                let mut out = answer(Value::Null);
+                if cmd == "SEND_ACTIVITY_JOIN_INVITE" {
+                    out.events.push(RpcEvent::Invite { conn: self.id, user, party_id: self.party.clone().unwrap_or_default() });
+                }
+                out
+            }
+            "CLOSE_ACTIVITY_REQUEST" => error(4012, "No such join request"),
             _ => error(4002, "Not supported by Rustcord"),
         }
     }
@@ -453,6 +496,34 @@ mod tests {
         assert!(c.join(Id(5), &secret).is_none(), "another application");
         cmd(&mut c, json!({"cmd":"UNSUBSCRIBE","evt":"ACTIVITY_JOIN","nonce":"b"}));
         assert!(c.join(app, &secret).is_none());
+    }
+
+    #[test]
+    fn a_join_request_reaches_the_game_with_that_party_and_only_its_answer_counts() {
+        let app = Id(1575590836601753835);
+        let asker = RpcUser { id: Id(42), username: "bob".into(), global_name: None, avatar: None, discriminator: "0".into() };
+        let mut c = shaken();
+        assert!(c.join_request(app, "p1", &asker).is_none(), "no party, not subscribed");
+        cmd(&mut c, json!({"cmd":"SET_ACTIVITY","nonce":"1","args":{"pid":1,"activity":{"state":"x","party":{"id":"p1","size":[1,4]},"secrets":{"join":"j"}}}}));
+        assert!(c.join_request(app, "p1", &asker).is_none(), "not subscribed");
+        cmd(&mut c, json!({"cmd":"SUBSCRIBE","evt":"ACTIVITY_JOIN_REQUEST","nonce":"2"}));
+        assert!(c.join_request(app, "other", &asker).is_none(), "another party");
+        assert!(c.join_request(Id(5), "p1", &asker).is_none(), "another application");
+        let f = c.join_request(app, "p1", &asker).unwrap();
+        assert_eq!(body(&f)["evt"], "ACTIVITY_JOIN_REQUEST");
+        assert_eq!(body(&f)["data"]["user"]["id"], "42");
+        // Only the person who asked can be invited; the answer is one invite for the host's party.
+        let o = cmd(&mut c, json!({"cmd":"SEND_ACTIVITY_JOIN_INVITE","args":{"user_id":"43"},"nonce":"3"}));
+        assert_eq!(body(&o.frames[0])["data"]["code"], 4012);
+        let o = cmd(&mut c, json!({"cmd":"SEND_ACTIVITY_JOIN_INVITE","args":{"user_id":"42"},"nonce":"4"}));
+        assert_eq!(body(&o.frames[0])["data"], json!(null));
+        assert!(matches!(&o.events[..], [RpcEvent::Invite { conn: 3, user: Id(42), party_id }] if party_id == "p1"));
+        let o = cmd(&mut c, json!({"cmd":"SEND_ACTIVITY_JOIN_INVITE","args":{"user_id":"42"},"nonce":"5"}));
+        assert_eq!(body(&o.frames[0])["data"]["code"], 4012, "answered once");
+        // Closing a request forgets it without an invite.
+        c.join_request(app, "p1", &asker).unwrap();
+        let o = cmd(&mut c, json!({"cmd":"CLOSE_ACTIVITY_JOIN_REQUEST","args":{"user_id":42},"nonce":"6"}));
+        assert!(o.events.is_empty() && body(&o.frames[0])["data"] == json!(null));
     }
 
     #[test]

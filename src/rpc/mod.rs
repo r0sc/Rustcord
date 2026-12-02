@@ -82,6 +82,9 @@ pub enum RpcCommand {
     Enable(bool),
     /// My click on Join: the join secret goes to every game of `app` that listens (§2.5).
     Dispatch { app: Id, secret: Secret },
+    /// Someone's Ask to Join my party reached me (§4.4): the game of `app` that has `party_id` set
+    /// and listens gets ACTIVITY_JOIN_REQUEST.
+    JoinRequest { app: Id, party_id: String, user: RpcUser },
 }
 
 /// UI -> backend (`Command::RpcRequest`): the requests the game connection causes.
@@ -94,6 +97,24 @@ pub enum RpcRequest {
     Join { user: Id, session_id: String, app: Id, invite: Option<(Id, Id)> },
     /// Ask to Join (§4.2): the DM with `user`, then the join request message.
     AskToJoin { user: Id, app: Id, party_id: String, session_id: String, nonce: String },
+    /// Invite to play (§4.4): one message with a type 1 activity, to a channel (the composer's
+    /// "+" menu) or, once a game answers a join request, to the DM with that person.
+    InviteToPlay { to: InviteTo, app: Id, party_id: String, session_id: String, nonce: String },
+}
+
+/// Where an invite to play goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InviteTo {
+    Channel(Id),
+    /// The DM with this user (opened first).
+    User(Id),
+}
+
+/// My game's party, as an invite names it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GameInvite {
+    pub app: Id,
+    pub party_id: String,
 }
 
 /// Server -> UI (`BackendEvent::Rpc`).
@@ -117,6 +138,12 @@ pub enum RpcEvent {
     },
     Closed {
         conn: ConnId,
+    },
+    /// A game answered a join request with SEND_ACTIVITY_JOIN_INVITE: invite `user` to its party.
+    Invite {
+        conn: ConnId,
+        user: Id,
+        party_id: String,
     },
     /// A `/applications/public` answer (from the backend, not the server): None = unknown.
     AppName(Id, Option<String>),
@@ -145,6 +172,8 @@ pub struct ConnInfo {
 /// `AppState::rpc`.
 #[derive(Debug, Default)]
 pub struct RpcState {
+    /// Test hook (`demo_party`): the state keeps its made-up game while offline.
+    demo: bool,
     /// The setting as last sent to the server.
     on: bool,
     /// The user last sent to the server.
@@ -164,6 +193,10 @@ pub struct RpcState {
     pub session_id: String,
     /// (user, party) I asked to join this session.
     asked: HashSet<(Id, String)>,
+    /// Games' answers to join requests, waiting for `pump` to send them: (application, person, party).
+    invites: Vec<(Id, Id, String)>,
+    /// The newest message `pump` has handed to a game as a join request.
+    requests_seen: Id,
 }
 
 impl RpcState {
@@ -198,6 +231,11 @@ impl RpcState {
                 self.names.insert(id, name);
             }
             RpcEvent::Images(app, found) => self.proxied.extend(found.into_iter().map(|(url, path)| ((app, url), path))),
+            RpcEvent::Invite { conn, user, party_id } => {
+                if let Some(c) = self.conns.get(&conn) {
+                    self.invites.push((c.app, user, party_id));
+                }
+            }
         }
     }
 
@@ -218,6 +256,34 @@ impl RpcState {
     /// False while the newest game's images wait for the proxy: its op 3 change is held.
     pub fn images_ready(&self) -> bool {
         self.newest().is_none_or(|(app, a)| a.image_urls().iter().all(|u| self.proxied.contains_key(&(app, (*u).to_owned()))))
+    }
+
+    /// Test hook (`RUSTCORD_MSG_DEMO=play`, offline only): a game with a joinable party and a session.
+    pub fn demo_party(&mut self) {
+        let activity = activity::parse(&json!({"state": "In a match", "party": {"id": "demo-party", "size": [1, 4]}, "secrets": {"join": "demo"}}));
+        self.apply(RpcEvent::Connected { conn: 1, app: Id(8) });
+        self.apply(RpcEvent::Activity { conn: 1, activity: activity.ok().map(Box::new), at: Instant::now() });
+        self.apply(RpcEvent::AppName(Id(8), Some("Crab Rave Racers".into())));
+        (self.demo, self.on, self.session_id) = (true, true, "demo".into());
+    }
+
+    /// The party of my newest game, when others can join it (`JOIN` flag: a join secret and a party id).
+    pub fn invite_target(&self) -> Option<GameInvite> {
+        let (app, a) = self.newest()?;
+        let data = a.op3(app, "", Privacy { friends: true, voice: true }, false);
+        let joinable = data["flags"].as_u64().is_some_and(|f| f & u64::from(crate::model::RichPresence::JOIN) != 0);
+        let party_id = data["party"]["id"].as_str().filter(|_| joinable)?;
+        Some(GameInvite { app, party_id: party_id.to_owned() })
+    }
+
+    /// A click on "Invite to play" in the composer's "+" menu: one message to the channel.
+    pub fn send_invite(&self, cmd: &CommandSender, channel: Id) {
+        if self.session_id.is_empty() {
+            return;
+        }
+        if let Some(GameInvite { app, party_id }) = self.invite_target() {
+            cmd.send(crate::backend::Command::RpcRequest(RpcRequest::InviteToPlay { to: InviteTo::Channel(channel), app, party_id, session_id: self.session_id.clone(), nonce: nonce() }));
+        }
     }
 
     /// A game of `app` is connected and listens for `ACTIVITY_JOIN`.
@@ -324,6 +390,7 @@ impl RpcState {
 
     /// Each frame: the setting and the logged-in user to the server, when they changed.
     pub fn sync(&mut self, enable: bool, me: Option<&User>, cmd: &CommandSender) {
+        let enable = enable || self.demo;
         if enable != self.on {
             self.on = enable;
             if !enable {
@@ -338,6 +405,47 @@ impl RpcState {
             )));
         }
     }
+}
+
+/// A fresh message nonce: the current time as a snowflake, strictly increasing.
+fn nonce() -> String {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = (crate::activity::now_ms().saturating_sub(Id::DISCORD_EPOCH_MS) << 22).max(LAST.load(std::sync::atomic::Ordering::Relaxed) + 1);
+    LAST.store(n, std::sync::atomic::Ordering::Relaxed);
+    n.to_string()
+}
+
+/// A join request is handed to a game only this long after it was sent.
+const REQUEST_FRESH_MS: u64 = 2 * 60_000;
+
+/// Each frame (`activity::logic`): the host side of Ask to Join (§4.4). Games' answers become one
+/// invite message each; and, only while a game listens for join requests, the newest message of a
+/// DM that is a fresh Ask to Join for that game's party goes to it.
+pub fn pump(state: &mut crate::state::AppState, cmd: &CommandSender) {
+    let session = state.rpc.session_id.clone();
+    for (app, user, party_id) in std::mem::take(&mut state.rpc.invites) {
+        if !session.is_empty() {
+            cmd.send(crate::backend::Command::RpcRequest(RpcRequest::InviteToPlay { to: InviteTo::User(user), app, party_id, session_id: session.clone(), nonce: nonce() }));
+        }
+    }
+    if !state.rpc.on || !state.rpc.conns.values().any(|c| c.events.contains(&"ACTIVITY_JOIN_REQUEST")) {
+        return;
+    }
+    let me = state.me.as_ref().map(|u| u.id);
+    let now = crate::activity::now_ms();
+    let mut newest = state.rpc.requests_seen;
+    for ch in &state.dm_order {
+        let Some(m) = state.messages.get(ch).and_then(|l| l.msgs.last()) else { continue };
+        if m.id <= state.rpc.requests_seen || Some(m.author.id) == me {
+            continue;
+        }
+        newest = newest.max(m.id);
+        let (Some(a), Some(app)) = (m.activity.as_ref().filter(|a| a.kind == 5), m.app_id()) else { continue };
+        if let (Some(party_id), true) = (a.party_id.as_deref(), m.id.timestamp_ms() + REQUEST_FRESH_MS >= now) {
+            cmd.send(crate::backend::Command::Rpc(RpcCommand::JoinRequest { app, party_id: party_id.to_owned(), user: RpcUser::of(&m.author) }));
+        }
+    }
+    state.rpc.requests_seen = newest;
 }
 
 /// Handle of the server thread; it ends with the last handle.
@@ -376,6 +484,8 @@ enum ToConn {
     Close(&'static str),
     /// ACTIVITY_JOIN, for a game of `app` that subscribed.
     Join { app: Id, secret: Secret },
+    /// ACTIVITY_JOIN_REQUEST, for the game of `app` with that party.
+    Request { app: Id, party_id: String, user: RpcUser },
 }
 
 /// Holds back the activity changes (and closes of a game that had one) so that at most one
@@ -469,6 +579,9 @@ async fn serve(mut cmds: UnboundedReceiver<RpcCommand>, sink: EventSink, base: S
                 Some(RpcCommand::Enable(true)) => {}
                 Some(RpcCommand::Dispatch { app, secret }) => {
                     games.values().for_each(|g| _ = g.send(ToConn::Join { app, secret: secret.clone() }));
+                }
+                Some(RpcCommand::JoinRequest { app, party_id, user }) => {
+                    games.values().for_each(|g| _ = g.send(ToConn::Request { app, party_id: party_id.clone(), user: user.clone() }));
                 }
             },
             stream = async { listener.as_mut().unwrap().accept().await }, if listener.is_some() => match stream {
@@ -564,6 +677,7 @@ async fn game(
                     Some(ToConn::Me(None)) => proto::Out::close(1000, "Logged out"),
                     Some(ToConn::Close(message)) => proto::Out::close(1000, message),
                     Some(ToConn::Join { app, secret }) => proto::Out { frames: conn.join(app, &secret).into_iter().collect(), ..Default::default() },
+                    Some(ToConn::Request { app, party_id, user }) => proto::Out { frames: conn.join_request(app, &party_id, &user).into_iter().collect(), ..Default::default() },
                     _ => break,
                 };
                 if !finish(out, &mut stream, id, &up).await {
@@ -763,6 +877,79 @@ mod tests {
 
     fn sent_cmds(rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::backend::Command>) -> Vec<String> {
         std::iter::from_fn(|| rx.try_recv().ok()).map(|c| format!("{c:?}")).collect()
+    }
+
+    /// A game of `app` with a joinable party, as `SET_ACTIVITY` sets it.
+    fn game_with_party(s: &mut RpcState, conn: ConnId, app: Id, join: bool) {
+        s.apply(RpcEvent::Connected { conn, app });
+        let secrets = if join { json!({"join": "j-1"}) } else { json!({}) };
+        let activity = Box::new(activity::parse(&json!({"state": "In a match", "party": {"id": "p1", "size": [1, 4]}, "secrets": secrets})).unwrap());
+        s.apply(RpcEvent::Activity { conn, activity: Some(activity), at: Instant::now() });
+    }
+
+    #[test]
+    fn invite_to_play_needs_a_joinable_party_and_a_session_and_sends_one_message() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let cmd = CommandSender(tx);
+        let mut s = RpcState { on: true, ..Default::default() };
+        assert!(s.invite_target().is_none(), "no game");
+        game_with_party(&mut s, 1, Id(8), false);
+        assert!(s.invite_target().is_none(), "no join secret: nobody could join");
+        game_with_party(&mut s, 2, Id(9), true);
+        assert_eq!(s.invite_target(), Some(GameInvite { app: Id(9), party_id: "p1".into() }));
+        s.send_invite(&cmd, Id(5));
+        assert!(sent_cmds(&mut rx).is_empty(), "no gateway session yet");
+        s.session_id = "mine".into();
+        s.send_invite(&cmd, Id(5));
+        let sent = sent_cmds(&mut rx);
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].starts_with(r#"RpcRequest(InviteToPlay { to: Channel(5), app: 9, party_id: "p1", session_id: "mine", nonce: ""#), "{sent:?}");
+    }
+
+    #[test]
+    fn a_games_invite_answer_becomes_one_dm_invite_and_a_fresh_ask_reaches_the_game() {
+        use crate::model::{Channel, Message, MessageActivity, User};
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let cmd = CommandSender(tx);
+        let mut st = crate::state::AppState::default();
+        st.me = Some(User { id: Id(1), ..Default::default() });
+        st.rpc = RpcState { on: true, session_id: "mine".into(), ..Default::default() };
+        game_with_party(&mut st.rpc, 1, Id(8), true);
+        pump(&mut st, &cmd);
+        assert!(sent_cmds(&mut rx).is_empty());
+        // The game listens: an Ask to Join (type 5) in a DM, just sent, is handed to it once.
+        st.rpc.apply(RpcEvent::Subscribed { conn: 1, events: vec!["ACTIVITY_JOIN_REQUEST"] });
+        st.channels.insert(Id(50), Channel { id: Id(50), kind: 1, ..Default::default() });
+        st.dm_order.push(Id(50));
+        let fresh = Id((crate::activity::now_ms() - Id::DISCORD_EPOCH_MS) << 22 | 7);
+        let ask = |id: Id, author: u64| Message {
+            id,
+            channel_id: Id(50),
+            author: User { id: Id(author), username: "bob".into(), ..Default::default() },
+            application_id: Some(Id(8)),
+            activity: Some(MessageActivity { kind: 5, party_id: Some("p1".into()) }),
+            ..Default::default()
+        };
+        st.messages.entry(Id(50)).or_default().msgs.push(ask(fresh, 42));
+        pump(&mut st, &cmd);
+        let sent = sent_cmds(&mut rx);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(sent[0].starts_with("Rpc(JoinRequest { app: 8, party_id: \"p1\", user: RpcUser { id: 42"), "{sent:?}");
+        pump(&mut st, &cmd);
+        assert!(sent_cmds(&mut rx).is_empty(), "not handed twice");
+        // Mine, or old, is not a request to me.
+        st.messages.get_mut(&Id(50)).unwrap().msgs.push(ask(Id(fresh.0 + 1), 1));
+        st.messages.get_mut(&Id(50)).unwrap().msgs.push(ask(Id(5 << 22), 42));
+        pump(&mut st, &cmd);
+        assert!(sent_cmds(&mut rx).is_empty());
+        // The game's answer: one invite to that person's DM.
+        st.rpc.apply(RpcEvent::Invite { conn: 1, user: Id(42), party_id: "p1".into() });
+        pump(&mut st, &cmd);
+        let sent = sent_cmds(&mut rx);
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].starts_with(r#"RpcRequest(InviteToPlay { to: User(42), app: 8, party_id: "p1", session_id: "mine""#), "{sent:?}");
+        pump(&mut st, &cmd);
+        assert!(sent_cmds(&mut rx).is_empty());
     }
 
     #[test]

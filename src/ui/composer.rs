@@ -16,7 +16,7 @@
 //! an error), `upload` (an upload in flight), `typing` (two people typing), `gif` (GIF tab with
 //! placeholder categories and results), `ac` / `ac-channel` / `ac-emoji` (`@` / `#` / `:`
 //! autocomplete open), `cooldown` (send cooldown), `drop` (the drag-and-drop overlay), `online` (no
-//! "Offline" chip, for README screenshots), `select` (a draft with "brave" selected, for the keys),
+//! "Offline" chip, for README screenshots), `select` (a draft with "brave" selected, for the keys), `play` (a game with a joinable party, so "+" offers Invite to play),
 //! `style` (markdown in the draft, styled), `slash` / `slash-chosen` / `slash-fuzzy` / `slash-none` / `slash-loading` / `slash-failed` / `slash-run` / `slash-options` / `slash-pick` / `slash-mention` / `slash-restored` (the slash picker with a fixture index, or none).
 //! OWNERSHIP: composer engineer.
 
@@ -274,7 +274,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
             Err(e) => tray.error = Some((e, now + ERROR_S)),
         }
     }
-    let (mut toggle, mut pick_files, mut new_thread, mut new_poll, mut to_file) = (None, false, false, false, false);
+    let (mut toggle, mut pick_files, mut new_thread, mut new_poll, mut to_file, mut invite_play) = (None, false, false, false, false, false);
+    // My game's party can be joined (a join secret and a party id), and my session is known.
+    let play = Some(&cx.state.rpc).filter(|r| !r.session_id.is_empty() && !offline).and_then(|r| r.invite_target()).map(|i| cx.state.rpc.name(i.app).map_or_else(|| "Invite to play".to_owned(), |n| format!("Invite to play {n}")));
     match key_action {
         Some(keys::Action::Picker(tab)) => toggle = Some(tab),
         Some(keys::Action::Upload) => pick_files = true,
@@ -358,9 +360,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
                         status_chip(ui, &pal, Some(pal.muted), "Offline", pal.muted).on_hover_text("Offline – sending disabled until reconnected");
                     }
                     ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
-                        if can_attach || can_poll {
+                        if can_attach || can_poll || play.is_some() {
                             ui.spacing_mut().item_spacing.x = 12.0;
-                            let tip = if can_attach { "Upload a file" } else { "Create poll" };
+                            let tip = if can_attach { "Upload a file" } else if can_poll { "Create poll" } else { "Invite to play" };
                             let plus = slot_button(ui, row_h, |ui| painted_button(ui, &pal, tip, false, paint_plus));
                             // Fully above the box with 8 px of air (Discord), whatever sits above the row.
                             egui::Popup::menu(&plus).align(RectAlign::TOP_START).gap(plus.rect.top() - card_top + 8.0).show(|ui| {
@@ -368,6 +370,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
                                 pick_files = can_attach && menu_item(ui, "Upload a file", MenuIcon::Glyph("📎"), pal.text);
                                 new_thread = thread_ok && menu_item(ui, "Create thread", MenuIcon::Glyph("🧵"), pal.text);
                                 new_poll = can_poll && menu_item(ui, "Create poll", MenuIcon::Icon(Icon::Poll), pal.text);
+                                invite_play = play.as_deref().is_some_and(|label| menu_item(ui, label, MenuIcon::Icon(Icon::Playing), pal.text));
                             });
                         }
                         let state = &*cx.state;
@@ -673,6 +676,10 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
     }
     if new_poll {
         super::polls::open_create(cx, ch);
+    }
+    // One message per click, to this channel.
+    if invite_play {
+        cx.state.rpc.send_invite(cx.cmd, ch);
     }
     // The one blocking call the UI allows: the user's own file dialog.
     if pick_files && let Some(paths) = rfd::FileDialog::new().set_title("Upload a file").pick_files() {
@@ -1167,6 +1174,9 @@ fn demo_setup(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id) {
                     ctx.memory_mut(|m| m.request_focus(options::field_id(ch, 0)));
                 }
             }
+        }
+        if demo("play") && crate::config::offline_mode() {
+            cx.state.rpc.demo_party();
         }
         if demo("cooldown") {
             cx.state.chat.send_cooldowns.insert(ch, Instant::now() + Duration::from_secs(42));

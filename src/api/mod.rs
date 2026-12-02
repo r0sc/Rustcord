@@ -387,6 +387,13 @@ impl ApiClient {
         self.send_json(Method::POST, url, Some(body)).await
     }
 
+    /// Invite to play: an empty message carrying a type 1 (JOIN) activity of my game's party. The
+    /// session is my gateway session, as in Ask to Join (unverified live).
+    pub async fn invite_to_play(&self, channel_id: Id, app: Id, session_id: &str, party_id: &str, nonce: &str) -> Result<(), ApiError> {
+        let url = Self::url(&["channels", &channel_id.to_string(), "messages"]);
+        self.send(Method::POST, url, Some(invite_body(channel_id, app, session_id, party_id, nonce))).await.map(drop)
+    }
+
     pub async fn edit_message(&self, channel_id: Id, message_id: Id, content: &str) -> Result<Message, ApiError> {
         let url = Self::url(&["channels", &channel_id.to_string(), "messages", &message_id.to_string()]);
         self.send_json(Method::PATCH, url, Some(json!({ "content": content }))).await
@@ -433,6 +440,14 @@ impl ApiClient {
 }
 
 /// Body of POST /channels/{id}/messages, shaped like the web client's.
+/// The body of an invite to play.
+fn invite_body(channel_id: Id, app: Id, session_id: &str, party_id: &str, nonce: &str) -> Value {
+    let mut body = send_body(channel_id, "", nonce, None);
+    body["application_id"] = json!(app);
+    body["activity"] = json!({"type": 1, "session_id": session_id, "party_id": party_id});
+    body
+}
+
 fn send_body(channel_id: Id, content: &str, nonce: &str, reply: Option<&ReplyTo>) -> Value {
     let mut body = json!({
         "mobile_network_type": "unknown",
@@ -548,6 +563,14 @@ mod tests {
         crate::plugins::voice::tts::mark("tts-body-nonce");
         assert_eq!(send_body(Id(5), "hi", "tts-body-nonce", None)["tts"], true);
         assert_eq!(send_body(Id(5), "hi", "other-nonce", None)["tts"], false);
+    }
+
+    #[test]
+    fn invite_to_play_is_an_empty_message_with_a_join_activity() {
+        let b = invite_body(Id(5), Id(77), "sess", "party-1", "123");
+        assert_eq!((&b["content"], &b["nonce"], &b["application_id"]), (&json!(""), &json!("123"), &json!("77")));
+        assert_eq!(b["activity"], json!({"type": 1, "session_id": "sess", "party_id": "party-1"}));
+        assert!(b.get("message_reference").is_none());
     }
 
     #[test]

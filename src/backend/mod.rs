@@ -694,6 +694,19 @@ fn handle_rpc(req: crate::rpc::RpcRequest, session: &mut Option<Session>, sink: 
                 failed("Couldn't join")(r.map(|secret| rpc.send(crate::rpc::RpcCommand::Dispatch { app, secret })))
             });
         }
+        // One message per call: to a channel (the "+" menu) or to a person's DM (a game's answer).
+        R::InviteToPlay { to, app, party_id, session_id, nonce } => rest(
+            session,
+            sink,
+            move |api| async move {
+                let channel = match to {
+                    crate::rpc::InviteTo::Channel(c) => c,
+                    crate::rpc::InviteTo::User(u) => api.open_dm(u).await?.id,
+                };
+                api.invite_to_play(channel, app, &session_id, &party_id, &nonce).await
+            },
+            failed("Couldn't send the invite"),
+        ),
         R::AskToJoin { user, app, party_id, session_id, nonce } => rest(
             session,
             sink,

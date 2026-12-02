@@ -309,6 +309,7 @@ pub fn logic(state: &mut AppState, settings: &crate::config::Settings, cmd: &Com
     let p = &settings.rustcord_presence;
     state.activity.app = p.enabled.then(|| AppActivity { application_id: Some(p.application_id.unwrap_or(RUSTCORD_APP_ID)), start_ms: *STARTED.get_or_init(now_ms) });
     // Offline mode (screenshots, measurements) never takes the pipe.
+    crate::rpc::pump(state, cmd);
     state.activity.hidden = state.activity.detected.as_ref().is_some_and(|g| settings.game_hidden(&g.name, g.application_id));
     state.rpc.sync(settings.game_connection && !crate::config::offline_mode(), state.me.as_ref(), cmd);
     if !online(state) {
