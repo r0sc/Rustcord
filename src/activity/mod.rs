@@ -162,9 +162,10 @@ pub struct ActivityState {
     rpc_hidden: bool,
     /// OBS or XSplit runs (from the process scan; local, never sent anywhere).
     pub broadcaster: bool,
-    /// What `streamer_step` last saw of `broadcaster`, and whether it turned the mode on.
-    streamer_seen: bool,
-    streamer_by_scan: bool,
+    /// The scan answered at least once.
+    broadcaster_known: bool,
+    /// What `streamer_step` last saw of `broadcaster`.
+    streamer_seen: Option<bool>,
     /// The "Add it!" picker's list, once answered.
     pub windows: Option<Vec<Window>>,
     /// `/applications/public` answers; None = no icon, or asked and not answered yet.
@@ -182,27 +183,33 @@ pub struct ActivityState {
 }
 
 impl ActivityState {
-    /// Streamer mode follows OBS or XSplit when `allowed` (the user's switch): on when one starts
+    /// Streamer mode follows OBS or XSplit when `s.auto_on` (the user's switch): on when one starts
     /// running (or the switch turns on while one runs), off again when it quits, but only a mode
-    /// this turned on. A mode the user turned off while it runs stays off. Returns the new
-    /// `streamer.enabled` when it changes.
-    pub fn streamer_step(&mut self, allowed: bool, enabled: bool) -> Option<bool> {
-        if !enabled {
-            self.streamer_by_scan = false;
+    /// this turned on (`s.by_scan`, kept in the settings so a restart still ends it). A mode the user
+    /// turned off while it runs stays off. Waits for the first scan. Returns the new `s.enabled` when it changes.
+    pub fn streamer_step(&mut self, s: &mut crate::config::StreamerMode) -> Option<bool> {
+        if !s.enabled {
+            s.by_scan = false;
         }
-        if !allowed {
-            self.streamer_seen = false;
-            self.streamer_by_scan = false;
+        if !s.auto_on {
+            self.streamer_seen = None;
+            s.by_scan = false;
             return None;
         }
-        let (rising, falling) = (self.broadcaster && !self.streamer_seen, !self.broadcaster && self.streamer_seen);
-        self.streamer_seen = self.broadcaster;
-        if rising && !enabled {
-            self.streamer_by_scan = true;
+        if !self.broadcaster_known {
+            return None;
+        }
+        // The first look after a start: a mode the scan turned on before the restart counts as seen running.
+        let seen = self.streamer_seen.unwrap_or(s.by_scan);
+        self.streamer_seen = Some(self.broadcaster);
+        if self.broadcaster && !seen && !s.enabled {
+            s.by_scan = true;
+            s.enabled = true;
             return Some(true);
         }
-        if falling && self.streamer_by_scan {
-            self.streamer_by_scan = false;
+        if !self.broadcaster && seen && s.by_scan {
+            s.by_scan = false;
+            s.enabled = false;
             return Some(false);
         }
         None
@@ -221,7 +228,7 @@ impl ActivityState {
                 self.icons.extend(list);
             }
             ActivityEvent::Windows(w) => self.windows = Some(w),
-            ActivityEvent::Broadcaster(on) => self.broadcaster = on,
+            ActivityEvent::Broadcaster(on) => (self.broadcaster, self.broadcaster_known) = (on, true),
             ActivityEvent::Buttons(key, urls) => {
                 let click = self.opening.take_if(|(k, ..)| *k == key);
                 let urls = urls?;
@@ -476,9 +483,11 @@ mod tests {
     #[test]
     fn streamer_mode_follows_a_broadcaster_only_when_allowed_and_only_what_it_turned_on() {
         let mut a = ActivityState::default();
-        let run = |a: &mut ActivityState, on, allowed, enabled| {
+        let mut st = crate::config::StreamerMode::default();
+        let mut run = |a: &mut ActivityState, on, allowed, enabled| {
             a.apply(ActivityEvent::Broadcaster(on));
-            a.streamer_step(allowed, enabled)
+            (st.auto_on, st.enabled) = (allowed, enabled);
+            a.streamer_step(&mut st)
         };
         assert_eq!(run(&mut a, true, false, false), None, "not allowed: nothing");
         assert_eq!(run(&mut a, true, true, false), Some(true), "allowed while it runs: on");
@@ -491,6 +500,21 @@ mod tests {
         assert_eq!(run(&mut a, true, true, false), Some(true));
         assert_eq!(run(&mut a, true, true, false), None);
         assert_eq!(run(&mut a, false, true, false), None);
+    }
+
+    #[test]
+    fn a_mode_the_scan_turned_on_ends_after_a_restart_without_the_broadcaster() {
+        let mut st = crate::config::StreamerMode { auto_on: true, enabled: true, by_scan: true, ..Default::default() };
+        let mut a = ActivityState::default();
+        assert_eq!(a.streamer_step(&mut st), None, "no scan answer yet");
+        a.apply(ActivityEvent::Broadcaster(false));
+        assert_eq!(a.streamer_step(&mut st), Some(false));
+        assert!(!st.enabled && !st.by_scan);
+        // A mode the user turned on stays through a restart.
+        let mut st = crate::config::StreamerMode { auto_on: true, enabled: true, ..Default::default() };
+        let mut a = ActivityState::default();
+        a.apply(ActivityEvent::Broadcaster(false));
+        assert_eq!(a.streamer_step(&mut st), None);
     }
 
     #[test]

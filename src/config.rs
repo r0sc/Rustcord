@@ -383,11 +383,13 @@ pub struct StreamerMode {
     pub hide_from_capture: bool,
     /// Turn on by itself while OBS or XSplit runs (and off again when it quits). Off until the user allows it.
     pub auto_on: bool,
+    /// The mode is on because the scan turned it on (so the scan ends it, also after a restart).
+    pub by_scan: bool,
 }
 
 impl Default for StreamerMode {
     fn default() -> Self {
-        Self { enabled: false, hide_personal_info: true, hide_invite_links: true, disable_notifications: true, disable_sounds: true, hide_from_capture: false, auto_on: false }
+        Self { enabled: false, hide_personal_info: true, hide_invite_links: true, disable_notifications: true, disable_sounds: true, hide_from_capture: false, auto_on: false, by_scan: false }
     }
 }
 

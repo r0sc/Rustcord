@@ -1067,6 +1067,7 @@ impl eframe::App for RustcordApp {
             // My detected game (also listed in Registered games) and Rustcord's own presence in op 3, batched app-icon requests.
             crate::activity::logic(&mut self.state, &self.settings, &self.backend.cmd);
             user_settings::note_detected_game(&self.state, &mut self.settings, &mut self.view);
+            user_settings::streamer_logic(&mut self.state, &mut self.settings, &mut self.view);
             // People who updated from 0.1.4 hear once that Rustcord now shows as their activity.
             if self.state.conn == ConnState::Connected && !self.settings.rustcord_presence.notice_seen {
                 self.settings.rustcord_presence.notice_seen = true;

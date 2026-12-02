@@ -49,6 +49,7 @@ pub(super) use keybinds::{Bind, parse, shortcut};
 pub(super) use status::account_popout;
 pub use status::custom_status_modal;
 pub(super) use games::note_detected as note_detected_game;
+pub(super) use app::streamer_logic;
 pub(super) use status::end_timed as end_timed_status;
 pub(super) use voice::{restore as restore_voice, set_quick_mode};
 
@@ -196,7 +197,7 @@ impl Page {
             Page::Chat => &["Show suggestions for user mentions", "Trusted domains"],
             Page::ContentSocial => &["Hidden words", "Whole word"],
             Page::Windows => &app::DESKTOP_LABELS,
-            Page::StreamerMode => &["Streamer mode", "Hide personal information", "Hide invite links", "Disable notifications", "Disable sounds", "Hide window from screen capture"],
+            Page::StreamerMode => &["Streamer mode", "Turn on automatically", "Hide personal information", "Hide invite links", "Disable notifications", "Disable sounds", "Hide window from screen capture"],
             Page::Privacy => &["Send read receipts"],
             Page::Notifications => &[
                 "Desktop notifications",

@@ -100,15 +100,15 @@ fn run(rx: &mpsc::Receiver<Msg>, sink: &EventSink) {
     // Test hook: a broadcasting program is running.
     let fake_broadcaster = std::env::var_os("RUSTCORD_FAKE_BROADCASTER").is_some();
     let mut current: Option<GameActivity> = None;
-    let mut broadcasting = false;
+    let mut broadcasting: Option<bool> = None;
     let mut scan = true;
     loop {
         if scan {
             let procs = os::processes();
             let running = fake_broadcaster || broadcaster(&procs);
-            if running != broadcasting {
+            if broadcasting != Some(running) {
                 send(ActivityEvent::Broadcaster(running));
-                broadcasting = running;
+                broadcasting = Some(running);
             }
             let found = match &fake {
                 Some((name, start_ms)) => {

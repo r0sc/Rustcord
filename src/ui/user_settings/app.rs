@@ -296,6 +296,16 @@ pub(super) fn advanced(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
 // Per frame (RustcordApp::ui, every screen)
 // ---------------------------------------------------------------------------
 
+/// Streamer mode follows OBS or XSplit (`ActivityState::streamer_step`). Runs in `logic`, so also while minimized or in the tray.
+pub(in crate::ui) fn streamer_logic(state: &mut crate::state::AppState, settings: &mut crate::config::Settings, view: &mut crate::ui::ViewState) {
+    if let Some(on) = state.activity.streamer_step(&mut settings.streamer) {
+        view.toast(if on { "Streamer mode is on while OBS or XSplit runs" } else { "Streamer mode is off" }.to_owned(), false);
+        if let Err(e) = settings.save() {
+            view.toast(format!("Could not save settings: {e}"), true);
+        }
+    }
+}
+
 /// Applies the settings that act every frame. Saves when a key changed one.
 pub(in crate::ui) fn frame(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let mut save = sync_zoom(ctx, cx);
@@ -313,11 +323,6 @@ pub(in crate::ui) fn frame(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     if cx.view.screen == super::super::Screen::Main && !keybinds::recording(ctx) && !crate::lock::locked() {
         save |= global_keys(ctx, cx);
         region_keys(ctx, cx);
-    }
-    if let Some(on) = cx.state.activity.streamer_step(cx.settings.streamer.auto_on, cx.settings.streamer.enabled) {
-        cx.settings.streamer.enabled = on;
-        cx.view.toast(if on { "Streamer mode is on while OBS or XSplit runs" } else { "Streamer mode is off" }.to_owned(), false);
-        save = true;
     }
     exclude_from_capture(ctx, cx.settings.streamer.enabled && cx.settings.streamer.hide_from_capture);
     if save
