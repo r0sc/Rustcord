@@ -42,6 +42,7 @@ use std::path::PathBuf;
 mod favorites;
 mod invite_friends;
 mod join;
+mod linked_roles;
 mod mod_view;
 mod moderation;
 mod overrides;
@@ -137,6 +138,8 @@ pub struct ServerMenuUi {
     invite_roles: Vec<Id>,
     friend_filter: String,
     sent: HashMap<Id, crate::backend::Reply>,
+    /// Linked roles, while `linked_roles.rs` shows its dialog.
+    linked: Option<linked_roles::LinkedUi>,
 }
 
 impl Default for ServerMenuUi {
@@ -163,6 +166,7 @@ impl Default for ServerMenuUi {
             invite_roles: Vec::new(),
             friend_filter: String::new(),
             sent: HashMap::new(),
+            linked: None,
         }
     }
 }
@@ -218,6 +222,7 @@ pub(super) fn op_state(state: &AppState, op: Option<AccountOp>) -> Option<&OpSta
 /// right-click opens the dropdown below it), and a 32 px Invite button right of it when I may
 /// invite.
 pub fn server_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, title: String, rect: Rect) {
+    linked_roles::demo_open(cx, guild_id);
     let c = cx.theme.colors.clone();
     let invite = invite_channel(cx.state, guild_id).filter(|&ch| can_invite(cx.state, ch));
     let pill_w = rect.width() - 16.0 - if invite.is_some() { 36.0 } else { 0.0 };
@@ -304,6 +309,7 @@ fn header_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     notification_menu(ui, cx, guild_id, None, true);
     sounds_item(ui, cx, guild_id);
     privacy_item(ui, cx, guild_id, text);
+    linked_roles::menu_entry(ui, cx, guild_id, text);
     ui.separator();
     server_profile_item(ui, cx, guild_id, text);
     hide_muted_item(ui, cx, guild_id, text);
@@ -333,6 +339,7 @@ pub fn guild_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     sounds_item(ui, cx, guild_id);
     hide_muted_item(ui, cx, guild_id, text);
     privacy_item(ui, cx, guild_id, text);
+    linked_roles::menu_entry(ui, cx, guild_id, text);
     server_profile_item(ui, cx, guild_id, text);
     rail_menu::guild_move_to(ui, cx, guild_id);
     ui.separator();
@@ -450,6 +457,9 @@ fn privacy_list(mut ids: Vec<u64>, guild: u64, on: bool) -> Vec<u64> {
 /// `leaderboards_disabled`); a click sends one `SetSetting` (field 8: that field's whole list;
 /// field 3: that server's entry); the switches of that field wait while it is on its way.
 pub fn privacy_modal(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
+    if linked_roles::active(cx) {
+        return linked_roles::modal(ctx, cx, guild_id);
+    }
     use crate::api::settings_proto::SettingValue;
     let name = cx.state.guilds.iter().find(|g| g.id == guild_id).map_or_else(String::new, |g| g.name.clone());
     let theme = &*cx.theme;

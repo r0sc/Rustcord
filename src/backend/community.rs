@@ -22,6 +22,8 @@ mod applicant;
 pub use applicant::JoinStatusSlot;
 mod guide;
 pub use guide::GuideSlot;
+mod linked;
+pub use linked::LinkedSlot;
 mod onboarding;
 pub use onboarding::{OnboardingEditSlot, OnboardingSlot};
 mod welcome;
@@ -141,6 +143,10 @@ pub enum CommunityCommand {
     WebGet { guild_id: Id, slot: WebSlot },
     /// Save the three switches (a click on Save changes); `reply` says how it ended.
     WebSave { guild_id: Id, presence: WebPresence, reply: Reply },
+    /// Load one linked role's requirements and my standing (a click on the role in Linked roles).
+    LinkedRole { guild_id: Id, role_id: Id, slot: LinkedSlot },
+    /// Get the linked role (`give`) or give it up (a click on Get role / Remove role).
+    ClaimLinkedRole { guild_id: Id, role_id: Id, give: bool, reply: Reply },
     /// One stage action in a stage channel (a click on the stage page or a member's menu).
     Stage { guild_id: Id, channel_id: Id, action: StageAction },
 }
@@ -361,6 +367,22 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
                 None
             });
         }
+        C::LinkedRole { guild_id, role_id, slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.linked_role(guild_id, role_id).await }, move |r| {
+                put(&slot, |v| *v = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::ClaimLinkedRole { guild_id, role_id, give, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.claim_linked_role(guild_id, role_id, give).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r));
+                wake.wake();
+                None
+            });
+        }
         C::WelcomeGet { guild_id, slot } => {
             let wake = sink.clone();
             rest(session, sink, move |api| async move { api.welcome_screen(guild_id).await }, move |r| {
@@ -528,7 +550,7 @@ impl CommunityCommand {
             C::SaveEvent { guild_id, old, .. } => events::can_save(s, *guild_id, old.as_ref().map(|e| e.id)),
             C::ChangeEvent { guild_id, event_id, .. } => events::can_save(s, *guild_id, Some(*event_id)),
             C::Stage { channel_id, action, .. } => action.check(s, *channel_id),
-            C::InviteFriend { .. } | C::Events { .. } | C::Interested { .. } | C::Onboarding { .. } | C::OnboardingLoad { .. } | C::WelcomeGet { .. } | C::SaveOnboarding { .. } | C::Guide { .. } | C::JoinStatus { .. } | C::WithdrawJoin { .. } => Ok(()),
+            C::InviteFriend { .. } | C::Events { .. } | C::Interested { .. } | C::Onboarding { .. } | C::OnboardingLoad { .. } | C::WelcomeGet { .. } | C::SaveOnboarding { .. } | C::Guide { .. } | C::JoinStatus { .. } | C::WithdrawJoin { .. } | C::LinkedRole { .. } | C::ClaimLinkedRole { .. } => Ok(()),
         }
     }
 }

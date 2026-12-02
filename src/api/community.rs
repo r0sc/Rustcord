@@ -27,6 +27,8 @@ mod applicant;
 pub use applicant::{JoinRequest, JoinStatus};
 mod guide;
 pub use guide::{Guide, GuideItem, WelcomeMessage};
+mod linked;
+pub use linked::LinkedRole;
 mod onboarding;
 pub use onboarding::{Choice, Onboarding, Prompt, answer_problem, answers_body};
 mod profile;
