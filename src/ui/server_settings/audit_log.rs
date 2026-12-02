@@ -272,9 +272,10 @@ pub(super) fn audit_log(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         ui.vertical(|ui| {
             field_label(ui, theme, "User");
             let shown = filter.user_id.map_or("All users".to_owned(), |u| s.users.get(&u).map_or_else(|| format!("User {u}"), |u| u.name.clone()));
-            egui::ComboBox::from_id_salt("rc_audit_user").selected_text(shown).width(200.0).icon(crate::ui::user_settings::combo_icon).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("rc_audit_user").selected_text(shown).width(200.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).icon(crate::ui::user_settings::combo_icon).show_ui(ui, |ui| {
                 if ui.selectable_label(filter.user_id.is_none(), "All users").clicked() {
                     filter.user_id = None;
+                    ui.close();
                 }
                 // Anyone on the server, not only people already in the log: the existing member
                 // search answers for what is typed (one request per text).
@@ -291,6 +292,7 @@ pub(super) fn audit_log(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                         if ui.selectable_label(filter.user_id == Some(u.id), &u.name).clicked() {
                             filter.user_id = Some(u.id);
                             s.users.entry(u.id).or_insert(u);
+                            ui.close();
                         }
                     }
                     ui.separator();
@@ -301,6 +303,7 @@ pub(super) fn audit_log(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                 for (name, id) in people {
                     if ui.selectable_label(filter.user_id == Some(id), name).clicked() {
                         filter.user_id = Some(id);
+                        ui.close();
                     }
                 }
             });
