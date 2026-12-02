@@ -1205,6 +1205,9 @@ a hairline:
 
 - Keep: one bar, 32 tall, on frame.
 - The location is centred: a 16 px icon (channel icon or server tile) and the name in ui 14/600.
+- Back and Forward (`ui/history.rs`): two 28 px icon buttons (`ArrowLeft`, `ArrowRight`) 8 from the bar's left
+  edge (80 on macOS, after the traffic lights), 4 apart; disabled while there is nothing to go to or Server
+  settings is open; the tooltip names the bound key ("Back (Alt+Left)"). The location keeps clear of them.
 - `Inbox` icon button on the right, then the window controls (chrome.rs, unchanged).
   Its popout has the tabs Mentions, Unreads and Keywords (this session's keyword-alert matches as the same cards, the matched word marked; empty states "Get notified when words you care about come up." with a secondary "Set up keyword alerts" button, and "No keyword alerts yet. They stay here until you quit Rustcord.").
 - Update button (ui/update.rs, docs/UPDATER_DESIGN.md §15.2), only while a new version is
