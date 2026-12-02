@@ -72,7 +72,20 @@ fn run(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, categories: &[Id], 
             (account.clone(), account)
         }
     };
-    ctx.data_mut(|d| d.insert_temp(memory(guild_id, listed), next));
+    remember(ctx, guild_id, listed, next);
+}
+
+/// Stores what `run` saw. The other path tracks Hide muted too: it must not see this click again
+/// and write it twice (a server left before the account's answer, or a failed write, would resend it).
+fn remember(ctx: &egui::Context, guild_id: Id, listed: bool, next: (Look, Look)) {
+    ctx.data_mut(|d| {
+        let other = memory(guild_id, !listed);
+        if let Some((mut acc, mut last)) = d.get_temp::<(Look, Look)>(other) {
+            (acc.hide_muted, last.hide_muted) = (next.0.hide_muted, next.1.hide_muted);
+            d.insert_temp(other, (acc, last));
+        }
+        d.insert_temp(memory(guild_id, listed), next);
+    });
 }
 
 fn adopt(v: &mut ViewState, guild_id: Id, categories: &[Id], look: &Look) {
@@ -119,5 +132,20 @@ mod tests {
         adopt(&mut v, Id(10), &[Id(1), Id(2)], &look(true, &[2]));
         assert!(v.hide_muted.contains(&Id(10)));
         assert_eq!(v.collapsed_categories, std::collections::HashSet::from([Id(2), Id(99)]));
+    }
+
+    #[test]
+    fn a_hide_muted_click_seen_by_one_path_is_not_written_again_by_the_other() {
+        let ctx = egui::Context::default();
+        let g = Id(10);
+        // The server was seen unlisted (account: off), then opened (its categories 1, 2).
+        remember(&ctx, g, false, (look(false, &[]), look(false, &[])));
+        remember(&ctx, g, true, (look(false, &[1]), look(false, &[1])));
+        // A click in the open list turns Hide muted on and is written: (account as read, view now).
+        remember(&ctx, g, true, (look(false, &[1]), look(true, &[1])));
+        let unlisted: (Look, Look) = ctx.data(|d| d.get_temp(memory(g, false))).unwrap();
+        assert_eq!(unlisted, (look(false, &[]), look(true, &[])), "leaving the server sees no new click");
+        let listed: (Look, Look) = ctx.data(|d| d.get_temp(memory(g, true))).unwrap();
+        assert_eq!(listed.1, look(true, &[1]), "the open list keeps its categories");
     }
 }
