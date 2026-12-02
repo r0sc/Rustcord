@@ -182,6 +182,9 @@ pub struct Member {
     pub roles: Vec<Id>,
     /// ISO-8601 end of a timeout; a past time means the timeout has expired.
     pub communication_disabled_until: Option<String>,
+    /// ISO-8601 start of this member's boost of the server (the booster gem), when they boost it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub premium_since: Option<String>,
     /// Member flags; the automod-quarantine bits hide the guild tag (COSMETICS_NOTES §2).
     #[serde(deserialize_with = "null_default", skip_serializing_if = "is_zero")]
     pub flags: u64,

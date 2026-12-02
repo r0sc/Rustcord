@@ -25,7 +25,7 @@ macro_rules! fields {
 }
 fields! {
     User { username, global_name, discriminator, avatar, banner }
-    Member { user, nick, avatar, roles, communication_disabled_until }
+    Member { user, nick, avatar, roles, communication_disabled_until, premium_since }
     Role { name }
     CustomEmoji { name }
     Emoji { name }

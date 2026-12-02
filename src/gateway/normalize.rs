@@ -53,6 +53,7 @@ struct MemberWire {
     roles: Vec<Id>,
     presence: Option<PresenceWire>,
     communication_disabled_until: Option<String>,
+    premium_since: Option<String>,
     // Cosmetics (COSMETICS_NOTES §0.2).
     #[serde(deserialize_with = "null_default")]
     flags: u64,
@@ -73,6 +74,7 @@ impl MemberWire {
             avatar: self.avatar,
             roles: self.roles,
             communication_disabled_until: self.communication_disabled_until,
+            premium_since: self.premium_since,
             flags: self.flags,
             avatar_decoration_data: self.avatar_decoration_data,
             collectibles: self.collectibles,
@@ -1050,7 +1052,7 @@ mod tests {
             "ops":[
               {"op":"SYNC","range":[0,99],"items":[
                 {"group":{"id":"online","count":2}},
-                {"member":{"user":{"id":"1","username":"a"},"roles":[],"nick":"A","presence":{"status":"dnd"}}},
+                {"member":{"user":{"id":"1","username":"a"},"roles":[],"nick":"A","premium_since":"2026-01-05T00:00:00+00:00","presence":{"status":"dnd"}}},
                 {"group":{"id":"offline"}}]},
               {"op":"INSERT","index":2,"item":{"member":{"user":{"id":"2"},"roles":["5"],"presence":{"status":"idle"}}}},
               {"op":"UPDATE","index":1,"item":{"member":{"user":{"id":"1"},"presence":null}}},
@@ -1070,6 +1072,7 @@ mod tests {
         let MemberListItem::Member { member, status } = &items[1] else { panic!() };
         assert_eq!((member.nick.as_deref(), *status), (Some("A"), Presence::Dnd));
         assert_eq!(member.user.as_ref().unwrap().id, Id(1));
+        assert_eq!(member.premium_since.as_deref(), Some("2026-01-05T00:00:00+00:00"), "the booster gem's date is kept");
         assert!(matches!(&items[2], MemberListItem::Group { id, count: 0 } if id == "offline"));
         assert!(matches!(&u.ops[1], MemberListOp::Insert { index: 2, item: MemberListItem::Member { status: Presence::Idle, .. } }));
         assert!(matches!(&u.ops[2], MemberListOp::Update { index: 1, item: MemberListItem::Member { status: Presence::Offline, .. } }));
