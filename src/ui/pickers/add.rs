@@ -33,10 +33,6 @@ fn valid_name(n: &str) -> bool {
     (2..=32).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn animated(path: &std::path::Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"))
-}
-
 /// Why no emoji of this kind fits in `guild` (all slots of it taken), None while there is room.
 pub(super) fn full(state: &AppState, guild: Id, animated: bool) -> Option<String> {
     let g = state.guild(guild)?;
@@ -90,7 +86,8 @@ pub(super) fn footer(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut 
         return (false, b.rect.width() + 12.0);
     };
     let busy = state == Some(OpState::Pending);
-    let room = full(cx.state, guild, animated(&draft.path));
+    // shortcut: a GIF goes up as a still (`animated_ok` is false for emoji), so it takes a static slot; count animated ones once the upload keeps animation.
+    let room = full(cx.state, guild, false);
     let ok = valid_name(&draft.name) && !busy && room.is_none();
     let (mut upload, mut cancel) = (false, false);
     cancel |= super::super::messages::vector_button(&mut child, pal, Vector::Close, "Cancel", 28.0, false, pal.text).clicked() && !busy;
@@ -138,6 +135,5 @@ mod tests {
         assert!(full(&s, Id(10), true).is_none(), "animated has its own 50");
         s.guilds[0].premium_tier = 1;
         assert!(full(&s, Id(10), false).is_none(), "a boost adds room");
-        assert!(animated(std::path::Path::new("a/b.GIF")) && !animated(std::path::Path::new("b.png")));
     }
 }
