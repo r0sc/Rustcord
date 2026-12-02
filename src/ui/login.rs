@@ -78,6 +78,18 @@ pub struct LoginForm {
     password: Zeroizing<String>,
     show_password: bool,
     mfa: Option<Mfa>,
+    reset: Reset,
+}
+
+/// Where Forgot your password stands.
+#[derive(Clone, Debug, Default, PartialEq)]
+enum Reset {
+    #[default]
+    Idle,
+    /// The request is on its way (or its captcha is open).
+    Sending,
+    /// Discord took it; the address it went to.
+    Sent(String),
 }
 
 impl Default for LoginForm {
@@ -89,6 +101,7 @@ impl Default for LoginForm {
             password: secret_buf(PASSWORD_LIMIT),
             show_password: false,
             mfa: None,
+            reset: Reset::Idle,
         }
     }
 }
@@ -539,18 +552,21 @@ fn email_tab(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     }
     if email.changed() || password.changed() {
         cx.view.login_error = None;
+        cx.view.login_form.reset = Reset::Idle;
     }
+    forgot_password(ui, cx);
     captcha_slot(ui, cx);
 
     ui.add_space(12.0);
     remember(ui, cx);
     error_line(ui, cx);
+    reset_line(ui, cx);
     demo_captcha_login(cx);
 
     ui.add_space(16.0);
     let form = &cx.view.login_form;
     let can_submit = !busy && !offline && !form.email.trim().is_empty() && !form.password.is_empty();
-    let resp = primary_button(ui, cx, if busy { "Signing in…" } else { "Sign in" }, can_submit);
+    let resp = primary_button(ui, cx, if !busy { "Sign in" } else if cx.view.login_form.reset == Reset::Sending { "Sending…" } else { "Signing in…" }, can_submit);
     if can_submit && (resp.clicked() || enter) {
         let form = &mut cx.view.login_form;
         // Move the typed bytes into the Secret (no copy) and keep a fresh pre-sized buffer.
@@ -558,8 +574,39 @@ fn email_tab(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         forget_history(ui.ctx(), password_id());
         let login = form.email.trim().to_owned();
         cx.cmd.send(Command::LoginPassword { login, password, remember: cx.view.login_remember, captcha: None });
+        cx.view.login_form.reset = Reset::Idle;
         cx.view.login_busy = true;
         cx.view.login_error = None;
+    }
+}
+
+/// "Forgot your password?" under the password field: one click, one request, to the address typed
+/// above (the reset works by email). A phone number or nothing typed says so without asking Discord.
+fn forgot_password(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    let enabled = !cx.view.login_busy && !crate::config::offline_mode();
+    let accent = cx.theme.colors.accent.to_color32();
+    ui.add_space(4.0);
+    let link = ui.add_enabled(enabled, text_button(RichText::new("Forgot your password?").color(accent)));
+    let link = link.on_hover_text("Email a link to reset your password to the address above").on_hover_cursor(egui::CursorIcon::PointingHand);
+    if !(enabled && link.clicked()) {
+        return;
+    }
+    let login = cx.view.login_form.email.trim().to_owned();
+    if crate::api::auth::forgot_login_ok(&login) {
+        cx.view.login_form.reset = Reset::Sending;
+        cx.view.login_busy = true;
+        cx.view.login_error = None;
+        cx.cmd.send(Command::ForgotPassword { login, captcha: None });
+    } else {
+        cx.view.login_error = Some("Enter the email address of your account above first.".into());
+    }
+}
+
+/// What the reset request came to, when Discord took it.
+fn reset_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    if let Reset::Sent(email) = &cx.view.login_form.reset {
+        ui.add_space(12.0);
+        ui.label(RichText::new(format!("If an account uses {email}, Discord has emailed it a link to reset the password.")).color(cx.theme.colors.text_muted.to_color32()));
     }
 }
 
@@ -868,6 +915,10 @@ pub(super) fn primary_button(ui: &mut egui::Ui, cx: &UiCx<'_>, label: &str, enab
 pub fn on_step(view: &mut super::ViewState, step: LoginStep) {
     view.login_captcha = None;
     let form = &mut view.login_form;
+    // A reset request ends with its answer; the captcha step is still part of it.
+    if form.reset == Reset::Sending && !matches!(step, LoginStep::Captcha { .. }) {
+        form.reset = Reset::Idle;
+    }
     // QR events that were already queued when the tab was left (cancel in flight) are stale.
     let qr_live = form.tab == LoginTab::Qr && !matches!(form.qr, QrState::Idle);
     match step {
@@ -896,6 +947,11 @@ pub fn on_step(view: &mut super::ViewState, step: LoginStep) {
             view.login_busy = false;
         }
         LoginStep::QrCode { .. } | LoginStep::QrScanned { .. } | LoginStep::QrExpired => {}
+        LoginStep::ResetSent { email } => {
+            form.reset = Reset::Sent(email);
+            view.login_busy = false;
+            view.login_error = None;
+        }
         LoginStep::MfaRequired { methods } => {
             let method = methods.first().copied().unwrap_or(MfaMethod::Totp);
             form.mfa = Some(Mfa { methods, method, code: secret_buf(CODE_LIMIT), sms_phone: None });
@@ -1026,6 +1082,23 @@ mod tests {
         on_step(&mut v, LoginStep::Failed("Wrong password".into()));
         assert!(!v.login_busy);
         assert_eq!(v.login_error.as_deref(), Some("Wrong password"));
+    }
+
+    #[test]
+    fn a_reset_request_ends_with_its_answer() {
+        let mut v = qr_view();
+        v.login_form.tab = LoginTab::Email;
+        v.login_form.reset = Reset::Sending;
+        v.login_busy = true;
+        on_step(&mut v, LoginStep::Captcha { sitekey: "k".into(), rqdata: None });
+        assert!(v.login_form.reset == Reset::Sending && v.login_busy, "the captcha is part of it");
+        on_step(&mut v, LoginStep::ResetSent { email: "me@x.org".into() });
+        assert_eq!((v.login_form.reset.clone(), v.login_busy), (Reset::Sent("me@x.org".into()), false));
+        v.login_form.reset = Reset::Sending;
+        v.login_busy = true;
+        on_step(&mut v, LoginStep::Failed("Too many attempts.".into()));
+        assert!(v.login_form.reset == Reset::Idle && !v.login_busy);
+        assert_eq!(v.login_error.as_deref(), Some("Too many attempts."));
     }
 
     #[test]

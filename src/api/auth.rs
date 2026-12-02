@@ -17,6 +17,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 pub const CAPTCHA_PASSWORD: &str = "Discord asks for a captcha after many sign-in attempts, and Rustcord cannot show one. Waiting a while helps. The Token tab also works.";
+/// Where the reset email's captcha cannot be shown.
+pub const CAPTCHA_FORGOT: &str = "Discord asks for a captcha before it sends the reset email, and Rustcord cannot show one here. Use the official app, or try again later.";
 pub const CAPTCHA_QR: &str = CAPTCHA_PASSWORD;
 pub const EXPIRED: &str = "The login expired. Enter your password again.";
 pub const CAPTCHA_CANCELLED: &str = "The captcha wasn't finished, so Discord didn't sign you in. Try again when you're ready.";
@@ -266,7 +268,16 @@ impl AuthClient {
         if !(200..300).contains(&status) {
             return Err(classify(status, &headers, &bytes, captcha));
         }
-        serde_json::from_slice(&bytes).map_err(|_| LoginError::new("Unexpected response from Discord.", false))
+        // A 204 has no body: it reads as null.
+        serde_json::from_slice(if bytes.is_empty() { b"null" } else { &bytes }).map_err(|_| LoginError::new("Unexpected response from Discord.", false))
+    }
+
+    /// `POST /auth/forgot {"login": email}` -> 204: Discord emails a reset link when an account uses
+    /// that address (it says nothing either way). May answer with a captcha (`LoginError::captcha`).
+    pub async fn forgot_password(&self, login: &str, answer: Option<&CaptchaAnswer>) -> Result<(), LoginError> {
+        let login = forgot_login(login)?;
+        let _: Value = self.post("/auth/forgot", &serde_json::json!({ "login": login }), CAPTCHA_FORGOT, answer).await?;
+        Ok(())
     }
 
     /// POST /auth/login.
@@ -361,6 +372,20 @@ fn normalize_login(login: &str, password: &Secret) -> Result<String, LoginError>
     } else {
         login.to_owned()
     })
+}
+
+/// The address a reset email goes to: the reset works by email, so a phone number or an empty field
+/// is turned away before any request.
+pub fn forgot_login_ok(login: &str) -> bool {
+    forgot_login(login).is_ok()
+}
+
+fn forgot_login(login: &str) -> Result<&str, LoginError> {
+    let login = login.trim();
+    match login.split_once('@') {
+        Some((name, host)) if !name.is_empty() && host.contains('.') && !login.contains(char::is_whitespace) => Ok(login),
+        _ => Err(LoginError::new("Enter the email address of your account above first.", false)),
+    }
 }
 
 /// Strips spaces and dashes; TOTP/SMS codes are 6 digits, backup codes 8 alphanumerics.
@@ -492,6 +517,14 @@ mod tests {
 
     fn err(status: u16, body: &str) -> LoginError {
         classify(status, &HeaderMap::new(), body.as_bytes(), CAPTCHA_PASSWORD)
+    }
+
+    #[test]
+    fn the_reset_email_needs_an_address() {
+        assert_eq!(forgot_login("  me@x.org ").unwrap(), "me@x.org");
+        for bad in ["", "   ", "+49 170 123", "me@host", "@x.org", "a b@x.org"] {
+            assert_eq!(forgot_login(bad).unwrap_err().message, "Enter the email address of your account above first.", "{bad:?}");
+        }
     }
 
     #[test]

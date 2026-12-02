@@ -30,6 +30,9 @@ pub enum Command {
     /// success the received token goes through the same path as `Login`.
     /// `captcha`: the answer to the captcha Discord asked for (set by the backend, never the UI).
     LoginPassword { login: String, password: Secret, remember: bool, captcha: Option<CaptchaAnswer> },
+    /// Forgot your password: Discord emails a reset link to this address (`POST /auth/forgot`, one
+    /// request per click). Answered with `LoginStep::ResetSent` or `Failed`; a captcha is the login card's.
+    ForgotPassword { login: String, captcha: Option<CaptchaAnswer> },
     /// Answer the 2FA challenge of the last `LoginPassword`.
     SubmitMfa { method: MfaMethod, code: Secret, captcha: Option<CaptchaAnswer> },
     /// Text me the 2FA code (only offered when `MfaRequired` lists `Sms`).
@@ -165,6 +168,8 @@ pub enum LoginStep {
     MfaRequired { methods: Vec<MfaMethod> },
     /// SMS code sent to this (masked) phone number.
     SmsSent { phone: String },
+    /// Discord took the reset request: an email with a link goes to this address when an account uses it.
+    ResetSent { email: String },
     /// Show this URL as a QR code (`https://discord.com/ra/<fingerprint>`).
     QrCode { url: String },
     /// The code was scanned; waiting for the confirmation on the phone.
@@ -585,6 +590,7 @@ fn unpark(slot: &ParkedSlot) {
 fn set_answer(cmd: &mut Command, answer: CaptchaAnswer) {
     match cmd {
         Command::LoginPassword { captcha, .. }
+        | Command::ForgotPassword { captcha, .. }
         | Command::SubmitMfa { captcha, .. }
         | Command::SendMfaSms { captcha }
         | Command::QrExchange { captcha, .. } => *captcha = Some(answer),
@@ -927,6 +933,18 @@ async fn run(
                     }
                 });
             }
+            Command::ForgotPassword { login, captcha } => {
+                unpark(&parked);
+                let retry = Command::ForgotPassword { login: login.clone(), captcha: None };
+                let client = login_client(&mut auth_client, &props);
+                let (sink, again, parked) = (sink.clone(), again.clone(), parked.clone());
+                tokio::spawn(async move {
+                    match client.forgot_password(&login, captcha.as_ref()).await {
+                        Ok(()) => sink.send(login_step(LoginStep::ResetSent { email: login.trim().to_owned() })),
+                        Err(e) => fail_or_park(&parked, &again, &sink, e, retry, captcha.is_some()),
+                    }
+                });
+            }
             Command::SubmitMfa { method, code, captcha } => {
                 let ticket = lock(&mfa).take();
                 match (ticket, &auth_client) {
@@ -1205,6 +1223,7 @@ mod tests {
         let keys = Arc::new(RaKeys::generate().unwrap());
         let mut cmds = vec![
             Command::LoginPassword { login: "a".into(), password: Secret::new("p".into()), remember: true, captcha: None },
+            Command::ForgotPassword { login: "a@b.c".into(), captcha: None },
             Command::SubmitMfa { method: MfaMethod::Totp, code: Secret::new("1".into()), captcha: None },
             Command::SendMfaSms { captcha: None },
             Command::QrExchange { ticket: Secret::new("t".into()), keys, remember: false, captcha: None },
@@ -1214,6 +1233,7 @@ mod tests {
             assert!(
                 match c {
                     Command::LoginPassword { captcha, .. }
+                    | Command::ForgotPassword { captcha, .. }
                     | Command::SubmitMfa { captcha, .. }
                     | Command::SendMfaSms { captcha }
                     | Command::QrExchange { captcha, .. } => has(captcha),
