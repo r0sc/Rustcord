@@ -17,6 +17,7 @@ pub fn channel_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     settle_join(&ui.ctx().clone(), cx);
     let edge = line(&cx.theme.colors);
     let guild = cx.state.selected_guild;
+    view_sync::sync_unlisted(ui.ctx(), cx, guild);
     let title = guild.map(|g| cx.state.guild(g).map(|g| g.name.clone()).unwrap_or_default());
 
     // The server's aura from its icon: a band under its name that fades out over 150 px, in the
@@ -43,9 +44,8 @@ pub fn channel_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
             }
             ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, edge);
         });
-    if let Some(g) = guild {
-        banner::show(ui, cx, g, edge);
-    }
+    // A banner starts the list at its top edge and scrolls away with it.
+    let banner = guild.is_some_and(|g| banner::present(ui, cx, g));
     user_panel_space(ui, cx, "channel_list_panel_space");
 
     ui.spacing_mut().item_spacing.y = 2.0;
@@ -53,7 +53,7 @@ pub fn channel_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     let mut area = egui::ScrollArea::vertical()
         .id_salt(("channels", guild))
         .auto_shrink(false)
-        .content_margin(egui::Margin { left: 0, right: 0, top: 12, bottom: 12 });
+        .content_margin(egui::Margin { left: 0, right: 0, top: if banner { 0 } else { 12 }, bottom: 12 });
     if let Some(px) = nav_demo_value("scroll").and_then(|v| v.parse::<f32>().ok()) {
         area = area.vertical_scroll_offset(px);
     }
@@ -159,6 +159,7 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     if cx.view.hide_muted.contains(&guild_id) {
         drop_muted(cx.state, &mut items);
     }
+    banner::show(ui, cx, guild_id);
     boost::bar(ui, cx, guild_id);
     events::entry(ui, cx, guild_id);
     rows::guide_entry(ui, cx, guild_id);
@@ -589,7 +590,7 @@ fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, plate: &mut Plate, 
         }
         // A channel with a user limit and people in it: "3/5" (full ones in the danger colour).
         if kind == ct::GUILD_VOICE && !hovered && let Some(text) = limit_text(cx.state, id) {
-            let full = text.split('/').next() == text.split('/').nth(1);
+            let full = is_full(&text);
             let tint = if full { c.danger.to_color32() } else { c.text_muted.to_color32() };
             let g = ui.painter().layout_no_wrap(text, FontId::proportional(size - 2.0), tint);
             let w = g.size().x;
@@ -698,6 +699,11 @@ fn limit_text(s: &AppState, id: Id) -> Option<String> {
     let limit = s.channels.get(&id)?.user_limit.filter(|l| *l > 0)?;
     let n = s.voice_states.get(&id).map_or(0, HashMap::len);
     (n > 0).then(|| format!("{n}/{limit}"))
+}
+
+/// Whether an "n/limit" text is at or over its limit (moderators can move people past it).
+fn is_full(text: &str) -> bool {
+    text.split_once('/').and_then(|(n, l)| Some(n.parse::<u32>().ok()? >= l.parse().ok()?)).unwrap_or(false)
 }
 
 /// Someone in a voice channel, as listed under it.
@@ -876,6 +882,7 @@ mod tests {
         assert_eq!(limit_text(&s, lounge), None, "empty");
         s.voice_states.entry(lounge).or_default().insert(Id(7), Default::default());
         assert_eq!(limit_text(&s, lounge).as_deref(), Some("1/5"));
+        assert!(!is_full("1/5") && is_full("5/5") && is_full("5/3"), "over the limit counts as full");
         s.channels.get_mut(&lounge).unwrap().user_limit = Some(0);
         assert_eq!(limit_text(&s, lounge), None, "0 = no limit");
     }

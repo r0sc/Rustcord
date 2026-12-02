@@ -31,16 +31,30 @@ fn patch(account: &Look, view: &Look, categories: &[Id]) -> Option<NotificationP
     (hide_muted.is_some() || !collapsed.is_empty()).then_some(NotificationPatch { hide_muted, collapsed, ..Default::default() })
 }
 
-fn memory(guild_id: Id) -> egui::Id {
-    egui::Id::unique(("rc_view_sync", guild_id.0))
+/// `listed`: the server's list is drawn (categories known); the others only track Hide muted.
+fn memory(guild_id: Id, listed: bool) -> egui::Id {
+    egui::Id::unique(("rc_view_sync", guild_id.0, listed))
+}
+
+/// Hide muted channels for the servers whose list is not drawn: the server icon's menu changes the
+/// view, and the click is written now, not when that server is next opened.
+pub(super) fn sync_unlisted(ctx: &egui::Context, cx: &mut UiCx<'_>, open: Option<Id>) {
+    let guilds: Vec<Id> = cx.state.guild_settings.keys().filter_map(|g| *g).filter(|g| Some(*g) != open).collect();
+    for g in guilds {
+        run(ctx, cx, g, &[], false);
+    }
 }
 
 /// Runs once per drawn list. `categories` are all of the server's categories (muted or not).
 pub(super) fn sync(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, categories: &[Id]) {
+    run(ctx, cx, guild_id, categories, true);
+}
+
+fn run(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, categories: &[Id], listed: bool) {
     let account = account_look(cx.state, guild_id, categories);
     let view = view_look(cx.view, guild_id, categories);
     // (the account's look as last read, the view's as last seen)
-    let seen: Option<(Look, Look)> = ctx.data(|d| d.get_temp(memory(guild_id)));
+    let seen: Option<(Look, Look)> = ctx.data(|d| d.get_temp(memory(guild_id, listed)));
     let next = match seen {
         Some((acc, last)) if acc == account => {
             if view == last {
@@ -58,7 +72,7 @@ pub(super) fn sync(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, categor
             (account.clone(), account)
         }
     };
-    ctx.data_mut(|d| d.insert_temp(memory(guild_id), next));
+    ctx.data_mut(|d| d.insert_temp(memory(guild_id, listed), next));
 }
 
 fn adopt(v: &mut ViewState, guild_id: Id, categories: &[Id], look: &Look) {

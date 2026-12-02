@@ -29,19 +29,25 @@ fn height(width: f32) -> f32 {
     (width * 9.0 / 16.0).round()
 }
 
-/// Draws the banner panel under the server's name, if the server has one.
-pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, edge: egui::Stroke) {
+/// Whether the open server has a banner (the list then starts at its top edge, `show` leaves the gap).
+pub(super) fn present(ui: &egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) -> bool {
     demo(ui.ctx(), cx, guild_id);
+    crate::model::banner_of(guild_id).is_some()
+}
+
+/// Draws the banner as the first item of the channel list (it scrolls away with it), if the server has one.
+pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     let Some(hash) = crate::model::banner_of(guild_id) else { return };
-    let h = height(ui.max_rect().width());
-    egui::Panel::top(egui::Id::unique(("rc_channel_banner", guild_id.0))).exact_size(h).resizable(false).show_separator_line(false).frame(egui::Frame::new()).show(ui, |ui| {
-        let rect = ui.max_rect();
+    let edge = line(&cx.theme.colors);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height(ui.available_width())), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
         let url = cdn::user_banner_url(guild_id, &hash, 480);
         if let Some(tex) = cx.images.get(ui.ctx(), &url, 480, false) {
             egui::Image::from_texture(tex).paint_at(ui, rect);
         }
         ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, edge);
-    });
+    }
+    ui.add_space(12.0);
 }
 
 #[cfg(test)]
