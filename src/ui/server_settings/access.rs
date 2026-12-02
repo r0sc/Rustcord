@@ -300,18 +300,22 @@ pub(super) fn access(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
 
             section_count(ui, theme, "Rules", cur.rules.len());
             hint(ui, theme, "New members read and agree to these before they can talk.");
+            if !community {
+                hint(ui, theme, "Rules need a Community server.");
+            }
             ui.add_space(4.0);
+            let can_rules = can && community;
             let n = cur.rules.len();
             let mut change = None;
             for (i, rule) in cur.rules.iter_mut().enumerate() {
-                if let Some(r) = text_row(ui, &pal, rule, "Rule", (i, n), can) {
+                if let Some(r) = text_row(ui, &pal, rule, "Rule", (i, n), can_rules) {
                     change = Some((i, r));
                 }
             }
             if let Some((i, r)) = change {
                 act(&mut cur.rules, i, r);
             }
-            if button(ui, &pal, Btn::Secondary, "Add rule", can && cur.rules.len() < MAX_RULES).clicked() {
+            if button(ui, &pal, Btn::Secondary, "Add rule", can_rules && cur.rules.len() < MAX_RULES).clicked() {
                 cur.rules.push(String::new());
             }
 
