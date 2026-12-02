@@ -8,7 +8,7 @@
 
 use super::icons::Icon;
 use super::messages::{self, Pal};
-use super::user_settings::{Bind, Page, shortcut};
+use super::user_settings::{Bind, Page, priority_key, recording_shortcut, shortcut};
 use super::{Screen, UiCx, sidebar};
 use crate::model::Id;
 use crate::state::AppState;
@@ -154,7 +154,8 @@ pub(super) fn frame(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     // The push-to-talk recorder takes these buttons as the key.
     let recording = cx.view.settings_open && cx.view.settings_page == Page::VoiceVideo;
     let pressed = |b| shortcut(cx.settings, b).is_some_and(|k| keys::press(ctx, &k));
-    let (back, forward) = (pressed(Bind::Back) || (mouse.0 && !recording), pressed(Bind::Forward) || (mouse.1 && !recording));
+    let (m4, m5) = mouse_free(cx.settings);
+    let (back, forward) = (pressed(Bind::Back) || (mouse.0 && !recording && m4), pressed(Bind::Forward) || (mouse.1 && !recording && m5));
     if back {
         go(ctx, cx, true);
     } else if forward {
@@ -163,9 +164,15 @@ pub(super) fn frame(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     keys::run(ctx, cx);
 }
 
+/// Mouse 4 (VK 0x05) and 5 (0x06) stay with push to talk while either key uses them.
+fn mouse_free(s: &crate::config::Settings) -> (bool, bool) {
+    let ptt = [s.push_to_talk_key, priority_key(s)];
+    (!ptt.contains(&0x05), !ptt.contains(&0x06))
+}
+
 /// A dialog, a menu or a text edit of a row owns the keys; so does a shortcut being recorded.
 fn blocked(ctx: &egui::Context, cx: &UiCx<'_>) -> bool {
-    cx.view.dialog_open() || cx.view.editing.is_some() || messages::overlay_open(ctx, cx) || cx.view.server_settings.is_some() || keys::recording(ctx)
+    cx.view.dialog_open() || cx.view.editing.is_some() || messages::overlay_open(ctx, cx) || cx.view.server_settings.is_some() || recording_shortcut(ctx)
 }
 
 /// The arrows at the left of the title bar (after the traffic lights on macOS).
@@ -173,8 +180,10 @@ pub(super) fn buttons(ui: &mut egui::Ui, cx: &mut UiCx<'_>, row: Rect) {
     let ctx = ui.ctx().clone();
     let pal = Pal::new(cx.theme);
     let h = load(&ctx);
+    // Under Server settings the layer owns the page, like the keys.
+    let open = cx.view.server_settings.is_none();
     let x = row.left() + if cfg!(target_os = "macos") { 80.0 } else { 8.0 };
-    for (i, (back, icon, name, can)) in [(true, Icon::ArrowLeft, "Back", h.can_back()), (false, Icon::ArrowRight, "Forward", h.can_forward())].into_iter().enumerate() {
+    for (i, (back, icon, name, can)) in [(true, Icon::ArrowLeft, "Back", h.can_back() && open), (false, Icon::ArrowRight, "Forward", h.can_forward() && open)].into_iter().enumerate() {
         let slot = Rect::from_min_size(pos2(x + 32.0 * i as f32, row.center().y - 14.0), vec2(28.0, 28.0));
         let tip = match shortcut(cx.settings, if back { Bind::Back } else { Bind::Forward }) {
             Some(k) => format!("{name} ({})", ctx.format_shortcut(&k)),
@@ -217,6 +226,17 @@ mod tests {
         h.visit(chat(9));
         assert_eq!(h.stack, [chat(1), chat(2), chat(9)]);
         assert_eq!(h.step(false, |_| true), None, "forward is gone");
+    }
+
+    #[test]
+    fn mouse_side_buttons_stay_with_push_to_talk() {
+        let mut s = crate::config::Settings::default();
+        assert_eq!(mouse_free(&s), (true, true));
+        s.push_to_talk_key = 0x05;
+        assert_eq!(mouse_free(&s), (false, true));
+        s.push_to_talk_key = 0;
+        s.keybinds.insert("priority_ptt".into(), "6".into());
+        assert_eq!(mouse_free(&s), (true, false));
     }
 
     #[test]
