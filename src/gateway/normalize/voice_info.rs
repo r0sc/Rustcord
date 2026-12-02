@@ -71,7 +71,8 @@ fn id_of(v: Option<&Value>) -> Option<Id> {
 pub(crate) fn activity(v: &Value, call: Option<Id>) -> Option<VoiceInfoEvent> {
     let inner = v.get("embedded_activity").unwrap_or(v);
     let pick = |k: &str| id_of(v.get(k)).or_else(|| id_of(inner.get(k)));
-    let channel_id = pick("channel_id").or(call)?;
+    let loc = |k: &str| id_of(v.get("location").and_then(|l| l.get(k))).or_else(|| id_of(inner.get("location").and_then(|l| l.get(k))));
+    let channel_id = pick("channel_id").or_else(|| loc("channel_id")).or(call)?;
     let app = pick("application_id").or_else(|| id_of(inner.get("location").and_then(|l| l.get("application_id"))))?;
     let instance = ["instance_id", "activity_id"].iter().find_map(|k| inner.get(k).or_else(|| v.get(k))?.as_str()).unwrap_or_default().to_owned();
     let list = ["participants", "users", "connections"].iter().find_map(|k| inner.get(k).or_else(|| v.get(k))?.as_array());
@@ -80,6 +81,11 @@ pub(crate) fn activity(v: &Value, call: Option<Id>) -> Option<VoiceInfoEvent> {
     users.sort();
     users.dedup();
     Some(VoiceInfoEvent::Activity { channel_id, app, instance, users })
+}
+
+/// The Activities a guild payload (GUILD_CREATE, READY_SUPPLEMENTAL) says are already running.
+pub(crate) fn instances(list: &[Value]) -> impl Iterator<Item = GatewayEvent> + '_ {
+    list.iter().filter_map(|a| activity(a, None)).map(GatewayEvent::VoiceInfo)
 }
 
 /// One of `EVENTS` -> an event per channel named; none without a channel id.
@@ -129,6 +135,9 @@ mod tests {
         assert_eq!(ev("EMBEDDED_ACTIVITY_UPDATE_V2", r#"{"channel_id":"5","application_id":"77","instance_id":"i1","participants":[]}"#), [want(&[])], "nobody left: it ended");
         assert!(ev("EMBEDDED_ACTIVITY_UPDATE_V2", r#"{"channel_id":"5","participants":[{"user_id":"2"}]}"#).is_empty(), "no application");
         assert!(ev("EMBEDDED_ACTIVITY_UPDATE_V2", r#"{"application_id":"77"}"#).is_empty(), "no channel");
+        assert_eq!(ev("EMBEDDED_ACTIVITY_UPDATE_V2", r#"{"location":{"channel_id":"5"},"application_id":"77","instance_id":"i1","participants":[{"user_id":"3"},{"user_id":"2"}]}"#), [want(&[2, 3])], "the V2 channel sits under location");
+        let list = [serde_json::json!({"application_id": "77", "instance_id": "i1", "location": {"channel_id": "5"}, "users": ["2"]}), serde_json::json!({"application_id": "78"})];
+        assert_eq!(instances(&list).count(), 1, "the one with a channel counts");
         let call = serde_json::json!({"application_id": "77", "instance_id": "i1", "users": ["2"]});
         assert_eq!(activity(&call, Some(Id(5))), Some(VoiceInfoEvent::Activity { channel_id: Id(5), app: Id(77), instance: "i1".into(), users: vec![Id(2)] }));
     }

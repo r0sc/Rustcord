@@ -317,6 +317,9 @@ struct GuildWire {
     members: Vec<MemberWire>,
     #[serde(deserialize_with = "null_default")]
     voice_states: Vec<VoiceState>,
+    /// Activities already running (live-only shape, read tolerantly by `voice_info::instances`).
+    #[serde(deserialize_with = "null_default")]
+    activity_instances: Vec<serde_json::Value>,
     /// Scheduled events (not every payload carries them).
     #[serde(deserialize_with = "null_default")]
     guild_scheduled_events: Vec<ScheduledEvent>,
@@ -527,6 +530,8 @@ struct SupplementalGuildWire {
     id: Id,
     #[serde(deserialize_with = "null_default")]
     voice_states: Vec<VoiceState>,
+    #[serde(deserialize_with = "null_default")]
+    activity_instances: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize, Default)]
@@ -830,9 +835,11 @@ pub(super) fn dispatch(t: &str, b: &[u8], me: Id) -> serde_json::Result<Vec<Gate
             let mut w = data::<GuildWire>(b)?;
             let events = w.take_events();
             let stages = w.take_stages();
+            let activities = std::mem::take(&mut w.activity_instances);
             let (g, members) = w.into_guild();
             let guild_id = g.id;
             let mut out = vec![E::GuildCreate(Box::new(g))];
+            out.extend(voice_info::instances(&activities));
             // A guild that comes back with none: its stages ended while it was away (the state drops them on GuildDelete).
             if !stages.is_empty() {
                 out.push(E::StageInstancesSeen { guild_id, list: stages });
@@ -921,7 +928,9 @@ pub(super) fn dispatch(t: &str, b: &[u8], me: Id) -> serde_json::Result<Vec<Gate
         // out of READY).
         "READY_SUPPLEMENTAL" => {
             let w: SupplementalWire = data(b)?;
-            let states = w.guilds.into_iter().flat_map(|g| {
+            let mut running = Vec::new();
+            let states = w.guilds.into_iter().flat_map(|mut g| {
+                running.extend(voice_info::instances(&std::mem::take(&mut g.activity_instances)).collect::<Vec<_>>());
                 let guild_id = Some(g.id);
                 g.voice_states.into_iter().map(move |mut v| {
                     v.guild_id = guild_id;
@@ -929,6 +938,7 @@ pub(super) fn dispatch(t: &str, b: &[u8], me: Id) -> serde_json::Result<Vec<Gate
                 })
             });
             let mut out: Vec<E> = states.collect();
+            out.extend(running);
             let p = w.merged_presences;
             let list = presences(p.friends.into_iter().chain(p.guilds.into_iter().flatten()));
             if !list.is_empty() {
@@ -1156,6 +1166,8 @@ mod tests {
         );
         assert_eq!(r.len(), 2);
         assert!(r.iter().all(|e| matches!(e, GatewayEvent::VoiceStateUpdate(v) if v.guild_id == Some(Id(10)))));
+        let r = ev("GUILD_CREATE", r#"{"id":"10","activity_instances":[{"application_id":"77","location":{"channel_id":"5"},"users":["2"]}]}"#);
+        assert!(matches!(&r[..], [GatewayEvent::GuildCreate(_), GatewayEvent::VoiceInfo(_)]), "a running Activity is read on connect");
         let r = ev("GUILD_CREATE", r#"{"id":"10","voice_states":[{"channel_id":"5","user_id":"2"}]}"#);
         assert!(matches!(&r[..], [GatewayEvent::GuildCreate(g)] if g.voice_states[0].guild_id == Some(Id(10))));
         assert!(dispatch("MESSAGE_CREATE", br#"{"op":0,"d":{"id":[1]}}"#, Id(1)).is_err());
