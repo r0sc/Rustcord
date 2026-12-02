@@ -24,13 +24,13 @@ pub(in crate::ui) fn add_block(s: &AppState, list: &[Id]) -> Option<&'static str
     }
 }
 
-/// "Add to Favorites" / "Remove from Favorites" in a channel's or DM's menu. One click changes
+/// "Add to favorites" / "Remove from favorites" in a channel's or DM's menu. One click changes
 /// one entry; the list is saved at once.
 pub(in crate::ui) fn favorite_item(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id) {
     let on = cx.settings.favorites.contains(&id);
     let block = if on { None } else { add_block(cx.state, &cx.settings.favorites) };
     let text = cx.theme.colors.text.to_color32();
-    let label = if on { "Remove from Favorites" } else { "Add to Favorites" };
+    let label = if on { "Remove from favorites" } else { "Add to favorites" };
     let item = ui.add_enabled_ui(block.is_none(), |ui| menu_item(ui, label, MenuIcon::Icon(Icon::Star), text));
     if let Some(why) = block {
         item.response.on_disabled_hover_text(why);
