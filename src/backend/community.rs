@@ -5,11 +5,13 @@
 //! written into a shared slot the UI keeps; the backend then wakes the UI for one pass.
 
 use super::*;
-use crate::api::community::{AuditFilter, EventDraft, ModMember, Pause, Profile, ProfilePatch};
+use crate::api::community::{AuditFilter, EventDraft, VerificationForm, ModMember, Pause, Profile, ProfilePatch};
 use crate::model::{GatewayEvent, Member, ScheduledEvent, event_status, perm};
 use crate::state::AppState;
 use std::sync::{Mutex, PoisonError};
 
+mod access;
+pub use access::VerificationSlot;
 mod audit;
 pub use audit::AuditSlot;
 mod events;
@@ -117,6 +119,11 @@ pub enum CommunityCommand {
     /// One page of the audit log (the page opening, a filter changing, Load more): `before` is
     /// the last entry shown. View Audit Log.
     AuditLog { guild_id: Id, filter: AuditFilter, before: Option<Id>, slot: AuditSlot },
+    /// Load the rules and applicant questions (the Access page opening). Manage Server.
+    VerificationGet { guild_id: Id, slot: VerificationSlot },
+    /// Save them (a click on Save changes): `apply` = the server reviews applications, so the
+    /// questions go out too. `reply` says how it ended.
+    VerificationSave { guild_id: Id, form: Box<VerificationForm>, apply: bool, reply: Reply },
     /// One stage action in a stage channel (a click on the stage page or a member's menu).
     Stage { guild_id: Id, channel_id: Id, action: StageAction },
 }
@@ -139,6 +146,7 @@ impl CommunityCommand {
             C::Incident { guild_id, invites, dms, reply } => Some(C::Incident { guild_id: *guild_id, invites: invites.clone(), dms: dms.clone(), reply: reply.clone() }),
             C::RaidAlerts { guild_id, on, features, reply } => Some(C::RaidAlerts { guild_id: *guild_id, on: *on, features: features.clone(), reply: reply.clone() }),
             C::AlertsChannel { guild_id, channel_id, reply } => Some(C::AlertsChannel { guild_id: *guild_id, channel_id: *channel_id, reply: reply.clone() }),
+            C::VerificationSave { guild_id, form, apply, reply } => Some(C::VerificationSave { guild_id: *guild_id, form: form.clone(), apply: *apply, reply: reply.clone() }),
             C::ProfileSave { guild_id, patch, reply } => Some(C::ProfileSave { guild_id: *guild_id, patch: patch.clone(), reply: reply.clone() }),
             _ => None,
         }
@@ -249,6 +257,22 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
         C::AlertsChannel { guild_id, channel_id, reply } => {
             let wake = sink.clone();
             rest(session, sink, move |api| async move { api.alerts_channel(guild_id, channel_id).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r));
+                wake.wake();
+                None
+            });
+        }
+        C::VerificationGet { guild_id, slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.verification_form(guild_id).await }, move |r| {
+                put(&slot, |v| *v = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::VerificationSave { guild_id, form, apply, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.save_verification_form(guild_id, &form, apply).await }, move |r| {
                 put(&reply, |slot| *slot = Some(r));
                 wake.wake();
                 None
@@ -420,6 +444,7 @@ impl CommunityCommand {
             }
             C::ModView { guild_id, .. } => can_mod_view(s, *guild_id),
             C::Incident { guild_id, .. } | C::ProfileGet { guild_id, .. } | C::ProfileSave { guild_id, .. } | C::RaidAlerts { guild_id, .. } | C::AlertsChannel { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::MANAGE_GUILD != 0, MANAGE_SERVER),
+            C::VerificationGet { guild_id, .. } | C::VerificationSave { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::MANAGE_GUILD != 0, MANAGE_SERVER),
             C::AuditLog { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::VIEW_AUDIT_LOG != 0, AUDIT),
             C::SaveEvent { guild_id, old, .. } => events::can_save(s, *guild_id, old.as_ref().map(|e| e.id)),
             C::ChangeEvent { guild_id, event_id, .. } => events::can_save(s, *guild_id, Some(*event_id)),
@@ -571,6 +596,17 @@ mod tests {
         assert_eq!(log.check(&state(perm::VIEW_AUDIT_LOG)), Ok(()));
         assert_eq!(log.check(&state(perm::MANAGE_GUILD)), Err(AUDIT), "managing the server is not enough");
         assert!(log.mfa_retry().is_none(), "a read is never retried");
+    }
+
+    #[test]
+    fn the_access_form_needs_manage_server_and_a_save_is_retried_after_2fa() {
+        let get = CommunityCommand::VerificationGet { guild_id: G, slot: VerificationSlot::default() };
+        let save = CommunityCommand::VerificationSave { guild_id: G, form: Box::default(), apply: false, reply: Reply::default() };
+        for c in [&get, &save] {
+            assert_eq!(c.check(&state(perm::MANAGE_GUILD)), Ok(()));
+            assert_eq!(c.check(&state(perm::KICK_MEMBERS)), Err(MANAGE_SERVER));
+        }
+        assert!(save.mfa_retry().is_some() && get.mfa_retry().is_none());
     }
 
     #[test]

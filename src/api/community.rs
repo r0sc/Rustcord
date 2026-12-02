@@ -15,6 +15,8 @@ use serde::Deserialize;
 use serde_json::Map;
 use serde_json::{Value, json};
 
+mod access;
+pub use access::{Form as VerificationForm, Kind as QuestionKind, MAX_CHOICES, MAX_QUESTIONS, MAX_RULES, MAX_TEXT, Question, parse_form as parse_verification_form};
 mod audit;
 pub use audit::{ACTIONS, AuditEntry, Change as AuditChange, AuditFilter, AuditPage, AuditUser, action_label, sentence as audit_sentence};
 mod events;

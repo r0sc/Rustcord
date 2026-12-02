@@ -63,6 +63,8 @@ pub enum Page {
     /// Join requests to approve or decline.
     Applications,
     Invites,
+    /// How people join: Invite only or Apply to join, the rules and the applicants' questions.
+    Access,
     Bans,
     /// Safety Setup: verification level, explicit media filter, the 2FA requirement.
     Safety,
@@ -79,7 +81,7 @@ pub enum Page {
 impl Page {
     /// Nav groups: the server's own pages, then User Management.
     const SERVER: [Page; 10] = [Page::Overview, Page::Boost, Page::Profile, Page::Tag, Page::Roles, Page::Emoji, Page::Stickers, Page::Soundboard, Page::Widget, Page::Template];
-    const PEOPLE: [Page; 4] = [Page::Members, Page::Applications, Page::Invites, Page::Bans];
+    const PEOPLE: [Page; 5] = [Page::Members, Page::Applications, Page::Invites, Page::Access, Page::Bans];
     const MODERATION: [Page; 3] = [Page::Safety, Page::AutoMod, Page::AuditLog];
     const APPS: [Page; 2] = [Page::Integrations, Page::Webhooks];
 
@@ -100,6 +102,7 @@ impl Page {
             Page::Members => "Members",
             Page::Applications => "Applications",
             Page::Invites => "Invites",
+            Page::Access => "Access",
             Page::Bans => "Bans",
             Page::Safety => "Safety setup",
             Page::AutoMod => "AutoMod",
@@ -125,6 +128,7 @@ impl Page {
             Page::Members => Icon::Members,
             Page::Applications => Icon::Inbox,
             Page::Invites => Icon::Link,
+            Page::Access => Icon::Key,
             Page::Bans => Icon::Ban,
             Page::Safety => Icon::Lock,
             Page::AutoMod => Icon::Block,
@@ -132,7 +136,7 @@ impl Page {
         }
     }
 
-    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, boost, profile, tag, roles, emoji, stickers, soundboard, widget, template, integrations, webhooks, members, applications, invites, bans, safety, automod, audit log,
+    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, boost, profile, tag, roles, emoji, stickers, soundboard, widget, template, integrations, webhooks, members, applications, invites, access, bans, safety, automod, audit log,
     /// `role-<id>` (Edit Role), `channel-<id>` (Edit Channel).
     pub fn from_name(name: &str) -> Option<Page> {
         let id = |prefix: &str| name.strip_prefix(prefix)?.parse().ok().map(Id);
@@ -163,6 +167,7 @@ impl Page {
             // Only a server that reviews new members has applications.
             Page::Applications => members::applications::allowed(state, guild_id).is_ok() && state.guild(guild_id).is_some_and(|g| g.features.iter().any(|f| f == "MEMBER_VERIFICATION_MANUAL_APPROVAL")),
             Page::Invites => ok(AccountCommand::FetchGuildInvites { guild_id }),
+            Page::Access => access::allowed(state, guild_id).is_ok(),
             Page::Bans => ok(AccountCommand::FetchBans { guild_id, after: None }),
             Page::Channel(channel_id) => ok(AccountCommand::UpdateChannel { channel_id, patch: ChannelPatch::default() }),
         }
@@ -220,6 +225,8 @@ pub struct ServerSettingsUi {
     tag: tag::State,
     /// Safety setup: the pause lengths picked and the request on its way.
     safety: safety::State,
+    /// Access: the edits and the form as read.
+    access: access::State,
     /// Audit log: the filters and the rows read so far.
     audit: audit_log::State,
     /// Applications: the list's filter and the decline reason being typed.
@@ -339,6 +346,7 @@ fn enter(cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
         Page::Webhooks => webhooks::fetch(cx, guild_id),
         Page::AutoMod => automod::fetch(cx, guild_id),
         Page::AuditLog => audit_log::fetch(cx, guild_id),
+        Page::Access => access::fetch(cx, guild_id),
         Page::Applications => members::applications::fetch(cx, guild_id),
         _ => {}
     }
@@ -514,6 +522,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
             Page::Members => members(ui, cx, guild_id),
             Page::Applications => members::applications::applications(ui, cx, guild_id),
             Page::Invites => invites(ui, cx, guild_id),
+            Page::Access => access::access(ui, cx, guild_id),
             Page::Bans => bans(ui, cx, guild_id),
             Page::Channel(c) if cx.view.server_settings_ui.perms_tab => channel_permissions(ui, cx, guild_id, c),
             Page::Channel(c) => channel_overview(ui, cx, guild_id, c),
@@ -705,6 +714,7 @@ fn role_color(r: &GuildRole, pal: &Pal) -> Color32 {
     if r.color == 0 { pal.muted } else { rgb(r.color) }
 }
 
+mod access;
 mod audit_log;
 mod automod;
 mod boost;
@@ -748,6 +758,7 @@ mod tests {
         assert_eq!(Page::from_name("automod"), Some(Page::AutoMod));
         assert_eq!(Page::from_name("applications"), Some(Page::Applications));
         assert_eq!(Page::from_name("audit log"), Some(Page::AuditLog));
+        assert_eq!(Page::from_name("access"), Some(Page::Access));
         assert_eq!(Page::from_name("role-42"), Some(Page::Role(Id(42))));
         assert_eq!(Page::from_name("channel-7"), Some(Page::Channel(Id(7))));
         assert_eq!(Page::from_name("boost"), Some(Page::Boost));
