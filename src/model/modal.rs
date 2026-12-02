@@ -37,6 +37,8 @@ pub struct AppModal {
     /// The interaction's id: the submit names it.
     pub id: Id,
     pub application_id: Id,
+    /// The app's name (`application.name`), empty when the payload has none.
+    pub app_name: String,
     /// The nonce of the interaction it answers.
     pub nonce: Option<String>,
     pub channel_id: Option<Id>,
@@ -107,7 +109,7 @@ impl AppModal {
     /// None when it has no custom id, no id to answer, or nothing to fill in.
     pub fn parse(v: &Value) -> Option<AppModal> {
         let id = id_of(v.get("id")?)?;
-        let application_id = v.get("application_id").and_then(id_of).or_else(|| v.get("application").and_then(|a| a.get("id")).and_then(id_of)).unwrap_or_default();
+        let application_id = v.get("application_id").and_then(id_of).or_else(|| v.get("application").and_then(|a| a.get("id")).and_then(id_of))?;
         let nonce = match v.get("nonce") {
             Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
             Some(Value::Number(n)) => Some(n.to_string()),
@@ -115,7 +117,7 @@ impl AppModal {
         };
         let items: Vec<ModalItem> = v.get("components")?.as_array()?.iter().take(MAX_ITEMS).flat_map(item).collect();
         let custom_id = text(v, "custom_id")?;
-        let m = AppModal { id, application_id, nonce, channel_id: v.get("channel_id").and_then(id_of), title: clipped(text(v, "title").unwrap_or_default(), 45), custom_id, items };
+        let m = AppModal { id, application_id, app_name: clipped(v.get("application").and_then(|a| text(a, "name")).unwrap_or_default(), 80), nonce, channel_id: v.get("channel_id").and_then(id_of), title: clipped(text(v, "title").unwrap_or_default(), 45), custom_id, items };
         let fillable = m.fields().next().is_some();
         fillable.then_some(m)
     }
@@ -155,12 +157,12 @@ fn field(c: &Value, label: String, description: Option<String>, legacy: bool) ->
     let options = |cap: usize| -> Vec<SelectOption> { serde_json::from_value::<Vec<SelectOption>>(c.get("options").cloned().unwrap_or_default()).unwrap_or_default().into_iter().take(cap).collect() };
     let required = c.get("required").and_then(Value::as_bool);
     let mut f = ModalField { kind, custom_id, label, description, legacy, required: required.unwrap_or(true), ..Default::default() };
+    f.placeholder = text(c, "placeholder").map(|p| clipped(p, 150));
     match kind {
         mk::TEXT_INPUT => {
             f.paragraph = c.get("style").and_then(Value::as_u64) == Some(2);
             f.min_len = count(c, "min_length").unwrap_or(0).min(4000);
             f.max_len = count(c, "max_length").filter(|n| *n > 0).unwrap_or(4000).min(4000);
-            f.placeholder = text(c, "placeholder");
             f.value = clipped(c.get("value").and_then(Value::as_str).unwrap_or_default().to_owned(), f.max_len);
         }
         mk::STRING_SELECT => {
@@ -226,7 +228,7 @@ mod tests {
 
     fn modal() -> Value {
         json!({
-            "id": "900", "nonce": "77", "application": {"id": "5"}, "channel_id": "3",
+            "id": "900", "nonce": "77", "application": {"id": "5", "name": "Bugbot"}, "channel_id": "3",
             "title": "Report a bug", "custom_id": "bug",
             "components": [
                 {"type": 10, "content": "Tell us **what** broke"},
@@ -242,7 +244,7 @@ mod tests {
     fn a_form_parses_with_its_labels_and_defaults() {
         let m = AppModal::parse(&modal()).unwrap();
         assert_eq!((m.id, m.application_id, m.channel_id, m.nonce.as_deref()), (Id(900), Id(5), Some(Id(3)), Some("77")));
-        assert_eq!((m.title.as_str(), m.custom_id.as_str()), ("Report a bug", "bug"));
+        assert_eq!((m.title.as_str(), m.custom_id.as_str(), m.app_name.as_str()), ("Report a bug", "bug", "Bugbot"));
         assert_eq!(m.items.len(), 5);
         assert_eq!(m.items[0], ModalItem::Text("Tell us **what** broke".into()));
         let f: Vec<_> = m.fields().collect();
@@ -254,21 +256,33 @@ mod tests {
 
     #[test]
     fn what_cannot_be_filled_in_is_no_form() {
-        assert!(AppModal::parse(&json!({"id": "1", "custom_id": "x", "components": [{"type": 10, "content": "hi"}]})).is_none(), "nothing to fill in");
-        assert!(AppModal::parse(&json!({"id": "1", "components": [{"type": 18, "component": {"type": 4, "custom_id": "a"}}]})).is_none(), "no custom id");
-        assert!(AppModal::parse(&json!({"title": "x", "custom_id": "x", "components": []})).is_none());
+        assert!(AppModal::parse(&json!({"id": "1", "application_id": "5", "custom_id": "x", "components": [{"type": 10, "content": "hi"}]})).is_none(), "nothing to fill in");
+        assert!(AppModal::parse(&json!({"id": "1", "application_id": "5", "components": [{"type": 18, "component": {"type": 4, "custom_id": "a"}}]})).is_none(), "no custom id");
+        assert!(AppModal::parse(&json!({"title": "x", "application_id": "5", "custom_id": "x", "components": []})).is_none());
         assert!(AppModal::parse(&json!("nope")).is_none());
         // A field of a kind not known is skipped, the rest stays.
-        let m = AppModal::parse(&json!({"id": "1", "custom_id": "x", "components": [{"type": 18, "component": {"type": 99, "custom_id": "q"}}, {"type": 18, "component": {"type": 4, "custom_id": "a"}}]})).unwrap();
+        let m = AppModal::parse(&json!({"id": "1", "application_id": "5", "custom_id": "x", "components": [{"type": 18, "component": {"type": 99, "custom_id": "q"}}, {"type": 18, "component": {"type": 4, "custom_id": "a"}}]})).unwrap();
         assert_eq!(m.fields().count(), 1);
+        assert!(AppModal::parse(&json!({"id": "1", "custom_id": "x", "components": [{"type": 18, "component": {"type": 4, "custom_id": "a"}}]})).is_none(), "no app to answer");
         // A radio group needs two options.
-        assert!(AppModal::parse(&json!({"id": "1", "custom_id": "x", "components": [{"type": 18, "component": {"type": 21, "custom_id": "r", "options": [{"label": "A", "value": "a"}]}}]})).is_none());
+        assert!(AppModal::parse(&json!({"id": "1", "application_id": "5", "custom_id": "x", "components": [{"type": 18, "component": {"type": 21, "custom_id": "r", "options": [{"label": "A", "value": "a"}]}}]})).is_none());
+    }
+
+    #[test]
+    fn every_select_keeps_its_placeholder() {
+        let m = AppModal::parse(&json!({"id": "1", "application_id": "5", "custom_id": "x", "components": [
+            {"type": 18, "label": "a", "component": {"type": 3, "custom_id": "s", "placeholder": "Pick an area", "options": [{"label": "A", "value": "a"}]}},
+            {"type": 18, "label": "b", "component": {"type": 6, "custom_id": "r", "placeholder": "Pick a role"}},
+            {"type": 18, "label": "c", "component": {"type": 8, "custom_id": "c", "placeholder": "p".repeat(200)}},
+        ]})).unwrap();
+        let p: Vec<_> = m.fields().map(|f| f.placeholder.clone().unwrap_or_default()).collect();
+        assert_eq!((p[0].as_str(), p[1].as_str(), p[2].chars().count()), ("Pick an area", "Pick a role", 150));
     }
 
     #[test]
     fn at_most_five_pieces_and_the_old_action_row_layout() {
         let rows: Vec<Value> = (0..7).map(|i| json!({"type": 1, "components": [{"type": 4, "custom_id": format!("t{i}"), "label": "L", "style": 1}]})).collect();
-        let m = AppModal::parse(&json!({"id": "1", "custom_id": "x", "title": "y".repeat(80), "components": rows})).unwrap();
+        let m = AppModal::parse(&json!({"id": "1", "application_id": "5", "custom_id": "x", "title": "y".repeat(80), "components": rows})).unwrap();
         assert_eq!(m.fields().count(), MAX_ITEMS);
         assert!(m.fields().all(|f| f.legacy && f.required));
         assert_eq!(m.title.chars().count(), 45);
@@ -276,7 +290,7 @@ mod tests {
 
     #[test]
     fn selects_checkboxes_and_files_take_their_bounds() {
-        let m = AppModal::parse(&json!({"id": "1", "custom_id": "x", "components": [
+        let m = AppModal::parse(&json!({"id": "1", "application_id": "5", "custom_id": "x", "components": [
             {"type": 18, "label": "a", "component": {"type": 5, "custom_id": "u", "min_values": 0, "max_values": 3, "required": false, "default_values": [{"id": "42", "type": "user"}]}},
             {"type": 18, "label": "b", "component": {"type": 22, "custom_id": "g", "min_values": 2, "options": [{"label": "A", "value": "a"}, {"label": "B", "value": "b"}, {"label": "C", "value": "c"}]}},
             {"type": 18, "label": "c", "component": {"type": 23, "custom_id": "c", "default": true}},
