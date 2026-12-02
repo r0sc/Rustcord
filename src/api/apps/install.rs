@@ -41,6 +41,17 @@ pub fn install_url(app: &PublicApp) -> Option<Url> {
     Some(url)
 }
 
+/// The app's page on Discord's website (its listing and reviews), for the profile's Store button: only for a
+/// public app. Opening it is the user's click.
+pub fn store_url(app: &PublicApp) -> Option<Url> {
+    if app.bot_public == Some(false) {
+        return None;
+    }
+    let mut url = Url::parse("https://discord.com/application-directory/").ok()?;
+    url.path_segments_mut().ok()?.pop_if_empty().push(&app.id.to_string());
+    Some(url)
+}
+
 /// How much of a kind of data the app may read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
@@ -113,6 +124,12 @@ mod tests {
         assert!(!odd.as_str().contains("permissions"), "{odd}");
         let numeric = install_url(&app(r#"{"id":"7","install_params":{"scopes":null,"permissions":8}}"#)).unwrap();
         assert!(numeric.as_str().ends_with("scope=bot+applications.commands&permissions=8"), "{numeric}");
+    }
+
+    #[test]
+    fn the_store_page_is_the_apps_listing_and_only_for_a_public_app() {
+        assert_eq!(store_url(&app(r#"{"id":"7"}"#)).unwrap().as_str(), "https://discord.com/application-directory/7");
+        assert!(store_url(&app(r#"{"id":"7","bot_public":false}"#)).is_none());
     }
 
     #[test]

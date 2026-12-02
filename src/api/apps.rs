@@ -15,7 +15,7 @@ mod commands;
 mod install;
 mod interactions;
 mod options;
-pub use install::{data_access, install_url};
+pub use install::{data_access, install_url, store_url};
 pub use authorize::{parse_link, AuthLink, Grant, GrantSlot, Preview, PreviewSlot, GUILD_INSTALL, USER_INSTALL};
 pub use commands::{CommandIndex, IndexApp, IndexScope, Slash};
 pub use interactions::{kind as option_kind, OptionValue, RunCommand};

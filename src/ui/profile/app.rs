@@ -5,7 +5,7 @@
 //! Test hook `RUSTCORD_APP_DEMO=1` (offline only): a fixture app answers for every bot.
 
 use super::{section, Pal, UiCx};
-use crate::api::apps::{data_access, install_url, PublicApp};
+use crate::api::apps::{data_access, install_url, store_url, PublicApp};
 use crate::backend::{AppInfoSlot, Command};
 use crate::model::User;
 use crate::ui::markdown::link_guard;
@@ -65,25 +65,33 @@ pub(super) fn show(ui: &mut Ui, cx: &mut UiCx<'_>, pal: &Pal, user: &User) {
         section(ui, pal, "About this app");
         ui.label(RichText::new(clip(text)).size(pal.ui()).color(pal.text));
     }
-    if let Some(url) = install_url(app) {
-        ui.add_space(8.0);
-        // The app's own install page is another host: say so, and ask first like any other outside link.
-        let host = url.host_str().unwrap_or_default().to_owned();
-        let own = host == "discord.com";
-        let tip = if own { "Pick a server for this app and see what it asks for".to_owned() } else { format!("Opens {host}, the app's own page for adding it") };
-        let add = button(ui, pal, Btn::Secondary, "Add app", true).on_hover_text(tip);
-        if add.clicked() {
-            if own || link_guard::trusted(&cx.settings.trusted_domains, url.as_str()) {
-                // Discord's own add link opens the authorize screen here; the app's own page opens in the browser.
-                if !(own && crate::ui::app_authorize::open_link(ui.ctx(), url.as_str())) {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(url.as_str()));
+    // Add app and Store side by side, each a click that opens something.
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        if let Some(url) = install_url(app) {
+            // The app's own install page is another host: say so, and ask first like any other outside link.
+            let host = url.host_str().unwrap_or_default().to_owned();
+            let own = host == "discord.com";
+            let tip = if own { "Pick a server for this app and see what it asks for".to_owned() } else { format!("Opens {host}, the app's own page for adding it") };
+            if button(ui, pal, Btn::Secondary, "Add app", true).on_hover_text(tip).clicked() {
+                if own || link_guard::trusted(&cx.settings.trusted_domains, url.as_str()) {
+                    // Discord's own add link opens the authorize screen here; the app's own page opens in the browser.
+                    if !(own && crate::ui::app_authorize::open_link(ui.ctx(), url.as_str())) {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(url.as_str()));
+                    }
+                } else {
+                    link_guard::ask(ui.ctx(), url.as_str());
                 }
-            } else {
-                link_guard::ask(ui.ctx(), url.as_str());
             }
         }
-        link_guard::dialog(ui.ctx(), cx);
-    }
+        if let Some(url) = store_url(app) {
+            // Discord's own page in the browser: the app's listing.
+            if button(ui, pal, Btn::Secondary, "Store", true).on_hover_text("Opens the app's page on Discord's website").clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url.as_str()));
+            }
+        }
+    });
+    link_guard::dialog(ui.ctx(), cx);
     if let Some(access) = data_access(app) {
         section(ui, pal, "Data access");
         for line in access.lines() {
