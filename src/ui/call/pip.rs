@@ -1,0 +1,227 @@
+//! Picture-in-picture: leaving the call view while a person's video or a watched stream was on keeps
+//! it as a small view over the app. It reuses the video the call view already paints (`paint_video`:
+//! the same frame slots and textures, no new capture, no new subscription) and is an in-window egui
+//! Area: dragged by its picture, kept inside the window, a click returns to the call, the x closes it
+//! until the call view is opened again. It repaints only when a new frame arrives; at rest it costs
+//! no frames. Test hook: `RUSTCORD_CALL_DEMO=people,video,pip` (with `RUSTCORD_OPEN=voice:<id>,channel:<text id>`).
+
+use super::{paint_video_plain, FG};
+use crate::model::Id;
+use crate::ui::{icons, messages, motion, UiCx};
+use crate::voice::video::stream::parse_stream_key;
+use crate::voice::video::VideoKey;
+use egui::{pos2, vec2, Color32, CursorIcon, FontId, LayerId, Order, Pos2, Rect, Role, Sense, Stroke, StrokeKind, Vec2, WidgetInfo};
+use std::collections::HashSet;
+
+const SIZE: Vec2 = vec2(256.0, 144.0);
+/// Distance kept from the window's edges, and the top below the title bar.
+const MARGIN: f32 = 8.0;
+const TOP: f32 = 48.0;
+/// The default spot: the bottom right, above the composer.
+const HOME: Vec2 = vec2(16.0, 88.0);
+const CLOSE: f32 = 24.0;
+
+#[derive(Default)]
+pub(super) struct Pip {
+    /// The video shown: the one the call view showed last (a stream before a camera).
+    key: Option<VideoKey>,
+    /// The x was clicked: hidden until the call view is open again.
+    closed: bool,
+    /// Where it was dragged to.
+    pos: Option<Pos2>,
+    /// While dragged: where the pointer holds it.
+    grab: Option<Vec2>,
+}
+
+impl Pip {
+    /// The stream key it keeps watched while the call view is closed.
+    pub(super) fn stream(&self) -> Option<&str> {
+        match &self.key {
+            Some(VideoKey::Stream(k)) => Some(k),
+            _ => None,
+        }
+    }
+
+    /// Once per frame from `sync`. `want`: the videos painted in the last pass; with the call view open
+    /// the one to keep is chosen from them, with it closed the choice stays while its source lives.
+    pub(super) fn track(&mut self, open: bool, in_call: bool, want: &HashSet<VideoKey>, me: Option<Id>, alive: impl Fn(&VideoKey) -> bool) {
+        if !in_call {
+            *self = Pip { pos: self.pos, ..Pip::default() };
+        } else if open {
+            self.closed = false;
+            self.key = pick(self.key.as_ref(), want, |k| mine(k, me));
+        } else if self.key.as_ref().is_some_and(|k| !alive(k)) {
+            self.key = None;
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn key(&self) -> Option<&VideoKey> {
+        self.key.as_ref()
+    }
+
+    /// Test hook: the view shows `key` as if the call view had shown it.
+    pub(super) fn demo(&mut self, key: VideoKey) {
+        self.key = Some(key);
+    }
+}
+
+/// My own camera and share preview are never kept: a view of myself would be no reason to leave.
+fn mine(key: &VideoKey, me: Option<Id>) -> bool {
+    match key {
+        VideoKey::User(u) => Some(*u) == me,
+        VideoKey::Stream(k) => parse_stream_key(k).is_some_and(|(_, _, owner)| Some(owner) == me),
+        VideoKey::Media(_) => true,
+    }
+}
+
+/// The current choice while it is still painted, else a stream, else a camera (the same one every pass).
+fn pick(current: Option<&VideoKey>, want: &HashSet<VideoKey>, mine: impl Fn(&VideoKey) -> bool) -> Option<VideoKey> {
+    if let Some(k) = current.filter(|k| want.contains(k) && !mine(k)) {
+        return Some(k.clone());
+    }
+    let mut keys: Vec<&VideoKey> = want.iter().filter(|k| !mine(k)).collect();
+    keys.sort_by_key(|k| (!matches!(k, VideoKey::Stream(_)), format!("{k:?}")));
+    keys.first().map(|&k| k.clone())
+}
+
+/// `pos` kept inside `window` (below the title bar).
+fn clamp(pos: Pos2, window: Rect) -> Pos2 {
+    let max = (window.right_bottom() - SIZE - Vec2::splat(MARGIN)).max(pos2(window.left() + MARGIN, window.top() + TOP));
+    pos2(pos.x.clamp(window.left() + MARGIN, max.x), pos.y.clamp(window.top() + TOP, max.y))
+}
+
+/// Drawn every pass from `main_layout`; nothing unless I am in a call, the call view is not open and a
+/// video was kept.
+pub(in crate::ui) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
+    let Some(ch) = cx.state.voice.channel_id else { return };
+    let ui_state = &cx.view.call_ui;
+    let Some(key) = ui_state.pip.key.clone().filter(|_| !ui_state.pip.closed && !super::is_open(cx.state) && ui_state.frames.is_some()) else { return };
+    let window = ctx.content_rect();
+    let pip = &mut cx.view.call_ui.pip;
+    // While held, the picture follows the pointer this very pass.
+    if let (Some(grab), Some(p)) = (pip.grab, ctx.pointer_latest_pos()) {
+        pip.pos = Some(p - grab);
+    }
+    let pos = clamp(pip.pos.unwrap_or(window.right_bottom() - SIZE - HOME), window);
+    let owner = match &key {
+        VideoKey::Stream(k) => parse_stream_key(k).map(|(_, _, o)| o),
+        VideoKey::User(u) => Some(*u),
+        VideoKey::Media(_) => None,
+    };
+    let name = owner.and_then(|o| cx.state.users.get(&o)).map_or_else(|| "Call".to_owned(), |u| u.display_name().to_owned());
+    let stream = matches!(key, VideoKey::Stream(_));
+    let pal = messages::Pal::new(cx.theme);
+    let id = egui::Id::unique("rc_call_pip");
+    let fade = motion::opened(ctx, LayerId::new(Order::Middle, id), motion::FAST);
+    let (mut back, mut close) = (false, false);
+    let mut held = None;
+    egui::Area::new(id).order(Order::Middle).fixed_pos(pos).show(ctx, |ui| {
+        ui.multiply_opacity(fade);
+        let (rect, resp) = ui.allocate_exact_size(SIZE, Sense::click_and_drag());
+        resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Back to the call"));
+        let x = Rect::from_min_size(pos2(rect.right() - CLOSE - 6.0, rect.top() + 6.0), Vec2::splat(CLOSE));
+        let xr = ui.interact(x, id.with("close"), Sense::click());
+        xr.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Close the small video"));
+        let hot = resp.hovered() || xr.hovered() || resp.has_focus() || xr.has_focus() || resp.dragged();
+        let p = ui.painter();
+        p.rect_filled(rect, 8, Color32::BLACK);
+        paint_video_plain(p, &mut cx.view.call_ui, &key, rect);
+        p.rect_stroke(rect, 8, Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Inside);
+        // The name, bottom left, on a dark pill.
+        let galley = p.layout_no_wrap(name.clone(), FontId::proportional(pal.meta()), FG);
+        let pill = Rect::from_min_size(pos2(rect.left() + 8.0, rect.bottom() - 8.0 - galley.size().y - 8.0), galley.size() + vec2(16.0, 8.0));
+        p.rect_filled(pill, 4, Color32::from_black_alpha(160));
+        p.galley(pill.min + vec2(8.0, 4.0), galley, FG);
+        if stream {
+            let live = p.layout_no_wrap("Live".into(), FontId::proportional(pal.meta()), FG);
+            let tag = Rect::from_min_size(pos2(rect.left() + 8.0, rect.top() + 8.0), live.size() + vec2(12.0, 6.0));
+            p.rect_filled(tag, 4, crate::theme::Tokens::new(&cx.theme.colors).danger_fill);
+            p.galley(tag.min + vec2(6.0, 3.0), live, FG);
+        }
+        if hot {
+            // Hover: the picture dims and says what a click does; the x appears.
+            p.rect_filled(rect, 8, Color32::from_black_alpha(90));
+            let say = p.layout_no_wrap("Back to call".into(), FontId::proportional(pal.ui()), FG);
+            p.galley(rect.center() - say.size() / 2.0 + vec2(10.0, 0.0), say.clone(), FG);
+            icons::paint(p, icons::Icon::Expand, Rect::from_center_size(rect.center() - vec2(say.size().x / 2.0 + 2.0, 0.0), Vec2::splat(18.0)), FG, Color32::TRANSPARENT);
+            p.circle_filled(x.center(), CLOSE / 2.0, if xr.hovered() { Color32::from_black_alpha(220) } else { Color32::from_black_alpha(150) });
+            icons::paint(p, icons::Icon::Close, Rect::from_center_size(x.center(), Vec2::splat(14.0)), FG, Color32::TRANSPARENT);
+        }
+        if resp.has_focus() {
+            messages::focus_ring(ui, &pal, rect, 8.0);
+        }
+        resp.clone().on_hover_cursor(if resp.dragged() { CursorIcon::Grabbing } else { CursorIcon::PointingHand });
+        xr.clone().on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Close");
+        if resp.drag_started() {
+            held = ctx.pointer_latest_pos().map(|p| Some(p - rect.min));
+        } else if !resp.dragged() {
+            held = Some(None);
+        }
+        close = xr.clicked();
+        back = resp.clicked() && !close;
+    });
+    let pip = &mut cx.view.call_ui.pip;
+    if let Some(h) = held {
+        pip.grab = h;
+    }
+    if close {
+        pip.closed = true;
+    } else if back {
+        cx.state.select_channel(ch);
+        cx.view.settings_open = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set(keys: &[VideoKey]) -> HashSet<VideoKey> {
+        keys.iter().cloned().collect()
+    }
+
+    #[test]
+    fn a_stream_is_kept_before_a_camera_and_never_my_own() {
+        let me = Some(Id(1));
+        let stream = VideoKey::Stream("guild:5:6:7".into());
+        let mine_share = VideoKey::Stream("guild:5:6:1".into());
+        let want = set(&[VideoKey::User(Id(1)), VideoKey::User(Id(2)), mine_share, stream.clone()]);
+        assert_eq!(pick(None, &want, |k| mine(k, me)), Some(stream.clone()));
+        assert_eq!(pick(None, &set(&[VideoKey::User(Id(1)), VideoKey::User(Id(3)), VideoKey::User(Id(2))]), |k| mine(k, me)), Some(VideoKey::User(Id(2))));
+        assert_eq!(pick(None, &set(&[VideoKey::User(Id(1))]), |k| mine(k, me)), None);
+        // The choice stays while it is painted.
+        assert_eq!(pick(Some(&VideoKey::User(Id(2))), &want, |k| mine(k, me)), Some(VideoKey::User(Id(2))));
+        assert_eq!(pick(Some(&VideoKey::User(Id(9))), &want, |k| mine(k, me)), Some(stream));
+    }
+
+    #[test]
+    fn the_choice_lives_with_the_call_and_its_source() {
+        let mut p = Pip::default();
+        let cam = VideoKey::User(Id(2));
+        p.track(true, true, &set(std::slice::from_ref(&cam)), Some(Id(1)), |_| true);
+        assert_eq!(p.key(), Some(&cam));
+        p.closed = true;
+        p.track(false, true, &set(&[]), Some(Id(1)), |_| true);
+        assert_eq!(p.key(), Some(&cam), "kept while the call view is closed");
+        assert!(p.closed);
+        p.track(true, true, &set(std::slice::from_ref(&cam)), Some(Id(1)), |_| true);
+        assert!(!p.closed, "the call view opening brings it back");
+        p.track(false, true, &set(&[]), Some(Id(1)), |_| false);
+        assert_eq!(p.key(), None, "the camera went off");
+        p.demo(cam);
+        p.pos = Some(pos2(5.0, 5.0));
+        p.track(false, false, &set(&[]), None, |_| true);
+        assert_eq!((p.key(), p.pos), (None, Some(pos2(5.0, 5.0))), "the call ended; the spot is remembered");
+    }
+
+    #[test]
+    fn it_stays_inside_the_window() {
+        let w = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 800.0));
+        assert_eq!(clamp(pos2(-50.0, -50.0), w), pos2(MARGIN, TOP));
+        let p = clamp(pos2(5000.0, 5000.0), w);
+        assert_eq!((p.x + SIZE.x + MARGIN, p.y + SIZE.y + MARGIN), (1280.0, 800.0));
+        let tiny = Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 100.0));
+        assert_eq!(clamp(pos2(50.0, 50.0), tiny), pos2(MARGIN, TOP), "a window smaller than the view still has a position");
+    }
+}

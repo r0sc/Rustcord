@@ -1345,6 +1345,7 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
     requests::sync(cx.state, cx.view);
     threads::track(cx, ui.ctx().pixels_per_point());
     call::demo(cx);
+    call::pip_view(ui.ctx(), cx);
     let c = cx.theme.colors.clone();
     // Panel backgrounds: the theme colours, or overlays over the window gradient.
     let fill = cx.theme.panel_fills();

@@ -150,6 +150,8 @@ pub(in crate::ui) fn demo(cx: &mut UiCx<'_>) {
                 }
             }
             "focus" => cx.view.call_ui.focus = tiles(cx, ch).first().map(|t| t.key.clone()),
+            // The small video: the third person's stream is kept, as if the call view had shown it (with `video`).
+            "pip" => cx.view.call_ui.pip.demo(VideoKey::Stream(stream_key(guild_id, ch, others.get(2).copied().unwrap_or(me)))),
             "chat" => cx.view.call_ui.chat = true,
             "verify" => crate::voice::dave::demo_peers(me, &others),
             // The "Always preview video" dialog with a synthetic picture (no camera is opened).

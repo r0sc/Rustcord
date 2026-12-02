@@ -16,6 +16,7 @@
 
 pub(in crate::ui) mod menus;
 mod demo;
+mod pip;
 mod preview;
 mod previews;
 pub(in crate::ui) mod activity;
@@ -27,6 +28,7 @@ use tile::{arrives, tile};
 pub(in crate::ui) mod stage_page;
 pub(in crate::ui) mod soundboard;
 pub(in crate::ui) use demo::{demo, demo_wants};
+pub(in crate::ui) use pip::show as pip_view;
 use demo::demo_speak;
 
 use super::dm_call::PULSE_S;
@@ -128,6 +130,8 @@ pub struct CallUi {
     stage: stage_page::Ui,
     /// The silence notice (`silent`).
     silence: crate::state::voice::SilenceWatch,
+    /// The small video kept when the call view is left (`pip.rs`).
+    pip: pip::Pip,
 }
 
 /// The connected (or joining) voice channel is the open channel: `main_layout` shows the call.
@@ -188,6 +192,8 @@ pub fn sync(view: &mut ViewState, state: &mut AppState, cmd: &CommandSender, fra
     let ui = &mut view.call_ui;
     ui.frames.get_or_insert_with(|| frames.clone());
     let mut want = std::mem::take(&mut ui.want);
+    let remote = &state.voice.video.remote;
+    ui.pip.track(is_open(state), state.voice.channel_id.is_some(), &want, state.me.as_ref().map(|u| u.id), |k| remote.contains_key(k));
     // The overlay only keeps decoded what the call view already shows: never a new subscription, never a camera I switched off.
     let off = |k: &VideoKey| matches!(k, VideoKey::User(u) if ui.video_off.contains(u));
     want.extend(OVERLAY_VIDEOS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|k| ui.visible.contains(k) && !off(k)).cloned());
@@ -218,8 +224,10 @@ pub fn sync(view: &mut ViewState, state: &mut AppState, cmd: &CommandSender, fra
             ui.silence = Default::default();
             ui.stage = Default::default();
         }
+        // The small video keeps its stream; every other watch ends.
         Some(_) if !is_open(state) => {
-            for (stream_key, _) in ui.watching.drain() {
+            let keep = ui.pip.stream().map(str::to_owned);
+            for (stream_key, _) in ui.watching.extract_if(|k, _| keep.as_deref() != Some(k.as_str())) {
                 cmd.send(video(VideoCommand::StopWatching { stream_key }));
             }
         }
@@ -253,6 +261,15 @@ fn streaming(state: &AppState, ch: Id, key: &str) -> bool {
 /// False (nothing painted) before its first frame, or when 4 remote videos are already shown
 /// (`mine` = my camera / share preview, which does not count).
 pub(super) fn paint_video(p: &egui::Painter, call: &mut CallUi, key: &VideoKey, rect: Rect, mine: bool) -> bool {
+    paint_video_as(p, call, key, rect, mine, !mine)
+}
+
+/// The small video: someone else's picture as it arrives, never zoomed like the call view's tile.
+pub(super) fn paint_video_plain(p: &egui::Painter, call: &mut CallUi, key: &VideoKey, rect: Rect) -> bool {
+    paint_video_as(p, call, key, rect, false, false)
+}
+
+fn paint_video_as(p: &egui::Painter, call: &mut CallUi, key: &VideoKey, rect: Rect, mine: bool, zoomable: bool) -> bool {
     let Some(frames) = call.frames.clone() else { return false };
     if !call.want.contains(key) {
         if !mine && call.remote >= MAX_REMOTE_VIDEOS {
@@ -277,7 +294,7 @@ pub(super) fn paint_video(p: &egui::Painter, call: &mut CallUi, key: &VideoKey, 
         }
     }
     // A zoomed stream (never my own preview): the part of the enlarged picture inside the tile.
-    let zoom = if mine { None } else { zoom::shown(call, p.ctx(), key) };
+    let zoom = if zoomable { zoom::shown(call, p.ctx(), key) } else { None };
     let Some((_, tex)) = call.textures.get(key) else { return false };
     p.rect_filled(rect, 8, Color32::BLACK);
     let fitted = fit(rect, tex.size_vec2());
