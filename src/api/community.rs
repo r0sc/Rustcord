@@ -23,6 +23,8 @@ mod guide;
 pub use guide::{Guide, GuideItem, WelcomeMessage};
 mod onboarding;
 pub use onboarding::{Choice, Onboarding, Prompt, answer_problem, answers_body};
+mod profile;
+pub use profile::{MAX_DESCRIPTION, MAX_GAMES, MAX_LABEL, MAX_TRAITS, Profile, ProfilePatch, Trait, valid_hex};
 mod safety;
 pub use safety::{Pause, RAID_ALERTS_OFF};
 mod stage;

@@ -42,6 +42,8 @@ pub enum Page {
     Overview,
     /// Boost level, count and perks: open to every member.
     Boost,
+    /// The card people see when they find the server: description, colour, traits, games.
+    Profile,
     Roles,
     Emoji,
     Stickers,
@@ -72,7 +74,7 @@ pub enum Page {
 
 impl Page {
     /// Nav groups: the server's own pages, then User Management.
-    const SERVER: [Page; 8] = [Page::Overview, Page::Boost, Page::Roles, Page::Emoji, Page::Stickers, Page::Soundboard, Page::Widget, Page::Template];
+    const SERVER: [Page; 9] = [Page::Overview, Page::Boost, Page::Profile, Page::Roles, Page::Emoji, Page::Stickers, Page::Soundboard, Page::Widget, Page::Template];
     const PEOPLE: [Page; 4] = [Page::Members, Page::Applications, Page::Invites, Page::Bans];
     const MODERATION: [Page; 2] = [Page::Safety, Page::AutoMod];
     const APPS: [Page; 2] = [Page::Integrations, Page::Webhooks];
@@ -81,6 +83,7 @@ impl Page {
         match self {
             Page::Overview | Page::Channel(_) => "Overview",
             Page::Boost => "Server boost",
+            Page::Profile => "Server profile",
             Page::Roles | Page::Role(_) => "Roles",
             Page::Emoji => "Emoji",
             Page::Stickers => "Stickers",
@@ -103,6 +106,7 @@ impl Page {
         match self {
             Page::Overview | Page::Channel(_) => Icon::Gear,
             Page::Boost => Icon::Boost,
+            Page::Profile => Icon::IdCard,
             Page::Roles | Page::Role(_) => Icon::Shield,
             Page::Emoji => Icon::Smile,
             Page::Stickers => Icon::Star,
@@ -120,7 +124,7 @@ impl Page {
         }
     }
 
-    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, boost, roles, emoji, stickers, soundboard, widget, template, integrations, webhooks, members, applications, invites, bans, safety, automod,
+    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, boost, profile, roles, emoji, stickers, soundboard, widget, template, integrations, webhooks, members, applications, invites, bans, safety, automod,
     /// `role-<id>` (Edit Role), `channel-<id>` (Edit Channel).
     pub fn from_name(name: &str) -> Option<Page> {
         let id = |prefix: &str| name.strip_prefix(prefix)?.parse().ok().map(Id);
@@ -136,6 +140,7 @@ impl Page {
         match self {
             Page::Overview | Page::Safety => ok(AccountCommand::UpdateGuild { guild_id, patch: GuildPatch::default() }),
             Page::Boost => state.guild(guild_id).is_some(),
+            Page::Profile => profile::allowed(state, guild_id).is_ok(),
             Page::Roles | Page::Role(_) => ok(AccountCommand::CreateRole { guild_id, role: RolePatch::default() }),
             Page::Emoji => ok(AccountCommand::UploadEmoji { guild_id, name: String::new(), path: PathBuf::new() }),
             Page::Stickers => ok(AccountCommand::UploadSticker { guild_id, name: String::new(), description: String::new(), tags: String::new(), path: PathBuf::new() }),
@@ -199,6 +204,8 @@ pub struct ServerSettingsUi {
     webhook: webhooks::Draft,
     /// AutoMod: the rule being made or changed.
     automod: automod::Draft,
+    /// Server profile: the edits and the profile as read.
+    profile: profile::State,
     /// Safety setup: the pause lengths picked and the request on its way.
     safety: safety::State,
     /// Applications: the list's filter and the decline reason being typed.
@@ -307,6 +314,7 @@ fn enter(cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
             }
         }
         Page::Overview | Page::Safety => fetch_config(cx, guild_id),
+        Page::Profile => profile::fetch(cx, guild_id),
         Page::Stickers => stickers::fetch(cx, guild_id),
         Page::Soundboard => soundboard::fetch(cx, guild_id),
         Page::Emoji => fetch_emoji_roles(cx, guild_id),
@@ -479,6 +487,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
                 safety::actions(ui, cx, guild_id);
             }
             Page::Boost => boost::boost(ui, cx, guild_id),
+            Page::Profile => profile::profile(ui, cx, guild_id),
             Page::Roles => roles(ui, cx, guild_id),
             Page::Role(r) => role_editor(ui, cx, guild_id, r),
             Page::Emoji => emoji(ui, cx, guild_id),
@@ -689,6 +698,7 @@ mod channel;
 mod integrations;
 mod members;
 mod overview;
+mod profile;
 mod roles;
 mod safety;
 mod soundboard;

@@ -5,7 +5,7 @@
 //! written into a shared slot the UI keeps; the backend then wakes the UI for one pass.
 
 use super::*;
-use crate::api::community::{EventDraft, ModMember, Pause};
+use crate::api::community::{EventDraft, ModMember, Pause, Profile, ProfilePatch};
 use crate::model::{GatewayEvent, Member, ScheduledEvent, event_status, perm};
 use crate::state::AppState;
 use std::sync::{Mutex, PoisonError};
@@ -32,6 +32,9 @@ pub enum VoiceChange {
 
 /// How a request the UI waits on ended: None while it runs.
 pub type Reply = Arc<Mutex<Option<Result<(), String>>>>;
+
+/// The server profile the editor shows: the backend fills it, the UI reads it every pass.
+pub type ProfileSlot = Arc<Mutex<Fetch<Profile>>>;
 
 /// A part of the Mod View that is still loading, arrived, or failed.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -100,6 +103,10 @@ pub enum CommunityCommand {
     /// Pause or resume invites and DMs between members (a click on a Security actions button);
     /// both pauses go out so the one not clicked keeps its end. `reply` says how it ended.
     Incident { guild_id: Id, invites: Pause, dms: Pause, reply: Reply },
+    /// Load the server's own profile for the editor (opening the page).
+    ProfileGet { guild_id: Id, slot: ProfileSlot },
+    /// Save the changed fields of the server's profile (a click on Save changes).
+    ProfileSave { guild_id: Id, patch: Box<ProfilePatch>, reply: Reply },
     /// Raid alerts on or off (a click on the switch): `features` is the server's own list, which
     /// goes back with the one entry changed.
     RaidAlerts { guild_id: Id, on: bool, features: Vec<String>, reply: Reply },
@@ -206,6 +213,22 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
             EventChange::End => rest(session, sink, move |api| async move { api.set_event_status(guild_id, event_id, event_status::COMPLETED).await }, failed("Could not end the event")),
             EventChange::Cancel => rest(session, sink, move |api| async move { api.cancel_event(guild_id, event_id).await }, failed("Could not cancel the event")),
         },
+        C::ProfileGet { guild_id, slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.edit_profile(guild_id).await }, move |r| {
+                put(&slot, |v| *v = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::ProfileSave { guild_id, patch, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.save_profile(guild_id, &patch).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r));
+                wake.wake();
+                None
+            });
+        }
         C::RaidAlerts { guild_id, on, features, reply } => {
             let wake = sink.clone();
             rest(session, sink, move |api| async move { api.raid_alerts(guild_id, &features, on).await }, move |r| {
@@ -378,7 +401,7 @@ impl CommunityCommand {
                 ok(have & perm::MANAGE_CHANNELS != 0, CHANNELS)
             }
             C::ModView { guild_id, .. } => can_mod_view(s, *guild_id),
-            C::Incident { guild_id, .. } | C::RaidAlerts { guild_id, .. } | C::AlertsChannel { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::MANAGE_GUILD != 0, MANAGE_SERVER),
+            C::Incident { guild_id, .. } | C::ProfileGet { guild_id, .. } | C::ProfileSave { guild_id, .. } | C::RaidAlerts { guild_id, .. } | C::AlertsChannel { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::MANAGE_GUILD != 0, MANAGE_SERVER),
             C::SaveEvent { guild_id, old, .. } => events::can_save(s, *guild_id, old.as_ref().map(|e| e.id)),
             C::ChangeEvent { guild_id, event_id, .. } => events::can_save(s, *guild_id, Some(*event_id)),
             C::Stage { channel_id, action, .. } => action.check(s, *channel_id),
