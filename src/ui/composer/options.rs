@@ -268,7 +268,7 @@ fn file_field(ui: &mut egui::Ui, pal: &Pal, o: &CommandOption, e: &mut Entry, li
             let r = button(ui, pal, Btn::Secondary, "Choose file", true).on_hover_text(format!("Pick a file, up to {}", super::human_size(limit)));
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &o.shown));
             if r.clicked()
-                && let Some(path) = rfd::FileDialog::new().set_title("Choose a file").pick_file()
+                && let Some(path) = pick_file(o)
             {
                 let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
                 if !name.is_empty() {
@@ -277,7 +277,8 @@ fn file_field(ui: &mut egui::Ui, pal: &Pal, o: &CommandOption, e: &mut Entry, li
             }
             return;
         };
-        let size = std::fs::metadata(&path).map_or(0, |m| m.len());
+        // Read once per picked file, not on every frame (a slow network path would stall the UI).
+        let size = ui.data_mut(|d| *d.get_temp_mut_or_insert_with(ui.id().with(("file-size", &path)), || std::fs::metadata(&path).map_or(0, |m| m.len())));
         if vector_button(ui, pal, crate::ui::icons::Icon::Close, "Remove the file", 24.0, false, pal.text).clicked() {
             *e = Entry::default();
         }
@@ -286,6 +287,16 @@ fn file_field(ui: &mut egui::Ui, pal: &Pal, o: &CommandOption, e: &mut Entry, li
     })
     .response
     .rect
+}
+
+/// The file dialog, narrowed to what the option takes.
+fn pick_file(o: &CommandOption) -> Option<std::path::PathBuf> {
+    let mut d = rfd::FileDialog::new().set_title("Choose a file");
+    let exts = o.file_exts();
+    if !exts.is_empty() {
+        d = d.add_filter("Allowed files", &exts);
+    }
+    d.pick_file()
 }
 
 /// The files of a command's file options, in option order. Each such value (a path until now)

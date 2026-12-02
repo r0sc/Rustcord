@@ -41,9 +41,48 @@ pub struct CommandOption {
     pub channel_types: Vec<u8>,
     /// The app suggests values while I type (`POST /interactions` type 4).
     pub autocomplete: bool,
+    /// What an attachment option takes: `image`, `video`, `audio` or dot-prefixed extensions; empty = any.
+    pub file_types: Vec<String>,
 }
 
+const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "apng"];
+const VIDEO_EXT: &[&str] = &["mp4", "mov", "webm", "mkv", "avi", "m4v"];
+const AUDIO_EXT: &[&str] = &["mp3", "ogg", "wav", "flac", "m4a", "opus", "aac"];
+
 impl CommandOption {
+    /// The extensions (lowercase, no dot) an attachment option takes; empty = any file.
+    pub fn file_exts(&self) -> Vec<String> {
+        self.file_types
+            .iter()
+            .flat_map(|t| match t.as_str() {
+                "image" => IMAGE_EXT.iter().map(|s| (*s).to_owned()).collect(),
+                "video" => VIDEO_EXT.iter().map(|s| (*s).to_owned()).collect(),
+                "audio" => AUDIO_EXT.iter().map(|s| (*s).to_owned()).collect(),
+                other => vec![other.trim_start_matches('.').to_lowercase()],
+            })
+            .collect()
+    }
+
+    /// Words for a path whose extension the option does not take.
+    fn file_type_error(&self, path: &str) -> Option<String> {
+        let exts = self.file_exts();
+        let ext = std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if exts.is_empty() || exts.contains(&ext) {
+            return None;
+        }
+        let kinds: Vec<String> = self
+            .file_types
+            .iter()
+            .map(|t| match t.as_str() {
+                "image" => "images".to_owned(),
+                "video" => "videos".to_owned(),
+                "audio" => "audio files".to_owned(),
+                other => other.to_owned(),
+            })
+            .collect();
+        Some(format!("This command takes {}", kinds.join(", ")))
+    }
+
     /// Members, roles, channels: the value is an id the user picks by name.
     pub fn picks_object(&self) -> bool {
         matches!(self.kind, kind::USER | kind::CHANNEL | kind::ROLE | kind::MENTIONABLE)
@@ -92,6 +131,7 @@ pub fn option_of(v: &Value) -> Option<CommandOption> {
         max_length: count(v, "max_length"),
         channel_types: v.get("channel_types").and_then(Value::as_array).into_iter().flatten().filter_map(|t| t.as_u64().map(|t| t as u8)).collect(),
         autocomplete: v.get("autocomplete").and_then(Value::as_bool) == Some(true),
+        file_types: v.get("file_types").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).filter(|t| !t.is_empty()).map(str::to_owned).take(10).collect(),
     })
 }
 
@@ -184,7 +224,7 @@ pub fn check(o: &CommandOption, e: &Entry, channel_kind: &dyn Fn(Id) -> Option<u
             Ok(Some(Value::String(id.0.to_string())))
         }
         kind::ATTACHMENT => match e.picked.as_ref().and_then(Value::as_str) {
-            Some(path) if !path.is_empty() => Ok(Some(Value::String(path.to_owned()))),
+            Some(path) if !path.is_empty() => o.file_type_error(path).map_or_else(|| Ok(Some(Value::String(path.to_owned()))), Err),
             _ => Err("Choose a file".into()),
         },
         _ => Err("Not supported".into()),
@@ -214,6 +254,19 @@ mod tests {
 
     fn opt(kind: u8) -> CommandOption {
         CommandOption { name: "x".into(), shown: "x".into(), kind, ..Default::default() }
+    }
+
+    #[test]
+    fn file_types_filter_attachments() {
+        let o = option_of(&json!({"type": 11, "name": "pic", "file_types": ["image", ".TXT"]})).unwrap();
+        assert_eq!(o.file_types, ["image", ".TXT"]);
+        let pick = |p: &str| check(&o, &Entry { text: "f".into(), picked: Some(json!(p)) }, &none);
+        assert!(pick("/a/b.PNG").is_ok());
+        assert!(pick("/a/b.txt").is_ok());
+        assert_eq!(pick("/a/b.mp4").unwrap_err(), "This command takes images, .TXT");
+        assert_eq!(pick("/a/noext").unwrap_err(), "This command takes images, .TXT");
+        let any = option_of(&json!({"type": 11, "name": "f"})).unwrap();
+        assert!(check(&any, &Entry { text: "f".into(), picked: Some(json!("/a/b.mp4")) }, &none).is_ok());
     }
 
     fn typed(s: &str) -> Entry {
