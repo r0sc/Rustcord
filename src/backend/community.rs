@@ -5,13 +5,15 @@
 //! written into a shared slot the UI keeps; the backend then wakes the UI for one pass.
 
 use super::*;
-use crate::api::community::{AuditFilter, EventDraft, VerificationForm, ModMember, Pause, Profile, ProfilePatch};
+use crate::api::community::{WebPresence, AuditFilter, EventDraft, VerificationForm, ModMember, Pause, Profile, ProfilePatch};
 use crate::model::{GatewayEvent, Member, ScheduledEvent, event_status, perm};
 use crate::state::AppState;
 use std::sync::{Mutex, PoisonError};
 
 mod access;
 pub use access::VerificationSlot;
+mod web;
+pub use web::WebSlot;
 mod audit;
 pub use audit::AuditSlot;
 mod events;
@@ -124,6 +126,10 @@ pub enum CommunityCommand {
     /// Save them (a click on Save changes): `apply` = the server reviews applications, so the
     /// questions go out too. `reply` says how it ended.
     VerificationSave { guild_id: Id, form: Box<VerificationForm>, apply: bool, reply: Reply },
+    /// Load the web presence settings (the page opening). Owner or Administrator.
+    WebGet { guild_id: Id, slot: WebSlot },
+    /// Save the three switches (a click on Save changes); `reply` says how it ended.
+    WebSave { guild_id: Id, presence: WebPresence, reply: Reply },
     /// One stage action in a stage channel (a click on the stage page or a member's menu).
     Stage { guild_id: Id, channel_id: Id, action: StageAction },
 }
@@ -147,6 +153,7 @@ impl CommunityCommand {
             C::RaidAlerts { guild_id, on, features, reply } => Some(C::RaidAlerts { guild_id: *guild_id, on: *on, features: features.clone(), reply: reply.clone() }),
             C::AlertsChannel { guild_id, channel_id, reply } => Some(C::AlertsChannel { guild_id: *guild_id, channel_id: *channel_id, reply: reply.clone() }),
             C::VerificationSave { guild_id, form, apply, reply } => Some(C::VerificationSave { guild_id: *guild_id, form: form.clone(), apply: *apply, reply: reply.clone() }),
+            C::WebSave { guild_id, presence, reply } => Some(C::WebSave { guild_id: *guild_id, presence: *presence, reply: reply.clone() }),
             C::ProfileSave { guild_id, patch, reply } => Some(C::ProfileSave { guild_id: *guild_id, patch: patch.clone(), reply: reply.clone() }),
             _ => None,
         }
@@ -278,6 +285,22 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
                 None
             });
         }
+        C::WebGet { guild_id, slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.web_info(guild_id).await }, move |r| {
+                put(&slot, |v| *v = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::WebSave { guild_id, presence, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.save_web_presence(guild_id, presence).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r));
+                wake.wake();
+                None
+            });
+        }
         C::AuditLog { guild_id, filter, before, slot } => {
             let wake = sink.clone();
             rest(session, sink, move |api| async move { api.audit_log(guild_id, filter, before).await }, move |r| {
@@ -376,6 +399,7 @@ const CONNECT: &str = "You can't connect to that channel, so you can't move anyo
 const NOT_IN_VOICE: &str = "That member is not in a voice channel.";
 const CHANNELS: &str = "You need the Manage Channels permission.";
 const MANAGE_SERVER: &str = "You need the Manage Server permission.";
+const ADMIN_ONLY: &str = "Only the owner and administrators can change the web presence.";
 const AUDIT: &str = "You need the View Audit Log permission.";
 const MOD_VIEW: &str = "You need a moderation permission (Kick, Ban, Time Out or Manage Server).";
 
@@ -445,6 +469,7 @@ impl CommunityCommand {
             C::ModView { guild_id, .. } => can_mod_view(s, *guild_id),
             C::Incident { guild_id, .. } | C::ProfileGet { guild_id, .. } | C::ProfileSave { guild_id, .. } | C::RaidAlerts { guild_id, .. } | C::AlertsChannel { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::MANAGE_GUILD != 0, MANAGE_SERVER),
             C::VerificationGet { guild_id, .. } | C::VerificationSave { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::MANAGE_GUILD != 0, MANAGE_SERVER),
+            C::WebGet { guild_id, .. } | C::WebSave { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::ADMINISTRATOR != 0, ADMIN_ONLY),
             C::AuditLog { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::VIEW_AUDIT_LOG != 0, AUDIT),
             C::SaveEvent { guild_id, old, .. } => events::can_save(s, *guild_id, old.as_ref().map(|e| e.id)),
             C::ChangeEvent { guild_id, event_id, .. } => events::can_save(s, *guild_id, Some(*event_id)),
@@ -605,6 +630,17 @@ mod tests {
         for c in [&get, &save] {
             assert_eq!(c.check(&state(perm::MANAGE_GUILD)), Ok(()));
             assert_eq!(c.check(&state(perm::KICK_MEMBERS)), Err(MANAGE_SERVER));
+        }
+        assert!(save.mfa_retry().is_some() && get.mfa_retry().is_none());
+    }
+
+    #[test]
+    fn web_presence_is_for_the_owner_and_administrators() {
+        let get = CommunityCommand::WebGet { guild_id: G, slot: WebSlot::default() };
+        let save = CommunityCommand::WebSave { guild_id: G, presence: WebPresence::default(), reply: Reply::default() };
+        for c in [&get, &save] {
+            assert_eq!(c.check(&state(perm::ADMINISTRATOR)), Ok(()));
+            assert_eq!(c.check(&state(perm::MANAGE_GUILD)), Err(ADMIN_ONLY), "managing the server is not enough");
         }
         assert!(save.mfa_retry().is_some() && get.mfa_retry().is_none());
     }
