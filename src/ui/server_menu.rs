@@ -133,6 +133,8 @@ pub struct ServerMenuUi {
     mod_view: Option<mod_view::ModViewUi>,
     /// Invite: the next link grants temporary membership; the friend search; each friend's send.
     temporary: bool,
+    /// Invite: roles to give whoever joins with the next link.
+    invite_roles: Vec<Id>,
     friend_filter: String,
     sent: HashMap<Id, crate::backend::Reply>,
 }
@@ -158,6 +160,7 @@ impl Default for ServerMenuUi {
             clone_name: None,
             mod_view: None,
             temporary: false,
+            invite_roles: Vec::new(),
             friend_filter: String::new(),
             sent: HashMap::new(),
         }
@@ -1092,11 +1095,24 @@ pub(super) fn switch(ui: &mut egui::Ui, pal: &Pal, on: &mut bool) -> egui::Respo
 /// Generate a new link).
 fn create_invite(cx: &mut UiCx<'_>, channel_id: Id) {
     let m = &cx.view.server_menu_ui;
-    let cmd = AccountCommand::CreateInvite { channel_id, max_age: m.max_age, max_uses: m.max_uses, temporary: m.temporary };
-    if cx.state.account_check(&cmd).is_ok() {
+    let (max_age, max_uses, temporary) = (m.max_age, m.max_uses, m.temporary);
+    // Only roles I may still give; none left sends the plain request.
+    let role_ids = invite_role_choices(cx.state, channel_id).into_iter().map(|r| r.0).filter(|r| m.invite_roles.contains(r)).collect::<Vec<_>>();
+    let cmd = if role_ids.is_empty() {
+        AccountCommand::CreateInvite { channel_id, max_age, max_uses, temporary }
+    } else {
+        AccountCommand::CreateRoleInvite { channel_id, max_age, max_uses, temporary, role_ids }
+    };
+    if cx.state.account_check(&AccountCommand::CreateInvite { channel_id, max_age, max_uses, temporary }).is_ok() {
         cx.state.account.created_invite = Some(CreatedInvite { channel_id, result: None });
         cx.cmd.send(Command::Account(cmd));
     }
+}
+
+/// Roles I could give with an invite to this channel's server: the ones I may add to myself.
+fn invite_role_choices(state: &AppState, channel_id: Id) -> Vec<(Id, String)> {
+    let (Some(g), Some(me)) = (state.channels.get(&channel_id).and_then(|c| c.guild_id), state.me.as_ref().map(|u| u.id)) else { return Vec::new() };
+    assignable_roles(state, g, me).into_iter().filter(|r| r.0 != g).map(|r| (r.0, r.1)).collect()
 }
 
 /// `Modal::Invite`: the link with Copy, its expiry, and (gear) expiry / use limit with
@@ -1181,6 +1197,22 @@ pub fn invite_modal(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, channe
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| switch(ui, &pal, &mut m.temporary).on_hover_text("Temporary membership"));
             });
+            let roles = invite_role_choices(state, channel_id);
+            if !roles.is_empty() {
+                field_label(ui, theme, "Roles given on join");
+                ui.label(RichText::new("People who join with the next link get the roles you tick.").size(pal.meta()).color(pal.muted));
+                egui::ScrollArea::vertical().id_salt("rc_invite_roles").max_height(120.0).auto_shrink([true, true]).show(ui, |ui| {
+                    for (id, role) in &roles {
+                        let mut on = m.invite_roles.contains(id);
+                        if ui.checkbox(&mut on, role).changed() {
+                            m.invite_roles.retain(|r| r != id);
+                            if on {
+                                m.invite_roles.push(*id);
+                            }
+                        }
+                    }
+                });
+            }
             ui.add_space(8.0);
             generate = button(ui, &pal, Btn::Secondary, "Generate a new link", allowed.is_ok() && !loading).clicked();
         }

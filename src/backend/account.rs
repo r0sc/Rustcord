@@ -183,6 +183,8 @@ pub enum AccountCommand {
     /// `POST /channels/{c}/invites` (`max_age` s 0..=5184000, 0 = never; `max_uses` 0..=100,
     /// 0 = unlimited) -> `InviteCreated` (`Ok(None)` = invites paused for the guild).
     CreateInvite { channel_id: Id, max_age: u32, max_uses: u32, temporary: bool },
+    /// `CreateInvite` that also gives these roles to whoever joins with it.
+    CreateRoleInvite { channel_id: Id, max_age: u32, max_uses: u32, temporary: bool, role_ids: Vec<Id> },
     /// `GET /invites/{code}?with_counts=true&with_expiration=true` -> `InviteResolved`. Only for
     /// invites on screen, gated by `AppState::request_invite`.
     ResolveInvite { code: String },
@@ -476,7 +478,7 @@ impl AccountCommand {
             C::UploadEmoji { guild_id, .. } => (OpKind::UploadEmoji, Some(*guild_id)),
             C::DeleteEmoji { emoji_id, .. } => (OpKind::DeleteEmoji, Some(*emoji_id)),
             C::UpdateEmoji { emoji_id, .. } => (OpKind::UpdateEmoji, Some(*emoji_id)),
-            C::CreateInvite { channel_id, .. } => (OpKind::CreateInvite, Some(*channel_id)),
+            C::CreateInvite { channel_id, .. } | C::CreateRoleInvite { channel_id, .. } => (OpKind::CreateInvite, Some(*channel_id)),
             C::ResolveInvite { .. } => (OpKind::ResolveInvite, None),
             C::AcceptInvite { .. } => (OpKind::AcceptInvite, None),
             C::DeleteInvite { .. } => (OpKind::DeleteInvite, None),
@@ -1050,6 +1052,12 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
             session,
             sink,
             move |api| async move { api.create_invite(channel_id, max_age, max_uses, temporary).await },
+            move |r| Some(ev(AccountEvent::InviteCreated { channel_id, result: r.map_err(|e| format!("Could not create the invite: {e}")) })),
+        ),
+        C::CreateRoleInvite { channel_id, max_age, max_uses, temporary, role_ids } => rest(
+            session,
+            sink,
+            move |api| async move { api.create_invite_with_roles(channel_id, max_age, max_uses, temporary, &role_ids).await },
             move |r| Some(ev(AccountEvent::InviteCreated { channel_id, result: r.map_err(|e| format!("Could not create the invite: {e}")) })),
         ),
         C::ResolveInvite { code } => {

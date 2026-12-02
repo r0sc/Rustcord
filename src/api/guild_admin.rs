@@ -335,17 +335,16 @@ impl ApiClient {
 
     // ----- invites (§3.8). Codes are free-form path segments: `route_key` maps them to `{code}`.
 
+    pub async fn create_invite(&self, channel_id: Id, max_age: u32, max_uses: u32, temporary: bool) -> Result<Option<Invite>, ApiError> {
+        self.create_invite_with_roles(channel_id, max_age, max_uses, temporary, &[]).await
+    }
+
     /// `POST /channels/{c}/invites {"max_age","max_uses","temporary","flags":0,"target_type":null}`
     /// with `X-Context-Properties` `{"location":"Guild Header"}` (CREATE_INSTANT_INVITE).
-    /// 204 -> `Ok(None)` (invites paused); 30016 -> readable text.
-    pub async fn create_invite(&self, channel_id: Id, max_age: u32, max_uses: u32, temporary: bool) -> Result<Option<Invite>, ApiError> {
-        let body = json!({
-            "max_age": max_age.min(MAX_INVITE_AGE),
-            "max_uses": max_uses.min(MAX_INVITE_USES),
-            "temporary": temporary,
-            "flags": 0,
-            "target_type": null,
-        });
+    /// With roles the body also has `"role_ids": ["<role>", ..]` (live-only: the field is not
+    /// confirmed offline). 204 -> `Ok(None)` (invites paused); 30016 -> readable text.
+    pub async fn create_invite_with_roles(&self, channel_id: Id, max_age: u32, max_uses: u32, temporary: bool, role_ids: &[Id]) -> Result<Option<Invite>, ApiError> {
+        let body = invite_body(max_age, max_uses, temporary, role_ids);
         let url = Self::url(&["channels", &channel_id.to_string(), "invites"]);
         let ctx = [("x-context-properties", context(r#"{"location":"Guild Header"}"#))];
         let resp = self.send_admin(Method::POST, url, Some(body), &ctx).await?;
@@ -933,6 +932,20 @@ fn notification_body(channel_id: Option<Id>, p: &NotificationPatch, now: chrono:
     }
 }
 
+fn invite_body(max_age: u32, max_uses: u32, temporary: bool, role_ids: &[Id]) -> Value {
+    let mut body = json!({
+        "max_age": max_age.min(MAX_INVITE_AGE),
+        "max_uses": max_uses.min(MAX_INVITE_USES),
+        "temporary": temporary,
+        "flags": 0,
+        "target_type": null,
+    });
+    if !role_ids.is_empty() {
+        body["role_ids"] = role_ids.iter().map(|r| r.to_string()).collect::<Vec<_>>().into();
+    }
+    body
+}
+
 fn channel_url(channel_id: Id) -> Url {
     ApiClient::url(&["channels", &channel_id.to_string()])
 }
@@ -951,6 +964,12 @@ mod tests {
     use crate::api::extra_headers;
     use crate::model::Perms;
     use chrono::TimeZone as _;
+
+    #[test]
+    fn an_invite_names_its_roles_only_when_it_has_some() {
+        assert_eq!(invite_body(60, 1, false, &[]), json!({"max_age":60,"max_uses":1,"temporary":false,"flags":0,"target_type":null}));
+        assert_eq!(invite_body(0, 0, true, &[Id(5), Id(6)])["role_ids"], json!(["5", "6"]));
+    }
 
     #[test]
     fn voice_regions_keep_the_current_ones_in_the_answers_words() {
