@@ -87,6 +87,40 @@ pub fn clear_token() -> Result<(), String> {
 }
 
 
+/// The keyring account of a call device key: `call-device-key-<user id>` (`device_entry`).
+const DEVICE_PREFIX: &str = "call-device-key-";
+
+/// Whether `account` names a call device key (a user id after the prefix).
+#[cfg_attr(windows, allow(dead_code, reason = "the Windows uninstaller lists its credentials itself"))]
+fn is_device_account(account: &str) -> bool {
+    account.strip_prefix(DEVICE_PREFIX).is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Linux, macOS (`--clear-login`): removes every call device key of this device's credential store,
+/// one per account that used call encryption here. The keyring crate cannot list entries, so this
+/// asks keyring-core for everything of this app's service (the Secret Service may ask to unlock).
+#[cfg(unix)]
+pub fn clear_device_keys() -> Result<(), String> {
+    use std::collections::HashMap;
+    if crate::config::offline_mode() {
+        return Ok(());
+    }
+    // The first Entry::new (or this) sets up keyring's default store.
+    if let Err(e) = keyring::Entry::store_status() {
+        return Err(format!("credential store unavailable: {e}"));
+    }
+    let found = keyring_core::Entry::search(&HashMap::from([("service", SERVICE)])).map_err(|e| format!("could not look for call device keys: {e}"))?;
+    for entry in found {
+        if entry.get_specifiers().is_some_and(|(service, account)| service == SERVICE && is_device_account(&account)) {
+            match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Err(e) => return Err(format!("could not remove a call device key: {e}")),
+            }
+        }
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // The call device key (Settings > My Account > Call encryption)
 // ---------------------------------------------------------------------------
@@ -127,7 +161,7 @@ impl DeviceKey {
 }
 
 fn device_entry(user: u64) -> Result<keyring::Entry, String> {
-    keyring::Entry::new(SERVICE, &format!("call-device-key-{user}")).map_err(|e| format!("credential store unavailable: {e}"))
+    keyring::Entry::new(SERVICE, &format!("{DEVICE_PREFIX}{user}")).map_err(|e| format!("credential store unavailable: {e}"))
 }
 
 /// The stored key of this account on this device; None when there is none or the store is
@@ -169,6 +203,14 @@ mod tests {
         assert!(Token::parse("Bot abcdefghijklmnopqrstuvwxyz").is_none());
         assert!(Token::parse("abc def ghijklmnopqrstuvwxyz").is_none());
         assert_eq!(format!("{t:?}"), "Token(<redacted>)");
+    }
+
+    #[test]
+    fn only_call_device_keys_are_device_accounts() {
+        assert!(is_device_account("call-device-key-123456789012345678"));
+        for other in ["user-token", "app-lock-pin", "call-device-key-", "call-device-key-12a", "call-device-key-x1", "xcall-device-key-1", ""] {
+            assert!(!is_device_account(other), "{other:?}");
+        }
     }
 
     #[test]

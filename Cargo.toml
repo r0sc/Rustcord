@@ -97,6 +97,8 @@ embed-resource = "3.0.12"
 [target.'cfg(unix)'.dependencies]
 # mmap of font files, malloc_trim, /proc and libproc process lists (already built by eframe/cpal).
 libc = "0.2.191"
+# Lists the keyring's entries (`--clear-login` removes every call device key); the version keyring 4.2 already builds.
+keyring-core = "1.0.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Tray icon (StatusNotifierItem over D-Bus); async-io like keyring's zbus, never the tokio default.

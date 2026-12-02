@@ -5202,6 +5202,7 @@ dependencies = [
  "gif",
  "image",
  "keyring",
+ "keyring-core",
  "ksni",
  "libc",
  "nnnoiseless",

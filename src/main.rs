@@ -38,7 +38,7 @@ use std::time::{Duration, Instant};
 
 /// Flags: `--minimized` (sign-in autostart: start hidden in the tray), `--quit` (asks the running
 /// Rustcord to quit and waits for it; the installer uses it before replacing files),
-/// `--clear-login` (removes the saved login from the keyring and exits; `install.sh --uninstall --purge`),
+/// `--clear-login` (removes the saved login and the call device keys from the keyring and exits; `install.sh --uninstall --purge`),
 /// `--after-update` (started by the updater: waits up to 30 s for the previous
 /// version to release the instance lock instead of handing off to it, then cleans up its
 /// leftovers; docs/UPDATER_DESIGN.md §10).
@@ -53,6 +53,14 @@ fn main() -> eframe::Result {
         }
         // The purge should not leave the app lock's hash behind either.
         let _ = lock::clear_pin();
+        // Nor the call device keys (Windows: the uninstaller lists its credentials itself).
+        #[cfg(unix)]
+        {
+            if let Err(e) = auth::clear_device_keys() {
+                eprintln!("rustcord: {e}");
+                std::process::exit(1);
+            }
+        }
         return Ok(());
     }
 
