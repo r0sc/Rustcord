@@ -275,6 +275,14 @@ pub struct GuildSettings {
     pub message_notifications: u8,
     pub suppress_everyone: bool,
     pub suppress_roles: bool,
+    /// "Suppress highlights": `notify_highlights` 1 (disabled); 0 and 2 leave them on (live-only
+    /// values: the wire numbers are unconfirmed offline).
+    pub suppress_highlights: bool,
+    /// "Mute new events" (`mute_scheduled_events`).
+    pub mute_new_events: bool,
+    /// Mobile push notifications; on unless the saved settings say off (`flags` of the other
+    /// clients are not read).
+    pub mobile_push: bool,
     pub channel_overrides: Vec<ChannelOverride>,
     /// "Hide muted channels", kept with the account.
     pub hide_muted_channels: bool,
@@ -297,6 +305,12 @@ struct GuildSettingsWire {
     suppress_everyone: bool,
     #[serde(deserialize_with = "null_default")]
     suppress_roles: bool,
+    notify_highlights: Option<u8>,
+    #[serde(deserialize_with = "null_default")]
+    mute_scheduled_events: bool,
+    mobile_push: Option<bool>,
+    suppress_highlights: Option<bool>,
+    mute_new_events: Option<bool>,
     #[serde(deserialize_with = "null_default")]
     channel_overrides: Vec<OverrideWire>,
     #[serde(deserialize_with = "null_default")]
@@ -325,6 +339,10 @@ impl From<GuildSettingsWire> for GuildSettings {
             message_notifications: w.message_notifications,
             suppress_everyone: w.suppress_everyone,
             suppress_roles: w.suppress_roles,
+            // The cache writes the field names above; Discord's own names read from the gateway.
+            suppress_highlights: w.suppress_highlights.unwrap_or(w.notify_highlights == Some(1)),
+            mute_new_events: w.mute_new_events.unwrap_or(w.mute_scheduled_events),
+            mobile_push: w.mobile_push.unwrap_or(true),
             channel_overrides: w.channel_overrides.into_iter().map(|o| o.base).collect(),
             hide_muted_channels: w.hide_muted_channels,
             collapsed_channels,
@@ -461,6 +479,11 @@ mod tests {
         let cached: GuildSettings = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
         assert_eq!((cached.hide_muted_channels, cached.collapsed_channels), (true, vec![Id(5)]));
         let old: GuildSettings = serde_json::from_str(r#"{"guild_id":"7","muted":true}"#).unwrap();
+        let new: GuildSettings = serde_json::from_str(r#"{"guild_id":"7","notify_highlights":1,"mute_scheduled_events":true,"mobile_push":false}"#).unwrap();
+        assert!(new.suppress_highlights && new.mute_new_events && !new.mobile_push);
+        let cached: GuildSettings = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert!(cached.suppress_highlights && cached.mute_new_events && !cached.mobile_push, "the cache keeps them");
+        assert!(old.mobile_push && !old.suppress_highlights, "push is on until the settings say off");
         assert!(old.muted && !old.hide_muted_channels && old.collapsed_channels.is_empty());
     }
 

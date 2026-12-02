@@ -133,6 +133,11 @@ pub struct NotificationPatch {
     pub level: Option<u8>,
     pub suppress_everyone: Option<bool>,
     pub suppress_roles: Option<bool>,
+    /// "Suppress highlights" (sent as `notify_highlights` 1, off as 0).
+    pub suppress_highlights: Option<bool>,
+    /// "Mute new events" (`mute_scheduled_events`).
+    pub mute_new_events: Option<bool>,
+    pub mobile_push: Option<bool>,
     /// "Hide muted channels" (the server's own settings, not a channel's).
     pub hide_muted: Option<bool>,
     /// Categories folded shut or open again, all in the one request of one click

@@ -912,6 +912,15 @@ fn notification_body(channel_id: Option<Id>, p: &NotificationPatch, now: chrono:
             if let Some(s) = p.suppress_roles {
                 m.insert("suppress_roles".into(), s.into());
             }
+            if let Some(h) = p.suppress_highlights {
+                m.insert("notify_highlights".into(), u8::from(h).into());
+            }
+            if let Some(e) = p.mute_new_events {
+                m.insert("mute_scheduled_events".into(), e.into());
+            }
+            if let Some(b) = p.mobile_push {
+                m.insert("mobile_push".into(), b.into());
+            }
             if let Some(h) = p.hide_muted {
                 m.insert("hide_muted_channels".into(), h.into());
             }
@@ -1180,6 +1189,9 @@ mod tests {
         assert_eq!(body(Some(Id(42)), guild), Some(json!({"channel_overrides":{"42":{"message_notifications":1}}})));
         assert_eq!(body(Some(Id(42)), mute(None)), Some(json!({"channel_overrides":{"42":{"muted":true,"mute_config":{"selected_time_window":-1,"end_time":null}}}})));
         assert_eq!(body(None, NotificationPatch::default()), None);
+        let extra = NotificationPatch { suppress_highlights: Some(true), mute_new_events: Some(true), mobile_push: Some(false), ..Default::default() };
+        assert_eq!(body(None, extra.clone()), Some(json!({"notify_highlights":1,"mute_scheduled_events":true,"mobile_push":false})));
+        assert_eq!(body(Some(Id(42)), extra), None, "a channel override has none of them");
         let view = NotificationPatch { hide_muted: Some(true), collapsed: vec![(Id(5), true), (Id(6), false)], ..Default::default() };
         assert_eq!(body(None, view.clone()), Some(json!({"hide_muted_channels":true,"channel_overrides":{"5":{"collapsed":true},"6":{"collapsed":false}}})));
         assert_eq!(body(Some(Id(5)), view), None, "a channel's own patch carries neither");

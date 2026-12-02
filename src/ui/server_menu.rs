@@ -44,6 +44,8 @@ mod invite_friends;
 mod join;
 mod mod_view;
 mod moderation;
+mod overrides;
+pub(in crate::ui) use overrides::bell;
 mod rail_menu;
 mod stage;
 
@@ -864,6 +866,18 @@ fn notification_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, channel
                 if menu_item(ui, "Suppress all role @mentions", MenuIcon::Check(roles), text) {
                     patch = Some(NotificationPatch { suppress_roles: Some(!roles), ..Default::default() });
                 }
+                let saved = cx.state.guild_settings.get(&Some(guild_id));
+                let (highlights, events, push) = (saved.is_some_and(|s| s.suppress_highlights), saved.is_some_and(|s| s.mute_new_events), saved.is_none_or(|s| s.mobile_push));
+                if menu_item(ui, "Suppress highlights", MenuIcon::Check(highlights), text) {
+                    patch = Some(NotificationPatch { suppress_highlights: Some(!highlights), ..Default::default() });
+                }
+                if menu_item(ui, "Mute new events", MenuIcon::Check(events), text) {
+                    patch = Some(NotificationPatch { mute_new_events: Some(!events), ..Default::default() });
+                }
+                if menu_item(ui, "Mobile push notifications", MenuIcon::Check(push), text) {
+                    patch = Some(NotificationPatch { mobile_push: Some(!push), ..Default::default() });
+                }
+                overrides::list(ui, cx, guild_id);
                 if with_mute {
                     ui.separator();
                     mute_items(ui, cx, Some(guild_id), None, "server");
