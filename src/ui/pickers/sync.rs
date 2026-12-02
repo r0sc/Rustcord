@@ -120,6 +120,14 @@ pub(in crate::ui) fn toggle_favourite(state: &AppState, key: &str) -> bool {
     on
 }
 
+/// `mine` first, then the account's favourites it lacks (at most `MAX_FAVOURITES`).
+fn merge_favs(mine: &[String], account: Vec<String>) -> Vec<String> {
+    let mut out = mine.to_vec();
+    out.extend(account.into_iter().filter(|k| !mine.contains(k)));
+    out.truncate(MAX_FAVOURITES);
+    out
+}
+
 /// The write of `list` (local keys) as field 5.1: the strings of `list`, then those of the
 /// account's current field (`current`) this client does not know (an emoji of a server I am not
 /// in), so another device's favourites are not dropped.
@@ -284,12 +292,12 @@ pub(in crate::ui) fn tick(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             changed = true;
         }
     }
-    // The account's favourites replace this run's list (an empty list leaves it).
+    // The account's favourites join this run's list: any type-2 update (also the echo of my own
+    // write) brings field 5, so replacing the list would drop the stars made since.
     if let Some(bytes) = favs.filter(|_| seen.2 != q.seen.2) {
         let account: Vec<String> = proto::read_favorite_emojis(&bytes).iter().filter_map(|s| local_key(s, custom_key(cx.state))).collect();
-        if !account.is_empty() {
-            *local_favs() = account;
-        }
+        let mut mine = local_favs();
+        *mine = merge_favs(&mine, account);
     }
     q.seen = seen;
     drop(q);
@@ -304,6 +312,12 @@ mod tests {
 
     fn gif(url: &str, preview: &str) -> GifItem {
         GifItem { url: url.into(), src: preview.into(), preview: preview.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn account_favourites_join_the_starred_ones() {
+        let mine = vec!["a".to_owned(), "b".to_owned()];
+        assert_eq!(merge_favs(&mine, vec!["b".into(), "c".into()]), ["a", "b", "c"]);
     }
 
     #[test]
