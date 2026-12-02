@@ -154,6 +154,8 @@ pub struct ActivityState {
     /// The game running now (shared or not).
     pub detected: Option<GameActivity>,
     pub added: Vec<AddedGame>,
+    /// The detected game's eye is closed (Registered games): it is not shared; set each frame by `logic`.
+    pub hidden: bool,
     /// The "Add it!" picker's list, once answered.
     pub windows: Option<Vec<Window>>,
     /// `/applications/public` answers; None = no icon, or asked and not answered yet.
@@ -228,7 +230,7 @@ pub fn sharing(state: &AppState) -> bool {
 
 /// My detected game while I share it, as others see it.
 pub fn my_game(state: &AppState) -> Option<Activity> {
-    state.activity.detected.as_ref().filter(|_| sharing(state)).map(GameActivity::to_activity)
+    state.activity.detected.as_ref().filter(|_| sharing(state) && !state.activity.hidden).map(GameActivity::to_activity)
 }
 
 /// A game's own activity (over the local pipe) while I share activity: the newest one, once its
@@ -307,6 +309,7 @@ pub fn logic(state: &mut AppState, settings: &crate::config::Settings, cmd: &Com
     let p = &settings.rustcord_presence;
     state.activity.app = p.enabled.then(|| AppActivity { application_id: Some(p.application_id.unwrap_or(RUSTCORD_APP_ID)), start_ms: *STARTED.get_or_init(now_ms) });
     // Offline mode (screenshots, measurements) never takes the pipe.
+    state.activity.hidden = state.activity.detected.as_ref().is_some_and(|g| settings.game_hidden(&g.name, g.application_id));
     state.rpc.sync(settings.game_connection && !crate::config::offline_mode(), state.me.as_ref(), cmd);
     if !online(state) {
         return;
@@ -325,7 +328,7 @@ pub fn logic(state: &mut AppState, settings: &crate::config::Settings, cmd: &Com
     // The game's own presence replaces my detected game of the same application, or one found by name only (no application id) when it plays.
     let rpc = my_rpc(state);
     let replaced = |g: &GameActivity| rpc.as_ref().is_some_and(|r| g.application_id == Some(r.app) || (g.application_id.is_none() && r.activity.kind == 0));
-    let want = (state.activity.detected.clone().filter(|g| sharing(state) && !replaced(g)), state.activity.app.clone(), rpc.clone());
+    let want = (state.activity.detected.clone().filter(|g| sharing(state) && !state.activity.hidden && !replaced(g)), state.activity.app.clone(), rpc.clone());
     if state.rpc.images_ready() && want != state.activity.sent {
         state.activity.sent = want.clone();
         cmd.send(Command::Activity(ActivityCommand::SetActivities { game: want.0, app: want.1, rpc: want.2 }));
@@ -400,6 +403,27 @@ mod tests {
         s.activity.sent = Default::default();
         logic(&mut s, &cfg, &cmd);
         assert!(sent(&mut rx).is_empty() && s.activity.app.is_some());
+    }
+
+    #[test]
+    fn a_game_with_a_closed_eye_is_not_shared() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let cmd = CommandSender(tx);
+        let mut s = AppState::default();
+        s.conn = ConnState::Connected;
+        let mut cfg = crate::config::Settings { game_connection: false, rustcord_presence: crate::config::RustcordPresence { enabled: false, ..Default::default() }, ..Default::default() };
+        let game = GameActivity { name: "Factorio".into(), application_id: Some(Id(7)), start_ms: 5 };
+        s.activity.apply(ActivityEvent::Detected(Some(game.clone())));
+        logic(&mut s, &cfg, &cmd);
+        assert_eq!(sent(&mut rx), [set(Some(&game), None)]);
+        cfg.note_game("Factorio", Some(Id(7)));
+        cfg.known_games[0].hidden = true;
+        logic(&mut s, &cfg, &cmd);
+        assert_eq!(sent(&mut rx), [set(None, None)], "the eye closes: the game goes, once");
+        assert!(s.activity.hidden && my_game(&s).is_none() && s.activity.detected.is_some(), "still detected for the page");
+        cfg.known_games[0].hidden = false;
+        logic(&mut s, &cfg, &cmd);
+        assert_eq!(sent(&mut rx), [set(Some(&game), None)]);
     }
 
     #[test]

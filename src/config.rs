@@ -259,7 +259,31 @@ pub struct Settings {
     pub sync_theme: bool,
     pub theme_light: String,
     pub theme_dark: String,
+    /// Registered games: every game detected on this device, with the eye that hides it (`activity`).
+    pub known_games: Vec<KnownGame>,
 }
+
+/// A detected game (Settings > Registered games): `hidden` keeps it out of my activity.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KnownGame {
+    pub name: String,
+    pub application_id: Option<crate::model::Id>,
+    pub hidden: bool,
+}
+
+impl KnownGame {
+    /// The same game: one application id, else one name (an added game has no id).
+    pub fn is(&self, name: &str, application_id: Option<crate::model::Id>) -> bool {
+        match (self.application_id, application_id) {
+            (Some(a), Some(b)) => a == b,
+            _ => self.name.eq_ignore_ascii_case(name),
+        }
+    }
+}
+
+/// The list keeps this many games; the oldest not hidden one goes first.
+const KNOWN_GAMES_MAX: usize = 60;
 
 /// Notifications > Sounds (`src/sounds.rs`): Rustcord's own sounds.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -500,6 +524,7 @@ impl Default for Settings {
             sync_theme: false,
             theme_light: "Lilac".into(),
             theme_dark: "Nightshade".into(),
+            known_games: Vec::new(),
         }
     }
 }
@@ -572,6 +597,24 @@ impl Settings {
         crate::names::publish(&self.custom_names);
         crate::voice::levels::publish(&self.user_audio);
         crate::voice::dave::set_device_key(self.call_device_key);
+    }
+
+    /// Adds a detected game to the list (once). True when the list changed.
+    pub fn note_game(&mut self, name: &str, application_id: Option<crate::model::Id>) -> bool {
+        if self.known_games.iter().any(|g| g.is(name, application_id)) {
+            return false;
+        }
+        if self.known_games.len() >= KNOWN_GAMES_MAX {
+            let at = self.known_games.iter().position(|g| !g.hidden).unwrap_or(0);
+            self.known_games.remove(at);
+        }
+        self.known_games.push(KnownGame { name: name.to_owned(), application_id, hidden: false });
+        true
+    }
+
+    /// The eye of this game is closed: it stays out of my activity.
+    pub fn game_hidden(&self, name: &str, application_id: Option<crate::model::Id>) -> bool {
+        self.known_games.iter().any(|g| g.hidden && g.is(name, application_id))
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -647,6 +690,23 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn known_games_are_noted_once_and_hide_by_id_or_name() {
+        use crate::model::Id;
+        let mut s = Settings::default();
+        assert!(s.note_game("Factorio", Some(Id(7))));
+        assert!(!s.note_game("factorio renamed", Some(Id(7))), "same application id");
+        assert!(s.note_game("Mine", None) && !s.note_game("MINE", None), "added games match by name");
+        assert!(!s.game_hidden("Mine", None));
+        s.known_games[1].hidden = true;
+        assert!(s.game_hidden("mine", None) && !s.game_hidden("Factorio", Some(Id(7))));
+        for i in 0..KNOWN_GAMES_MAX as u64 + 5 {
+            s.note_game(&format!("g{i}"), Some(Id(100 + i)));
+        }
+        assert_eq!(s.known_games.len(), KNOWN_GAMES_MAX);
+        assert!(s.game_hidden("mine", None), "a hidden game is the last to go");
+    }
+
     use super::*;
 
     #[test]

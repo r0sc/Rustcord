@@ -34,6 +34,8 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     }
     ui.data_mut(|d| d.insert_temp(picking_id, picking));
 
+    detected_games(ui, cx, &pal);
+
     section(ui, cx.theme, "Added games");
     let added = cx.state.activity.added.clone();
     if added.is_empty() {
@@ -68,11 +70,56 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     });
 }
 
+/// Every game Rustcord has seen running here, with the eye that keeps one out of my activity.
+/// The list is this device's (`Settings::known_games`); a hidden game is still detected, just not shared.
+fn detected_games(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
+    if cx.settings.known_games.is_empty() {
+        return;
+    }
+    section(ui, cx.theme, "Detected games");
+    let playing = cx.state.activity.detected.clone();
+    let mut toggled = None;
+    for (i, g) in cx.settings.known_games.clone().iter().enumerate() {
+        let now = playing.as_ref().is_some_and(|p| g.is(&p.name, p.application_id));
+        ui.horizontal(|ui| {
+            let shown = GameActivity { name: g.name.clone(), application_id: g.application_id, start_ms: 0 };
+            ui.scope(|ui| {
+                if g.hidden {
+                    ui.multiply_opacity(0.5);
+                }
+                game_icon(ui, cx, pal, Some(&shown), 32.0, pal.bg);
+                ui.vertical(|ui| {
+                    ui.add(egui::Label::new(RichText::new(&g.name).color(pal.text)).truncate());
+                    let line = match (g.hidden, now) {
+                        (true, _) => "Hidden: not shown in your activity",
+                        (false, true) => "Playing now",
+                        (false, false) => "Seen on this computer",
+                    };
+                    ui.label(RichText::new(line).size(pal.meta()).color(pal.muted));
+                });
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (icon, tip) = if g.hidden { (crate::ui::icons::Icon::EyeOff, "Show this game in your activity") } else { (crate::ui::icons::Icon::Eye, "Hide this game from your activity") };
+                if crate::ui::messages::vector_button(ui, pal, icon, tip, 32.0, g.hidden, pal.text).clicked() {
+                    toggled = Some(i);
+                }
+            });
+        });
+    }
+    if let Some(i) = toggled {
+        cx.settings.known_games[i].hidden ^= true;
+        if let Err(e) = cx.settings.save() {
+            cx.view.toast(format!("Could not save settings: {e}"), true);
+        }
+    }
+    super::super::hint(ui, cx.theme, "A hidden game stays out of your activity even while Share detected activity is on.");
+}
+
 /// The detected game (its icon, name, whether others see it), or "No game detected"; either
 /// way the button that opens the picker.
 fn now_playing(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, picking: &mut bool) {
     let game = cx.state.activity.detected.clone();
-    let shared = crate::activity::sharing(cx.state);
+    let (shared, hidden) = (crate::activity::sharing(cx.state), cx.state.activity.hidden);
     let radius = pal.radius + pal.radius / 2;
     egui::Frame::new().fill(pal.surface).corner_radius(radius).inner_margin(16).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -88,7 +135,11 @@ fn now_playing(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, picking: &mut bo
                 }
                 ui.vertical(|ui| {
                     let (title, line) = match &game {
-                        Some(g) => (g.name.as_str(), if shared { "Now playing. Others see it as your activity." } else { "Now playing. Hidden: Share detected activity is off." }),
+                        Some(g) => (g.name.as_str(), match (shared, hidden) {
+                            (true, false) => "Now playing. Others see it as your activity.",
+                            (true, true) => "Now playing. Hidden: its eye below is closed.",
+                            (false, _) => "Now playing. Hidden: Share detected activity is off.",
+                        }),
                         None => ("No game detected", "What are you playing?"),
                     };
                     ui.add(egui::Label::new(RichText::new(title).font(FontId::new(pal.size + 1.0, crate::theme::semibold_family())).color(pal.text)).truncate());

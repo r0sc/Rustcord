@@ -1053,8 +1053,8 @@ impl eframe::App for RustcordApp {
             crate::plugins::idle::logic(ctx, &self.state, &self.backend.cmd);
             // A status I set for a time goes back to Online when it is up.
             user_settings::end_timed_status(ctx, &mut self.state, &self.backend.cmd);
-            // My detected game and Rustcord's own presence in op 3, batched app-icon requests.
-            crate::activity::logic(&mut self.state, &self.settings, &self.backend.cmd);
+            // My detected game (also listed in Registered games) and Rustcord's own presence in op 3, batched app-icon requests.
+            crate::activity::logic(&mut self.state, &self.settings, &self.backend.cmd); if let Some(g) = &self.state.activity.detected && self.settings.note_game(&g.name, g.application_id) { let _ = self.settings.save(); }
             // People who updated from 0.1.4 hear once that Rustcord now shows as their activity.
             if self.state.conn == ConnState::Connected && !self.settings.rustcord_presence.notice_seen {
                 self.settings.rustcord_presence.notice_seen = true;
