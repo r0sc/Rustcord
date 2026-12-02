@@ -17,11 +17,24 @@ pub struct VoiceInfo {
     status: HashMap<Id, String>,
     /// Channel -> when it became active, unix milliseconds.
     start: HashMap<Id, i64>,
+    /// Voice channel or call -> its running Activities (EMBEDDED_ACTIVITY_UPDATE).
+    activities: HashMap<Id, Vec<ActivityInfo>>,
     /// Stream key -> who watches it and whether it is paused (STREAM_CREATE / STREAM_UPDATE).
     streams: HashMap<String, StreamInfo>,
     /// Stream key -> its thumbnail fetch.
     previews: HashMap<String, Preview>,
 }
+
+/// A running Activity: its application, instance and the people in it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivityInfo {
+    pub app: Id,
+    pub instance: String,
+    pub users: Vec<Id>,
+}
+
+/// Most Activities kept per channel.
+const MAX_ACTIVITIES: usize = 8;
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct StreamInfo {
@@ -50,6 +63,11 @@ impl AppState {
         let start = *self.calls.info.start.get(&channel_id)?;
         self.voice_states.get(&channel_id).filter(|m| !m.is_empty())?;
         Some((now_ms - start).max(0) as u64 / 1000)
+    }
+
+    /// The Activities running in a voice channel or call, with their people.
+    pub fn voice_activities(&self, channel_id: Id) -> &[ActivityInfo] {
+        self.calls.info.activities.get(&channel_id).map_or(&[], Vec::as_slice)
     }
 
     /// Who watches this stream and whether it is paused, as far as Discord told.
@@ -86,6 +104,16 @@ impl AppState {
                     Some(Some(t)) => _ = info.start.insert(id, t),
                     Some(None) => _ = info.start.remove(&id),
                     None => {}
+                }
+            }
+            VoiceInfoEvent::Activity { channel_id, app, instance, users } => {
+                let list = info.activities.entry(channel_id).or_default();
+                list.retain(|a| !(a.app == app && a.instance == instance));
+                if !users.is_empty() && list.len() < MAX_ACTIVITIES {
+                    list.push(ActivityInfo { app, instance, users });
+                }
+                if list.is_empty() {
+                    info.activities.remove(&channel_id);
                 }
             }
             VoiceInfoEvent::Stream { key, viewers, paused } => _ = info.streams.insert(key, StreamInfo { viewers, paused }),
@@ -131,6 +159,20 @@ mod tests {
         assert_eq!((s.voice_status(ch), s.voice_active_secs(ch, 75_000)), (Some("Movie night"), None), "a field not sent stays");
         _ = s.on_voice_info(VoiceInfoEvent::Channel { id: ch, status: Some(None), start: None });
         assert_eq!(s.voice_status(ch), None);
+    }
+
+    #[test]
+    fn an_activity_lives_while_someone_is_in_it() {
+        let mut s = AppState::default();
+        let act = |instance: &str, users: &[u64]| VoiceInfoEvent::Activity { channel_id: Id(5), app: Id(77), instance: instance.into(), users: users.iter().map(|u| Id(*u)).collect() };
+        _ = s.on_voice_info(act("a", &[2]));
+        _ = s.on_voice_info(act("b", &[3]));
+        _ = s.on_voice_info(act("a", &[2, 4]));
+        assert_eq!(s.voice_activities(Id(5)).iter().map(|a| (a.instance.as_str(), a.users.len())).collect::<Vec<_>>(), [("b", 1), ("a", 2)]);
+        _ = s.on_voice_info(act("a", &[]));
+        _ = s.on_voice_info(act("b", &[]));
+        assert!(s.voice_activities(Id(5)).is_empty());
+        assert!(s.voice_activities(Id(6)).is_empty());
     }
 
     #[test]

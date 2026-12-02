@@ -3,7 +3,8 @@
 //! repaints once a second, only while its row is on screen.
 //! Test hook `RUSTCORD_NAV_DEMO=voice-info` (with `voice-busy`): every voice channel gets a
 //! status, the first one also a start time an hour back, and its first person streams with two
-//! viewers (`RUSTCORD_POINTER` on that row shows the stream card).
+//! viewers (`RUSTCORD_POINTER` on that row shows the stream card) and an Activity ("Sky Racers")
+//! with three people in it.
 
 use super::*;
 use crate::model::{GatewayEvent, VoiceInfoEvent};
@@ -41,11 +42,24 @@ pub(super) fn rows(ui: &mut egui::Ui, cx: &mut UiCx<'_>, channel_id: Id) {
         let row = info_row(ui);
         if in_view(ui, row) {
             let text = active_text(secs);
-            let g = one_line(ui, text.as_str(), font, muted, row.width() - 36.0 - ROW_INSET - 8.0);
+            let g = one_line(ui, text.as_str(), font.clone(), muted, row.width() - 36.0 - ROW_INSET - 8.0);
             ui.painter().galley(pos2(row.left() + 36.0, row.center().y - g.size().y / 2.0), g, muted);
             ui.interact(row, ui.make_persistent_id(("voice_active", channel_id)), Sense::hover())
                 .widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("Channel {}", text.to_lowercase())));
             ui.ctx().request_repaint_after(Duration::from_secs(1));
+        }
+    }
+    // Running Activities, read-only: the app and how many are in it, the people on hover.
+    let guild_id = cx.state.channels.get(&channel_id).and_then(|c| c.guild_id);
+    for a in cx.state.voice_activities(channel_id).to_vec() {
+        let row = info_row(ui);
+        if in_view(ui, row) {
+            let label = crate::ui::call::activity::text(&crate::ui::call::activity::name(cx, a.app), a.users.len());
+            let g = one_line(ui, label.as_str(), font.clone(), muted, row.width() - 36.0 - ROW_INSET - 8.0);
+            ui.painter().galley(pos2(row.left() + 36.0, row.center().y - g.size().y / 2.0), g, muted);
+            let tip = ui.interact(row, ui.make_persistent_id(("voice_activity", channel_id, a.app.0)), Sense::hover());
+            tip.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("Running Activity: {label}")));
+            tip.on_hover_text(format!("In it: {}", crate::ui::call::activity::who(cx, guild_id, &a)));
         }
     }
 }
@@ -97,6 +111,14 @@ fn demo(state: &mut AppState) {
             let status = Some(Some(if i == 0 { "Movie night: the second half 🍿".to_owned() } else { "Quiet study hour".to_owned() }));
             let ev = VoiceInfoEvent::Channel { id, status, start: start.map(Some) };
             state.apply_gateway(GatewayEvent::VoiceInfo(ev), None);
+            // Its first person runs an Activity with two others in it.
+            if i == 0 && state.voice_states.get(&id).is_some_and(|m| m.len() > 2) {
+                let mut users: Vec<Id> = state.voice_states[&id].keys().copied().collect();
+                users.sort();
+                let ev = VoiceInfoEvent::Activity { channel_id: id, app: Id(77), instance: "demo".into(), users: users[..3].to_vec() };
+                state.apply_gateway(GatewayEvent::VoiceInfo(ev), None);
+                state.rpc.apply(crate::rpc::RpcEvent::AppName(Id(77), Some("Sky Racers".into())));
+            }
             // The first channel: its first person streams; everyone has viewers (the second one's
             // stream is paused), for the call view's tiles too.
             let mut users: Vec<Id> = state.voice_states.get(&id).map(|m| m.keys().copied().collect()).unwrap_or_default();

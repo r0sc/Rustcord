@@ -8,7 +8,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 /// Names handled by `dispatch`.
-pub(super) const EVENTS: [&str; 3] = ["CHANNEL_INFO", "VOICE_CHANNEL_STATUS_UPDATE", "VOICE_CHANNEL_START_TIME_UPDATE"];
+pub(super) const EVENTS: [&str; 5] =
+    ["CHANNEL_INFO", "VOICE_CHANNEL_STATUS_UPDATE", "VOICE_CHANNEL_START_TIME_UPDATE", "EMBEDDED_ACTIVITY_UPDATE", "EMBEDDED_ACTIVITY_UPDATE_V2"];
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -52,8 +53,41 @@ pub(crate) fn unix_ms(v: &Value) -> Option<i64> {
     }
 }
 
+/// An id as a string or a number; zero is none.
+fn id_of(v: Option<&Value>) -> Option<Id> {
+    let n = match v? {
+        Value::String(s) => s.parse().ok()?,
+        Value::Number(n) => n.as_u64()?,
+        _ => return None,
+    };
+    Some(Id(n)).filter(|i| !i.is_zero())
+}
+
+/// A running Activity from an EMBEDDED_ACTIVITY_UPDATE(_V2) payload or one of a call's
+/// `embedded_activities`. The wire form is unconfirmed, so the fields are read wherever they may
+/// sit (on the payload or under `embedded_activity`; people as ids, `{user_id}` or `{user:{id}}`
+/// under `participants`, `users` or `connections`); one without a channel (`call` is the
+/// fallback) or an application is ignored. No people = it ended.
+pub(crate) fn activity(v: &Value, call: Option<Id>) -> Option<VoiceInfoEvent> {
+    let inner = v.get("embedded_activity").unwrap_or(v);
+    let pick = |k: &str| id_of(v.get(k)).or_else(|| id_of(inner.get(k)));
+    let channel_id = pick("channel_id").or(call)?;
+    let app = pick("application_id").or_else(|| id_of(inner.get("location").and_then(|l| l.get("application_id"))))?;
+    let instance = ["instance_id", "activity_id"].iter().find_map(|k| inner.get(k).or_else(|| v.get(k))?.as_str()).unwrap_or_default().to_owned();
+    let list = ["participants", "users", "connections"].iter().find_map(|k| inner.get(k).or_else(|| v.get(k))?.as_array());
+    let person = |p: &Value| id_of(Some(p)).or_else(|| id_of(p.get("user_id"))).or_else(|| id_of(p.get("user").and_then(|u| u.get("id")))).or_else(|| id_of(p.get("id")));
+    let mut users: Vec<Id> = list.map(|l| l.iter().filter_map(person).collect()).unwrap_or_default();
+    users.sort();
+    users.dedup();
+    Some(VoiceInfoEvent::Activity { channel_id, app, instance, users })
+}
+
 /// One of `EVENTS` -> an event per channel named; none without a channel id.
 pub(super) fn dispatch(t: &str, b: &[u8]) -> serde_json::Result<Vec<GatewayEvent>> {
+    if t.starts_with("EMBEDDED_ACTIVITY") {
+        let v: Value = data(b)?;
+        return Ok(activity(&v, None).map(GatewayEvent::VoiceInfo).into_iter().collect());
+    }
     let w: Wire = data(b)?;
     let rows = if t == "CHANNEL_INFO" { w.channels } else { vec![w.one] };
     Ok(rows
@@ -85,6 +119,18 @@ mod tests {
         assert_eq!(r.len(), 2, "no id, no event");
         assert_eq!(r[0], VoiceInfoEvent::Channel { id: Id(5), status: Some(Some("Movie night".into())), start: Some(Some(1_796_499_000_000)) });
         assert_eq!(r[1], VoiceInfoEvent::Channel { id: Id(6), status: Some(None), start: None });
+    }
+
+    #[test]
+    fn activities_are_read_wherever_the_fields_sit() {
+        let want = |users: &[u64]| VoiceInfoEvent::Activity { channel_id: Id(5), app: Id(77), instance: "i1".into(), users: users.iter().map(|u| Id(*u)).collect() };
+        assert_eq!(ev("EMBEDDED_ACTIVITY_UPDATE_V2", r#"{"channel_id":"5","guild_id":"1","application_id":"77","instance_id":"i1","participants":[{"user_id":"3"},{"user_id":"2"}]}"#), [want(&[2, 3])]);
+        assert_eq!(ev("EMBEDDED_ACTIVITY_UPDATE", r#"{"guild_id":"1","channel_id":"5","embedded_activity":{"application_id":"77","instance_id":"i1","participants":[{"user":{"id":"2"}},"3","3"]}}"#), [want(&[2, 3])]);
+        assert_eq!(ev("EMBEDDED_ACTIVITY_UPDATE_V2", r#"{"channel_id":"5","application_id":"77","instance_id":"i1","participants":[]}"#), [want(&[])], "nobody left: it ended");
+        assert!(ev("EMBEDDED_ACTIVITY_UPDATE_V2", r#"{"channel_id":"5","participants":[{"user_id":"2"}]}"#).is_empty(), "no application");
+        assert!(ev("EMBEDDED_ACTIVITY_UPDATE_V2", r#"{"application_id":"77"}"#).is_empty(), "no channel");
+        let call = serde_json::json!({"application_id": "77", "instance_id": "i1", "users": ["2"]});
+        assert_eq!(activity(&call, Some(Id(5))), Some(VoiceInfoEvent::Activity { channel_id: Id(5), app: Id(77), instance: "i1".into(), users: vec![Id(2)] }));
     }
 
     #[test]

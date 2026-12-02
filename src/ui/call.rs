@@ -18,6 +18,7 @@ pub(in crate::ui) mod menus;
 mod demo;
 mod preview;
 mod previews;
+pub(in crate::ui) mod activity;
 mod status;
 mod tile;
 mod viewers;
@@ -509,7 +510,8 @@ fn header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
         ui.interact(pill, ui.make_persistent_id("call_live"), Sense::hover()).on_hover_text("You are sharing your screen");
         x += w + 8.0;
     }
-    status::chip(ui, cx, ch, x, cy, toggle.left() - 44.0);
+    let x = status::chip(ui, cx, ch, x, cy, toggle.left() - 44.0);
+    activity::chip(ui, cx, ch, x, cy, toggle.left() - 44.0);
     let more = stage_button(ui, toggle.translate(vec2(-36.0, 0.0)), "call_more", Icon::More, "More options", false);
     view_menu(cx, &more);
     let chat = cx.view.call_ui.chat;

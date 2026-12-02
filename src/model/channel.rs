@@ -445,6 +445,9 @@ pub enum VoiceInfoEvent {
     Stream { key: String, viewers: Vec<Id>, paused: bool },
     /// STREAM_DELETE.
     StreamEnded { key: String },
+    /// EMBEDDED_ACTIVITY_UPDATE(_V2) or one of CALL_CREATE's `embedded_activities`: the people in a
+    /// running Activity of a voice channel or call; nobody = it ended. `instance` may be empty.
+    Activity { channel_id: Id, app: Id, instance: String, users: Vec<Id> },
     /// The answer to `GET /streams/{key}/preview`: the thumbnail's address (made by the backend,
     /// not the gateway).
     StreamPreview { key: String, result: Result<String, String> },

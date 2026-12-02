@@ -15,6 +15,7 @@ mod events;
 mod list;
 mod stage;
 mod voice_info;
+pub(crate) use voice_info::activity;
 
 /// Envelope without `d`.
 #[derive(Deserialize)]

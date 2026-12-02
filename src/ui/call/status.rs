@@ -25,7 +25,7 @@ fn draft_id(ch: Id) -> egui::Id {
     egui::Id::unique(("rc_voice_status_draft", ch))
 }
 
-/// The chip right of the header's name, from `x` up to `max_right`; returns its right edge.
+/// The chip right of the header's name, from `x` up to `max_right`; returns where the next chip starts.
 pub(super) fn chip(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, x: f32, cy: f32, max_right: f32) -> f32 {
     let status = cx.state.voice_status(ch).map(str::to_owned);
     let can = can_set(cx.state, ch);
@@ -55,7 +55,7 @@ pub(super) fn chip(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, x: f32, cy: f32
     if can {
         editor(cx, ch, &resp);
     }
-    rect.right()
+    rect.right() + 8.0
 }
 
 /// A long status keeps its full text for the tooltip.

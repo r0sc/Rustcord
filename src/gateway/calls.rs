@@ -20,6 +20,9 @@ struct Wire {
     /// CALL_CREATE only: who is in the call (no `guild_id`).
     #[serde(deserialize_with = "null_default")]
     voice_states: Vec<VoiceState>,
+    /// CALL_CREATE: Activities already running (wire form unconfirmed, read by `activity`).
+    #[serde(deserialize_with = "null_default")]
+    embedded_activities: Vec<serde_json::Value>,
 }
 
 /// One of `EVENTS` -> CALL_CREATE: its voice states, then `CallUpdate`; nothing without a channel.
@@ -38,6 +41,7 @@ pub(super) fn dispatch(t: &str, b: &[u8]) -> serde_json::Result<Vec<GatewayEvent
         .map(|v| GatewayEvent::VoiceStateUpdate(Box::new(VoiceState { guild_id: None, channel_id: v.channel_id.or(Some(channel_id)), ..v })))
         .collect();
     out.push(GatewayEvent::CallUpdate { channel_id, ringing: w.ringing });
+    out.extend(w.embedded_activities.iter().filter_map(|a| super::normalize::activity(a, Some(channel_id))).map(GatewayEvent::VoiceInfo));
     Ok(out)
 }
 
@@ -58,6 +62,8 @@ mod tests {
                "voice_states":[{"user_id":"2","channel_id":"5","session_id":"s","self_mute":true,"guild_id":null}]}"#,
         );
         let [GatewayEvent::VoiceStateUpdate(v), GatewayEvent::CallUpdate { channel_id, ringing }] = &create[..] else { panic!("{create:?}") };
+        let with = ev("CALL_CREATE", r#"{"channel_id":"5","embedded_activities":[{"application_id":"77","participants":["2"]}]}"#);
+        assert!(matches!(&with[..], [GatewayEvent::CallUpdate { .. }, GatewayEvent::VoiceInfo(crate::model::VoiceInfoEvent::Activity { channel_id: Id(5), app: Id(77), .. })]));
         assert_eq!((v.user_id, v.channel_id, v.guild_id, v.self_mute), (Id(2), Some(Id(5)), None, true));
         assert_eq!((*channel_id, ringing.as_slice()), (Id(5), [Id(1), Id(3)].as_slice()));
 
