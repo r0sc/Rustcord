@@ -284,6 +284,9 @@ pub(super) fn access(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                 cur.mode = Mode::InviteOnly;
             }
             hint(ui, theme, "People need an invite link to get in.");
+            if base.mode == Mode::Public && cur.mode != Mode::Public {
+                hint(ui, theme, "Saving takes the server out of Discovery. Rustcord can't list it again.");
+            }
             ui.add_space(8.0);
             let apply_ok = can && community;
             let r = radio_row(ui, &pal, "Apply to join", cur.mode == Mode::Apply, apply_ok);
