@@ -31,7 +31,7 @@ impl Pause {
     fn end(&self, now: DateTime<Utc>) -> Value {
         match self {
             Pause::Off => Value::Null,
-            Pause::For(s) => json!((now + chrono::Duration::seconds(i64::from((*s).min(MAX_PAUSE_SECS)))).to_rfc3339_opts(SecondsFormat::Millis, true)),
+            Pause::For(s) => json!((now + chrono::Duration::seconds(i64::from((*s).min(MAX_PAUSE_SECS - 60)))).to_rfc3339_opts(SecondsFormat::Millis, true)),
             Pause::Until(t) => json!(t),
         }
     }
@@ -86,7 +86,7 @@ mod tests {
         assert_eq!(b["invites_disabled_until"], "2026-11-30T13:00:00.000Z");
         assert!(b["dms_disabled_until"].is_null());
         let b = incident_body(now, &Pause::For(10 * 86_400), &Pause::Off);
-        assert_eq!(b["invites_disabled_until"], "2026-12-01T12:00:00.000Z");
+        assert_eq!(b["invites_disabled_until"], "2026-12-01T11:59:00.000Z");
     }
 
     #[test]

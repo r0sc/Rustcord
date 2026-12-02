@@ -28,6 +28,9 @@ pub(super) struct State {
     /// The request on its way and what it failed with.
     pending: Option<Reply>,
     failed: Option<String>,
+    /// The settings as they stood when an answer landed: on show, controls off, until the re-read lands
+    /// (a second click on a stale control would send the same request again).
+    stale: Option<Snapshot>,
     /// Offline only: the sample after clicks (no backend answers).
     demo: Option<Incidents>,
     /// Offline only: the raid alerts switch and channel after clicks.
@@ -35,6 +38,7 @@ pub(super) struct State {
 }
 
 /// What the page needs of the server's settings.
+#[derive(Debug, Clone)]
 struct Snapshot {
     incidents: Incidents,
     features: Vec<String>,
@@ -94,7 +98,7 @@ fn pause_row(ui: &mut egui::Ui, pal: &Pal, row: Row, (label, tip): (&str, &str),
                 }
                 None => {
                     let name = if row == Row::Invites { "Pause invites" } else { "Pause DMs" };
-                    if hint_on(button(ui, pal, Btn::Primary, name, can && !busy)).clicked() {
+                    if hint_on(button(ui, pal, Btn::Secondary, name, can && !busy)).clicked() {
                         out = Some(Some(DURATIONS[*pick].0));
                     }
                     ui.add_enabled_ui(can && !busy, |ui| {
@@ -138,33 +142,43 @@ fn alert_line(ui: &mut egui::Ui, pal: &Pal, what: &str, at: Option<&str>) {
 pub(super) fn actions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     let now = Utc::now();
     let offline = crate::config::offline_mode();
+    let snapshot = |state: &AppState| match &state.account.guild_config {
+        Some((g, Some(Ok(cfg)))) if *g == guild_id => Some(Snapshot { incidents: cfg.incidents_data.clone().unwrap_or_default(), features: cfg.features.clone(), alerts_channel: cfg.safety_alerts_channel_id }),
+        _ => None,
+    };
     // The answer of the last request: read the settings again, or show what failed.
     let answer = cx.view.server_settings_ui.safety.pending.as_ref().and_then(|r| r.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone());
     if let Some(r) = answer {
+        let stale = snapshot(cx.state).filter(|_| r.is_ok());
         let s = &mut cx.view.server_settings_ui.safety;
         s.pending = None;
         s.failed = r.err();
+        s.stale = stale;
+        if s.stale.is_some() {
+            cx.state.account.guild_config = Some((guild_id, None));
+        }
         fetch_config(cx, guild_id);
     }
     let pal = Pal::new(cx.theme);
     let theme = &*cx.theme;
     let state = &*cx.state;
     let can = CommunityCommand::Incident { guild_id, invites: Pause::Off, dms: Pause::Off, reply: Reply::default() }.check(state).is_ok();
-    let known = match &state.account.guild_config {
-        Some((g, Some(Ok(cfg)))) if *g == guild_id => Some(Snapshot { incidents: cfg.incidents_data.clone().unwrap_or_default(), features: cfg.features.clone(), alerts_channel: cfg.safety_alerts_channel_id }),
-        _ => None,
-    };
+    let known = snapshot(state);
+    let waiting = matches!(state.account.guild_config, Some((g, None)) if g == guild_id);
     let channels = channels_of(state, guild_id, &[crate::model::channel_type::GUILD_TEXT, crate::model::channel_type::GUILD_ANNOUNCEMENT]);
     let s = &mut cx.view.server_settings_ui.safety;
+    if !waiting {
+        s.stale = None;
+    }
     let snap = if offline {
         let (off, channel) = s.demo_raid.unwrap_or((false, channels.first().map(|c| c.0)));
         let features = if off { vec![RAID_ALERTS_OFF.to_owned()] } else { Vec::new() };
         Some(Snapshot { incidents: s.demo.clone().unwrap_or_else(|| demo(now)), features, alerts_channel: channel })
     } else {
-        known
+        known.or_else(|| s.stale.clone())
     };
     let Some(Snapshot { incidents: cur, features, alerts_channel }) = snap else { return };
-    let busy = s.pending.is_some();
+    let busy = s.pending.is_some() || s.stale.is_some();
     let rows = [
         (Row::Invites, "Pause invites", "Nobody can join through an invite while it's paused.", cur.invites_disabled_until.as_deref()),
         (Row::Dms, "Pause direct messages", "Members who aren't friends can't message each other while it's paused.", cur.dms_disabled_until.as_deref()),
