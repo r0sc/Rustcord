@@ -874,7 +874,7 @@ async fn role_body_with_icon(r: &RolePatch) -> Result<Map<String, Value>, ApiErr
     let mut m = role_body(r);
     if let Some(icon) = &r.icon {
         let uri = match icon {
-            Some(path) => Some(image_data_uri(path.clone(), ImageKind::Emoji).await?),
+            Some(path) => Some(image_data_uri(path.clone(), ImageKind::RoleIcon).await?),
             None => None,
         };
         m.insert("icon".into(), json!(uri));

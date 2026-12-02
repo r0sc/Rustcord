@@ -109,6 +109,8 @@ pub enum ImageKind {
     GuildIcon,
     /// 128×128 PNG, ≤ 256 KiB.
     Emoji,
+    /// 128×128 PNG, ≤ 256 KiB; always a still (Discord serves role icons as PNG, JPEG or WebP).
+    RoleIcon,
     /// 960×540 PNG (server banner, 16:9).
     GuildBanner,
     /// 1920×1080 PNG (server invite background, 16:9).
@@ -120,7 +122,7 @@ impl ImageKind {
         match self {
             ImageKind::Avatar | ImageKind::GuildIcon => (512, 512),
             ImageKind::Banner => (1024, 409),
-            ImageKind::Emoji => (128, 128),
+            ImageKind::Emoji | ImageKind::RoleIcon => (128, 128),
             ImageKind::GuildBanner => (960, 540),
             ImageKind::InviteBackground => (1920, 1080),
         }
@@ -175,7 +177,7 @@ pub fn animated_ok(kind: ImageKind, premium_type: u8) -> bool {
         ImageKind::Banner => premium_type == 2,
         ImageKind::Emoji => true,
         // shortcut: a level 3 server's banner may be animated; it is flattened here, add when wanted.
-        ImageKind::GuildIcon | ImageKind::GuildBanner | ImageKind::InviteBackground => false,
+        ImageKind::GuildIcon | ImageKind::GuildBanner | ImageKind::InviteBackground | ImageKind::RoleIcon => false,
     }
 }
 
@@ -234,7 +236,7 @@ fn to_gif(bytes: &[u8], kind: ImageKind) -> Result<Vec<u8>, ApiError> {
     if out.is_empty() {
         return Err(not_image());
     }
-    if kind == ImageKind::Emoji && out.len() > MAX_EMOJI_BYTES {
+    if matches!(kind, ImageKind::Emoji | ImageKind::RoleIcon) && out.len() > MAX_EMOJI_BYTES {
         return Err(local("That emoji is too large (over 256 KB) once resized. Try a shorter or smaller animation."));
     }
     if out.len() as u64 > MAX_IMAGE_FILE {
@@ -277,7 +279,7 @@ fn to_png(bytes: &[u8], kind: ImageKind) -> Result<Vec<u8>, ApiError> {
     let mut png = Vec::new();
     img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
         .map_err(|_| local("Could not convert the image."))?;
-    if kind == ImageKind::Emoji && png.len() > MAX_EMOJI_BYTES {
+    if matches!(kind, ImageKind::Emoji | ImageKind::RoleIcon) && png.len() > MAX_EMOJI_BYTES {
         return Err(local("That emoji is too large (over 256 KB)."));
     }
     Ok(png)
@@ -880,7 +882,7 @@ mod tests {
             assert_eq!(animated_ok(ImageKind::Avatar, premium), avatar, "avatar, type {premium}");
             assert_eq!(animated_ok(ImageKind::Banner, premium), banner, "banner, type {premium}");
         }
-        assert!(!animated_ok(ImageKind::GuildIcon, 2) && animated_ok(ImageKind::Emoji, 0), "a GIF emoji needs no Nitro");
+        assert!(!animated_ok(ImageKind::GuildIcon, 2) && !animated_ok(ImageKind::RoleIcon, 2) && animated_ok(ImageKind::Emoji, 0), "a GIF emoji needs no Nitro");
     }
 
     #[test]
