@@ -32,7 +32,8 @@ pub enum Scope {
 pub fn scope_of(source: ScreenSource) -> Option<Scope> {
     match source {
         #[cfg(windows)]
-        ScreenSource::Window(hwnd) => wasapi::window_process(hwnd).map(Scope::Tree),
+        // My own window: its tree is the call's sound too.
+        ScreenSource::Window(hwnd) => wasapi::window_process(hwnd).map(|p| if p == std::process::id() { Scope::AllButMe } else { Scope::Tree(p) }),
         ScreenSource::Monitor(_) => Some(Scope::AllButMe),
         _ => None,
     }
@@ -109,7 +110,13 @@ pub(in crate::voice) fn pump(mut pcm: impl Pcm, tx: &mpsc::Sender<Captured>, sto
     };
     while open.get() && !stopped.load(Ordering::Acquire) {
         got.clear();
-        pcm.read(&mut got)?;
+        if let Err(e) = pcm.read(&mut got) {
+            // Tell the stream the transmission ended before the share does.
+            if framer.talking {
+                framer.end(&mut send);
+            }
+            return Err(e);
+        }
         let now = Instant::now();
         framer.feed(&got, now, &mut send);
         framer.tick(now, &mut send);
@@ -235,6 +242,25 @@ mod tests {
         assert_eq!(out.last(), Some(&Captured::End));
         let silence = out.iter().filter(|c| **c == Captured::Frame(SILENCE_FRAME.to_vec())).count();
         assert_eq!(silence, TRAILING_SILENCE);
+    }
+
+    #[test]
+    fn a_read_error_ends_the_open_transmission() {
+        struct Dies(Tone, usize);
+        impl Pcm for Dies {
+            fn read(&mut self, out: &mut Vec<f32>) -> Result<(), String> {
+                self.1 += 1;
+                if self.1 > 5 { Err("gone".into()) } else { self.0.read(out) }
+            }
+        }
+        let (tx, mut rx) = mpsc::channel(256);
+        let r = pump(Dies(Tone { frames: 10, sent: 0, phase: 0 }, 0), &tx, &AtomicBool::new(false));
+        assert_eq!(r, Err("gone".to_string()));
+        let mut last = None;
+        while let Ok(c) = rx.try_recv() {
+            last = Some(c);
+        }
+        assert_eq!(last, Some(Captured::End));
     }
 
     #[test]

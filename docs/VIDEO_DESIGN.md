@@ -227,4 +227,4 @@ hand like `voice/mod.rs` does.
 `video: true` needed to receive; op 15 `any` semantics and the default without wants; mandatory
 video RTP extensions (transport-cc ID 5); PT rewriting per receiver; Go Live quality caps and
 preview cadence (`POST /streams/{key}/preview` is not implemented); Go Live application audio
-(not supported: `audio: true` is refused); STREAM_UPDATE (viewers, paused) is not handled.
+(sent on Windows from the shared app's process tree, op 5 flag 2; live-only: acceptance and what viewers hear); STREAM_UPDATE (viewers, paused) is not handled.
