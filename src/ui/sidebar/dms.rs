@@ -10,6 +10,9 @@ pub(super) fn dm_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>, area: egui::ScrollAr
         cx.view.hidden_dms.remove(&open);
     }
     let query = cx.view.dm_filter.trim().to_lowercase();
+    if crate::plugins::sidebar::adopt_plugin_pins(&mut cx.settings.pinned_dms) {
+        let _ = cx.settings.save();
+    }
     crate::plugins::sidebar::sync_pins(&cx.settings.pinned_dms);
     let favs = favorites::listed(cx, &query);
     let (mut ids, _) = listed_dms(cx.state, cx.view);
@@ -386,7 +389,10 @@ pub(super) fn dm_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, anchor: egui
     if user.is_some() && menu_item(ui, "Close DM", MenuIcon::Glyph("✖"), text) {
         close_dm(cx, id);
     }
-    crate::plugins::sidebar::pin_item(ui, cx, id, &mut |ui, label, glyph| menu_item(ui, label, MenuIcon::Glyph(glyph), text));
+    // A favourite DM sits under Favorites, not Pinned: pinning it would show nothing.
+    if !cx.settings.favorites.contains(&id) {
+        crate::plugins::sidebar::pin_item(ui, cx, id, &mut |ui, label, glyph| menu_item(ui, label, MenuIcon::Glyph(glyph), text));
+    }
     server_menu::favorite_item(ui, cx, id);
     server_menu::sounds_item(ui, cx, id);
     server_menu::dm_mute_items(ui, cx, id);

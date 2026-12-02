@@ -184,6 +184,18 @@ pub fn sync_pins(saved: &[Id]) {
     }
 }
 
+/// Pins the old PinDMs plugin kept (plugins.toml `[PinDMs] pinned`) become `saved` once, when the plugin
+/// was on and `saved` is empty; the plugin's list is emptied so a later unpin sticks. True when it moved.
+pub fn adopt_plugin_pins(saved: &mut Vec<Id>) -> bool {
+    if !saved.is_empty() || !super::enabled(Plugin::PinDms) {
+        return false;
+    }
+    let Some(toml::Value::Array(list)) = super::opt_raw(Plugin::PinDms, "pinned") else { return false };
+    saved.extend(list.iter().filter_map(|v| v.as_str()?.parse().ok().map(Id)));
+    let _ = super::set(Plugin::PinDms, "pinned", toml::Value::Array(Vec::new()));
+    !saved.is_empty()
+}
+
 /// The DM list (`sidebar/dms.rs`): pinned DMs on top, both groups in their own order.
 /// Returns how many are pinned (they get their own "Pinned" header).
 pub fn pins_first(ids: &mut [Id]) -> usize {
