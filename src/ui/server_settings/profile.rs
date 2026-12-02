@@ -5,7 +5,7 @@
 //! (Manage Server). The endpoint is unconfirmed (api/community/profile.rs).
 
 use super::*;
-use crate::api::community::{MAX_DESCRIPTION, MAX_GAMES, MAX_LABEL, MAX_TRAITS, Profile, ProfilePatch, Trait, valid_hex};
+use crate::api::community::{MAX_DESCRIPTION, MAX_GAMES, MAX_LABEL, MAX_TRAITS, Profile, ProfilePatch, Trait};
 use crate::backend::{CommunityCommand, Fetch, ProfileSlot, Reply};
 
 /// The edits (None = as saved).
@@ -94,7 +94,7 @@ fn applied(mut p: Profile, patch: &ProfilePatch) -> Profile {
 /// A colour row: the picker beside a hex field, over a draft (None = as saved).
 pub(super) fn colour_row(ui: &mut egui::Ui, pal: &Pal, (shown, saved): (&str, &str), draft: &mut Option<String>, can: bool) {
     ui.horizontal(|ui| {
-        let c = parse_hex(shown).unwrap_or(pal.accent);
+        let c = crate::ui::guild_card::hex(shown).unwrap_or(pal.accent);
         let mut rgb = [c.r(), c.g(), c.b()];
         ui.add_enabled_ui(can, |ui| {
             if ui.color_edit_button_srgb(&mut rgb).on_hover_text("Pick a colour").changed() {
@@ -106,10 +106,6 @@ pub(super) fn colour_row(ui: &mut egui::Ui, pal: &Pal, (shown, saved): (&str, &s
             set(draft, saved.to_owned(), text);
         }
     });
-}
-
-pub(super) fn parse_hex(s: &str) -> Option<Color32> {
-    valid_hex(s).then(|| Color32::from_rgb(u8::from_str_radix(&s[1..3], 16).unwrap_or(0), u8::from_str_radix(&s[3..5], 16).unwrap_or(0), u8::from_str_radix(&s[5..7], 16).unwrap_or(0)))
 }
 
 /// A game's name from the saved games list, or its number.
@@ -296,13 +292,6 @@ mod tests {
         let after = applied(demo(), &patch);
         assert_eq!((after.brand_color_primary.as_deref(), after.traits.len(), after.description), (Some("#112233"), 1, demo().description));
         assert!(patch_of(&Draft::default()).is_empty());
-    }
-
-    #[test]
-    fn colours_parse_only_as_hex() {
-        assert_eq!(parse_hex("#3d6f8e"), Some(Color32::from_rgb(0x3d, 0x6f, 0x8e)));
-        assert_eq!(parse_hex("3d6f8e"), None);
-        assert_eq!(parse_hex("#3d6f8"), None);
     }
 
     #[test]

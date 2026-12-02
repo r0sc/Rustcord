@@ -344,9 +344,9 @@ fn error_line(ui: &mut egui::Ui, pal: &Pal, text: &str) {
     });
 }
 
-/// "#3d6f8e" -> its colour.
-fn hex(s: &str) -> Option<Color32> {
-    let v = u32::from_str_radix(s.strip_prefix('#')?, 16).ok().filter(|_| s.len() == 7)?;
+/// "#3d6f8e" -> its colour (six hex digits, nothing else: no sign).
+pub(in crate::ui) fn hex(s: &str) -> Option<Color32> {
+    let v = u32::from_str_radix(s.strip_prefix('#')?, 16).ok().filter(|_| s.len() == 7 && s[1..].bytes().all(|b| b.is_ascii_hexdigit()))?;
     Some(super::rgb(v))
 }
 
@@ -487,5 +487,6 @@ mod tests {
         assert_eq!((count(1, "member", "members"), count(2, "member", "members")), ("1 member".into(), "2 members".into()));
         assert_eq!(hex("#3d6f8e"), Some(Color32::from_rgb(0x3d, 0x6f, 0x8e)));
         assert_eq!((hex("3d6f8e"), hex("#3d6f8"), hex("#zzzzzz")), (None, None, None));
+        assert_eq!(hex("#+d6f8e"), None, "a sign is no digit");
     }
 }
