@@ -16,6 +16,7 @@ mod event;
 mod guild;
 mod message;
 mod modal;
+mod notice;
 pub mod perm;
 mod user;
 
@@ -24,6 +25,7 @@ pub use event::*;
 pub use guild::*;
 pub use message::*;
 pub use modal::*;
+pub use notice::{Notice, NoticeKind};
 pub use perm::Perms;
 pub use user::*;
 
@@ -298,6 +300,8 @@ pub enum GatewayEvent {
     RecentMentionDelete { message_id: Id },
     /// USER_NOTE_UPDATE (`id`, `note`; empty = cleared).
     UserNoteUpdate { user_id: Id, note: String },
+    /// NOTIFICATION_CENTER_ITEM_CREATE: a new Inbox For you item (event name and shape unconfirmed).
+    NoticeCreate(Box<Notice>),
     // ----- account & server (docs/ACCOUNT_SERVER_DESIGN.md)
     /// READY `user_settings_proto` (sent right after `Ready`, `partial: false`: absent fields
     /// reset) and USER_SETTINGS_PROTO_UPDATE type 1 (`partial: true`: only present top-level

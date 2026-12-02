@@ -110,6 +110,8 @@ pub enum SocialCommand {
     /// `GET /users/@me/mentions?limit&roles&everyone[&guild_id][&before]` (last 7 days, newest
     /// first) -> `MentionsLoaded`.
     FetchMentions { filter: MentionFilter, before: Option<Id>, limit: u8 },
+    /// Inbox For you: `GET /users/@me/notification-center/items` -> `NoticesLoaded` (path unconfirmed).
+    FetchNotices,
     /// Inbox ×: `DELETE /users/@me/mentions/{m}` -> RECENT_MENTION_DELETE.
     DeleteMention { message_id: Id },
     /// "Mark all read": `POST /read-states/ack-bulk` with `(channel, message)` pairs from
@@ -312,6 +314,7 @@ pub enum SocialEvent {
     ChannelOpened(Result<Channel, String>),
     FriendResult { target: FriendTarget, result: Result<FriendReply, String> },
     MentionsLoaded { filter: MentionFilter, before: Option<Id>, limit: u8, result: Result<Vec<Message>, String> },
+    NoticesLoaded(Result<Vec<crate::model::Notice>, String>),
     ProfileLoaded { user_id: Id, guild_id: Option<Id>, result: Result<Box<UserProfile>, String> },
     CollectiblesLoaded(Result<Vec<crate::api::collectibles::CatalogItem>, String>),
     OwnedCollectiblesLoaded(Result<Vec<crate::api::collectibles::CatalogItem>, String>),
@@ -472,6 +475,7 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
                 Some(ev(SocialEvent::MentionsLoaded { filter, before, limit, result }))
             });
         }
+        C::FetchNotices => rest(session, sink, |api| async move { api.notification_items().await }, move |result| Some(ev(SocialEvent::NoticesLoaded(result)))),
         C::DeleteMention { message_id } => {
             rest(session, sink, move |api| async move { api.delete_mention(message_id).await }, failed("Could not remove the mention"));
         }

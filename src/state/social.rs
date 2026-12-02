@@ -13,6 +13,9 @@
 
 /// Thread/forum permission gates, new-post checks, thread message counts.
 mod threads;
+/// Inbox For you.
+mod notices;
+pub use notices::NoticeView;
 
 use super::{AppState, NOTIFY_ALL, NOTIFY_NOTHING, is_thread};
 use crate::backend::{ArchivedThreads, FriendReply, FriendTarget, MentionFilter, SocialEvent, ThreadList, ThreadQuery};
@@ -48,6 +51,8 @@ pub struct SocialState {
     pub threads: Option<ThreadsView>,
     /// Inbox "Mentions" tab.
     pub mentions: Option<MentionsView>,
+    /// Inbox "For you" tab.
+    pub notices: NoticeView,
     /// Add Friend tab: the name sent and its answer.
     pub add_friend: Option<AddFriendView>,
     /// Set by an 80013 answer: ask "accept a request from someone you don't share a server
@@ -264,6 +269,7 @@ impl AppState {
                 Ok(FriendReply::Done) => {}
                 Err(e) => return Some(e),
             },
+            E::NoticesLoaded(result) => self.social.notices.loaded(result),
             E::MentionsLoaded { filter, before, limit, result } => {
                 let v = self.social.mentions.as_mut().filter(|v| v.filter == filter)?;
                 v.loading = false;
@@ -686,6 +692,7 @@ impl AppState {
                     v.messages.retain(|m| m.id != message_id);
                 }
             }
+            GatewayEvent::NoticeCreate(n) => self.social.notices.add(*n),
             GatewayEvent::UserNoteUpdate { user_id, note } => {
                 for e in self.social.profiles.iter_mut().filter(|e| e.user_id == user_id) {
                     if let Some(Ok(p)) = &mut e.result {

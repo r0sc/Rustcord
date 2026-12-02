@@ -554,7 +554,7 @@ impl AppState {
             | GatewayEvent::ChannelRecipientAdd { .. }
             | GatewayEvent::ChannelRecipientRemove { .. }
             | GatewayEvent::RecentMentionDelete { .. }
-            | GatewayEvent::UserNoteUpdate { .. }) => self.on_social_gateway(ev),
+            | GatewayEvent::UserNoteUpdate { .. } | GatewayEvent::NoticeCreate(_)) => self.on_social_gateway(ev),
             // Not cached: nothing to persist.
             ev @ (GatewayEvent::UserSettingsProto { .. } | GatewayEvent::GuildBanAdd { .. } | GatewayEvent::GuildBanRemove { .. }) => {
                 self.on_account_gateway(ev);

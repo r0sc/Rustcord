@@ -6,7 +6,7 @@
 
 use super::super::{ApiClient, ApiError, net_err};
 use crate::backend::{ContextLocation, FriendReply, MAX_REJECT_BATCH, MentionFilter};
-use crate::model::{Channel, Id, Message, UserProfile};
+use crate::model::{Channel, Id, Message, Notice, UserProfile};
 use base64::Engine as _;
 use reqwest::{Method, Url};
 use serde::de::DeserializeOwned;
@@ -187,6 +187,14 @@ impl ApiClient {
             self.send(Method::POST, Self::url(&["read-states", "ack-bulk"]), Some(ack_bulk_body(chunk))).await?;
         }
         Ok(())
+    }
+
+    /// `GET /users/@me/notification-center/items`: the Inbox For you list, newest first. UNCONFIRMED: the
+    /// path and the payload are undocumented and could not be captured; `Notice::parse_list` takes what it
+    /// finds. Only when the tab opens and on its Refresh, never on a timer.
+    pub async fn notification_items(&self) -> Result<Vec<Notice>, ApiError> {
+        let v: Value = self.send_json(Method::GET, Self::url(&["users", "@me", "notification-center", "items"]), None).await?;
+        Ok(Notice::parse_list(&v))
     }
 
     /// `GET /users/{u}/profile?with_mutual_guilds=true&with_mutual_friends=true&with_mutual_friends_count=false[&guild_id=]&type=popout`.

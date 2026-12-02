@@ -7,6 +7,8 @@
 //! state. The mentions list is dropped when it closes.
 //! OWNERSHIP: friends/DMs/inbox/profile engineer (docs/SOCIAL_UI_DESIGN.md).
 
+mod for_you;
+
 use super::messages::{MenuIcon, Pal, icon_button, jump_to, menu_item, menu_setup, message_card, sheen, small_button};
 use super::sidebar::{self, badge, dm_avatar_at, empty_state};
 use super::icons::{self, Icon};
@@ -22,6 +24,8 @@ use egui::{Align, FontId, Frame, Label, Layout, Margin, Rect, RichText, ScrollAr
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
+    /// Discord's notification center (`for_you`).
+    ForYou,
     #[default]
     Mentions,
     Unreads,
@@ -67,6 +71,7 @@ fn popup_id() -> egui::Id {
 
 /// The title bar's 28 px inbox button and its popout below it (right-aligned). Ctrl+I toggles it.
 pub(super) fn button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
+    for_you::demo(cx.state, cx.view);
     if let Some((ch, mid)) = cx.view.inbox_ui.jump.take() {
         cx.view.inbox_open = false;
         jump_to(ui.ctx(), cx, ch, mid);
@@ -96,6 +101,7 @@ pub(super) fn button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
     cx.view.inbox_open &= open;
     if !cx.view.inbox_open {
         cx.state.social.mentions = None;
+        cx.state.social.notices.closed();
         cx.view.inbox_ui.heights = HashMap::new();
     }
 }
@@ -109,13 +115,17 @@ fn contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
     if cx.view.inbox_ui.tab == Tab::Recent && !log {
         cx.view.inbox_ui.tab = Tab::Mentions;
     }
+    // Another tab showing: the next time this one opens it asks again.
+    if cx.view.inbox_ui.tab != Tab::ForYou {
+        cx.state.social.notices.closed();
+    }
     let unread = (cx.view.inbox_ui.tab == Tab::Unreads).then(|| cx.state.unread_channels());
     let header = Frame::new().inner_margin(Margin { left: 16, right: 12, top: 10, bottom: 10 }).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.add(Label::new(RichText::new("Inbox").font(bold(pal.size + 2.0)).color(pal.text)).selectable(false));
             ui.add_space(8.0);
-            for (tab, label) in [(Tab::Mentions, "Mentions"), (Tab::Unreads, "Unreads"), (Tab::Keywords, "Keywords"), (Tab::Saved, "Saved"), (Tab::Recent, "Recent")] {
+            for (tab, label) in [(Tab::ForYou, "For you"), (Tab::Mentions, "Mentions"), (Tab::Unreads, "Unreads"), (Tab::Keywords, "Keywords"), (Tab::Saved, "Saved"), (Tab::Recent, "Recent")] {
                 if (tab != Tab::Recent || log) && tab_pill(ui, pal, label, cx.view.inbox_ui.tab == tab).clicked() {
                     cx.view.inbox_ui.tab = tab;
                 }
@@ -153,6 +163,7 @@ fn contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
             Frame::new().inner_margin(Margin::same(12)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 match (cx.view.inbox_ui.tab, unread) {
+                    (Tab::ForYou, _) => for_you::show(ui, cx, pal),
                     (Tab::Keywords, _) => keywords(ui, cx, pal),
                     (Tab::Saved, _) => saved(ui, cx, pal),
                     (Tab::Recent, _) => recent(ui, cx, pal),

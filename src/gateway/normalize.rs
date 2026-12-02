@@ -13,6 +13,7 @@ use std::marker::PhantomData;
 
 mod events;
 mod list;
+mod notice;
 mod stage;
 mod voice_info;
 pub(crate) use voice_info::activity;
@@ -950,6 +951,7 @@ pub(super) fn dispatch(t: &str, b: &[u8], me: Id) -> serde_json::Result<Vec<Gate
             return Ok(out);
         }
         _ if super::social::PEOPLE_EVENTS.contains(&t) => return Ok(super::social::people(t, b)?.into_iter().collect()),
+        notice::EVENT => return Ok(notice::dispatch(b)?.into_iter().collect()),
         _ if stage::EVENTS.contains(&t) => return Ok(stage::dispatch(t, b)?.into_iter().collect()),
         _ if events::EVENTS.contains(&t) => return Ok(events::dispatch(t, b)?.into_iter().collect()),
         _ if super::account::EVENTS.contains(&t) => return Ok(super::account::dispatch(t, b)?.into_iter().collect()),
