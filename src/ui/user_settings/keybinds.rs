@@ -44,10 +44,18 @@ pub enum Bind {
     LastServer,
     Back,
     Forward,
+    BackToVoice,
+    JumpToCall,
+    PrevMention,
+    NextMention,
+    AddServer,
+    NewGroupDm,
+    StartCall,
+    Help,
 }
 
 impl Bind {
-    pub(super) const ALL: [Bind; 28] = [
+    pub(super) const ALL: [Bind; 36] = [
         Bind::ToggleMute,
         Bind::ToggleDeafen,
         Bind::ToggleStreamerMode,
@@ -76,6 +84,14 @@ impl Bind {
         Bind::LastServer,
         Bind::Back,
         Bind::Forward,
+        Bind::BackToVoice,
+        Bind::JumpToCall,
+        Bind::PrevMention,
+        Bind::NextMention,
+        Bind::AddServer,
+        Bind::NewGroupDm,
+        Bind::StartCall,
+        Bind::Help,
     ];
 
     /// Key in `Settings::keybinds`.
@@ -109,6 +125,14 @@ impl Bind {
             Bind::LastServer => "last_server",
             Bind::Back => "back",
             Bind::Forward => "forward",
+            Bind::BackToVoice => "back_to_voice",
+            Bind::JumpToCall => "jump_to_call",
+            Bind::PrevMention => "prev_mention",
+            Bind::NextMention => "next_mention",
+            Bind::AddServer => "add_server",
+            Bind::NewGroupDm => "new_group_dm",
+            Bind::StartCall => "start_call",
+            Bind::Help => "help",
         }
     }
 
@@ -142,6 +166,14 @@ impl Bind {
             Bind::LastServer => "Switch between the last server and Direct messages",
             Bind::Back => "Go back",
             Bind::Forward => "Go forward",
+            Bind::BackToVoice => "Back to the voice channel",
+            Bind::JumpToCall => "Jump to the call",
+            Bind::PrevMention => "Previous channel with mentions",
+            Bind::NextMention => "Next channel with mentions",
+            Bind::AddServer => "Add a server",
+            Bind::NewGroupDm => "New group DM",
+            Bind::StartCall => "Start a call in this direct message",
+            Bind::Help => "Open the help center",
         }
     }
 
@@ -172,6 +204,14 @@ impl Bind {
             Bind::LastServer => "Ctrl+Alt+Right",
             Bind::Back => "Alt+Left",
             Bind::Forward => "Alt+Right",
+            Bind::BackToVoice => "Ctrl+Alt+A",
+            Bind::JumpToCall => "Ctrl+Alt+Shift+V",
+            Bind::PrevMention => "Ctrl+Alt+Shift+Up",
+            Bind::NextMention => "Ctrl+Alt+Shift+Down",
+            Bind::AddServer => "Ctrl+Shift+N",
+            Bind::NewGroupDm => "Ctrl+Shift+T",
+            Bind::StartCall => "Ctrl+OpenBracket",
+            Bind::Help => "Ctrl+Shift+H",
         }
     }
 }
@@ -343,6 +383,8 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
             ),
             Bind::ToggleVad => hint(ui, cx.theme, "Switches between voice activity and push to talk. Push to talk needs a key on Voice & video."),
             Bind::JoinVoice => changed |= channel_row(ui, cx, &pal),
+            Bind::StartCall => hint(ui, cx.theme, "Ctrl+' starts the call too. Both need a direct message or group that is not a message request."),
+            Bind::Help => hint(ui, cx.theme, "Opens Discord's help center in your browser."),
             Bind::Forward => hint(ui, cx.theme, "The side buttons of a mouse (4 and 5) go back and forward too. Back and forward keep the last 50 places you opened in this session."),
             _ => {}
         }

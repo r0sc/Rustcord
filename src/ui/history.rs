@@ -160,6 +160,7 @@ pub(super) fn frame(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     } else if forward {
         go(ctx, cx, false);
     }
+    keys::run(ctx, cx);
 }
 
 /// A dialog, a menu or a text edit of a row owns the keys; so does a shortcut being recorded.
