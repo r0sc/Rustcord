@@ -86,7 +86,10 @@ pub(super) fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: &Tile, rect: Rect, (
     }
 
     // Registered after the avatar so the whole tile takes the click; the buttons below win.
-    let resp = ui.interact(rect, ui.make_persistent_id(("call_tile", &t.key)), Sense::click());
+    // A watched stream also takes the wheel and drags (`zoom.rs`).
+    let zoomable = shown && !t.mine && matches!(&t.video, Some(VideoKey::Stream(_)));
+    let resp = ui.interact(rect, ui.make_persistent_id(("call_tile", &t.key)), if zoomable { Sense::click_and_drag() } else { Sense::click() });
+    let zoom_resp = zoomable.then(|| resp.clone());
     let focused = cx.view.call_ui.focus.as_ref() == Some(&t.key);
     let what = if t.stream.is_some() {
         format!("{}'s stream", t.name)
@@ -110,6 +113,9 @@ pub(super) fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: &Tile, rect: Rect, (
     }
     if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
         cx.view.call_ui.focus = if focused { None } else { Some(t.key.clone()) };
+    }
+    if let (Some(r), Some(key)) = (&zoom_resp, &t.video) {
+        super::zoom::interact(ui, cx, key, r, rect);
     }
     if let Some(key) = watch {
         let joining = cx.view.call_ui.watching.get(key);

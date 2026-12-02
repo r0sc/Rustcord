@@ -484,7 +484,7 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   `RUSTCORD_OPEN=voice:<id>,channel:<id>` (the call view): `people` (cached users in the call:
   speaking, muted, deafened + live, camera), `video` (synthetic camera / stream frames, my camera
   on, the stream watched), `share` (I share my screen), `focus`, `chat`, `connecting`, `picker`
-  (screen share picker, sample sources), `hidevoice` / `hidestrip` (the header menu's "Show non-video participants" off / the strip hidden in focus), `stream:<picture>` (with `people`: the watched stream shows that
+  (screen share picker, sample sources), `hidevoice` / `hidestrip` (the header menu's "Show non-video participants" off / the strip hidden in focus), `zoom` (with `video`: the watched stream zoomed 3 times), `stream:<picture>` (with `people`: the watched stream shows that
   local PNG / JPEG; README screenshots). No request; with `settings:voice`, `video` shows the
   camera preview.
 

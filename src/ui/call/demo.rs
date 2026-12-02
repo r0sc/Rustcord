@@ -133,6 +133,12 @@ pub(in crate::ui) fn demo(cx: &mut UiCx<'_>) {
                     cx.view.call_ui.watching.insert(key, Some(Instant::now()));
                 }
             }
+            // The watched stream zoomed 3 times, off centre (with `video`).
+            "zoom" => {
+                if let Some(&streamer) = others.get(2) {
+                    cx.view.call_ui.zoom.insert(VideoKey::Stream(stream_key(guild_id, ch, streamer)), super::zoom::Zoom { scale: 3.0, pan: egui::vec2(-120.0, 40.0) });
+                }
+            }
             "share" => {
                 let key = stream_key(guild_id, ch, me);
                 demo_frame(&frames, VideoKey::Stream(key.clone()), (1280, 720), true);

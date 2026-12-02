@@ -19,6 +19,7 @@ mod demo;
 mod preview;
 mod previews;
 mod tile;
+mod zoom;
 use tile::{arrives, tile};
 pub(in crate::ui) mod stage_page;
 pub(in crate::ui) mod soundboard;
@@ -87,6 +88,8 @@ pub struct CallUi {
     /// Videos painted in the current pass, and how many of them are someone else's.
     want: HashSet<VideoKey>,
     remote: usize,
+    /// Zoomed watched streams (`zoom.rs`).
+    zoom: HashMap<VideoKey, zoom::Zoom>,
     /// Texture and frame generation of each visible video.
     textures: HashMap<VideoKey, (u64, TextureHandle)>,
     /// `BackendHandle::video`, handed over by `sync` (a reset view gets it again).
@@ -175,6 +178,7 @@ pub fn sync(view: &mut ViewState, state: &mut AppState, cmd: &CommandSender, fra
         cmd.send(video(VideoCommand::SetVideoVisible { key: key.clone(), visible: true }));
     }
     ui.visible = want;
+    ui.zoom.retain(|k, _| ui.visible.contains(k));
     match state.voice.channel_id {
         // The call ended: the backend stopped everything.
         None => {
@@ -245,11 +249,20 @@ pub(super) fn paint_video(p: &egui::Painter, call: &mut CallUi, key: &VideoKey, 
     }
     let Some((_, tex)) = call.textures.get(key) else { return false };
     p.rect_filled(rect, 8, Color32::BLACK);
-    let img = fit(rect, tex.size_vec2());
+    let fitted = fit(rect, tex.size_vec2());
+    // A zoomed stream (never my own preview): the part of the enlarged picture inside the tile.
+    let zoom = call.zoom.get(key).filter(|_| !mine);
+    let full = zoom.map_or(fitted, |z| z.image(fitted));
+    let img = full.intersect(rect);
     // Rounded only when it covers the tile; letterboxed edges stay square inside the bars.
     let round = if img.width() >= rect.width() - 0.5 && img.height() >= rect.height() - 0.5 { 8 } else { 0 };
     // My own camera is a mirror (moving left moves left on screen); streams stay as they are.
-    let uv = if mine && matches!(key, VideoKey::User(_)) { Rect::from_min_max(pos2(1.0, 0.0), pos2(0.0, 1.0)) } else { Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)) };
+    let uv = if mine && matches!(key, VideoKey::User(_)) {
+        Rect::from_min_max(pos2(1.0, 0.0), pos2(0.0, 1.0))
+    } else {
+        let at = |p: egui::Pos2| pos2((p.x - full.left()) / full.width(), (p.y - full.top()) / full.height());
+        Rect::from_min_max(at(img.min), at(img.max))
+    };
     p.add(egui::epaint::RectShape::filled(img, round, Color32::WHITE).with_texture(tex.id(), uv));
     true
 }

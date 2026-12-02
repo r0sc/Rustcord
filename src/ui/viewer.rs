@@ -331,13 +331,13 @@ fn fit_rect(rect: Rect, size: Vec2) -> Rect {
 
 /// The pan that keeps the image point under `at` (relative to the media centre) in place when
 /// the scale goes from `s0` to `s1`.
-fn zoom_about(s0: f32, s1: f32, pan: Vec2, at: Vec2) -> Vec2 {
+pub(super) fn zoom_about(s0: f32, s1: f32, pan: Vec2, at: Vec2) -> Vec2 {
     at - (at - pan) * (s1 / s0)
 }
 
 /// Pan limited so an image larger than the room never shows a gap on a side it overflows; a
 /// smaller one stays centred.
-fn clamp_pan(pan: Vec2, image: Vec2, room: Vec2) -> Vec2 {
+pub(super) fn clamp_pan(pan: Vec2, image: Vec2, room: Vec2) -> Vec2 {
     let lim = ((image - room) / 2.0).max(Vec2::ZERO);
     vec2(pan.x.clamp(-lim.x, lim.x), pan.y.clamp(-lim.y, lim.y))
 }
