@@ -145,12 +145,6 @@ impl AppState {
     }
 }
 
-/// "42:07" under an hour, else "3:42:07".
-pub fn clock(secs: u64) -> String {
-    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
-    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,10 +226,5 @@ mod tests {
         assert_eq!(s.stream_preview(a), (Some("https://x/p.jpg"), true), "the old picture stays, marked failed");
         _ = s.on_voice_info(VoiceInfoEvent::StreamPreview { key: "gone".into(), result: Ok("u".into()) });
         assert_eq!(s.stream_preview("gone"), (None, false), "an answer nobody asked for is dropped");
-    }
-
-    #[test]
-    fn the_clock_shows_hours_only_when_there_are_some() {
-        assert_eq!((clock(7).as_str(), clock(2527).as_str(), clock(13327).as_str()), ("0:07", "42:07", "3:42:07"));
     }
 }

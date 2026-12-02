@@ -8,7 +8,6 @@
 
 use super::*;
 use crate::model::{GatewayEvent, VoiceInfoEvent};
-use crate::state::calls::info::clock;
 use std::time::Duration;
 
 /// Height of the status and timer rows.
@@ -20,7 +19,7 @@ pub(super) fn now_ms() -> i64 {
 
 /// The text of the timer row.
 fn active_text(secs: u64) -> String {
-    format!("Active {}", clock(secs))
+    format!("Active {}", crate::model::clock(secs * 1000))
 }
 
 /// The status row, then the timer row, as far as there is something to say.
