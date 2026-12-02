@@ -113,9 +113,9 @@ pub enum CommunityCommand {
     ProfileGet { guild_id: Id, slot: ProfileSlot },
     /// Save the changed fields of the server's profile (a click on Save changes).
     ProfileSave { guild_id: Id, patch: Box<ProfilePatch>, reply: Reply },
-    /// Raid alerts on or off (a click on the switch): `features` is the server's own list, which
-    /// goes back with the one entry changed.
-    RaidAlerts { guild_id: Id, on: bool, features: Vec<String>, reply: Reply },
+    /// Raid alerts on or off (a click on the switch): the server's current features are read
+    /// right before the write, so only this entry changes.
+    RaidAlerts { guild_id: Id, on: bool, reply: Reply },
     /// Where the raid alerts go (a pick in the menu); None = nowhere.
     AlertsChannel { guild_id: Id, channel_id: Option<Id>, reply: Reply },
     /// One page of the audit log (the page opening, a filter changing, Load more): `before` is
@@ -150,7 +150,7 @@ impl CommunityCommand {
                 Some(C::CreateChannel { guild_id: *guild_id, name: name.clone(), kind: *kind, parent_id: *parent_id, private: *private })
             }
             C::Incident { guild_id, invites, dms, reply } => Some(C::Incident { guild_id: *guild_id, invites: invites.clone(), dms: dms.clone(), reply: reply.clone() }),
-            C::RaidAlerts { guild_id, on, features, reply } => Some(C::RaidAlerts { guild_id: *guild_id, on: *on, features: features.clone(), reply: reply.clone() }),
+            C::RaidAlerts { guild_id, on, reply } => Some(C::RaidAlerts { guild_id: *guild_id, on: *on, reply: reply.clone() }),
             C::AlertsChannel { guild_id, channel_id, reply } => Some(C::AlertsChannel { guild_id: *guild_id, channel_id: *channel_id, reply: reply.clone() }),
             C::VerificationSave { guild_id, form, apply, reply } => Some(C::VerificationSave { guild_id: *guild_id, form: form.clone(), apply: *apply, reply: reply.clone() }),
             C::WebSave { guild_id, presence, reply } => Some(C::WebSave { guild_id: *guild_id, presence: *presence, reply: reply.clone() }),
@@ -253,9 +253,9 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
                 None
             });
         }
-        C::RaidAlerts { guild_id, on, features, reply } => {
+        C::RaidAlerts { guild_id, on, reply } => {
             let wake = sink.clone();
-            rest(session, sink, move |api| async move { api.raid_alerts(guild_id, &features, on).await }, move |r| {
+            rest(session, sink, move |api| async move { api.raid_alerts(guild_id, on).await }, move |r| {
                 put(&reply, |slot| *slot = Some(r));
                 wake.wake();
                 None
@@ -608,7 +608,7 @@ mod tests {
         assert!(timeout(7).mfa_retry().is_some() && clone.mfa_retry().is_some() && create.mfa_retry().is_some());
         let reply: Reply = Default::default();
         let alerts = CommunityCommand::AlertsChannel { guild_id: G, channel_id: None, reply: reply.clone() };
-        let raid = CommunityCommand::RaidAlerts { guild_id: G, on: true, features: vec![], reply: reply.clone() };
+        let raid = CommunityCommand::RaidAlerts { guild_id: G, on: true, reply: reply.clone() };
         let save = CommunityCommand::ProfileSave { guild_id: G, patch: Default::default(), reply };
         assert!(alerts.mfa_retry().is_some() && raid.mfa_retry().is_some() && save.mfa_retry().is_some());
         let mute = CommunityCommand::VoiceMember { guild_id: G, user_id: Id(7), change: VoiceChange::Mute(true) };

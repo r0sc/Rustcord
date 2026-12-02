@@ -225,7 +225,7 @@ pub(super) fn actions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
             Change::Raid(on) => {
                 s.pending = Some(reply.clone());
                 s.failed = None;
-                cx.cmd.send(Command::Community(CommunityCommand::RaidAlerts { guild_id, on, features, reply }));
+                cx.cmd.send(Command::Community(CommunityCommand::RaidAlerts { guild_id, on, reply }));
             }
             Change::Channel(channel_id) => {
                 s.pending = Some(reply.clone());
@@ -279,7 +279,7 @@ mod tests {
         let g = Id(1);
         let all = [
             CommunityCommand::Incident { guild_id: g, invites: Pause::Off, dms: Pause::Off, reply: Reply::default() },
-            CommunityCommand::RaidAlerts { guild_id: g, on: true, features: Vec::new(), reply: Reply::default() },
+            CommunityCommand::RaidAlerts { guild_id: g, on: true, reply: Reply::default() },
             CommunityCommand::AlertsChannel { guild_id: g, channel_id: None, reply: Reply::default() },
         ];
         assert!(all.iter().all(|c| c.check(&AppState::default()).is_err()));

@@ -5,7 +5,10 @@
 //! `incident-actions` is documented (Manage Server; each field is the time the pause ends, null
 //! lifts it, at most 24 hours ahead). The raid alerts switch is the `RAID_ALERTS_DISABLED` server
 //! feature and the alerts channel is `safety_alerts_channel_id`; both are documented guild
-//! fields, but the web client's own request for them was not captured.
+//! fields, but the web client's own request for them was not captured. The switch reads the
+//! server's features again right before it writes (`features` is one list, so a list the page
+//! read earlier could undo what another admin changed since), changes only its own entry and
+//! sends nothing when the server already has the asked state.
 // UNCONFIRMED: that the web client PATCHes the whole `features` list for the raid alerts switch.
 
 use super::*;
@@ -51,6 +54,12 @@ pub fn features_with_raid_alerts(features: &[String], on: bool) -> Vec<String> {
     list
 }
 
+/// The features to send for the switch, or None when the server's list already has it.
+pub fn raid_alerts_change(current: &[String], on: bool) -> Option<Vec<String>> {
+    let off = current.iter().any(|f| f == RAID_ALERTS_OFF);
+    (off == on).then(|| features_with_raid_alerts(current, on))
+}
+
 impl ApiClient {
     /// Pauses or resumes invites and direct messages between members (Manage Server).
     pub async fn incident_actions(&self, guild_id: Id, invites: &Pause, dms: &Pause) -> Result<(), ApiError> {
@@ -58,10 +67,13 @@ impl ApiClient {
         self.admin(Method::PUT, url, Some(incident_body(Utc::now(), invites, dms)), &[]).await.map(drop)
     }
 
-    /// `PATCH /guilds/{g}` with the raid alerts feature switched, from the server's own list.
-    pub async fn raid_alerts(&self, guild_id: Id, features: &[String], on: bool) -> Result<(), ApiError> {
+    /// `GET /guilds/{g}` for the current features, then `PATCH /guilds/{g}` with the raid alerts
+    /// entry switched in that list (none when it already is).
+    pub async fn raid_alerts(&self, guild_id: Id, on: bool) -> Result<(), ApiError> {
+        let current = self.guild_config(guild_id).await?.features;
+        let Some(features) = raid_alerts_change(&current, on) else { return Ok(()) };
         let url = Self::url(&["guilds", &guild_id.to_string()]);
-        self.admin(Method::PATCH, url, Some(json!({ "features": features_with_raid_alerts(features, on) })), &[]).await.map(drop)
+        self.admin(Method::PATCH, url, Some(json!({ "features": features })), &[]).await.map(drop)
     }
 
     /// `PATCH /guilds/{g}` with the channel the alerts go to (None = no channel).
@@ -95,6 +107,16 @@ mod tests {
         let b = incident_body(now, &Pause::Off, &Pause::Until("2026-11-30T15:00:00.000000+00:00".into()));
         assert!(b["invites_disabled_until"].is_null());
         assert_eq!(b["dms_disabled_until"], "2026-11-30T15:00:00.000000+00:00");
+    }
+
+    #[test]
+    fn the_switch_builds_on_the_servers_current_list_and_skips_a_no_op() {
+        let f = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        // Another admin added NEWS after this page read the server: the fresh list keeps it.
+        assert_eq!(raid_alerts_change(&f(&["COMMUNITY", "NEWS"]), false), Some(f(&["COMMUNITY", "NEWS", RAID_ALERTS_OFF])));
+        assert_eq!(raid_alerts_change(&f(&["NEWS", RAID_ALERTS_OFF]), true), Some(f(&["NEWS"])));
+        assert_eq!(raid_alerts_change(&f(&["NEWS"]), true), None, "already on: nothing to send");
+        assert_eq!(raid_alerts_change(&f(&[RAID_ALERTS_OFF]), false), None, "already off");
     }
 
     #[test]
