@@ -340,6 +340,7 @@ fn mute_chord() -> Option<(u16, u8)> {
 }
 
 /// The key and every modifier of the chord are down, per `down`.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn chord_down(vk: u16, mods: u8, down: impl Fn(u16) -> bool) -> bool {
     [(CHORD_CTRL, 0x11), (CHORD_SHIFT, 0x10), (CHORD_ALT, 0x12)].into_iter().all(|(bit, key)| mods & bit == 0 || down(key)) && down(vk)
 }

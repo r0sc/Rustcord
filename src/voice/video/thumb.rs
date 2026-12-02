@@ -44,6 +44,13 @@ fn put(source: ScreenSource, width: u32, height: u32, rgba: Vec<u8>) {
     STORE.lock().unwrap_or_else(PoisonError::into_inner).insert(source, thumb);
 }
 
+static WAKE: Mutex<Option<egui::Context>> = Mutex::new(None);
+
+/// The UI to redraw when a grab finishes (the picker sets it with every request).
+pub fn wake_with(ctx: &egui::Context) {
+    *WAKE.lock().unwrap_or_else(PoisonError::into_inner) = Some(ctx.clone());
+}
+
 static BUSY: AtomicBool = AtomicBool::new(false);
 
 /// `VideoCommand::Thumbnails`: grabs on a blocking thread, unless the last request is still running
@@ -55,6 +62,9 @@ pub fn request(sources: Vec<ScreenSource>) {
     tokio::task::spawn_blocking(move || {
         refresh(&sources);
         BUSY.store(false, Ordering::Release);
+        if let Some(ctx) = WAKE.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+            ctx.request_repaint();
+        }
     });
 }
 
@@ -77,6 +87,7 @@ fn grab_one(source: ScreenSource) -> Option<(u32, u32, Vec<u8>)> {
 }
 
 /// The size a `width` x `height` picture is shrunk to: inside the box, same proportions.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn fit(width: u32, height: u32) -> (u32, u32) {
     if width == 0 || height == 0 {
         return (0, 0);
@@ -87,6 +98,7 @@ pub fn fit(width: u32, height: u32) -> (u32, u32) {
 
 /// A BGRA frame (`stride` bytes per row) shrunk into the box as RGBA: each output pixel is the
 /// mean of 2 x 2 samples spread over its source area. None for an empty or short frame.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn shrink_bgra(width: u32, height: u32, stride: usize, data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let (w, h) = fit(width, height);
     if w == 0 || stride < width as usize * 4 || data.len() < stride * (height as usize - 1) + width as usize * 4 {

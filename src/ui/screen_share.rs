@@ -34,6 +34,8 @@ pub struct ShareForm {
     textures: HashMap<ScreenSource, (u64, egui::TextureHandle)>,
     /// When (egui time) the thumbnails were last asked for.
     asked: Option<f64>,
+    /// The page of `thumb::MAX_PER_REQUEST` cards the next grab covers (each grab takes the next page).
+    page: usize,
     /// Opened while I stream: it changes what the running stream shows (the same stream, the same
     /// viewers) instead of starting one.
     switching: bool,
@@ -41,7 +43,7 @@ pub struct ShareForm {
 
 impl Default for ShareForm {
     fn default() -> Self {
-        ShareForm { tab: Tab::Screens, pick: None, height: 720, fps: 30, textures: HashMap::new(), asked: None, switching: false }
+        ShareForm { tab: Tab::Screens, pick: None, height: 720, fps: 30, textures: HashMap::new(), asked: None, page: 0, switching: false }
     }
 }
 
@@ -181,7 +183,13 @@ fn thumbnails(ctx: &egui::Context, f: &mut ShareForm, cards: &[Card], cmd: &crat
     let now = ctx.input(|i| i.time);
     if !cards.is_empty() && f.asked.is_none_or(|t| now - t >= REFRESH_S) {
         f.asked = Some(now);
-        let sources = cards.iter().take(thumb::MAX_PER_REQUEST).map(|c| c.source).collect();
+        let n = thumb::MAX_PER_REQUEST;
+        if f.page * n >= cards.len() {
+            f.page = 0;
+        }
+        let sources = cards.iter().skip(f.page * n).take(n).map(|c| c.source).collect();
+        f.page += 1;
+        thumb::wake_with(ctx);
         cmd.send(Command::Video(VideoCommand::Thumbnails { sources }));
     }
     for card in cards {
@@ -196,8 +204,10 @@ fn thumbnails(ctx: &egui::Context, f: &mut ShareForm, cards: &[Card], cmd: &crat
             None => _ = f.textures.insert(card.source, (t.seq, ctx.load_texture(format!("rc_go_live_{:?}", card.source), image, egui::TextureOptions::LINEAR))),
         }
     }
-    // The next grab, and the picture it brings, show without any input.
-    ctx.request_repaint_after(std::time::Duration::from_millis(500));
+    // The next grab is due then; the picture a grab brings wakes the UI itself (`thumb::wake_with`).
+    if let Some(t) = f.asked.filter(|_| !cards.is_empty()) {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64((REFRESH_S - (now - t)).max(0.0)));
+    }
 }
 
 /// `Modal::ScreenShare`.
@@ -222,7 +232,7 @@ pub fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             let mut tab = f.tab;
             ui.allocate_ui(vec2(380.0, 36.0), |ui| crate::ui::login::segmented(ui, theme, &mut tab, &[(Tab::Screens, "Screens"), (Tab::Windows, "Windows"), (Tab::Devices, "Capture cards")]));
             if tab != f.tab {
-                (f.tab, f.pick, f.asked) = (tab, None, None);
+                (f.tab, f.pick, f.asked, f.page) = (tab, None, None, 0);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 refresh = vector_button(ui, &pal, Icon::Refresh, "Refresh the list", 32.0, false, pal.text).clicked();
