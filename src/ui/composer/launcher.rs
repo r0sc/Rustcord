@@ -93,8 +93,9 @@ pub(super) fn listing(state: &AppState, ch: Id, uses: &[CommandUse]) -> Listing 
 
 /// Four rounded squares, the launcher's icon.
 pub(super) fn paint_apps(p: &egui::Painter, r: Rect, color: Color32, _: &Pal) {
+    // Outlined like the GIF badge and the smiley beside it; four filled squares read heavier.
     for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-        p.rect_filled(Rect::from_center_size(r.center() + vec2(dx, dy) * 4.5, Vec2::splat(7.0)), 2, color);
+        p.rect_stroke(Rect::from_center_size(r.center() + vec2(dx, dy) * 4.5, Vec2::splat(7.0)), 2, Stroke::new(1.5, color), egui::StrokeKind::Inside);
     }
 }
 
@@ -123,7 +124,7 @@ pub(super) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>, pal: &Pal, button: &e
         commands::fetch(cx, ch, false);
         ctx.data_mut(|d| d.remove::<Id>(page));
     }
-    egui::Popup::menu(button).align(RectAlign::TOP_START).gap(gap).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+    let open = egui::Popup::menu(button).align(RectAlign::TOP_START).gap(gap).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         menu_setup(ui);
         ui.set_width(WIDTH);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
@@ -149,7 +150,18 @@ pub(super) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>, pal: &Pal, button: &e
             }
             None => {}
         }
-    });
+    })
+    .is_some();
+    ctx.data_mut(|d| d.insert_temp(open_id(), open));
+}
+
+fn open_id() -> egui::Id {
+    egui::Id::unique("rc_launcher_open")
+}
+
+/// The launcher stands open (as of the last pass), for its button's on state.
+pub(super) fn is_open(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(open_id())).unwrap_or(false)
 }
 
 fn heading(ui: &mut egui::Ui, pal: &Pal, text: &str) {
@@ -175,9 +187,9 @@ fn overview(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, list: &List
         let (text, retry) = if c.loading {
             ("Loading apps…", false)
         } else if c.failed.is_some() {
-            ("Couldn't load the apps.", true)
+            ("Could not load apps", true)
         } else {
-            ("No apps here. Add an app to this server to use its commands.", false)
+            if cx.state.channels.get(&ch).is_some_and(|c| c.guild_id.is_some()) { ("No apps here. Add an app to this server to use its commands.", false) } else { ("No apps here. Apps you add to your account show up in DMs.", false) }
         };
         let (rect, _) = ui.allocate_exact_size(vec2(WIDTH, AC_ROW_H + 8.0), Sense::hover());
         let g = one_line(ui, text, FontId::proportional(pal.size), pal.muted, WIDTH - 24.0 - if retry { 96.0 } else { 0.0 });
@@ -230,8 +242,10 @@ fn app_page(ui: &mut egui::Ui, pal: &Pal, row: &AppRow) -> Option<Step> {
         step = Some(Step::Back);
     }
     paint_row(ui, pal, &resp, rect);
-    let g = one_line(ui, format!("‹  {name}"), FontId::new(pal.size, crate::theme::semibold_family()), pal.text, WIDTH - 24.0);
-    ui.painter().galley(pos2(rect.left() + 12.0, rect.center().y - g.size().y / 2.0), g, pal.text);
+    let g = one_line(ui, name, FontId::new(pal.size, crate::theme::semibold_family()), pal.text, WIDTH - 48.0);
+    let arrow = Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), Vec2::splat(16.0));
+    crate::ui::icons::paint(ui.painter(), crate::ui::icons::Icon::ChevronLeft, arrow, pal.text, Color32::TRANSPARENT);
+    ui.painter().galley(pos2(rect.left() + 36.0, rect.center().y - g.size().y / 2.0), g, pal.text);
     ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, pal.tk.rule));
     ScrollArea::vertical().id_salt("rc_launcher_cmds").max_height(MAX_H).auto_shrink([false, true]).show(ui, |ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;

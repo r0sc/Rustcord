@@ -348,7 +348,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
                     }
                     let emoji = slot_button(ui, row_h, |ui| icon_button(ui, &pal, "☺", "Emoji", 24.0, picker_tab == Some(Tab::Emoji), pal.text));
                     let gif = slot_button(ui, row_h, |ui| painted_button(ui, &pal, "GIF", picker_tab == Some(Tab::Gif), paint_gif_badge));
-                    let apps = slot_button(ui, row_h, |ui| painted_button(ui, &pal, "Apps", false, launcher::paint_apps));
+                    let apps = slot_button(ui, row_h, |ui| painted_button(ui, &pal, "Apps", launcher::is_open(&ctx), launcher::paint_apps));
                     launcher::show(&ctx, cx, &pal, &apps, ch, edit_id, apps.rect.top() - card_top + 8.0);
                     crate::plugins::chat::silent_button(ui, row_h, (pal.text, pal.muted, pal.tint()));
                     if emoji.clicked() {
