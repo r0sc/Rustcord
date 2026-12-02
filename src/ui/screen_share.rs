@@ -365,7 +365,11 @@ fn arrow_keys(ui: &mut egui::Ui, ids: &[egui::Id]) {
 fn source_card(ui: &mut egui::Ui, pal: &Pal, width: f32, card: &Card, texture: Option<&egui::TextureHandle>, device: bool, selected: bool) -> egui::Response {
     const PAD: f32 = 6.0;
     let picture = vec2(width - 2.0 * PAD, (width - 2.0 * PAD) * 9.0 / 16.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, picture.y + 2.0 * PAD + 38.0), Sense::click());
+    // The text sets the height: High Contrast's larger type keeps its padding under the detail line.
+    let max_w = width - 2.0 * PAD - 2.0;
+    let t = one_line(ui, &card.title, FontId::new(pal.body(), crate::theme::medium_family()), pal.text, max_w);
+    let d = one_line(ui, &card.detail, FontId::proportional(pal.meta()), pal.muted, max_w);
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, picture.y + 2.0 * PAD + 4.0 + t.size().y + d.size().y), Sense::click());
     let fill = if selected {
         pal.tk.selected
     } else if resp.hovered() || resp.has_focus() {
@@ -388,9 +392,6 @@ fn source_card(ui: &mut egui::Ui, pal: &Pal, width: f32, card: &Card, texture: O
     } else if resp.has_focus() {
         p.rect_stroke(rect, r, Stroke::new(2.0, pal.tk.focus), StrokeKind::Inside);
     }
-    let max_w = rect.width() - 2.0 * PAD - 2.0;
-    let t = one_line(ui, &card.title, FontId::new(pal.body(), crate::theme::medium_family()), pal.text, max_w);
-    let d = one_line(ui, &card.detail, FontId::proportional(pal.meta()), pal.muted, max_w);
     let top = shot.bottom() + 4.0;
     let y = top + t.size().y;
     ui.painter().galley(pos2(shot.left() + 1.0, top), t, pal.text);
