@@ -16,20 +16,39 @@ pub(super) fn summary(muted: bool, level: u8) -> Option<&'static str> {
     LEVELS.iter().find(|(_, l)| *l == level).map(|(label, _)| *label)
 }
 
-/// The channels of `guild_id` with an active mute or their own level, in the server's order.
+/// The channels of `guild_id` with an active mute or their own level, in the sidebar's order:
+/// uncategorised channels first, then each category followed by its channels.
 pub(super) fn overridden(cx: &UiCx<'_>, guild_id: Id) -> Vec<(Id, &'static str)> {
     let Some(s) = cx.state.guild_settings.get(&Some(guild_id)) else { return Vec::new() };
-    let mut rows: Vec<(Id, &'static str, i32)> = s
+    let chans = &cx.state.channels;
+    let mut rows: Vec<(Id, &'static str, ((i32, Id), u8, i32, Id))> = s
         .channel_overrides
         .iter()
-        .filter(|o| cx.state.channels.contains_key(&o.channel_id))
+        .filter(|o| chans.contains_key(&o.channel_id))
         .filter_map(|o| {
+            let c = &chans[&o.channel_id];
             let muted = crate::state::mute_active(o.muted, &o.mute_config);
-            summary(muted, o.message_notifications).map(|t| (o.channel_id, t, cx.state.channels[&o.channel_id].position))
+            let group = if c.kind == ct::GUILD_CATEGORY {
+                (c.position, c.id)
+            } else {
+                c.parent_id.and_then(|p| chans.get(&p)).map_or((-1, Id::default()), |p| (p.position, p.id))
+            };
+            let key = (group, u8::from(c.kind != ct::GUILD_CATEGORY), c.position, c.id);
+            summary(muted, o.message_notifications).map(|t| (o.channel_id, t, key))
         })
         .collect();
-    rows.sort_by_key(|r| (r.2, r.0));
+    rows.sort_by_key(|r| r.2);
     rows.into_iter().map(|(c, t, _)| (c, t)).collect()
+}
+
+/// A row's name: "#" for text channels, a kind word after the name for the rest.
+fn row_label(cx: &UiCx<'_>, ch: Id) -> String {
+    let name = cx.state.channel_name(ch);
+    match cx.state.channels.get(&ch).map(|c| c.kind) {
+        Some(ct::GUILD_CATEGORY) => format!("{name} · category"),
+        Some(ct::GUILD_VOICE | ct::GUILD_STAGE_VOICE) => format!("{name} · voice"),
+        _ => format!("#{name}"),
+    }
 }
 
 /// "Overrides" in the server's Notifications menu: a row per channel with its own setting, each
@@ -45,23 +64,31 @@ pub(super) fn list(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
             ui.label(RichText::new("No channel has its own setting").color(muted));
         }
         for (ch, what) in rows {
-            let name = cx.state.channel_name(ch);
-            ui.menu_button(RichText::new(format!("#{name}  ({what})")).color(text), |ui| {
+            let label = row_label(cx, ch);
+            let noun = if cx.state.channels.get(&ch).is_some_and(|c| c.kind == ct::GUILD_CATEGORY) { "category" } else { "channel" };
+            ui.menu_button(RichText::new(format!("{label}  ({what})")).color(text), |ui| {
                 menu_setup(ui);
-                mute_items(ui, cx, Some(guild_id), Some(ch), "channel");
+                mute_items(ui, cx, Some(guild_id), Some(ch), noun);
                 notification_menu(ui, cx, guild_id, Some(ch), false);
             });
         }
     });
 }
 
-/// The header bell of a server channel: lit while it is muted, opens its mute and level menu.
+/// The guild a header bell belongs to: a server channel that is no category and no thread (a
+/// thread has its own settings in its menu, `threads.rs`).
+pub(in crate::ui) fn bell_guild(state: &crate::state::AppState, ch: Id) -> Option<Id> {
+    let c = state.channels.get(&ch)?;
+    c.guild_id.filter(|_| c.kind != ct::GUILD_CATEGORY && !c.is_thread())
+}
+
+/// The header bell of a server channel: crossed out while it is muted, opens its mute and level menu.
 pub(in crate::ui) fn bell(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id) {
-    let Some(c) = cx.state.channels.get(&ch) else { return };
-    let Some(guild_id) = c.guild_id.filter(|_| c.kind != ct::GUILD_CATEGORY) else { return };
-    let (muted, ..) = notify_state(cx.state, Some(guild_id), Some(ch));
+    let Some(guild_id) = bell_guild(cx.state, ch) else { return };
+    let muted = notify_state(cx.state, Some(guild_id), Some(ch)).0 || cx.state.is_channel_muted(ch);
     let tip = if muted { "Notification settings (muted)" } else { "Notification settings" };
-    let resp = vector_button(ui, pal, Icon::Bell, tip, 32.0, muted, pal.text);
+    let icon = if muted { Icon::BellOff } else { Icon::Bell };
+    let resp = vector_button(ui, pal, icon, tip, 32.0, false, pal.text);
     egui::Popup::menu(&resp).show(|ui| {
         menu_setup(ui);
         mute_items(ui, cx, Some(guild_id), Some(ch), "channel");
@@ -78,5 +105,16 @@ mod tests {
         assert_eq!(summary(true, 0), Some("Muted"));
         assert_eq!(summary(false, 1), Some("Only @mentions"));
         assert_eq!(summary(false, 3), None, "inherit is no override");
+    }
+
+    #[test]
+    fn the_bell_is_for_text_channels_not_threads_or_categories() {
+        let mut s = crate::state::AppState::default();
+        for (id, kind) in [(1, ct::GUILD_TEXT), (2, ct::GUILD_CATEGORY), (3, ct::PUBLIC_THREAD)] {
+            s.channels.insert(Id(id), crate::model::Channel { id: Id(id), kind, guild_id: Some(Id(9)), ..Default::default() });
+        }
+        assert_eq!(bell_guild(&s, Id(1)), Some(Id(9)));
+        assert_eq!(bell_guild(&s, Id(2)), None);
+        assert_eq!(bell_guild(&s, Id(3)), None);
     }
 }

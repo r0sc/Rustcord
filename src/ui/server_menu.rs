@@ -45,7 +45,7 @@ mod join;
 mod mod_view;
 mod moderation;
 mod overrides;
-pub(in crate::ui) use overrides::bell;
+pub(in crate::ui) use overrides::{bell, bell_guild};
 mod rail_menu;
 mod stage;
 
@@ -1204,7 +1204,8 @@ pub fn invite_modal(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, channe
                 egui::ScrollArea::vertical().id_salt("rc_invite_roles").max_height(120.0).auto_shrink([true, true]).show(ui, |ui| {
                     for (id, role) in &roles {
                         let mut on = m.invite_roles.contains(id);
-                        if ui.checkbox(&mut on, role).changed() {
+                        check_row(ui, &pal, role, &mut on, true);
+                        if on != m.invite_roles.contains(id) {
                             m.invite_roles.retain(|r| r != id);
                             if on {
                                 m.invite_roles.push(*id);
