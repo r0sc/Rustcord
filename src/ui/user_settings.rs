@@ -148,7 +148,7 @@ impl Page {
             Page::Profiles => ("Profiles", "profiles", "pronouns about me bio avatar banner colour color"),
             Page::Cosmetics => ("Profile cosmetics", "cosmetics", "avatar decoration profile effect nameplate frame"),
             Page::ContentSocial => ("Content & social", "content", "messaging permissions dms spam sensitive explicit filter hide hidden mute words"),
-            Page::Privacy => ("Data & privacy", "privacy", "data consent personalize statistics read receipts"),
+            Page::Privacy => ("Data & privacy", "privacy", "data consent personalize statistics read receipts copy request download harvest"),
             Page::FamilyCenter => ("Family Center", "family", "teen parent"),
             Page::AuthorizedApps => ("Authorized apps", "apps", "oauth applications deauthorize bots"),
             Page::Devices => ("Devices", "devices", "sessions log out logged in"),
