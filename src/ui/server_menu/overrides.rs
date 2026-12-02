@@ -16,12 +16,15 @@ pub(super) fn summary(muted: bool, level: u8) -> Option<&'static str> {
     LEVELS.iter().find(|(_, l)| *l == level).map(|(label, _)| *label)
 }
 
+/// (category position and id, channel after its category, position, id)
+type SortKey = ((i32, Id), u8, i32, Id);
+
 /// The channels of `guild_id` with an active mute or their own level, in the sidebar's order:
 /// uncategorised channels first, then each category followed by its channels.
 pub(super) fn overridden(cx: &UiCx<'_>, guild_id: Id) -> Vec<(Id, &'static str)> {
     let Some(s) = cx.state.guild_settings.get(&Some(guild_id)) else { return Vec::new() };
     let chans = &cx.state.channels;
-    let mut rows: Vec<(Id, &'static str, ((i32, Id), u8, i32, Id))> = s
+    let mut rows: Vec<(Id, &'static str, SortKey)> = s
         .channel_overrides
         .iter()
         .filter(|o| chans.contains_key(&o.channel_id))
