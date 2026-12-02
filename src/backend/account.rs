@@ -1270,7 +1270,10 @@ fn join(cmd: AccountCommand, answer: Option<CaptchaAnswer>, session: &mut Option
         },
         move |r| {
             let ev = match r {
-                Ok(Join::Joined { guild_id, rules_first }) => {
+                Ok(Join::Joined { guild_id, rules_first, welcome }) => {
+                    if let Some(w) = welcome {
+                        crate::api::community::keep_join_screen(guild_id, *w);
+                    }
                     if rules_first {
                         events.send(BackendEvent::Account(AccountEvent::RulesFirst { guild_id }));
                     }

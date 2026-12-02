@@ -1,12 +1,12 @@
 //! The Welcome screen a new member sees: a dialog over a community they just joined, with the
 //! server's description and up to five recommended channels (a click on a row opens it). One
-//! request per join, made when a server that lists WELCOME_SCREEN_ENABLED appears and opens
+//! request per join at most, made when a server that lists WELCOME_SCREEN_ENABLED appears and opens
 //! (`CommunityCommand::WelcomeGet`, the same moment the join questions are asked); nothing is
 //! fetched on a timer and nothing is sent about me. It waits while the join questions are on
 //! screen and stays away from a screen with nothing on it. Test hook:
 //! `RUSTCORD_NAV_DEMO=welcome-screen` (fixture screen in the open server).
-//! The join answer carries the screen too (`welcome_screen`), but that answer is read in
-//! api/guild_admin.rs, so the screen is asked for here.
+//! The join answer carries the screen too (`welcome_screen`, read in api/guild_admin.rs and kept
+//! for this dialog by `keep_join_screen`): the request is only made when the answer had none.
 
 use super::{Pal, UiCx, has_feature, lock, paint_emoji};
 use crate::api::community::{WelcomeChannel, WelcomeScreen};
@@ -35,7 +35,16 @@ fn dialog_id() -> egui::Id {
 /// A server just joined and open: ask for its welcome screen if it has one on.
 pub(super) fn on_join(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
     // The Server guide replaces the Welcome screen for new members.
-    if !has_feature(cx, guild_id, FEATURE) || has_feature(cx, guild_id, "GUILD_SERVER_GUIDE") {
+    if has_feature(cx, guild_id, "GUILD_SERVER_GUIDE") {
+        return;
+    }
+    // The join answer's screen, when it came with one: no request.
+    let kept = crate::api::community::take_join_screen(guild_id);
+    if let Some(screen) = kept {
+        ctx.data_mut(|m| m.insert_temp(dialog_id(), Dialog { guild_id, slot: WelcomeSlot::default(), screen: Some(screen) }));
+        return;
+    }
+    if !has_feature(cx, guild_id, FEATURE) {
         return;
     }
     let slot = WelcomeSlot::default();

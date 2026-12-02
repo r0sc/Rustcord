@@ -14,6 +14,7 @@
 //! OWNERSHIP: guild-admin engineer (docs/ACCOUNT_SERVER_DESIGN.md). The signatures are the
 //! contract.
 
+use crate::api::community::{WelcomeScreen, parse_welcome};
 use super::account::{ImageKind, image_data_uri};
 use super::auth::{CaptchaAnswer, CaptchaChallenge};
 use super::{ApiClient, ApiError, net_err};
@@ -427,7 +428,7 @@ impl ApiClient {
                 // 204: no body. 200: the guild, and maybe `show_verification_form`.
                 let bytes = resp.bytes().await.map_err(net_err)?;
                 let wire: JoinedWire = serde_json::from_slice(&bytes).unwrap_or_default();
-                Ok(Join::Joined { guild_id, rules_first: wire.show_verification_form == Some(true) })
+                Ok(Join::Joined { guild_id, rules_first: wire.show_verification_form == Some(true), welcome: wire.welcome() })
             }
             Err(f) => match asks_captcha(&f, answer.is_some()) {
                 Some(Ok(ch)) => Ok(Join::Captcha(ch)),
@@ -564,18 +565,38 @@ async fn id_of(resp: reqwest::Response) -> Result<Id, ApiError> {
 #[serde(default)]
 struct JoinedWire {
     guild_id: Option<Id>,
-    guild: Option<HasId>,
+    guild: Option<JoinedGuild>,
+    /// The server's welcome screen, as `GET /guilds/{g}/welcome-screen` gives it (UNCONFIRMED on
+    /// the join answer: also read from `guild.welcome_screen`).
+    welcome_screen: Option<Value>,
     channel: Option<HasId>,
     show_verification_form: Option<bool>,
 }
 
+/// The part of the answer's guild the join reads.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct JoinedGuild {
+    id: Id,
+    welcome_screen: Option<Value>,
+}
+
+impl JoinedWire {
+    /// The welcome screen the answer carries, when it carries one worth showing.
+    fn welcome(&self) -> Option<Box<WelcomeScreen>> {
+        let raw = self.welcome_screen.as_ref().or_else(|| self.guild.as_ref().and_then(|g| g.welcome_screen.as_ref()))?;
+        Some(Box::new(parse_welcome(raw))).filter(|w| w.is_useful())
+    }
+}
+
 fn joined(w: JoinedWire) -> Result<Join, ApiError> {
     let rules_first = w.show_verification_form == Some(true);
+    let welcome = w.welcome();
     [w.guild_id, w.guild.map(|g| g.id), w.channel.map(|c| c.id)]
         .into_iter()
         .flatten()
         .find(|id| !id.is_zero())
-        .map(|guild_id| Join::Joined { guild_id, rules_first })
+        .map(|guild_id| Join::Joined { guild_id, rules_first, welcome })
         .ok_or_else(|| ApiError::Decode("no server in the invite answer".into()))
 }
 
@@ -583,8 +604,9 @@ fn joined(w: JoinedWire) -> Result<Join, ApiError> {
 #[derive(Debug)]
 pub enum Join {
     /// In. `rules_first`: the server wants its rules accepted before I may talk
-    /// (`show_verification_form`); the app shows them.
-    Joined { guild_id: Id, rules_first: bool },
+    /// (`show_verification_form`); the app shows them. `welcome`: the server's welcome screen when
+    /// the answer carried one (the app then does not ask for it).
+    Joined { guild_id: Id, rules_first: bool, welcome: Option<Box<WelcomeScreen>> },
     /// Discord wants a captcha first; the user solves it and the same request goes out again.
     Captcha(CaptchaChallenge),
 }
@@ -1024,7 +1046,16 @@ mod tests {
         assert_eq!(id(w(r#"{"guild_id":"6","guild":null,"show_verification_form":null}"#)), Id(6));
         assert_eq!(id(w(r#"{"type":1,"channel":{"id":"7","type":3}}"#)), Id(7), "group DM invite");
         let screening = joined(w(r#"{"guild":{"id":"5"},"show_verification_form":true}"#)).unwrap();
-        assert!(matches!(screening, Join::Joined { guild_id: Id(5), rules_first: true }), "the rules come first, in the app");
+        assert!(matches!(screening, Join::Joined { guild_id: Id(5), rules_first: true, welcome: None }), "the rules come first, in the app");
+        let with = |s: &str| match joined(w(s)).unwrap() {
+            Join::Joined { welcome, .. } => welcome.map(|w| (w.description, w.channels.len())),
+            Join::Captcha(_) => None,
+        };
+        let screen = r#"{"description":"Hi","welcome_channels":[{"channel_id":"9","description":"Say hi"}]}"#;
+        assert_eq!(with(&format!(r#"{{"guild":{{"id":"5","welcome_screen":{screen}}}}}"#)), Some(("Hi".into(), 1)), "inside the guild");
+        assert_eq!(with(&format!(r#"{{"guild_id":"5","welcome_screen":{screen}}}"#)), Some(("Hi".into(), 1)), "beside it");
+        assert_eq!(with(r#"{"guild":{"id":"5","welcome_screen":{"description":"","welcome_channels":[]}}}"#), None, "an empty screen is none");
+        assert_eq!(with(r#"{"guild":{"id":"5","welcome_screen":null}}"#), None);
         assert!(joined(w("{}")).is_err());
     }
 
