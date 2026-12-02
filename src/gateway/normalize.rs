@@ -292,6 +292,8 @@ struct GuildWire {
     nsfw_level: u8,
     rules_channel_id: Option<Id>,
     #[serde(deserialize_with = "null_default")]
+    premium_progress_bar_enabled: bool,
+    #[serde(deserialize_with = "null_default")]
     features: Vec<String>,
     /// Top level even with CLIENT_STATE_V2 (not in `properties`).
     #[serde(deserialize_with = "null_default")]
@@ -346,6 +348,7 @@ impl GuildWire {
             premium_tier: self.premium_tier,
             features: self.features,
             premium_subscription_count: self.premium_subscription_count,
+            premium_progress_bar_enabled: self.premium_progress_bar_enabled,
             mfa_level: self.mfa_level,
             nsfw_level: self.nsfw_level,
             rules_channel_id: self.rules_channel_id,
@@ -364,6 +367,7 @@ impl GuildWire {
             g.mfa_level = p.mfa_level;
             g.nsfw_level = p.nsfw_level;
             g.rules_channel_id = p.rules_channel_id;
+            g.premium_progress_bar_enabled = p.premium_progress_bar_enabled;
         }
         // Only what the UI reads: a big guild lists ~40 features.
         // Server marks, role looks, Stage and Media channels (COMMUNITY), sticker and sound slots,
@@ -1004,7 +1008,7 @@ mod tests {
         let r = ready_of(
             r#"{"t":"READY","s":1,"op":0,"d":{"user":{"id":"1","username":"me"},"session_id":"s2",
             "guilds":[{"id":"10","data_mode":"full",
-              "properties":{"id":"10","name":"Nested","owner_id":"1","icon":"abc","default_message_notifications":1,"premium_tier":2,"mfa_level":1,"nsfw_level":3,"rules_channel_id":"100"},
+              "properties":{"id":"10","name":"Nested","owner_id":"1","icon":"abc","default_message_notifications":1,"premium_tier":2,"mfa_level":1,"nsfw_level":3,"rules_channel_id":"100","premium_progress_bar_enabled":true},
               "channels":[{"id":"100","type":0}],"roles":[],"emojis":[{"id":"9","name":"e"}],
               "members":[{"user":{"id":"3","username":"x"},"roles":[]},{"user":{"id":"1","username":"me"},"roles":["7"]}]}],
             "private_channels":[
@@ -1020,6 +1024,7 @@ mod tests {
         assert_eq!((g.default_message_notifications, g.premium_tier, g.mfa_level), (1, 2, 1));
         assert!(g.nsfw_level == 3 && g.age_restricted(), "nested properties carry nsfw_level too");
         assert_eq!(g.rules_channel_id, Some(Id(100)));
+        assert!(g.premium_progress_bar_enabled, "the boost bar switch comes from properties");
         assert_eq!(g.emojis.len(), 1);
         assert_eq!(g.channels[0].guild_id, Some(Id(10)));
         assert_eq!(d.my_members.len(), 1);

@@ -123,6 +123,9 @@ pub struct Guild {
     /// Boosts (tooltip "Boost level 2, 9 boosts").
     #[serde(deserialize_with = "null_default")]
     pub premium_subscription_count: u32,
+    /// The server shows its boost progress bar above the channel list (Overview switch).
+    #[serde(deserialize_with = "null_default")]
+    pub premium_progress_bar_enabled: bool,
     /// 1 = moderation needs 2FA (`AppState::guild_permissions` drops the elevated bits).
     #[serde(deserialize_with = "null_default")]
     pub mfa_level: u8,

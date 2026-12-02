@@ -431,11 +431,6 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
     };
     cx.view.server_settings = Some((guild_id, page));
     enter(cx, guild_id, page);
-    if let Some((g, Some(Ok(cfg)))) = &cx.state.account.guild_config
-        && *g == guild_id
-    {
-        boost::note_bar(guild_id, cfg.premium_progress_bar_enabled);
-    }
     // An answer that landed after the page was left must not keep the webhook tokens.
     if page != Page::Webhooks {
         webhooks::forget(&mut cx.state.account.extras);

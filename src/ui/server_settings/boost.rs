@@ -4,13 +4,11 @@
 //! is asked. Boosting itself stays on Discord's page (a link, no payment in Rustcord).
 //!
 //! The boost bar above the channel list is drawn from `bar_shown` / `progress`: the bar is a
-//! per-server switch (`premium_progress_bar_enabled`, Overview), and the gateway guild does not
-//! carry it, so it is noted here whenever a page reads the server's settings.
+//! per-server switch (`premium_progress_bar_enabled`, Overview) that the gateway guild carries.
 
 use super::*;
 use crate::api::guild_admin::{soundboard_slots, sticker_slots};
 use crate::theme::Theme;
-use std::sync::{LazyLock, Mutex, PoisonError};
 
 /// Boosts a server needs for level 1, 2 and 3.
 pub(in crate::ui) const NEEDED: [u32; 3] = [2, 7, 14];
@@ -33,18 +31,10 @@ fn plural(n: u32, noun: &str) -> String {
     if n == 1 { format!("1 {noun}") } else { format!("{n} {noun}s") }
 }
 
-/// Servers whose boost bar is switched on, as the settings last said.
-static BAR: LazyLock<Mutex<std::collections::HashMap<Id, bool>>> = LazyLock::new(Default::default);
-
-/// A page read the server's settings: remember its boost bar switch.
-pub(in crate::ui) fn note_bar(guild_id: Id, on: bool) {
-    BAR.lock().unwrap_or_else(PoisonError::into_inner).insert(guild_id, on);
-}
-
-/// Whether the channel list shows this server's boost bar. Unknown until a page read the
-/// settings (the gateway doesn't send it); the offline demo has no settings to read and shows it.
-pub(in crate::ui) fn bar_shown(guild_id: Id) -> bool {
-    BAR.lock().unwrap_or_else(PoisonError::into_inner).get(&guild_id).copied().unwrap_or_else(crate::config::offline_mode)
+/// Whether the channel list shows this server's boost bar: its switch as the gateway gave it
+/// (GUILD_UPDATE follows a change). The offline demo's cache has no switch and shows it.
+pub(in crate::ui) fn bar_shown(g: &crate::model::Guild) -> bool {
+    g.premium_progress_bar_enabled || crate::config::offline_mode()
 }
 
 /// What each level adds, as Discord lists it. Slots come from the same tables the Emoji,
@@ -194,12 +184,10 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_follows_what_the_settings_said() {
-        let g = Id(9_990_001);
-        note_bar(g, true);
-        assert!(bar_shown(g));
-        note_bar(g, false);
-        assert!(!bar_shown(g));
-        assert!(!bar_shown(Id(9_990_002)) || crate::config::offline_mode());
+    fn the_bar_follows_the_servers_switch() {
+        let mut g = crate::model::Guild::default();
+        assert!(!bar_shown(&g) || crate::config::offline_mode());
+        g.premium_progress_bar_enabled = true;
+        assert!(bar_shown(&g));
     }
 }

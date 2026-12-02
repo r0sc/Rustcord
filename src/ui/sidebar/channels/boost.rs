@@ -8,10 +8,7 @@ use crate::ui::server_settings::{self, Page};
 const BAR_ROW_H: f32 = 44.0;
 
 pub(super) fn bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
-    if !server_settings::bar_shown(guild_id) {
-        return;
-    }
-    let Some((tier, boosts)) = cx.state.guild(guild_id).map(|g| (g.premium_tier.min(3), g.premium_subscription_count)) else { return };
+    let Some((tier, boosts)) = cx.state.guild(guild_id).filter(|g| server_settings::bar_shown(g)).map(|g| (g.premium_tier.min(3), g.premium_subscription_count)) else { return };
     let (frac, words) = server_settings::progress(tier, boosts);
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAR_ROW_H), Sense::hover());
     let resp = ui.interact(row, ui.make_persistent_id(("boost_bar", guild_id.0)), Sense::click());
