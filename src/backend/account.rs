@@ -107,6 +107,10 @@ pub enum AccountCommand {
     /// `PUT /users/@me/clan`: wear the tag of this server (`Some`) or none (`None`). USER_UPDATE follows.
     /// The route is unconfirmed.
     SetServerTag { guild_id: Option<Id> },
+    /// `PATCH /guilds/{g}/members/@me` with the set fields: my avatar, banner, About me and pronouns
+    /// in this server (Nitro; the nickname is `SetMyNick`). GUILD_MEMBER_UPDATE follows. The field
+    /// names are unconfirmed.
+    SetServerProfile { guild_id: Id, patch: ServerProfilePatch },
     // ----- guilds (§3.3)
     /// `POST /guilds` (name 2-100, optional icon file) -> `Done(Some(guild id))`; the state
     /// opens the guild when its GUILD_CREATE arrives.
@@ -328,6 +332,7 @@ pub enum OpKind {
     CancelMfa,
     UpdateCosmetics,
     SetServerTag,
+    SetServerProfile,
     CreateGuild,
     LeaveGuild,
     UpdateGuild,
@@ -431,6 +436,7 @@ impl AccountCommand {
             C::CancelMfa => (OpKind::CancelMfa, None),
             C::UpdateCosmetics { .. } => (OpKind::UpdateCosmetics, None),
             C::SetServerTag { .. } => (OpKind::SetServerTag, None),
+            C::SetServerProfile { guild_id, .. } => (OpKind::SetServerProfile, Some(*guild_id)),
             C::CreateGuild { .. } => (OpKind::CreateGuild, None),
             C::LeaveGuild { guild_id } => (OpKind::LeaveGuild, Some(*guild_id)),
             C::UpdateGuild { guild_id, .. } => (OpKind::UpdateGuild, Some(*guild_id)),
@@ -776,6 +782,7 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
             move |api| async move { api.set_accent_color(color).await },
             done(op, "Could not save your banner colour"),
         ),
+        C::SetServerProfile { guild_id, patch } => rest(session, sink, move |api| async move { api.set_server_profile(guild_id, patch).await }, done(op, "Could not save your server profile")),
         C::SetServerTag { guild_id } => rest(session, sink, move |api| async move { api.set_server_tag(guild_id).await }, done(op, "Could not change your server tag")),
         C::UpdateCosmetics { patch } => {
             rest(session, sink, move |api| async move { api.update_cosmetics(&patch).await }, done(op, "Could not update your profile"));

@@ -13,6 +13,7 @@ pub(super) mod security;
 
 use super::{Page, field_label, finish_op, my_op, op_line, op_state, primary_button};
 mod format;
+mod server_profile;
 mod server_tag;
 
 use crate::api::account::{BIO_MAX, ImageKind, animated_ok};
@@ -424,7 +425,7 @@ fn paint_banner(ui: &mut egui::Ui, cx: &mut UiCx<'_>, me: &User, rect: Rect, cor
 pub(super) fn profiles(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     let Some(me) = cx.state.me.clone() else { return };
     if !profile_tabs(ui, cx) {
-        return server_profile(ui, cx, &me);
+        return server_profile::show(ui, cx, &me);
     }
     let pal = Pal::new(cx.theme);
     prefill(cx, &me);
@@ -552,54 +553,6 @@ fn profile_tabs(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     }
     ui.add_space(8.0);
     tab.is_none()
-}
-
-/// Server Profiles: the server picked and my nickname there (`SetMyNick`, one request on Save).
-fn server_profile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, me: &User) {
-    let pal = Pal::new(cx.theme);
-    let Some((guild_id, _)) = cx.view.user_settings_ui.server_tab else { return };
-    let nick = cx.state.find_member(guild_id, me.id).and_then(|m| m.nick.clone()).unwrap_or_default();
-    crate::ui::hint(ui, cx.theme, "Show who you are with a different nickname in each of your servers.");
-    ui.add_space(8.0);
-    field_label(ui, &pal, "Choose a server");
-    let name = |id| cx.state.guilds.iter().find(|g| g.id == id).map_or("", |g| g.name.as_str());
-    let mut pick = guild_id;
-    egui::ComboBox::from_id_salt("rc_server_profile").width(260.0).selected_text(name(guild_id)).icon(super::combo_icon).show_ui(ui, |ui| {
-        for g in &cx.state.guilds {
-            ui.selectable_value(&mut pick, g.id, &g.name);
-        }
-    });
-    if pick != guild_id {
-        cx.view.user_settings_ui.server_tab = Some((pick, None));
-        return;
-    }
-    ui.add_space(10.0);
-    field_label(ui, &pal, "Server nickname");
-    let probe = AccountCommand::SetMyNick { guild_id, nick: None };
-    let (allowed, op) = (cx.state.account_check(&probe), probe.op());
-    let state = cx.state.account.ops.get(&op).cloned();
-    let pending = state == Some(OpState::Pending);
-    let Some((_, draft)) = &mut cx.view.user_settings_ui.server_tab else { return };
-    let draft = draft.get_or_insert_with(|| nick.clone());
-    ui.add_enabled(allowed.is_ok() && !pending, TextEdit::singleline(draft).char_limit(NAME_MAX).hint_text(me.display_name()).desired_width(320.0));
-    if let Err(why) = allowed {
-        crate::ui::hint(ui, cx.theme, why);
-    }
-    op_line(ui, &pal, state.as_ref(), "Saving…");
-    ui.add_space(8.0);
-    let text = draft.trim().to_owned();
-    let dirty = text != nick;
-    let mut save = false;
-    ui.horizontal(|ui| {
-        save = primary_button(ui, cx.theme, if pending { "Saving…" } else { "Save changes" }, dirty && allowed.is_ok() && !pending).clicked();
-        if crate::ui::messages::button(ui, &pal, Btn::Ghost, "Reset", dirty && !pending).clicked() {
-            *draft = nick.clone();
-        }
-    });
-    let cmd = AccountCommand::SetMyNick { guild_id, nick: Some(text).filter(|t| !t.is_empty()) };
-    if save && cx.state.account.begin(cmd.op()) {
-        cx.cmd.send(Command::Account(cmd));
-    }
 }
 
 /// First showing of Profiles this session: the one `FetchProfile` for me (User has no bio /

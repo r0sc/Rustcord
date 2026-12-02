@@ -87,6 +87,17 @@ pub fn note_premium_type(premium_type: u8) {
     PREMIUM_TYPE.store(premium_type, Ordering::Relaxed);
 }
 
+/// The `premium_type` the settings page last noted (`note_premium_type`).
+pub fn noted_premium_type() -> u8 {
+    PREMIUM_TYPE.load(Ordering::Relaxed)
+}
+
+/// Why a server profile (avatar, banner, About me, pronouns in one server) is out of reach: it needs
+/// any Nitro. The nickname is free and has its own call.
+pub fn server_profile_problem(premium_type: u8) -> Option<&'static str> {
+    (premium_type == 0).then_some("Server profiles need Nitro.")
+}
+
 /// Animated avatars need Nitro or Nitro Classic; an animated banner only full Nitro (type 2).
 /// Nitro Basic (3) and no Nitro (0) never animate. Anything else (emoji, icons) is a still.
 pub fn animated_ok(kind: ImageKind, premium_type: u8) -> bool {

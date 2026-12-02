@@ -121,3 +121,22 @@ pub struct NotificationPatch {
     pub suppress_everyone: Option<bool>,
     pub suppress_roles: Option<bool>,
 }
+
+/// Fields of `AccountCommand::SetServerProfile`; None = unchanged. Nitro only (every field).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ServerProfilePatch {
+    /// `Some(None)` goes back to the account avatar.
+    pub avatar: Option<Option<PathBuf>>,
+    /// `Some(None)` removes the server banner.
+    pub banner: Option<Option<PathBuf>>,
+    /// ≤ 190 chars in a server (as the account's About me); blank clears.
+    pub bio: Option<String>,
+    /// ≤ 40 chars; blank clears.
+    pub pronouns: Option<String>,
+}
+
+impl ServerProfilePatch {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}

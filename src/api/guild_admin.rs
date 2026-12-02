@@ -32,6 +32,7 @@ mod extras;
 mod integrations;
 mod links;
 pub mod members;
+pub mod profile;
 mod raw;
 pub mod requests;
 mod soundboard;
