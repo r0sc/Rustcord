@@ -305,7 +305,12 @@ struct PageWire {
 
 /// Rows of an answer body; a row that does not parse, or has no user, is left out.
 pub fn parse_page(query: MemberQuery, body: &[u8]) -> Result<MembersPage, String> {
-    let wire: PageWire = serde_json::from_slice(body).map_err(|e| e.to_string())?;
+    let raw: Value = serde_json::from_slice(body).map_err(|e| e.to_string())?;
+    // While Discord builds the search index it answers without `members`: not an empty server.
+    if raw.get("members").is_none() {
+        return Err("Discord is still preparing the member list. Try again in a moment.".into());
+    }
+    let wire: PageWire = serde_json::from_value(raw).map_err(|e| e.to_string())?;
     let full = wire.members.len() >= PAGE_SIZE;
     let rows: Vec<MemberHit> = wire
         .members
@@ -332,6 +337,12 @@ impl ApiClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_without_members_is_an_error_not_an_empty_server() {
+        assert!(parse_page(MemberQuery::default(), br#"{"code":110000,"retry_after":5}"#).is_err());
+        assert!(parse_page(MemberQuery::default(), br#"{"members":[],"total_result_count":0}"#).is_ok());
+    }
 
     const WIRE: &str = r#"{"guild_id":"1","members":[
         {"member":{"user":{"id":"7","username":"ana","global_name":"Ana"},"roles":["5"],"joined_at":"2026-11-01T10:00:00+00:00",
@@ -360,7 +371,7 @@ mod tests {
     #[test]
     fn a_bad_body_is_an_error_not_an_empty_list() {
         assert!(parse_page(MemberQuery::default(), b"<html>").is_err());
-        assert!(parse_page(MemberQuery::default(), b"{}").unwrap().rows.is_empty());
+        assert!(parse_page(MemberQuery::default(), b"{}").is_err(), "no members key: the index is not ready");
     }
 
     #[test]

@@ -12,7 +12,7 @@ use crate::api::guild_admin::{Extra, ExtraKind};
 fn pick(ui: &mut egui::Ui, salt: &str, value: &mut u32, options: &[(u32, &str)]) -> bool {
     let shown = options.iter().find(|o| o.0 == *value).map_or("", |o| o.1);
     let mut changed = false;
-    egui::ComboBox::from_id_salt(salt).selected_text(shown).width(280.0).icon(crate::ui::user_settings::combo_icon).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt(salt).selected_text(shown).width(200.0).icon(crate::ui::user_settings::combo_icon).show_ui(ui, |ui| {
         for (v, label) in options {
             changed |= ui.selectable_value(value, *v, *label).changed();
         }
@@ -22,8 +22,6 @@ fn pick(ui: &mut egui::Ui, salt: &str, value: &mut u32, options: &[(u32, &str)])
 
 /// Seconds the query must rest before it goes out.
 const DEBOUNCE: f64 = 0.4;
-/// A page not drawn for this long counts as closed: coming back asks again.
-const REOPEN_GAP: f64 = 1.0;
 
 /// The toolbar's state, kept in egui memory per guild (the page's own, nothing global).
 #[derive(Clone, Default)]
@@ -35,8 +33,9 @@ pub(super) struct Memo {
     waiting: bool,
     /// When the controls last changed (egui time), until it was sent.
     edited: Option<f64>,
-    /// The time of the last frame, to tell a reopened page from a redraw.
-    last_frame: f64,
+    /// The egui pass of the last frame drawn, to tell a reopened page from a redraw (the app only
+    /// redraws on events, so a pause is no sign the page was closed).
+    last_pass: Option<u64>,
 }
 
 fn id(guild_id: Id) -> egui::Id {
@@ -65,8 +64,15 @@ pub(super) fn error(state: &AppState, guild_id: Id) -> Option<&str> {
     x.members.as_ref()?.as_ref().err().map(String::as_str)
 }
 
+/// True when this pass follows the last one this page drew in (every pass or the next one), false
+/// on the first draw or after other screens drew in between: the page was closed meanwhile.
+fn opened_again(last: Option<u64>, pass: u64) -> bool {
+    last.is_some_and(|l| pass <= l + 1)
+}
+
 /// Asks for `query` (offline there is no backend: the sample answers).
 fn ask(cx: &mut UiCx<'_>, guild_id: Id, query: MemberQuery) {
+    cx.state.account.extras.members_want = Some(query.first_page());
     if crate::config::offline_mode() {
         let page = demo_page(&query);
         cx.state.account.extras.apply(guild_id, ExtraKind::Members, Ok(Extra::Members(page)));
@@ -79,14 +85,14 @@ fn ask(cx: &mut UiCx<'_>, guild_id: Id, query: MemberQuery) {
 /// the memo to keep. Drawing `ui` after this sees the freshest state.
 pub(super) fn drive(ui: &egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, mut m: Memo) -> Memo {
     let now = ui.input(|i| i.time);
-    let reopened = now - m.last_frame > REOPEN_GAP || cx.state.account.extras.guild_id != guild_id;
-    m.last_frame = now;
+    let pass = ui.ctx().cumulative_pass_nr();
+    let reopened = !opened_again(m.last_pass, pass);
+    m.last_pass = Some(pass);
     if reopened {
         m.sent = None;
         m.edited = None;
-        if cx.state.account.extras.guild_id == guild_id {
-            cx.state.account.extras.start(guild_id, ExtraKind::Members);
-        }
+        m.waiting = false;
+        cx.state.account.extras.start(guild_id, ExtraKind::Members);
     }
     if let Some(t) = m.edited {
         let left = DEBOUNCE - (now - t);
@@ -142,6 +148,8 @@ pub(super) fn toolbar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, m: &mu
         .map(|g| sorted_roles(&g.roles).into_iter().filter(|r| r.id != guild_id).map(|r| (r.id, r.name.clone(), r.color)).collect())
         .unwrap_or_default();
     ui.horizontal_wrapped(|ui| {
+        // A button that does not fit goes to the next line whole, never letter by letter.
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         let mut sort = MemberSort::ALL.iter().position(|s| *s == m.query.sort).unwrap_or(0) as u32;
         let options: Vec<(u32, &str)> = MemberSort::ALL.iter().enumerate().map(|(i, s)| (i as u32, s.label())).collect();
         if pick(ui, "members-sort", &mut sort, &options) {
@@ -199,7 +207,7 @@ pub(super) fn toolbar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, m: &mu
 
 /// "Joined 12.11.2026 via invite abc from Ana" for a searched row; empty when Discord said nothing.
 pub(super) fn join_line(state: &AppState, hit: &MemberHit, hide_codes: bool) -> String {
-    let when = hit.joined_at.as_deref().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|t| t.with_timezone(&chrono::Local).format("%d.%m.%Y").to_string());
+    let when = hit.joined_at.as_deref().map(crate::ui::format_timestamp).filter(|w| !w.is_empty());
     let from = hit.inviter_id.map(|i| state.users.get(&i).map_or_else(|| i.to_string(), |u| u.display_name().to_owned()));
     let via = hit.join_source.map(|s| match (s, hit.invite_code.as_deref()) {
         (JoinSource::Invite, Some(code)) => {
@@ -286,6 +294,14 @@ mod tests {
         let join = demo_page(&MemberQuery { join: Some(JoinSource::Invite), sort: MemberSort::SinceOldest, ..Default::default() });
         assert_eq!(join.rows.iter().map(|r| r.user_id.0 / 100_000_000_000_000_000).collect::<Vec<_>>(), [11, 14, 16]);
         assert_eq!(demo_page(&MemberQuery { text: "ZZZ".into(), ..Default::default() }).rows.len(), 0);
+    }
+
+    #[test]
+    fn only_a_gap_in_the_passes_reopens_the_page() {
+        assert!(!opened_again(None, 5), "first draw");
+        assert!(opened_again(Some(5), 6), "next pass");
+        assert!(opened_again(Some(5), 5), "same pass again");
+        assert!(!opened_again(Some(5), 40), "other screens drew in between");
     }
 
     #[test]

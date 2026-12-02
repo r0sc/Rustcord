@@ -7,7 +7,7 @@ use super::raw::{FormFile, multipart};
 use super::integrations::{Integration, Webhook};
 use super::automod::Rule;
 use super::links::RoleLinks;
-use super::members::MembersPage;
+use super::members::{MemberQuery, MembersPage};
 use super::requests::{Application, JoinFilter};
 use super::{ApiClient, ApiError, json_of, local};
 use crate::model::Id;
@@ -125,6 +125,8 @@ pub struct ServerExtras {
     pub role_links: Option<(Id, Result<RoleLinks, String>)>,
     /// The Members page's rows.
     pub members: Option<Result<MembersPage, String>>,
+    /// The search last sent (first page): an answer for an older one is dropped.
+    pub members_want: Option<MemberQuery>,
 }
 
 impl ServerExtras {
@@ -144,6 +146,7 @@ impl ServerExtras {
             (ExtraKind::RoleLinks(r), Ok(Extra::RoleLinks(v))) => self.role_links = Some((r, Ok(v))),
             (ExtraKind::RoleLinks(r), Err(e)) => self.role_links = Some((r, Err(e))),
             (_, Ok(Extra::RoleLinks(_))) => {}
+            (_, Ok(Extra::Members(v))) if self.members_want.as_ref().is_some_and(|w| *w != v.query.first_page()) => {}
             (_, Ok(Extra::Members(v))) => self.members = Some(Ok(MembersPage::merge(self.members.as_ref().and_then(|m| m.as_ref().ok()), v))),
             (ExtraKind::Members, Err(e)) => self.members = Some(Err(e)),
             (ExtraKind::Stickers, Err(e)) => self.stickers = Some(Err(e)),
