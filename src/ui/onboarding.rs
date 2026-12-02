@@ -9,6 +9,7 @@
 //! dialog), `onboarding-browse` (Browse channels): fixture questions in the open server, nothing sent.
 
 mod guide;
+mod welcome;
 
 pub use guide::{entry_shown as guide_entry_shown, open_guide, show_guide};
 
@@ -129,8 +130,11 @@ fn watch_joins(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         return;
     }
     ctx.data_mut(|d| d.insert_temp(seen_id(), now.clone()));
-    if let Some(g) = joined_now(&before, &now, cx.state.selected_guild).filter(|g| has_feature(cx, *g, "GUILD_ONBOARDING")) {
-        start(ctx, cx, g, Mode::Joining, Page::Questions);
+    if let Some(g) = joined_now(&before, &now, cx.state.selected_guild) {
+        if has_feature(cx, g, "GUILD_ONBOARDING") {
+            start(ctx, cx, g, Mode::Joining, Page::Questions);
+        }
+        welcome::on_join(ctx, cx, g);
     }
 }
 
@@ -139,6 +143,9 @@ pub fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     watch_joins(ctx, cx);
     demo(ctx, cx);
     dialog(ctx, cx);
+    // After the join questions: the welcome screen waits while they are open.
+    let questions_open = ctx.data(|m| m.get_temp::<Dialog>(dialog_id())).is_some_and(|d| d.mode == Mode::Joining);
+    welcome::show_welcome(ctx, cx, questions_open);
     show_guide(ctx, cx);
 }
 

@@ -5,7 +5,7 @@
 //! written into a shared slot the UI keeps; the backend then wakes the UI for one pass.
 
 use super::*;
-use crate::api::community::{WebPresence, AuditFilter, EventDraft, Onboarding, VerificationForm, ModMember, Pause, Profile, ProfilePatch};
+use crate::api::community::{WebPresence, AuditFilter, EventDraft, Onboarding, VerificationForm, ModMember, Pause, Profile, ProfilePatch, WelcomeScreen};
 use crate::model::{GatewayEvent, Member, ScheduledEvent, event_status, perm};
 use crate::state::AppState;
 use std::sync::{Mutex, PoisonError};
@@ -24,6 +24,8 @@ mod guide;
 pub use guide::GuideSlot;
 mod onboarding;
 pub use onboarding::{OnboardingEditSlot, OnboardingSlot};
+mod welcome;
+pub use welcome::WelcomeSlot;
 mod stage;
 pub use stage::{StageAction, clean_topic};
 
@@ -104,6 +106,10 @@ pub enum CommunityCommand {
     OnboardingLoad { guild_id: Id, slot: OnboardingEditSlot },
     /// Save the edited onboarding (a click on Save changes): Manage Server and Manage Roles.
     OnboardingSave { guild_id: Id, onboarding: Box<Onboarding>, reply: Reply },
+    /// Load a server's welcome screen (a join into a server that has one, or the editor opening).
+    WelcomeGet { guild_id: Id, slot: WelcomeSlot },
+    /// Save the edited welcome screen (a click on Save changes): Manage Server.
+    WelcomeSave { guild_id: Id, screen: Box<WelcomeScreen>, reply: Reply },
     /// Load a server's Server guide (a click on its entry).
     Guide { guild_id: Id, slot: GuideSlot },
     /// Where my application to a server stands (a click on Check status on its card).
@@ -161,6 +167,7 @@ impl CommunityCommand {
             C::WebSave { guild_id, presence, reply } => Some(C::WebSave { guild_id: *guild_id, presence: *presence, reply: reply.clone() }),
             C::ProfileSave { guild_id, patch, reply } => Some(C::ProfileSave { guild_id: *guild_id, patch: patch.clone(), reply: reply.clone() }),
             C::OnboardingSave { guild_id, onboarding, reply } => Some(C::OnboardingSave { guild_id: *guild_id, onboarding: onboarding.clone(), reply: reply.clone() }),
+            C::WelcomeSave { guild_id, screen, reply } => Some(C::WelcomeSave { guild_id: *guild_id, screen: screen.clone(), reply: reply.clone() }),
             _ => None,
         }
     }
@@ -354,6 +361,22 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
                 None
             });
         }
+        C::WelcomeGet { guild_id, slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.welcome_screen(guild_id).await }, move |r| {
+                put(&slot, |v| *v = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::WelcomeSave { guild_id, screen, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.save_welcome_screen(guild_id, &screen).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r));
+                wake.wake();
+                None
+            });
+        }
         C::JoinStatus { guild_id, slot } => {
             let wake = sink.clone();
             rest(session, sink, move |api| async move { api.join_request_status(guild_id).await }, move |r| {
@@ -501,10 +524,11 @@ impl CommunityCommand {
             C::WebGet { guild_id, .. } | C::WebSave { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::ADMINISTRATOR != 0, ADMIN_ONLY),
             C::AuditLog { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::VIEW_AUDIT_LOG != 0, AUDIT),
             C::OnboardingSave { guild_id, .. } => can_edit_onboarding(s, *guild_id),
+            C::WelcomeSave { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::MANAGE_GUILD != 0, MANAGE_SERVER),
             C::SaveEvent { guild_id, old, .. } => events::can_save(s, *guild_id, old.as_ref().map(|e| e.id)),
             C::ChangeEvent { guild_id, event_id, .. } => events::can_save(s, *guild_id, Some(*event_id)),
             C::Stage { channel_id, action, .. } => action.check(s, *channel_id),
-            C::InviteFriend { .. } | C::Events { .. } | C::Interested { .. } | C::Onboarding { .. } | C::OnboardingLoad { .. } | C::SaveOnboarding { .. } | C::Guide { .. } | C::JoinStatus { .. } | C::WithdrawJoin { .. } => Ok(()),
+            C::InviteFriend { .. } | C::Events { .. } | C::Interested { .. } | C::Onboarding { .. } | C::OnboardingLoad { .. } | C::WelcomeGet { .. } | C::SaveOnboarding { .. } | C::Guide { .. } | C::JoinStatus { .. } | C::WithdrawJoin { .. } => Ok(()),
         }
     }
 }
@@ -673,6 +697,16 @@ mod tests {
         assert_eq!(save.check(&state(perm::MANAGE_GUILD)), Err(ONBOARDING));
         assert_eq!(save.check(&state(perm::MANAGE_ROLES)), Err(ONBOARDING));
         assert!(save.mfa_retry().is_some() && load.mfa_retry().is_none());
+    }
+
+    #[test]
+    fn the_welcome_screen_is_read_by_members_and_saved_with_manage_server() {
+        let get = CommunityCommand::WelcomeGet { guild_id: G, slot: WelcomeSlot::default() };
+        let save = CommunityCommand::WelcomeSave { guild_id: G, screen: Box::default(), reply: Reply::default() };
+        assert_eq!(get.check(&state(0)), Ok(()));
+        assert_eq!(save.check(&state(perm::MANAGE_GUILD)), Ok(()));
+        assert_eq!(save.check(&state(perm::KICK_MEMBERS)), Err(MANAGE_SERVER));
+        assert!(save.mfa_retry().is_some() && get.mfa_retry().is_none());
     }
 
     #[test]

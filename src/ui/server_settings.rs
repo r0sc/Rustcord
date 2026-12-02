@@ -59,6 +59,8 @@ pub enum Page {
     Web,
     /// The questions new members answer and the default channels (Community).
     Onboarding,
+    /// The description and recommended channels shown when someone joins (Community).
+    Welcome,
     /// Apps added to the server and Twitch or YouTube links.
     Integrations,
     /// Webhooks and followed announcement channels.
@@ -85,7 +87,7 @@ pub enum Page {
 impl Page {
     /// Nav groups: the server's own pages, Apps, Community, User management, Moderation.
     const SERVER: [Page; 10] = [Page::Overview, Page::Boost, Page::Profile, Page::Tag, Page::Roles, Page::Emoji, Page::Stickers, Page::Soundboard, Page::Widget, Page::Template];
-    const COMMUNITY: [Page; 2] = [Page::Onboarding, Page::Web];
+    const COMMUNITY: [Page; 3] = [Page::Onboarding, Page::Welcome, Page::Web];
     const PEOPLE: [Page; 5] = [Page::Members, Page::Applications, Page::Invites, Page::Access, Page::Bans];
     const MODERATION: [Page; 3] = [Page::Safety, Page::AutoMod, Page::AuditLog];
     const APPS: [Page; 2] = [Page::Integrations, Page::Webhooks];
@@ -104,6 +106,7 @@ impl Page {
             Page::Template => "Server template",
             Page::Web => "Web presence",
             Page::Onboarding => "Onboarding",
+            Page::Welcome => "Welcome screen",
             Page::Integrations => "Integrations",
             Page::Webhooks => "Webhooks",
             Page::Members => "Members",
@@ -132,6 +135,7 @@ impl Page {
             Page::Template => Icon::Copy,
             Page::Web => Icon::Globe,
             Page::Onboarding => Icon::Poll,
+            Page::Welcome => Icon::Info,
             Page::Integrations => Icon::Desktop,
             Page::Webhooks => Icon::Code,
             Page::Members => Icon::Members,
@@ -145,7 +149,7 @@ impl Page {
         }
     }
 
-    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, boost, profile, tag, roles, emoji, stickers, soundboard, widget, template, web presence, onboarding, integrations, webhooks, members, applications, invites, access, bans, safety, automod, audit log,
+    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, boost, profile, tag, roles, emoji, stickers, soundboard, widget, template, web presence, onboarding, welcome screen, integrations, webhooks, members, applications, invites, access, bans, safety, automod, audit log,
     /// `role-<id>` (Edit Role), `channel-<id>` (Edit Channel).
     pub fn from_name(name: &str) -> Option<Page> {
         let id = |prefix: &str| name.strip_prefix(prefix)?.parse().ok().map(Id);
@@ -181,6 +185,7 @@ impl Page {
             Page::Web => web::allowed(state, guild_id).is_ok() && state.guild(guild_id).is_some_and(|g| g.features.iter().any(|f| f == "COMMUNITY")),
             // Onboarding belongs to Community servers.
             Page::Onboarding => onboarding::allowed(state, guild_id).is_ok() && state.guild(guild_id).is_some_and(|g| g.features.iter().any(|f| f == "COMMUNITY")),
+            Page::Welcome => welcome::allowed(state, guild_id).is_ok() && state.guild(guild_id).is_some_and(|g| g.features.iter().any(|f| f == "COMMUNITY")),
             Page::Bans => ok(AccountCommand::FetchBans { guild_id, after: None }),
             Page::Channel(channel_id) => ok(AccountCommand::UpdateChannel { channel_id, patch: ChannelPatch::default() }),
         }
@@ -244,6 +249,8 @@ pub struct ServerSettingsUi {
     web: web::State,
     /// Onboarding: the edits and the questions as read.
     onboarding: onboarding::State,
+    /// Welcome screen: the edits and the screen as read.
+    welcome: welcome::State,
     /// Audit log: the filters and the rows read so far.
     audit: audit_log::State,
     /// Applications: the list's filter and the decline reason being typed.
@@ -366,6 +373,7 @@ fn enter(cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
         Page::Access => access::fetch(cx, guild_id),
         Page::Web => web::fetch(cx, guild_id),
         Page::Onboarding => onboarding::fetch(cx, guild_id),
+        Page::Welcome => welcome::fetch(cx, guild_id),
         Page::Applications => members::applications::fetch(cx, guild_id),
         _ => {}
     }
@@ -544,6 +552,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
             Page::Access => access::access(ui, cx, guild_id),
             Page::Web => web::web(ui, cx, guild_id),
             Page::Onboarding => onboarding::onboarding(ui, cx, guild_id),
+            Page::Welcome => welcome::welcome(ui, cx, guild_id),
             Page::Bans => bans(ui, cx, guild_id),
             Page::Channel(c) if cx.view.server_settings_ui.perms_tab => channel_permissions(ui, cx, guild_id, c),
             Page::Channel(c) => channel_overview(ui, cx, guild_id, c),
@@ -753,6 +762,7 @@ mod tag;
 mod template;
 mod web;
 mod webhooks;
+mod welcome;
 mod widget;
 
 pub(in crate::ui) use boost::{bar_shown, progress};
@@ -784,6 +794,7 @@ mod tests {
         assert_eq!(Page::from_name("access"), Some(Page::Access));
         assert_eq!(Page::from_name("web presence"), Some(Page::Web));
         assert_eq!(Page::from_name("onboarding"), Some(Page::Onboarding));
+        assert_eq!(Page::from_name("welcome screen"), Some(Page::Welcome));
         assert_eq!(Page::from_name("role-42"), Some(Page::Role(Id(42))));
         assert_eq!(Page::from_name("channel-7"), Some(Page::Channel(Id(7))));
         assert_eq!(Page::from_name("boost"), Some(Page::Boost));
