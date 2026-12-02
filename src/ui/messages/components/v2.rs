@@ -157,7 +157,7 @@ fn picture(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, m: &Em
         Some(cell) => {
             let (rect, resp) = ui.allocate_exact_size(cell, Sense::click());
             let radius = ui.visuals().widgets.noninteractive.corner_radius;
-            match cx.images.get(ui.ctx(), &url, (px.max_elem().ceil() as u32).max(1), false) {
+            match cx.images.get(ui.ctx(), &url, (px.max_elem().ceil() as u32).max(1), is_gif(m) && (lc.animate_always || resp.hovered())) {
                 Some(tex) => Image::new(tex).uv(mosaic::crop(natural, cell)).corner_radius(radius).paint_at(ui, rect),
                 None => {
                     ui.painter().rect_filled(rect, radius, ui.visuals().widgets.inactive.bg_fill);
@@ -165,7 +165,8 @@ fn picture(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, m: &Em
             }
             resp
         }
-        None => images::fit_image(ui, cx.images, &url, max, natural, false),
+        // GIFs move as uploads do: always with "Play animated GIFs" on, else while hovered.
+        None => images::fit_image(ui, cx.images, &url, max, natural, is_gif(m) && (lc.animate_always || ui.rect_contains_pointer(Rect::from_min_size(ui.cursor().min, size)))),
     };
     let mut resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     if let Some(a) = alt.filter(|a| !a.is_empty()) {
@@ -179,6 +180,10 @@ fn picture(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, m: &Em
     {
         media::open_viewer(ui.ctx(), cx, lc, msg, &i);
     }
+}
+
+fn is_gif(m: &EmbedMedia) -> bool {
+    m.content_type.as_deref() == Some("image/gif") || m.url.split('?').next().is_some_and(|u| u.to_ascii_lowercase().ends_with(".gif"))
 }
 
 /// The pictures of a gallery: one at its natural shape, several as the mosaic of uploads. A
@@ -196,7 +201,7 @@ fn gallery(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &Co
             .map(|(k, (m, i))| mosaic::Tile {
                 url: Box::new(move |w, h| cdn::embed_media_url(m, w, h)),
                 natural: media::natural_size(m.width, m.height),
-                gif: false,
+                gif: is_gif(m),
                 video: false,
                 spoiler: i.spoiler,
                 veil: filter::veil(cx.state, msg, false),
