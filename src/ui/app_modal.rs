@@ -182,7 +182,10 @@ fn files_field(ui: &mut egui::Ui, pal: &Pal, f: &ModalField, files: &mut Vec<Pic
                 remove = Some(i);
             }
             let color = if p.size > limit { pal.danger } else { pal.text };
-            ui.add(egui::Label::new(RichText::new(format!("{}  ({})", p.name, human_size(p.size))).color(color)).truncate());
+            // The name starts at the left edge, in the room the × left.
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(format!("{}  ({})", p.name, human_size(p.size))).color(color)).truncate());
+            });
         });
     }
     if let Some(i) = remove {
