@@ -261,6 +261,8 @@ pub struct Settings {
     pub theme_dark: String,
     /// Registered games: every game detected on this device, with the eye that hides it (`activity`).
     pub known_games: Vec<KnownGame>,
+    /// Notifications > Enable unread message badge: the unread count on the taskbar button, Dock tile or launcher entry (`notify/badge.rs`).
+    pub unread_badge: bool,
 }
 
 /// A detected game (Settings > Registered games): `hidden` keeps it out of my activity.
@@ -527,6 +529,7 @@ impl Default for Settings {
             theme_light: "Lilac".into(),
             theme_dark: "Nightshade".into(),
             known_games: Vec::new(),
+            unread_badge: true,
         }
     }
 }

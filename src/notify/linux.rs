@@ -133,7 +133,7 @@ impl ksni::Tray for RustcordTray {
 static SENT: Mutex<VecDeque<u32>> = Mutex::new(VecDeque::new());
 
 /// The session bus, connected on the first notification (None: no bus, notifications off).
-fn bus() -> Option<&'static zbus::blocking::Connection> {
+pub(super) fn bus() -> Option<&'static zbus::blocking::Connection> {
     static BUS: OnceLock<Option<zbus::blocking::Connection>> = OnceLock::new();
     BUS.get_or_init(|| {
         let conn = zbus::blocking::Connection::session().ok()?;

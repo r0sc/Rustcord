@@ -1102,7 +1102,7 @@ impl eframe::App for RustcordApp {
         // Videos shown in the last pass stay decoded, the rest are hidden (also while minimized).
         call::sync(&mut self.view, &mut self.state, &self.backend.cmd, &self.backend.video);
         dm_call::logic(&mut self.state, &self.backend.cmd, &self.settings.camera);
-        self.sound_cues();
+        self.sound_cues(); crate::notify::sync_badge(&self.state, &self.settings);
         self.overlay.logic(ctx, &self.state, &self.view, &self.settings, &self.theme, &mut self.images);
         let pressed = |e: &egui::Event| matches!(e, egui::Event::PointerButton { pressed: true, .. } | egui::Event::Key { pressed: true, .. });
         self.interacted |= ctx.input(|i| i.events.iter().any(pressed));

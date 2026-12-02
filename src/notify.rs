@@ -24,6 +24,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+mod badge;
+pub use badge::sync as sync_badge;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
@@ -304,6 +306,8 @@ mod imp {
     const WM_QUIT_APP: u32 = WM_APP + 4;
     /// `shutdown`.
     const WM_STOP: u32 = WM_APP + 5;
+    /// The unread count changed: the icon's tooltip says it.
+    const WM_UNREAD: u32 = WM_APP + 6;
     const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
     const NIN_BALLOONUSERCLICK: u32 = WM_USER + 5;
     const FLUSH_TIMER: usize = 1;
@@ -325,6 +329,8 @@ mod imp {
     static PENDING: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
     static STOPPED: Mutex<Option<Sender<()>>> = Mutex::new(None);
     static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+    /// The unread badge's count (`badge::sync`), for the tray icon's tooltip.
+    static UNREAD: AtomicU32 = AtomicU32::new(0);
 
     thread_local! {
         /// The tray thread's icon state, for the window procedure.
@@ -345,6 +351,12 @@ mod imp {
 
     pub fn failed() -> bool {
         STATE.load(SeqCst) == FAILED
+    }
+
+    /// The tray icon's tooltip carries the unread count.
+    pub fn set_unread(count: u32) {
+        UNREAD.store(count, SeqCst);
+        post(WINDOW.load(SeqCst), WM_UNREAD);
     }
 
     pub fn show(title: &str, body: &str) {
@@ -451,6 +463,7 @@ mod imp {
             WM_SHOW_APP => push(TrayAction::Show),
             WM_QUIT_APP => push(TrayAction::Quit),
             WM_BALLOON | WM_TIMER => with_tray(|t| t.balloons(msg == WM_TIMER)),
+            WM_UNREAD => with_tray(|t| t.set_tip()),
             WM_STOP => {
                 // Dropping the tray removes the icon.
                 TRAY.with(|t| t.borrow_mut().take());
@@ -477,6 +490,14 @@ mod imp {
                 f(tray);
             }
         });
+    }
+
+    /// "Rustcord", with the unread count after it while there is one.
+    fn tip() -> String {
+        match UNREAD.load(SeqCst) {
+            0 => crate::config::APP_NAME.to_owned(),
+            n => format!("{}, {}", crate::config::APP_NAME, super::badge::description(n)),
+        }
     }
 
     /// The right-click menu at the click point; the choice goes to the UI thread.
@@ -591,7 +612,7 @@ mod imp {
             data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
             data.uCallbackMessage = WM_TRAY;
             data.hIcon = self.icon;
-            fill_wide(&mut data.szTip, crate::config::APP_NAME);
+            fill_wide(&mut data.szTip, &tip());
             // SAFETY: `data` is a fully initialized NOTIFYICONDATAW with the right cbSize.
             unsafe {
                 if Shell_NotifyIconW(NIM_ADD, &data) == 0 {
@@ -601,6 +622,15 @@ mod imp {
                 data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
                 Shell_NotifyIconW(NIM_SETVERSION, &data) != 0
             }
+        }
+
+        /// The tooltip after a change of the unread count.
+        fn set_tip(&self) {
+            let mut data = self.data();
+            data.uFlags = NIF_TIP | NIF_SHOWTIP;
+            fill_wide(&mut data.szTip, &tip());
+            // SAFETY: as in `add`; a failure (Explorer restarted) is fixed by TaskbarCreated's `add`, which reads the same count.
+            unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
         }
 
         /// Shows what `show` queued and what the rate limit held back; arms the timer for the rest.

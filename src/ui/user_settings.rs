@@ -795,7 +795,9 @@ fn notification_switches(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         Some("Direct messages and mentions, following each server's settings. Silenced on Do Not Disturb and during quiet hours."),
         &mut s.desktop_notifications,
     );
-    desktop | switch_row(ui, cx.theme, "Flash the taskbar", Some("When a notification arrives while Rustcord is in the background."), &mut s.flash_taskbar)
+    let flash = switch_row(ui, cx.theme, "Flash the taskbar", Some("When a notification arrives while Rustcord is in the background."), &mut s.flash_taskbar);
+    let hint = Some("The number of unread direct messages and mentions on the taskbar button, the Dock icon or the launcher entry, and in the tray icon's tooltip on Windows.");
+    desktop | flash | switch_row(ui, cx.theme, "Enable unread message badge", hint, &mut s.unread_badge)
 }
 
 /// Each server's level and mute (`UpdateGuildNotifications`, one request per pick; a server's
