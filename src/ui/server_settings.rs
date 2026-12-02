@@ -81,8 +81,9 @@ pub enum Page {
 }
 
 impl Page {
-    /// Nav groups: the server's own pages, then User Management.
-    const SERVER: [Page; 11] = [Page::Overview, Page::Boost, Page::Profile, Page::Tag, Page::Roles, Page::Emoji, Page::Stickers, Page::Soundboard, Page::Widget, Page::Template, Page::Web];
+    /// Nav groups: the server's own pages, Apps, Community, User management, Moderation.
+    const SERVER: [Page; 10] = [Page::Overview, Page::Boost, Page::Profile, Page::Tag, Page::Roles, Page::Emoji, Page::Stickers, Page::Soundboard, Page::Widget, Page::Template];
+    const COMMUNITY: [Page; 1] = [Page::Web];
     const PEOPLE: [Page; 5] = [Page::Members, Page::Applications, Page::Invites, Page::Access, Page::Bans];
     const MODERATION: [Page; 3] = [Page::Safety, Page::AutoMod, Page::AuditLog];
     const APPS: [Page; 2] = [Page::Integrations, Page::Webhooks];
@@ -144,7 +145,7 @@ impl Page {
     /// `role-<id>` (Edit Role), `channel-<id>` (Edit Channel).
     pub fn from_name(name: &str) -> Option<Page> {
         let id = |prefix: &str| name.strip_prefix(prefix)?.parse().ok().map(Id);
-        (Page::SERVER.into_iter().chain(Page::APPS).chain(Page::PEOPLE).chain(Page::MODERATION))
+        (Page::SERVER.into_iter().chain(Page::APPS).chain(Page::COMMUNITY).chain(Page::PEOPLE).chain(Page::MODERATION))
             .find(|p| p.title().eq_ignore_ascii_case(name) || (*p == Page::Safety && name.eq_ignore_ascii_case("safety")) || (*p == Page::Boost && name.eq_ignore_ascii_case("boost")) || (*p == Page::Template && name.eq_ignore_ascii_case("template")) || (*p == Page::Profile && name.eq_ignore_ascii_case("profile")) || (*p == Page::Tag && name.eq_ignore_ascii_case("tag")))
             .or_else(|| id("role-").map(Page::Role))
             .or_else(|| id("channel-").map(Page::Channel))
@@ -183,7 +184,7 @@ impl Page {
 /// The first server page I may use: what "Server Settings" opens (None = no such item).
 pub fn first_page(state: &AppState, guild_id: Id) -> Option<Page> {
     // Server boost is open to everyone: it alone is no reason to offer "Server Settings".
-    Page::SERVER.into_iter().filter(|p| *p != Page::Boost).chain(Page::APPS).chain(Page::PEOPLE).chain(Page::MODERATION).find(|p| p.allowed(state, guild_id))
+    Page::SERVER.into_iter().filter(|p| *p != Page::Boost).chain(Page::APPS).chain(Page::COMMUNITY).chain(Page::PEOPLE).chain(Page::MODERATION).find(|p| p.allowed(state, guild_id))
 }
 
 /// Drafts of the server settings forms (in `ViewState::server_settings_ui`); a page change
@@ -489,7 +490,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
             }
             _ => {
                 let mut first = true;
-                for (heading, pages) in [(name.as_str(), &Page::SERVER[..]), ("Apps", &Page::APPS[..]), ("User management", &Page::PEOPLE[..]), ("Moderation", &Page::MODERATION[..])] {
+                for (heading, pages) in [(name.as_str(), &Page::SERVER[..]), ("Apps", &Page::APPS[..]), ("Community", &Page::COMMUNITY[..]), ("User management", &Page::PEOPLE[..]), ("Moderation", &Page::MODERATION[..])] {
                     let shown: Vec<Page> = pages.iter().copied().filter(|p| p.allowed(cx.state, guild_id) || *p == page).collect();
                     if shown.is_empty() {
                         continue;
@@ -778,6 +779,15 @@ mod tests {
         assert_eq!(Page::from_name("server tag"), Some(Page::Tag));
         assert_eq!(Page::from_name(""), None);
         assert_eq!(Page::from_name("role-x"), None);
+    }
+
+    #[test]
+    fn web_presence_sits_in_the_community_group_and_every_page_is_in_one_group() {
+        assert!(Page::COMMUNITY.contains(&Page::Web) && !Page::SERVER.contains(&Page::Web));
+        let all: Vec<Page> = Page::SERVER.into_iter().chain(Page::APPS).chain(Page::COMMUNITY).chain(Page::PEOPLE).chain(Page::MODERATION).collect();
+        for (i, p) in all.iter().enumerate() {
+            assert!(!all[i + 1..].contains(p), "{p:?} is listed twice");
+        }
     }
 
     /// A server where I hold `bits`, with the given features.
