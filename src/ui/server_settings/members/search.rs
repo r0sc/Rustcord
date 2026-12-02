@@ -36,6 +36,11 @@ pub(super) struct Memo {
     /// The egui pass of the last frame drawn, to tell a reopened page from a redraw (the app only
     /// redraws on events, so a pause is no sign the page was closed).
     last_pass: Option<u64>,
+    /// The rows shown when the last Load more was asked and where it started: if it fails, they
+    /// stay on show (the failed answer replaces Discord's page in the account state) and Try again
+    /// asks the same page again.
+    kept: Option<std::sync::Arc<MembersPage>>,
+    more_from: Option<Cursor>,
 }
 
 fn id(guild_id: Id) -> egui::Id {
@@ -92,6 +97,7 @@ pub(super) fn drive(ui: &egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, mut m: Memo)
         m.sent = None;
         m.edited = None;
         m.waiting = false;
+        (m.kept, m.more_from) = (None, None);
         cx.state.account.extras.start(guild_id, ExtraKind::Members);
     }
     if let Some(t) = m.edited {
@@ -112,17 +118,49 @@ pub(super) fn drive(ui: &egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, mut m: Memo)
     if m.waiting && answered {
         m.waiting = false;
     }
+    // The page after the kept rows arrived: they are part of Discord's answer again.
+    if let (Some(p), Some(k)) = (page(cx.state, guild_id), &m.kept)
+        && p.rows.len() > k.rows.len()
+    {
+        (m.kept, m.more_from) = (None, None);
+    }
     m
+}
+
+/// The rows to draw and whether they are the kept ones: Discord's answer, or, while a Load more
+/// has failed or is on its way again, the rows shown before it.
+pub(super) fn rows<'a>(answer: Option<&'a MembersPage>, kept: Option<&'a MembersPage>, failed: bool, waiting: bool) -> (Option<&'a MembersPage>, bool) {
+    match (answer, kept) {
+        (None, Some(k)) if failed || waiting => (Some(k), true),
+        (a, _) => (a, false),
+    }
 }
 
 impl Memo {
     /// The controls changed at `now` (egui time): the search goes out once they rest.
     pub fn touch(&mut self, now: f64) {
         self.edited = Some(now);
+        (self.kept, self.more_from) = (None, None);
+    }
+
+    /// The rows kept from before a failed Load more.
+    pub fn kept(&self) -> Option<std::sync::Arc<MembersPage>> {
+        self.kept.clone()
     }
 
     /// One more page after the rows so far.
     pub fn more(&mut self, cx: &mut UiCx<'_>, guild_id: Id, cursor: Cursor) {
+        self.kept = page(cx.state, guild_id).map(|p| std::sync::Arc::new(p.clone()));
+        self.more_from = Some(cursor.clone());
+        self.waiting = true;
+        ask(cx, guild_id, MemberQuery { after: Some(cursor), ..self.query.clone() });
+    }
+
+    /// Asks the failed page again (a click on Try again below the kept rows): one request.
+    pub fn retry_more(&mut self, cx: &mut UiCx<'_>, guild_id: Id) {
+        let Some(cursor) = self.more_from.clone() else { return };
+        // Clears the error; the kept rows are on show until the answer lands.
+        cx.state.account.extras.start(guild_id, ExtraKind::Members);
         self.waiting = true;
         ask(cx, guild_id, MemberQuery { after: Some(cursor), ..self.query.clone() });
     }
@@ -131,6 +169,7 @@ impl Memo {
     pub fn retry(&mut self) {
         self.sent = None;
         self.edited = None;
+        (self.kept, self.more_from) = (None, None);
     }
 
     pub fn waiting(&self) -> bool {
@@ -283,6 +322,27 @@ fn demo_page(q: &MemberQuery) -> MembersPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_load_more_keeps_the_rows_shown_before_it() {
+        let kept = demo_page(&MemberQuery::default());
+        let fresh = MembersPage { rows: kept.rows[..2].to_vec(), ..MembersPage::default() };
+        // Discord's answer wins while there is one.
+        assert_eq!(rows(Some(&fresh), Some(&kept), false, false), (Some(&fresh), false));
+        // The error replaced the page: the kept rows stay, whether it failed or is asked again.
+        assert_eq!(rows(None, Some(&kept), true, false), (Some(&kept), true));
+        assert_eq!(rows(None, Some(&kept), false, true), (Some(&kept), true));
+        // Nothing kept (a first page failed) or nothing going on: the old rules.
+        assert_eq!(rows(None, None, true, false), (None, false));
+        assert_eq!(rows(None, Some(&kept), false, false), (None, false));
+    }
+
+    #[test]
+    fn changing_the_controls_forgets_the_kept_rows() {
+        let mut m = Memo { kept: Some(std::sync::Arc::new(demo_page(&MemberQuery::default()))), ..Memo::default() };
+        m.touch(1.0);
+        assert!(m.kept().is_none() && m.more_from.is_none());
+    }
 
     #[test]
     fn the_sample_follows_the_controls() {

@@ -51,8 +51,10 @@ pub(super) fn members(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         cx.cmd.send(Command::Chat(ChatCommand::SearchMembers { guild_id, query: q.clone(), limit: 100 }));
     }
     let state = &*cx.state;
-    let answer = search::page(state, guild_id);
     let failed = search::error(state, guild_id).map(str::to_owned);
+    let kept = memo.kept();
+    // A failed Load more keeps the rows shown before it; its error and Try again come below them.
+    let (answer, rows_kept) = search::rows(search::page(state, guild_id), kept.as_deref(), failed.is_some(), memo.waiting());
     let mut entries: Vec<Entry<'_>> = Vec::new();
     if let Some(p) = answer {
         entries.extend(p.rows.iter().map(|h| Entry { uid: h.user_id, member: &h.member, hit: Some(h) }));
@@ -82,8 +84,8 @@ pub(super) fn members(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         0 if q.is_empty() => section(ui, cx.theme, "Members"),
         n => section_count(ui, cx.theme, "Members", n),
     }
-    let mut retry = false;
-    if let Some(e) = &failed {
+    let (mut retry, mut retry_more) = (false, false);
+    if let (Some(e), false) = (&failed, rows_kept) {
         ui.horizontal_wrapped(|ui| {
             error_text(ui, cx.theme, e);
             retry = button(ui, &pal, Btn::Secondary, "Try again", true).clicked();
@@ -179,8 +181,21 @@ pub(super) fn members(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         });
         hairline(ui, &pal);
     }
-    // More rows: one request per click.
-    if let Some(cursor) = answer.and_then(|p| p.next_cursor()) {
+    if rows_kept {
+        ui.add_space(8.0);
+        match &failed {
+            Some(e) => {
+                ui.horizontal_wrapped(|ui| {
+                    error_text(ui, cx.theme, e);
+                    retry_more = button(ui, &pal, Btn::Secondary, "Try again", true).clicked();
+                });
+            }
+            None => {
+                ui.add(egui::Spinner::new().size(20.0).color(pal.muted));
+            }
+        }
+    } else if let Some(cursor) = answer.and_then(|p| p.next_cursor()) {
+        // More rows: one request per click.
         ui.add_space(8.0);
         if button(ui, &pal, Btn::Secondary, "Load more", !memo.waiting()).clicked() {
             memo.more(cx, guild_id, cursor);
@@ -188,6 +203,9 @@ pub(super) fn members(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     }
     if retry {
         memo.retry();
+    }
+    if retry_more {
+        memo.retry_more(cx, guild_id);
     }
     search::store(ui.ctx(), guild_id, memo);
     // The open popups, drawn with the whole `cx` (their items send).
