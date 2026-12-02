@@ -267,6 +267,11 @@ impl RpcState {
         self.prompts.first()
     }
 
+    /// Time until the first prompt is dropped unanswered (the UI wakes up then).
+    pub fn invite_left(&self) -> Option<Duration> {
+        self.prompts.first().map(|p| PROMPT_KEPT.saturating_sub(p.since.elapsed()))
+    }
+
     /// The user's answer to `invite_prompt`: `send` queues the one invite message (`pump` sends
     /// it); anything else (Don't send, Esc, a click beside) sends nothing.
     pub fn answer_invite(&mut self, send: bool) {
@@ -274,7 +279,8 @@ impl RpcState {
             return;
         }
         let p = self.prompts.remove(0);
-        if send {
+        // A click after the deadline (no frame ran `pump` yet) sends nothing either.
+        if send && p.since.elapsed() < PROMPT_KEPT {
             self.invites.push((p.app, p.user, p.party_id));
         }
     }
@@ -1008,6 +1014,11 @@ mod tests {
         st.rpc.prompts[0].since -= PROMPT_KEPT + Duration::from_secs(1);
         pump(&mut st, &cmd);
         assert!(sent_cmds(&mut rx).is_empty() && st.rpc.invite_prompt().is_none(), "unanswered: gone, nothing sent");
+        st.rpc.apply(RpcEvent::Invite { conn: 1, user: Id(45), party_id: "p1".into() });
+        st.rpc.prompts[0].since -= PROMPT_KEPT + Duration::from_secs(1);
+        st.rpc.answer_invite(true);
+        pump(&mut st, &cmd);
+        assert!(sent_cmds(&mut rx).is_empty(), "Send invite after the deadline sends nothing");
         st.rpc.apply(RpcEvent::Invite { conn: 1, user: Id(44), party_id: "p1".into() });
         st.rpc.apply(RpcEvent::Closed { conn: 1 });
         assert!(st.rpc.invite_prompt().is_none(), "the game is gone: its question too");

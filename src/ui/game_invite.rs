@@ -10,6 +10,10 @@ pub fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let Some(p) = cx.state.rpc.invite_prompt() else { return };
     let game = cx.state.rpc.name(p.app).unwrap_or("A game").to_owned();
     let person = cx.state.users.get(&p.user).map_or_else(|| "this person".to_owned(), |u| u.display_name().to_owned());
+    // At rest nothing redraws: wake once at the deadline so the prompt leaves on time.
+    if let Some(left) = cx.state.rpc.invite_left() {
+        ctx.request_repaint_after(left);
+    }
     let theme = cx.theme.clone();
     let resp = dialog(ctx, &theme, "rc_game_invite", 440.0, "Send an invite?", |ui| {
         dialog_text(ui, &theme, &format!("{game} wants to invite {person} to your party. Rustcord sends one invite message to {person} only if you click Send invite."));
