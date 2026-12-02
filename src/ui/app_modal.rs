@@ -5,14 +5,15 @@
 //! not right says so under itself once Submit was tried. Nothing here moves at rest.
 
 use super::icons::Icon;
-use super::messages::{button, callout, paint_checkbox, vector_button, Btn, Callout, Pal};
+use super::messages::{button, callout, focus_ring, paint_checkbox, paint_radio, vector_button, Btn, Callout, Pal};
 use super::pick::{channel_opts, member_opts, option_row, role_opts, toggled, Opt, LISTED, MENU_W, SEARCHABLE};
-use super::{dialog_buttons, dialog_closable, markdown, UiCx};
+use super::composer::human_size;
+use super::{dialog_closable, dialog_footer, markdown, UiCx};
 use crate::backend::{ChatCommand, Command};
 use crate::model::{modal_kind as mk, Id, ModalField, ModalItem};
 use crate::state::chat::{FieldValue, ModalDraft, PickedFile};
 use crate::state::AppState;
-use egui::{pos2, vec2, CursorIcon, FontId, Rect, RichText, Sense, Stroke, TextEdit, Vec2};
+use egui::{pos2, vec2, CursorIcon, FontId, Rect, RichText, Sense, TextEdit, Vec2};
 
 /// What a field of this kind offers to choose from.
 fn options_of(state: &AppState, f: &ModalField, guild: Option<Id>, ch: Id) -> Vec<Opt> {
@@ -34,6 +35,12 @@ pub fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let Some(mut d) = cx.state.chat.components.modal.draft.take() else { return };
     let theme = cx.theme.clone();
     let pal = Pal::new(&theme);
+    // Discord took the submit and the app said nothing: the form closes, as it does without news.
+    match d.answer_left() {
+        Some(left) if left.is_zero() => return,
+        Some(left) => ctx.request_repaint_after(left),
+        None => {}
+    }
     let busy = d.sending.is_some();
     let n = d.modal.items.len();
     let problems: Vec<Option<String>> = (0..n).map(|i| if d.tried { d.problem(i) } else { None }).collect();
@@ -66,7 +73,17 @@ pub fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         } else if *tried && problems.iter().any(Option::is_some) {
             ui.label(RichText::new("Some fields need your attention.").size(pal.meta()).color(pal.danger));
         }
-        dialog_buttons(ui, &theme, if busy { "Sending…" } else { "Submit" }, false, !busy)
+        let who = if modal.app_name.is_empty() { "the app".to_owned() } else { modal.app_name.clone() };
+        ui.add_space(8.0);
+        ui.label(RichText::new(format!("This form is sent to {who}. Do not share passwords or other sensitive information.")).size(pal.meta()).color(pal.muted));
+        ui.add_space(8.0);
+        // Cancel waits with the ×: once sent, Discord's answer is always shown.
+        dialog_footer(ui, |ui| {
+            if button(ui, &pal, Btn::Primary, if busy { "Sending…" } else { "Submit" }, !busy).clicked() {
+                return Some(true);
+            }
+            button(ui, &pal, Btn::Ghost, "Cancel", !busy).clicked().then_some(false)
+        })
     });
     match resp.inner {
         Some(true) => submit(cx, &mut d),
@@ -154,30 +171,18 @@ fn field(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, f: &ModalField, value:
     }
 }
 
-/// "48 KB" or "2.4 MB" (whole MB from 10 up).
-fn human_size(bytes: u64) -> String {
-    const MB: f64 = 1024.0 * 1024.0;
-    match bytes as f64 {
-        b if b >= 10.0 * MB => format!("{:.0} MB", b / MB),
-        b if b >= MB => format!("{:.1} MB", b / MB),
-        b => format!("{:.0} KB", (b / 1024.0).max(1.0)),
-    }
-}
-
 /// An upload field: the files the user picked (each removable), and a button to pick more. Only
 /// files chosen in the dialog are ever read; the size limit is the account's for this chat.
 fn files_field(ui: &mut egui::Ui, pal: &Pal, f: &ModalField, files: &mut Vec<PickedFile>, limit: u64) {
     let mut remove = None;
     for (i, p) in files.iter().enumerate() {
-        ui.horizontal(|ui| {
-            let width = ui.available_width() - 32.0 - ui.spacing().item_spacing.x;
-            let color = if p.size > limit { pal.danger } else { pal.text };
-            ui.allocate_ui_with_layout(vec2(width, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(RichText::new(format!("{}  ({})", p.name, human_size(p.size))).color(color)).truncate());
-            });
+        // The × sits at the row's right edge; the name takes what is left.
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), 32.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if vector_button(ui, pal, Icon::Close, "Remove file", 32.0, false, pal.text).clicked() {
                 remove = Some(i);
             }
+            let color = if p.size > limit { pal.danger } else { pal.text };
+            ui.add(egui::Label::new(RichText::new(format!("{}  ({})", p.name, human_size(p.size))).color(color)).truncate());
         });
     }
     if let Some(i) = remove {
@@ -215,13 +220,12 @@ fn choice_row(ui: &mut egui::Ui, pal: &Pal, label: &str, desc: Option<&str>, on:
     if resp.hovered() || resp.has_focus() {
         p.rect_filled(rect, pal.radius, pal.tk.hover);
     }
+    if resp.has_focus() {
+        focus_ring(ui, pal, rect.shrink(4.0), f32::from(pal.radius));
+    }
     let box_ = Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), Vec2::splat(16.0));
     if radio {
-        let c = box_.center();
-        p.circle_stroke(c, 8.0, Stroke::new(2.0, if on { pal.accent } else { pal.muted }));
-        if on {
-            p.circle_filled(c, 4.0, pal.accent);
-        }
+        paint_radio(p, pal, box_, on);
     } else {
         paint_checkbox(p, &pal.tk, box_, on, 4.0);
     }

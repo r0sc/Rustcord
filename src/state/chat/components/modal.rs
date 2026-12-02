@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 /// How long an interaction of mine may still be answered with a form.
 const ASK_WINDOW: Duration = Duration::from_secs(15);
+/// How long a submit that Discord took waits for the app's answer before the form closes anyway.
+pub const ANSWER_WAIT: Duration = Duration::from_secs(15);
 /// Interactions remembered at once.
 const MAX_ASKED: usize = 8;
 
@@ -44,6 +46,8 @@ pub struct ModalDraft {
     pub values: Vec<FieldValue>,
     /// The nonce of the submit that is out: the form waits for Discord's answer.
     pub sending: Option<String>,
+    /// When Discord took the submit (HTTP 204): the form then waits for the app's INTERACTION_SUCCESS or FAILURE.
+    pub taken: Option<Instant>,
     /// Discord's refusal, in its own words.
     pub error: Option<String>,
     /// A submit was tried: fields that are not right say so.
@@ -62,13 +66,18 @@ pub struct ModalState {
 impl ModalDraft {
     pub fn new(modal: AppModal, guild_id: Option<Id>, channel_id: Id, limit: u64) -> Self {
         let values = modal.items.iter().map(start_value).collect();
-        ModalDraft { modal, guild_id, channel_id, values, sending: None, error: None, tried: false, limit }
+        ModalDraft { modal, guild_id, channel_id, values, sending: None, taken: None, error: None, tried: false, limit }
     }
 
     /// What is wrong with field `i` (index into `modal.items`), in a few words.
     pub fn problem(&self, i: usize) -> Option<String> {
         let (ModalItem::Field(f), Some(v)) = (self.modal.items.get(i)?, self.values.get(i)) else { return None };
         field_problem(f, v, self.limit)
+    }
+
+    /// Time left of the wait for the app's answer, once Discord took the submit.
+    pub fn answer_left(&self) -> Option<Duration> {
+        self.taken.map(|t| ANSWER_WAIT.saturating_sub(t.elapsed()))
     }
 
     /// The first field that is not right: its position and what is wrong.
@@ -196,19 +205,33 @@ impl AppState {
     }
 
     /// The answer of `POST /interactions` for the form's submit: `Some` when `nonce` is the
-    /// submit's (inner: a toast to show). It closes the form, or keeps it open with Discord's words.
+    /// submit's. Taken by Discord, the form keeps waiting for the app (`modal_ended`); refused, it
+    /// stays open with Discord's words.
     pub(super) fn modal_sent(&mut self, nonce: &str, result: &Result<(), String>) -> Option<Option<String>> {
         let draft = self.chat.components.modal.draft.as_mut().filter(|d| d.sending.as_deref() == Some(nonce))?;
         match result {
-            Ok(()) => {
-                self.chat.components.modal.draft = None;
-                Some(None)
-            }
+            Ok(()) => draft.taken = Some(Instant::now()),
             Err(e) => {
                 draft.sending = None;
                 draft.error = Some(e.clone());
-                Some(None)
             }
+        }
+        Some(None)
+    }
+
+    /// The gateway ended the submit's interaction: the app answered (the form closes) or did not
+    /// (the form stays, saying so).
+    pub(super) fn modal_ended(&mut self, nonce: &str, stage: crate::model::InteractionStage) {
+        use crate::model::InteractionStage as S;
+        let m = &mut self.chat.components.modal;
+        if stage == S::Created || !m.draft.as_ref().is_some_and(|d| d.sending.as_deref() == Some(nonce)) {
+            return;
+        }
+        if stage == S::Succeeded {
+            m.draft = None;
+        } else if let Some(d) = m.draft.as_mut() {
+            (d.sending, d.taken) = (None, None);
+            d.error = Some("The app did not answer your form. Try again.".into());
         }
     }
 }
@@ -216,6 +239,7 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::InteractionStage;
 
     fn form(nonce: Option<&str>) -> AppModal {
         AppModal::parse(&json!({
@@ -301,7 +325,18 @@ mod tests {
         assert!(d.sending.is_none() && d.error.as_deref() == Some("Invalid Form Body"));
         s.chat.components.modal.draft.as_mut().unwrap().sending = Some("sub2".into());
         assert_eq!(s.modal_sent("sub2", &Ok(())), Some(None));
-        assert!(s.chat.components.modal.draft.is_none());
+        let d = s.chat.components.modal.draft.as_ref().unwrap();
+        assert!(d.sending.is_some() && d.answer_left().is_some(), "taken by Discord: waits for the app");
+        s.modal_ended("zzz", InteractionStage::Failed);
+        assert!(s.chat.components.modal.draft.is_some(), "another interaction");
+        s.modal_ended("sub2", InteractionStage::Created);
+        assert!(s.chat.components.modal.draft.as_ref().unwrap().sending.is_some(), "created is not the end");
+        s.modal_ended("sub2", InteractionStage::Failed);
+        let d = s.chat.components.modal.draft.as_ref().unwrap();
+        assert!(d.sending.is_none() && d.taken.is_none() && d.error.as_deref().is_some_and(|e| e.contains("did not answer")));
+        s.chat.components.modal.draft.as_mut().unwrap().sending = Some("sub3".into());
+        s.modal_ended("sub3", InteractionStage::Succeeded);
+        assert!(s.chat.components.modal.draft.is_none(), "the app answered");
     }
 
     fn with_files() -> ModalDraft {

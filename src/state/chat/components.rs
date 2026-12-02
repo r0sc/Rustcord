@@ -82,6 +82,7 @@ impl AppState {
     /// answered) is kept for `take_click_failure`.
     pub fn click_ended(&mut self, nonce: &str, stage: crate::model::InteractionStage) {
         use crate::model::InteractionStage as S;
+        self.modal_ended(nonce, stage);
         // A form may answer a click or a command of mine: remember the interaction once Discord took it.
         if stage == S::Created && (self.chat.components.clicks.iter().any(|k| k.nonce == nonce) || self.chat.commands.runs.iter().any(|r| r.nonce == nonce)) {
             self.note_interaction(nonce);
