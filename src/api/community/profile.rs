@@ -10,6 +10,8 @@ use super::*;
 /// The longest description and trait label Discord's editor takes.
 pub const MAX_DESCRIPTION: usize = 300;
 pub const MAX_LABEL: usize = 30;
+/// The characters of a server tag.
+pub const MAX_TAG: usize = 4;
 /// Traits a profile may list.
 pub const MAX_TRAITS: usize = 5;
 /// Games a profile may list.
@@ -60,6 +62,12 @@ pub struct Profile {
     pub game_application_ids: Vec<Id>,
     #[serde(deserialize_with = "crate::model::null_default")]
     pub traits: Vec<Trait>,
+    /// The server tag, its badge colours and the badge Discord drew from them
+    /// (`clan-badges/{g}/{hash}.png`).
+    pub tag: Option<String>,
+    pub badge_color_primary: Option<String>,
+    pub badge_color_secondary: Option<String>,
+    pub badge_hash: Option<String>,
 }
 
 /// The fields of a save: None = unchanged.
@@ -69,6 +77,9 @@ pub struct ProfilePatch {
     pub brand_color_primary: Option<String>,
     pub game_application_ids: Option<Vec<Id>>,
     pub traits: Option<Vec<Trait>>,
+    pub tag: Option<String>,
+    pub badge_color_primary: Option<String>,
+    pub badge_color_secondary: Option<String>,
 }
 
 impl ProfilePatch {
@@ -81,10 +92,13 @@ impl ProfilePatch {
         if self.description.as_deref().is_some_and(|d| d.chars().count() > MAX_DESCRIPTION) {
             return Some("The description can be at most 300 characters long.");
         }
-        if let Some(c) = &self.brand_color_primary
-            && !valid_hex(c)
-        {
+        if self.brand_color_primary.iter().chain(&self.badge_color_primary).chain(&self.badge_color_secondary).any(|c| !valid_hex(c)) {
             return Some("The colour must look like #3D6F8E.");
+        }
+        if let Some(t) = &self.tag
+            && let Some(why) = tag_problem(t)
+        {
+            return Some(why);
         }
         if self.traits.as_ref().is_some_and(|t| t.len() > MAX_TRAITS) {
             return Some("A profile lists at most 5 traits.");
@@ -107,6 +121,11 @@ impl ProfilePatch {
         if let Some(g) = &self.game_application_ids {
             m.insert("game_application_ids".into(), json!(g));
         }
+        for (key, v) in [("tag", &self.tag), ("badge_color_primary", &self.badge_color_primary), ("badge_color_secondary", &self.badge_color_secondary)] {
+            if let Some(v) = v {
+                m.insert(key.into(), json!(v.trim()));
+            }
+        }
         if let Some(t) = &self.traits {
             let list: Vec<Value> = t
                 .iter()
@@ -116,6 +135,16 @@ impl ProfilePatch {
             m.insert("traits".into(), Value::Array(list));
         }
         Value::Object(m)
+    }
+}
+
+/// Why `tag` can't be a server tag, if it can't: 1 to 4 letters or numbers.
+pub fn tag_problem(tag: &str) -> Option<&'static str> {
+    let t = tag.trim();
+    if t.is_empty() || t.chars().count() > MAX_TAG || !t.chars().all(char::is_alphanumeric) {
+        Some("A tag has up to 4 letters or numbers.")
+    } else {
+        None
     }
 }
 
@@ -191,5 +220,16 @@ mod tests {
         assert_eq!(p(|p| p.traits = Some(vec![Trait::new("🦀", "  ")])), Some("Give every trait a label."));
         assert!(p(|p| p.traits = Some(vec![Trait::new("🦀", &"x".repeat(31))])).is_some());
         assert!(p(|p| p.game_application_ids = Some(vec![Id(1); 6])).is_some());
+        assert_eq!(p(|p| p.tag = Some("CRAB".into())), None);
+        assert!(p(|p| p.tag = Some("CRABS".into())).is_some() && p(|p| p.tag = Some("  ".into())).is_some() && p(|p| p.tag = Some("C-B".into())).is_some());
+        assert!(p(|p| p.badge_color_secondary = Some("red".into())).is_some());
+    }
+
+    #[test]
+    fn the_tag_and_badge_colours_go_out_trimmed_and_alone() {
+        let patch = ProfilePatch { tag: Some(" CRAB ".into()), badge_color_primary: Some("#32a070".into()), ..ProfilePatch::default() };
+        let b = patch.body();
+        assert_eq!((b["tag"].as_str(), b["badge_color_primary"].as_str()), (Some("CRAB"), Some("#32a070")));
+        assert_eq!(b.as_object().unwrap().len(), 2);
     }
 }

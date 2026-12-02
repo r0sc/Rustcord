@@ -26,9 +26,6 @@ pub(super) struct State {
     /// The game being typed and why it wasn't added.
     new_game: String,
     game_problem: Option<&'static str>,
-    /// The saved games list (names of the profile's games, and what a typed name is looked up
-    /// in), read once when the page opens: None = not read yet, Some(None) = none on disk.
-    table: Option<Option<crate::activity::Table>>,
 }
 
 /// May I edit the profile?
@@ -37,13 +34,13 @@ pub(super) fn allowed(state: &AppState, guild_id: Id) -> Result<(), &'static str
 }
 
 /// The progress entry the page's bar watches.
-fn op(guild_id: Id) -> AccountOp {
+pub(super) fn op(guild_id: Id) -> AccountOp {
     AccountOp { kind: OpKind::UpdateGuild, target: Some(guild_id) }
 }
 
 /// Offline sample.
-fn demo() -> Profile {
-    Profile { description: Some("A workshop for people who write Rust and want a second pair of eyes.".into()), brand_color_primary: Some("#3d6f8e".into()), game_application_ids: Vec::new(), traits: vec![Trait::new("🦀", "Rust"), Trait::new("🛠", "Tools")] }
+pub(super) fn demo() -> Profile {
+    Profile { description: Some("A workshop for people who write Rust and want a second pair of eyes.".into()), brand_color_primary: Some("#3d6f8e".into()), game_application_ids: Vec::new(), traits: vec![Trait::new("🦀", "Rust"), Trait::new("🛠", "Tools")], ..Profile::default() }
 }
 
 /// Asks for the profile; offline a sample takes its place.
@@ -52,10 +49,6 @@ pub(super) fn fetch(cx: &mut UiCx<'_>, guild_id: Id) {
         return;
     }
     let slot = ProfileSlot::default();
-    let table = &mut cx.view.server_settings_ui.profile.table;
-    if table.is_none() {
-        *table = Some(crate::activity::Table::load(&crate::activity::table_path()));
-    }
     if crate::config::offline_mode() {
         *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Fetch::Ready(demo());
         cx.view.server_settings_ui.profile.slot = Some(slot);
@@ -72,12 +65,13 @@ fn effective(saved: &Profile, d: &Draft) -> Profile {
         brand_color_primary: d.color.clone().or_else(|| saved.brand_color_primary.clone()),
         game_application_ids: d.games.clone().unwrap_or_else(|| saved.game_application_ids.clone()),
         traits: d.traits.clone().unwrap_or_else(|| saved.traits.clone()),
+        ..saved.clone()
     }
 }
 
 /// The save for the draft.
 fn patch_of(d: &Draft) -> ProfilePatch {
-    ProfilePatch { description: d.description.clone(), brand_color_primary: d.color.clone(), game_application_ids: d.games.clone(), traits: d.traits.clone() }
+    ProfilePatch { description: d.description.clone(), brand_color_primary: d.color.clone(), game_application_ids: d.games.clone(), traits: d.traits.clone(), ..ProfilePatch::default() }
 }
 
 /// Offline: the sample after a save.
@@ -97,7 +91,24 @@ fn applied(mut p: Profile, patch: &ProfilePatch) -> Profile {
     p
 }
 
-fn parse_hex(s: &str) -> Option<Color32> {
+/// A colour row: the picker beside a hex field, over a draft (None = as saved).
+pub(super) fn colour_row(ui: &mut egui::Ui, pal: &Pal, (shown, saved): (&str, &str), draft: &mut Option<String>, can: bool) {
+    ui.horizontal(|ui| {
+        let c = parse_hex(shown).unwrap_or(pal.accent);
+        let mut rgb = [c.r(), c.g(), c.b()];
+        ui.add_enabled_ui(can, |ui| {
+            if ui.color_edit_button_srgb(&mut rgb).on_hover_text("Pick a colour").changed() {
+                set(draft, saved.to_owned(), format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]));
+            }
+        });
+        let mut text = shown.to_owned();
+        if ui.add_enabled(can, TextEdit::singleline(&mut text).hint_text("#3d6f8e").char_limit(7).desired_width(96.0)).changed() {
+            set(draft, saved.to_owned(), text);
+        }
+    });
+}
+
+pub(super) fn parse_hex(s: &str) -> Option<Color32> {
     valid_hex(s).then(|| Color32::from_rgb(u8::from_str_radix(&s[1..3], 16).unwrap_or(0), u8::from_str_radix(&s[3..5], 16).unwrap_or(0), u8::from_str_radix(&s[5..7], 16).unwrap_or(0)))
 }
 
@@ -121,6 +132,8 @@ pub(super) fn profile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     let theme = &*cx.theme;
     let check = allowed(cx.state, guild_id);
     let can = check.is_ok();
+    // The games list the account's game detection keeps: names of the profile's games, and what a typed name is looked up in.
+    let table = cx.state.activity.table.clone();
     let saved = cx.view.server_settings_ui.profile.slot.as_ref().map(|s| s.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone());
     let s = &mut cx.view.server_settings_ui.profile;
     let (mut retry, mut add_game) = (false, false);
@@ -151,21 +164,7 @@ pub(super) fn profile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
             section(ui, theme, "Colour");
             hint(ui, theme, "The colour at the top of the card.");
             ui.add_space(4.0);
-            let shown = now.brand_color_primary.clone().unwrap_or_default();
-            ui.horizontal(|ui| {
-                let mut c = parse_hex(&shown).unwrap_or(pal.accent);
-                let mut rgb = [c.r(), c.g(), c.b()];
-                ui.add_enabled_ui(can, |ui| {
-                    if ui.color_edit_button_srgb(&mut rgb).on_hover_text("Pick a colour").changed() {
-                        c = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
-                        set(&mut s.draft.color, saved.brand_color_primary.clone().unwrap_or_default(), format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b()));
-                    }
-                });
-                let mut text = shown.clone();
-                if ui.add_enabled(can, TextEdit::singleline(&mut text).hint_text("#3d6f8e").char_limit(7).desired_width(96.0)).changed() {
-                    set(&mut s.draft.color, saved.brand_color_primary.clone().unwrap_or_default(), text);
-                }
-            });
+            colour_row(ui, &pal, (now.brand_color_primary.as_deref().unwrap_or(""), saved.brand_color_primary.as_deref().unwrap_or("")), &mut s.draft.color, can);
 
             section_count(ui, theme, "Traits", now.traits.len());
             hint(ui, theme, "Up to five short phrases with an emoji, like a hobby or a topic.");
@@ -195,7 +194,7 @@ pub(super) fn profile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
             section_count(ui, theme, "Games", now.game_application_ids.len());
             hint(ui, theme, "Games your members play together. Type the name as Discord lists it.");
             ui.add_space(4.0);
-            let names = s.table.as_ref().and_then(Option::as_ref);
+            let names = table.as_deref();
             let mut games = now.game_application_ids.clone();
             let mut gone = None;
             for (i, id) in games.iter().enumerate() {
