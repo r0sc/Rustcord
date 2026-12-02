@@ -136,7 +136,7 @@ fn act(ctx: &egui::Context, cx: &mut UiCx<'_>, b: Bind, open: bool) {
         }
         Bind::LastServer => match last_server(ctx, cx.state) {
             Some(g) => cx.state.select_guild(g),
-            None => cx.view.toast("There is no other server to go back to yet", false),
+            None => cx.view.toast("There is no server to go back to yet", false),
         },
         Bind::FocusMode => {
             cx.view.focus_mode = !cx.view.focus_mode;
@@ -163,19 +163,16 @@ fn text_keeps_it(ctx: &egui::Context, channel: Option<Id>) -> bool {
     }
 }
 
-/// The server open now and the one open before it (None inside is the DM home), kept in egui memory.
+/// The last server that was open (the DM home is never stored), kept in egui memory.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 struct Seen {
-    now: Option<Option<Id>>,
-    before: Option<Option<Id>>,
+    server: Option<Id>,
 }
 
 impl Seen {
-    /// Notes the open server; a change makes the old one the "last".
     fn track(&mut self, open: Option<Id>) {
-        if self.now != Some(open) {
-            self.before = self.now;
-            self.now = Some(open);
+        if open.is_some() {
+            self.server = open;
         }
     }
 }
@@ -194,10 +191,14 @@ fn track_server(ctx: &egui::Context, open: Option<Id>) {
     }
 }
 
-/// The server (None: Direct Messages) open before this one, when it is still there.
+/// Where Ctrl+Alt+Right goes: from a server to the DM home, from the home to the last server
+/// when it is still there.
 fn last_server(ctx: &egui::Context, s: &AppState) -> Option<Option<Id>> {
-    let before = ctx.data(|d| d.get_temp::<Seen>(seen_id()))?.before?;
-    before.is_none_or(|g| s.guild(g).is_some_and(|g| !g.unavailable)).then_some(before)
+    if s.selected_guild.is_some() {
+        return Some(None);
+    }
+    let g = ctx.data(|d| d.get_temp::<Seen>(seen_id()))?.server?;
+    s.guild(g).is_some_and(|g| !g.unavailable).then_some(Some(g))
 }
 
 /// The next (`down`) or previous entry of `list` after `at` that `ok` accepts, wrapping around;
@@ -626,17 +627,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_last_server_is_the_one_open_before_the_current_and_home_counts() {
+    fn the_last_server_is_the_last_one_open_and_home_is_not_stored() {
         let mut s = Seen::default();
         s.track(None);
-        assert_eq!(s.before, None, "nothing before the first");
+        assert_eq!(s.server, None);
         s.track(Some(Id(5)));
-        s.track(Some(Id(5)));
-        assert_eq!((s.now, s.before), (Some(Some(Id(5))), Some(None)), "home is the last server too");
+        s.track(None);
+        assert_eq!(s.server, Some(Id(5)), "going home keeps the server to come back to");
         s.track(Some(Id(7)));
-        assert_eq!(s.before, Some(Some(Id(5))));
-        s.track(Some(Id(5)));
-        assert_eq!((s.now, s.before), (Some(Some(Id(5))), Some(Some(Id(7)))), "pressing twice goes back and forth");
+        assert_eq!(s.server, Some(Id(7)));
     }
 
     #[test]

@@ -133,7 +133,7 @@ impl Bind {
             Bind::MarkServerRead => "Mark server as read",
             Bind::FocusMode => "Focus mode",
             Bind::MemberList => "Toggle member list",
-            Bind::LastServer => "Switch to the last server or Direct Messages",
+            Bind::LastServer => "Switch between the last server and Direct messages",
         }
     }
 
