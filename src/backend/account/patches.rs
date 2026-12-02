@@ -129,6 +129,11 @@ pub struct NotificationPatch {
     pub level: Option<u8>,
     pub suppress_everyone: Option<bool>,
     pub suppress_roles: Option<bool>,
+    /// "Hide muted channels" (the server's own settings, not a channel's).
+    pub hide_muted: Option<bool>,
+    /// Categories folded shut or open again, all in the one request of one click
+    /// (`channel_overrides.<id>.collapsed`; a server's own settings, not a channel's).
+    pub collapsed: Vec<(Id, bool)>,
 }
 
 /// Fields of `AccountCommand::SetServerProfile`; None = unchanged. Nitro only (every field).

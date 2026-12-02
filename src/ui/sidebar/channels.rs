@@ -5,6 +5,7 @@ pub(super) mod events;
 mod pills;
 pub(super) mod reorder;
 mod rows;
+mod view_sync;
 
 // Channel / DM list
 // ---------------------------------------------------------------------------
@@ -149,6 +150,8 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     reorder::demo(ui.ctx(), cx.state, guild_id);
     reorder::settle(cx, &ui.ctx().clone(), guild_id);
     let mut items = cx.state.sidebar_channels_with(guild_id, crate::plugins::sidebar::show_hidden());
+    let categories: Vec<Id> = items.iter().filter_map(|i| if let SidebarItem::Category { id, .. } = i { Some(*id) } else { None }).collect();
+    view_sync::sync(ui.ctx(), cx, guild_id, &categories);
     if cx.view.hide_muted.contains(&guild_id) {
         drop_muted(cx.state, &mut items);
     }
@@ -190,6 +193,7 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                 slots.push(reorder::Slot { id, top, category: true });
                 resp.context_menu(|ui| super::dark::menu(ui, cx, |ui, cx| server_menu::category_menu(ui, cx, guild_id, id)));
                 if resp.clicked() {
+                    ui.ctx().request_repaint(); // the next frame writes the fold back (`view_sync`)
                     collapsed = !collapsed;
                     if collapsed {
                         cx.view.collapsed_categories.insert(id);

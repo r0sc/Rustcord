@@ -244,21 +244,70 @@ pub struct ChannelOverride {
 
 /// One entry of `user_guild_settings`; `guild_id == None` is the DM/"@me" entry.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "GuildSettingsWire")]
 pub struct GuildSettings {
     pub guild_id: Option<Id>,
-    #[serde(deserialize_with = "null_default")]
     pub muted: bool,
     pub mute_config: Option<MuteConfig>,
     /// 0 all, 1 only mentions, 2 nothing, 3 inherit guild default.
-    #[serde(deserialize_with = "message_notifications_default")]
     pub message_notifications: u8,
-    #[serde(deserialize_with = "null_default")]
     pub suppress_everyone: bool,
-    #[serde(deserialize_with = "null_default")]
     pub suppress_roles: bool,
-    #[serde(deserialize_with = "null_default")]
     pub channel_overrides: Vec<ChannelOverride>,
+    /// "Hide muted channels", kept with the account.
+    pub hide_muted_channels: bool,
+    /// Categories folded shut: the `collapsed` flag of the channel overrides, kept with the
+    /// account (the cache keeps this list, not the flags).
+    pub collapsed_channels: Vec<Id>,
+}
+
+/// The wire shape of `GuildSettings`: `collapsed` sits on each channel override there.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct GuildSettingsWire {
+    guild_id: Option<Id>,
+    #[serde(deserialize_with = "null_default")]
+    muted: bool,
+    mute_config: Option<MuteConfig>,
+    #[serde(deserialize_with = "message_notifications_default")]
+    message_notifications: u8,
+    #[serde(deserialize_with = "null_default")]
+    suppress_everyone: bool,
+    #[serde(deserialize_with = "null_default")]
+    suppress_roles: bool,
+    #[serde(deserialize_with = "null_default")]
+    channel_overrides: Vec<OverrideWire>,
+    #[serde(deserialize_with = "null_default")]
+    hide_muted_channels: bool,
+    #[serde(deserialize_with = "null_default")]
+    collapsed_channels: Vec<Id>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct OverrideWire {
+    #[serde(flatten)]
+    base: ChannelOverride,
+    #[serde(deserialize_with = "null_default")]
+    collapsed: bool,
+}
+
+impl From<GuildSettingsWire> for GuildSettings {
+    fn from(w: GuildSettingsWire) -> Self {
+        let mut collapsed_channels = w.collapsed_channels;
+        collapsed_channels.extend(w.channel_overrides.iter().filter(|o| o.collapsed).map(|o| o.base.channel_id));
+        Self {
+            guild_id: w.guild_id,
+            muted: w.muted,
+            mute_config: w.mute_config,
+            message_notifications: w.message_notifications,
+            suppress_everyone: w.suppress_everyone,
+            suppress_roles: w.suppress_roles,
+            channel_overrides: w.channel_overrides.into_iter().map(|o| o.base).collect(),
+            hide_muted_channels: w.hide_muted_channels,
+            collapsed_channels,
+        }
+    }
 }
 
 fn message_notifications_default<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
@@ -368,6 +417,20 @@ pub struct Ban {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn view_settings_come_from_the_wire_and_survive_the_cache() {
+        let wire = r#"{"guild_id":"7","hide_muted_channels":true,"channel_overrides":[{"channel_id":"5","collapsed":true},{"channel_id":"6","muted":true,"collapsed":null},{"channel_id":"8"}]}"#;
+        let g: GuildSettings = serde_json::from_str(wire).unwrap();
+        assert!(g.hide_muted_channels);
+        assert_eq!(g.collapsed_channels, [Id(5)]);
+        assert_eq!(g.channel_overrides.len(), 3);
+        assert!(g.channel_overrides[1].muted);
+        let cached: GuildSettings = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+        assert_eq!((cached.hide_muted_channels, cached.collapsed_channels), (true, vec![Id(5)]));
+        let old: GuildSettings = serde_json::from_str(r#"{"guild_id":"7","muted":true}"#).unwrap();
+        assert!(old.muted && !old.hide_muted_channels && old.collapsed_channels.is_empty());
+    }
 
     #[test]
     fn role_icons_parse_and_stay_out_of_the_cache_when_unset() {
