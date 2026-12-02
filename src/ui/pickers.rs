@@ -524,22 +524,22 @@ pub(super) fn parse_emoji(text: &str) -> Option<Emoji> {
 /// `sections` from `mem`'s cache, rebuilt only when the channel, search, "Frequently used",
 /// the servers' emoji counts or my rights changed (a per-frame rebuild clones every custom emoji).
 /// shortcut: a renamed emoji (same count) shows its old name until the picker reopens.
-fn cached_sections(ctx: &egui::Context, state: &AppState, mem: &mut Mem, ch: Id, frequent: &[(String, u32)]) -> Arc<Vec<Section>> {
+fn cached_sections(ctx: &egui::Context, state: &AppState, mem: &mut Mem, ch: Id, frequent: &[(String, u32)], favourites: &[String]) -> Arc<Vec<Section>> {
     let mut h = std::hash::DefaultHasher::new();
     let count: usize = state.guilds.iter().map(|g| g.emojis.len()).sum();
-    (ch, mem.search.trim(), frequent, count, emoji_rights(state, ch)).hash(&mut h);
+    (ch, mem.search.trim(), frequent, favourites, count, emoji_rights(state, ch)).hash(&mut h);
     let key = h.finish();
     if let Some((k, all)) = &mem.sections
         && *k == key
     {
         return all.clone();
     }
-    let all = Arc::new(sections(ctx, state, ch, &mem.search, frequent));
+    let all = Arc::new(sections(ctx, state, ch, &mem.search, frequent, favourites));
     mem.sections = Some((key, all.clone()));
     all
 }
 
-fn sections(ctx: &egui::Context, state: &AppState, ch: Id, search: &str, frequent: &[(String, u32)]) -> Vec<Section> {
+fn sections(ctx: &egui::Context, state: &AppState, ch: Id, search: &str, frequent: &[(String, u32)], favourites: &[String]) -> Vec<Section> {
     let custom = custom_emoji(state, ch);
     let custom_item = |&(e, usable): &(&CustomEmoji, bool), guild: Id| Item::Custom { e: e.clone(), guild, usable };
     let q = search.trim().to_lowercase();
@@ -552,14 +552,18 @@ fn sections(ctx: &egui::Context, state: &AppState, ch: Id, search: &str, frequen
         return vec![Section { icon: Icon::Vector(Vector::Clock), title: String::new(), items }];
     }
     let mut out = Vec::new();
-    let frequent: Vec<Item> = frequent
-        .iter()
-        .filter_map(|(key, _)| parse_emoji(key))
-        .filter_map(|e| match e.id {
+    let find = |key: &str| {
+        let e = parse_emoji(key)?;
+        match e.id {
             None => emojis::get(e.name.as_deref()?).map(Item::Uni),
             Some(id) => custom.iter().find_map(|(gid, _, list)| list.iter().find(|(c, _)| c.id == id).map(|x| custom_item(x, *gid))),
-        })
-        .collect();
+        }
+    };
+    let favourite: Vec<Item> = favourites.iter().filter_map(|k| find(k)).collect();
+    if !favourite.is_empty() {
+        out.push(Section { icon: Icon::Vector(Vector::Star), title: "Favourites".into(), items: favourite });
+    }
+    let frequent: Vec<Item> = frequent.iter().filter_map(|(key, _)| find(key)).collect();
     if !frequent.is_empty() {
         out.push(Section { icon: Icon::Vector(Vector::Clock), title: "Frequently used".into(), items: frequent });
     }
@@ -588,7 +592,9 @@ fn emoji_tab(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut Mem, ch:
             tone_picker(ui, pal, mem, resp.rect);
         });
     });
-    let all = cached_sections(&ctx, cx.state, mem, ch, &cx.settings.frequent_emoji);
+    sync::demo(cx.state);
+    let favourites = sync::favourites(cx.state);
+    let all = cached_sections(&ctx, cx.state, mem, ch, &cx.settings.frequent_emoji, &favourites);
     // Enter picks the first match, as in the web client.
     if enter {
         let first = all.iter().flat_map(|s| &s.items).find(|it| !matches!(it, Item::Custom { usable: false, .. }));
@@ -609,6 +615,14 @@ fn emoji_tab(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut Mem, ch:
         record_use(cx, t);
     }
     pick
+}
+
+/// The favourite / frequent key of `item`: the unicode emoji (no skin tone) or `<:name:id>`.
+fn item_key(item: &Item) -> String {
+    match item {
+        Item::Uni(e) => e.as_str().to_owned(),
+        Item::Custom { e, .. } => custom_text(e),
+    }
 }
 
 fn item_text(item: &Item, tone: u8) -> Pick {
@@ -697,6 +711,7 @@ fn guild_icon(ui: &mut egui::Ui, cx: &mut UiCx<'_>, gid: Id, name: &str, rect: R
 }
 
 fn grid(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut Mem, all: &[Section], h: f32) -> Option<Pick> {
+    let favs = sync::favourites(cx.state);
     let mut pick = None;
     let mut hovered = None;
     let mut scroll = ScrollArea::vertical().id_salt("rc_emoji_grid").auto_shrink([false, false]).max_height(h).min_scrolled_height(h);
@@ -734,9 +749,16 @@ fn grid(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut Mem, all: &[S
                 }
                 for (ci, item) in row.iter().enumerate() {
                     let cell = Rect::from_min_size(pos2(rr.left() + left + ci as f32 * CELL, rr.top()), Vec2::splat(CELL));
-                    let resp = ui.interact(cell, ui.scope_id().with(("rc_emoji_cell", si, ri * cols + ci)), Sense::click());
+                    let id = ui.scope_id().with(("rc_emoji_cell", si, ri * cols + ci));
+                    let resp = ui.interact(cell, id, Sense::click());
                     let usable = !matches!(item, Item::Custom { usable: false, .. });
-                    if resp.hovered() {
+                    // The star (top right, over the emoji while the pointer is on the cell) keeps it in Favourites.
+                    let over = resp.hovered() || ui.rect_contains_pointer(cell);
+                    let key = item_key(item);
+                    let on = favs.contains(&key);
+                    let star_rect = Rect::from_min_size(pos2(cell.right() - 20.0, cell.top()), Vec2::splat(20.0));
+                    let star = (over && usable).then(|| ui.interact(star_rect, id.with("star"), Sense::click()));
+                    if over {
                         hovered = Some(item.clone());
                         if usable {
                             ui.painter().rect_filled(cell.shrink(2.0), pal.radius, pal.tint());
@@ -744,7 +766,28 @@ fn grid(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut Mem, all: &[S
                         }
                     }
                     paint_item(ui, cx, mem, item, cell.shrink(6.0), resp.hovered());
-                    if resp.clicked() && usable {
+                    let mut toggle = false;
+                    if let Some(star) = &star {
+                        let tip = if on { "Remove from favourites" } else { "Add to favourites" };
+                        star.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+                        let color = if on { star_color() } else if star.hovered() { pal.text } else { pal.muted };
+                        icons::paint(ui.painter(), Vector::Star, star_rect.shrink(3.0), color, Color32::TRANSPARENT);
+                        toggle = star.clone().on_hover_text(tip).on_hover_cursor(CursorIcon::PointingHand).clicked();
+                    }
+                    if usable {
+                        resp.context_menu(|ui| {
+                            menu_setup(ui);
+                            let label = if on { "Remove from favourites" } else { "Add to favourites" };
+                            toggle |= menu_item(ui, label, MenuIcon::Icon(Vector::Star), pal.text);
+                        });
+                    }
+                    if toggle {
+                        if !on && favs.len() >= sync::MAX_FAVOURITES {
+                            cx.view.toast(format!("You can keep up to {} favourite emoji.", sync::MAX_FAVOURITES), true);
+                        } else {
+                            sync::toggle_favourite(cx.state, &key);
+                        }
+                    } else if resp.clicked() && usable && !star.as_ref().is_some_and(|s| s.hovered()) {
                         pick = Some(item_text(item, mem.tone));
                     }
                 }
@@ -1175,13 +1218,16 @@ mod tests {
         let (ctx, mut mem) = (egui::Context::default(), Mem::default());
         // Fonts exist after a pass (`drawable`).
         ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
-        let a =cached_sections(&ctx, &state, &mut mem, ch, &[]);
-        assert!(Arc::ptr_eq(&a, &cached_sections(&ctx, &state, &mut mem, ch, &[])), "same inputs: cached");
+        let a =cached_sections(&ctx, &state, &mut mem, ch, &[], &[]);
+        assert!(Arc::ptr_eq(&a, &cached_sections(&ctx, &state, &mut mem, ch, &[], &[])), "same inputs: cached");
         mem.search = "smile".into();
-        let b = cached_sections(&ctx, &state, &mut mem, ch, &[]);
+        let b = cached_sections(&ctx, &state, &mut mem, ch, &[], &[]);
         assert!(!Arc::ptr_eq(&a, &b) && b.len() == 1, "search: one result section");
-        let c = cached_sections(&ctx, &state, &mut mem, ch, &[("👍".into(), 1)]);
+        let c = cached_sections(&ctx, &state, &mut mem, ch, &[("👍".into(), 1)], &[]);
         assert!(!Arc::ptr_eq(&b, &c), "frequently used changed");
+        mem.search.clear();
+        let d = cached_sections(&ctx, &state, &mut mem, ch, &[("👍".into(), 1)], &["🔥".to_owned()]);
+        assert!(!Arc::ptr_eq(&c, &d) && d[0].title == "Favourites" && d[0].items.len() == 1, "favourites come first and rebuild the sections");
     }
 
     #[test]

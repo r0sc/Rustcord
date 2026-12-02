@@ -28,6 +28,23 @@ pub use frecency::{
     EMOJI_FRECENCY, FAVORITE_GIFS, FRECENCY, bumped_item, emoji_key, favorite_gif, next_order, read_favorite_gifs, read_item, read_map,
 };
 
+/// `FrecencyUserSettings.favorite_emojis`: `FavoriteEmojis { repeated string emojis = 1 }`. UNVERIFIED
+/// string form (docs/PLUGINS_NOTES.md §0 #5): written like the frecency keys, the unicode emoji or
+/// a custom emoji's id (`emoji_key`).
+pub const FAVORITE_EMOJIS: u32 = FRECENCY + 5;
+
+/// Whether `save_settings` (api/account.rs) accepts writes to field 5: its list of frecency
+/// fields there still reads `2 | 6`, in a file the favourite-emoji work does not own. While this
+/// is false the picker keeps favourites for this run and reads the account's; flip it together
+/// with `2 | 5 | 6` in `save_settings`.
+pub const FAVORITE_EMOJIS_WRITABLE: bool = false;
+
+/// The strings of `FavoriteEmojis` (field 5's bytes), in order.
+pub fn read_favorite_emojis(msg: &[u8]) -> Vec<String> {
+    let Ok(fields) = parse(msg) else { return Vec::new() };
+    fields.iter().filter(|f| f.num == 1).filter_map(|f| String::from_utf8(f.bytes()?.to_vec()).ok()).collect()
+}
+
 /// `PreloadedUserSettings.status`.
 const STATUS: u32 = 11;
 /// `PreloadedUserSettings.guild_folders`.
@@ -52,15 +69,17 @@ pub fn decode(b64: &str) -> Result<UserSettingsProto, String> {
     })
 }
 
-/// A base64 `FrecencyUserSettings` as a partial `UserSettingsProto` holding fields 2 and 6 under
+/// A base64 `FrecencyUserSettings` as a partial `UserSettingsProto` holding fields 2, 5 and 6 under
 /// `FRECENCY + n` in `raw`. A full blob (`partial` false) also empties a field it does not
 /// carry (the last favourite was removed); a partial one leaves it alone.
 pub fn decode_frecency(b64: &str, partial: bool) -> Result<UserSettingsProto, String> {
     let bytes = from_b64(b64)?;
     let top = parse(&bytes)?;
     let mut raw = std::collections::BTreeMap::new();
-    for n in [2, 6] {
+    for n in [2, 5, 6] {
         match merged(&top, n) {
+            // shortcut: an account that dropped its last favourite emoji keeps the old list here, the picker ignores an empty list anyway
+            None if n == 5 => {}
             Some(b) => {
                 raw.insert(FRECENCY + n, b);
             }
@@ -98,6 +117,9 @@ pub enum SettingValue {
     /// `frecency.rs`): `value` replaces the entry's value message, None removes the entry; the
     /// other entries are kept byte for byte.
     StrEntry { key: String, value: Option<Vec<u8>> },
+    /// `repeated string` (proto 2's favourite emoji): the whole list, one entry per string in order;
+    /// empty removes them all.
+    Strs(Vec<String>),
 }
 
 /// The value message of the `map<fixed64, message>` entry `key` in field `num` of `msg`.
@@ -188,6 +210,7 @@ pub fn set_in(msg: &[u8], path: &[u32], value: &SettingValue) -> Result<Vec<u8>,
             put_bytes(&mut entry, 2, &set_in(&old, inner, v)?);
             put_bytes(&mut out, num, &entry);
         }
+        SettingValue::Strs(list) => list.iter().for_each(|s| put_bytes(&mut out, num, s.as_bytes())),
         SettingValue::StrEntry { key: k, value } => {
             for f in fields.iter().filter(|f| f.num == num) {
                 if !f.bytes().map(parse).transpose()?.is_some_and(|e| string(&e, 1).ok().flatten().as_deref() == Some(k.as_str())) {
@@ -499,6 +522,25 @@ fn put_wrapped_varint(out: &mut Vec<u8>, num: u32, v: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn favourite_emoji_ride_in_field_5_of_the_frecency_proto() {
+        let (mut inner, mut top) = (Vec::new(), Vec::new());
+        for s in ["🔥", "42"] {
+            put_bytes(&mut inner, 1, s.as_bytes());
+        }
+        put_bytes(&mut top, 5, &inner);
+        let got = decode_frecency(&STANDARD.encode(&top), false).unwrap();
+        assert_eq!(read_favorite_emojis(&got.raw[&FAVORITE_EMOJIS]), ["🔥", "42"]);
+        // A blob without the field leaves it alone, full or partial.
+        assert!(!decode_frecency(&STANDARD.encode([]), false).unwrap().raw.contains_key(&FAVORITE_EMOJIS));
+        assert!(!decode_frecency(&STANDARD.encode([]), true).unwrap().raw.contains_key(&FAVORITE_EMOJIS));
+        // Editing writes the list as repeated strings and an empty list removes them.
+        let set = |old: &[u8], l: &[&str]| set_in(old, &[1], &SettingValue::Strs(l.iter().map(|s| (*s).to_owned()).collect())).unwrap();
+        let a = set(&inner, &["a", "b", "c"]);
+        assert_eq!(read_favorite_emojis(&a), ["a", "b", "c"]);
+        assert!(read_favorite_emojis(&set(&a, &[])).is_empty());
+    }
 
     const V1: &str = "WgcKBQoDZG5k";
     const V2: &str = "WhUKCAoGb25saW5lEgkKAmhpGgPinaQ=";

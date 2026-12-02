@@ -1,4 +1,4 @@
-//! The account side of the picker's lists: favourite GIFs and "Frequently used" emoji follow the
+//! The account side of the picker's lists: favourite GIFs, favourite emoji and "Frequently used" emoji follow the
 //! account through the frecency settings proto (`api::settings_proto::frecency`). A star or a
 //! pick changes the local list at once and queues one write; `tick` sends the queue (stars
 //! at once, picks after `USES_DELAY` in one request, like the official client's batching) and
@@ -7,7 +7,8 @@
 //! list stands alone.
 
 use super::{MAX_FREQUENT, UiCx, custom_text};
-use crate::api::settings_proto::{self as proto, EMOJI_FRECENCY, FAVORITE_GIFS, SettingValue};
+use crate::state::AppState;
+use crate::api::settings_proto::{self as proto, EMOJI_FRECENCY, FAVORITE_EMOJIS, FAVORITE_EMOJIS_WRITABLE, FAVORITE_GIFS, SettingValue};
 use crate::backend::{AccountCommand, AccountOp, Command, OpKind};
 use crate::config::MAX_FAVORITE_GIFS;
 use crate::model::{GifItem, Id};
@@ -27,10 +28,12 @@ struct Queue {
     uses: Vec<(String, u32)>,
     first_use: Option<Instant>,
     /// Fingerprints of the account lists already merged into the settings.
-    seen: (u64, u64),
+    seen: (u64, u64, u64),
+    /// A change of the favourite emoji not written yet: the whole list, local keys.
+    fav: Option<Vec<String>>,
 }
 
-static QUEUE: Mutex<Queue> = Mutex::new(Queue { gifs: Vec::new(), uses: Vec::new(), first_use: None, seen: (0, 0) });
+static QUEUE: Mutex<Queue> = Mutex::new(Queue { gifs: Vec::new(), uses: Vec::new(), first_use: None, seen: (0, 0, 0), fav: None });
 
 fn queue() -> std::sync::MutexGuard<'static, Queue> {
     QUEUE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -50,6 +53,92 @@ pub(in crate::ui) fn queue_use(key: &str, count: u32) {
     match q.uses.iter_mut().find(|(k, _)| k == key) {
         Some(slot) => slot.1 = count,
         None => q.uses.push((key.to_owned(), count)),
+    }
+}
+
+/// Most favourite emoji one account keeps here (the web client's own cap is not known).
+pub(in crate::ui) const MAX_FAVOURITES: usize = 100;
+
+/// Favourite emoji this run knows (local keys): the list stands in while the account has none,
+/// and after a write that did not go through. Not saved to disk (the settings file has no field
+/// for it yet).
+static LOCAL_FAVS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn local_favs() -> std::sync::MutexGuard<'static, Vec<String>> {
+    LOCAL_FAVS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The picker's key of one string of the account's `FavoriteEmojis`: the unicode emoji itself, or
+/// `<:name:id>` of a custom emoji (`custom` finds it by id; None = not one of mine).
+fn local_key(s: &str, custom: impl Fn(u64) -> Option<String>) -> Option<String> {
+    match s.parse::<u64>() {
+        Ok(id) => custom(id),
+        Err(_) => emojis::get(s).map(|_| s.to_owned()),
+    }
+}
+
+fn custom_key(state: &AppState) -> impl Fn(u64) -> Option<String> + '_ {
+    move |id| state.guilds.iter().flat_map(|g| &g.emojis).find(|e| e.id.0 == id).map(custom_text)
+}
+
+fn account_favourites(state: &AppState) -> Vec<String> {
+    state.account.settings.proto.get(&FAVORITE_EMOJIS).map(|b| proto::read_favorite_emojis(b)).unwrap_or_default()
+}
+
+/// The favourite emoji to show (local keys, in order): what is queued, else the account's, else
+/// this run's own list.
+pub(in crate::ui) fn favourites(state: &AppState) -> Vec<String> {
+    if !FAVORITE_EMOJIS_WRITABLE {
+        return local_favs().clone();
+    }
+    if let Some(list) = queue().fav.clone() {
+        return list;
+    }
+    let account: Vec<String> = account_favourites(state).iter().filter_map(|s| local_key(s, custom_key(state))).collect();
+    if account.is_empty() { local_favs().clone() } else { account }
+}
+
+/// Stars `key` (unicode emoji or `<:name:id>`) or takes the star off: one write to come. False
+/// when it is not a favourite now (also when the list is full and `key` could not join).
+pub(in crate::ui) fn toggle_favourite(state: &AppState, key: &str) -> bool {
+    let mut list = favourites(state);
+    let on = match list.iter().position(|k| k == key) {
+        Some(i) => {
+            list.remove(i);
+            false
+        }
+        None if list.len() < MAX_FAVOURITES => {
+            list.push(key.to_owned());
+            true
+        }
+        None => false,
+    };
+    *local_favs() = list.clone();
+    if FAVORITE_EMOJIS_WRITABLE {
+        queue().fav = Some(list);
+    }
+    on
+}
+
+/// The write of `list` (local keys) as field 5.1: the strings of `list`, then those of the
+/// account's current field (`current`) this client does not know (an emoji of a server I am not
+/// in), so another device's favourites are not dropped.
+pub(super) fn fav_values(current: &[u8], list: &[String], custom: impl Fn(u64) -> Option<String>) -> Vec<(Vec<u32>, SettingValue)> {
+    let mut strings: Vec<String> = list.iter().filter_map(|k| proto::emoji_key(k)).collect();
+    let unknown: Vec<String> = proto::read_favorite_emojis(current).into_iter().filter(|s| local_key(s, &custom).is_none()).collect();
+    strings.extend(unknown.into_iter().filter(|s| !strings.contains(s)).collect::<Vec<_>>());
+    vec![(vec![1], SettingValue::Strs(strings))]
+}
+
+/// Test hook (`RUSTCORD_OFFLINE=1 RUSTCORD_MSG_DEMO=emoji-fav`): once, three emoji are favourites.
+pub(super) fn demo(state: &AppState) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if std::env::var_os("RUSTCORD_OFFLINE").is_some() && super::super::messages::demo("emoji-fav") {
+        ONCE.call_once(|| {
+            for e in ["🔥", "👍", "😀"] {
+                toggle_favourite(state, e);
+            }
+        });
     }
 }
 
@@ -140,6 +229,12 @@ pub(in crate::ui) fn tick(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         // `set_local` rewrote the field: that echo is mine, not the account's list.
         q.seen.0 = hash(field(cx, FAVORITE_GIFS).as_ref());
     }
+    if let Some(list) = q.fav.clone().filter(|_| !busy(cx, FAVORITE_EMOJIS)) {
+        let values = fav_values(&field(cx, FAVORITE_EMOJIS).unwrap_or_default(), &list, custom_key(cx.state));
+        q.fav = None;
+        save(cx, FAVORITE_EMOJIS, values);
+        q.seen.2 = hash(field(cx, FAVORITE_EMOJIS).as_ref());
+    }
     if let Some(first) = q.first_use {
         let due = USES_DELAY.saturating_sub(first.elapsed());
         if !due.is_zero() {
@@ -159,8 +254,9 @@ pub(in crate::ui) fn tick(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     // The account's lists come back: only when they changed and nothing of mine is on its way.
     let gifs = field(cx, FAVORITE_GIFS);
     let emoji = field(cx, EMOJI_FRECENCY);
-    let seen = (hash(gifs.as_ref()), hash(emoji.as_ref()));
-    if seen == q.seen || !q.gifs.is_empty() || !q.uses.is_empty() {
+    let favs = field(cx, FAVORITE_EMOJIS);
+    let seen = (hash(gifs.as_ref()), hash(emoji.as_ref()), hash(favs.as_ref()));
+    if seen == q.seen || !q.gifs.is_empty() || !q.uses.is_empty() || q.fav.is_some() {
         return;
     }
     let mut changed = false;
@@ -186,6 +282,13 @@ pub(in crate::ui) fn tick(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         if merged != cx.settings.frequent_emoji {
             cx.settings.frequent_emoji = merged;
             changed = true;
+        }
+    }
+    // The account's favourites replace this run's list (an empty list leaves it).
+    if let Some(bytes) = favs.filter(|_| seen.2 != q.seen.2) {
+        let account: Vec<String> = proto::read_favorite_emojis(&bytes).iter().filter_map(|s| local_key(s, custom_key(cx.state))).collect();
+        if !account.is_empty() {
+            *local_favs() = account;
         }
     }
     q.seen = seen;
@@ -217,6 +320,38 @@ mod tests {
         assert_eq!(kept.iter().map(|g| g.url.as_str()).collect::<Vec<_>>(), ["d", "a", "b", "c"]);
     }
 
+
+    #[test]
+    fn favourite_emoji_write_the_whole_list_and_keep_what_this_client_cannot_show() {
+        use proto::{read_favorite_emojis, set_in};
+        let custom = |id: u64| (id == 42).then(|| "<:wave:42>".to_owned());
+        // Another device starred a custom emoji of a server this client does not know (7), and 🔥.
+        let mut field = Vec::new();
+        for s in ["7", "🔥"] {
+            field = set_in(&field, &[1], &SettingValue::Strs(read_favorite_emojis(&field).into_iter().chain([s.to_owned()]).collect())).unwrap();
+        }
+        let values = fav_values(&field, &["<:wave:42>".to_owned(), "👍".to_owned()], custom);
+        let written = set_in(&field, &values[0].0, &values[0].1).unwrap();
+        assert_eq!(read_favorite_emojis(&written), ["42", "👍", "7"], "the 🔥 the user removed is gone, the unknown 7 stays");
+        let none = fav_values(&[], &[], custom);
+        assert!(read_favorite_emojis(&set_in(&field, &none[0].0, &none[0].1).unwrap()).is_empty(), "an empty list clears the field");
+        assert_eq!(local_key("42", custom).as_deref(), Some("<:wave:42>"));
+        assert_eq!((local_key("43", custom), local_key("🔥", custom).as_deref(), local_key("nope", custom)), (None, Some("🔥"), None));
+    }
+
+    #[test]
+    fn starring_an_emoji_keeps_it_in_this_runs_list_in_order_up_to_the_cap() {
+        let s = AppState::default();
+        assert!(toggle_favourite(&s, "🔥") && toggle_favourite(&s, "👍"));
+        assert_eq!(favourites(&s), ["🔥", "👍"]);
+        assert!(!toggle_favourite(&s, "🔥"), "a second star takes it off");
+        assert_eq!(favourites(&s), ["👍"]);
+        for i in 0..MAX_FAVOURITES {
+            toggle_favourite(&s, &format!("<:e{i}:{i}>"));
+        }
+        assert_eq!(favourites(&s).len(), MAX_FAVOURITES, "the list stops at its cap");
+        *local_favs() = Vec::new();
+    }
     #[test]
     fn writes_build_one_entry_per_item_on_top_of_the_account_field() {
         use proto::{read_favorite_gifs, read_item, read_map, set_in};
