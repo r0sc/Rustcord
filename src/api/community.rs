@@ -23,6 +23,8 @@ mod guide;
 pub use guide::{Guide, GuideItem, WelcomeMessage};
 mod onboarding;
 pub use onboarding::{Choice, Onboarding, Prompt, answer_problem, answers_body};
+mod safety;
+pub use safety::Pause;
 mod stage;
 pub use stage::StageVoice;
 

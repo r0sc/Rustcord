@@ -172,6 +172,26 @@ pub struct GuildConfig {
     /// Every feature of the server (the cached guild keeps only the few the UI draws).
     #[serde(deserialize_with = "null_default")]
     pub features: Vec<String>,
+    /// Paused invites and DMs and the alerts of a raid or DM spam (moderators only get it).
+    pub incidents_data: Option<Incidents>,
+}
+
+/// `incidents_data` of a guild: when each pause ends and when Discord last saw a raid or DM
+/// spam. All ISO-8601, None = never.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Incidents {
+    pub invites_disabled_until: Option<String>,
+    pub dms_disabled_until: Option<String>,
+    pub dm_spam_detected_at: Option<String>,
+    pub raid_detected_at: Option<String>,
+}
+
+impl Incidents {
+    /// The end of a pause that is still running at `now`.
+    pub fn running(until: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> Option<&str> {
+        until.filter(|t| super::event::parse_time(t).is_some_and(|t| t > now))
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

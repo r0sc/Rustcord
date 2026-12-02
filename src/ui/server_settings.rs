@@ -199,6 +199,8 @@ pub struct ServerSettingsUi {
     webhook: webhooks::Draft,
     /// AutoMod: the rule being made or changed.
     automod: automod::Draft,
+    /// Safety setup: the pause lengths picked and the request on its way.
+    safety: safety::State,
     /// Applications: the list's filter and the decline reason being typed.
     applications: members::applications::State,
     /// Edit role > Links.
@@ -472,7 +474,10 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
         },
         |ui, cx| match page {
             Page::Overview => overview(ui, cx, guild_id),
-            Page::Safety => safety(ui, cx, guild_id),
+            Page::Safety => {
+                safety(ui, cx, guild_id);
+                safety::actions(ui, cx, guild_id);
+            }
             Page::Boost => boost::boost(ui, cx, guild_id),
             Page::Roles => roles(ui, cx, guild_id),
             Page::Role(r) => role_editor(ui, cx, guild_id, r),
@@ -685,6 +690,7 @@ mod integrations;
 mod members;
 mod overview;
 mod roles;
+mod safety;
 mod soundboard;
 mod stickers;
 mod template;

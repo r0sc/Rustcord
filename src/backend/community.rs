@@ -5,7 +5,7 @@
 //! written into a shared slot the UI keeps; the backend then wakes the UI for one pass.
 
 use super::*;
-use crate::api::community::{EventDraft, ModMember};
+use crate::api::community::{EventDraft, ModMember, Pause};
 use crate::model::{GatewayEvent, Member, ScheduledEvent, event_status, perm};
 use crate::state::AppState;
 use std::sync::{Mutex, PoisonError};
@@ -97,6 +97,9 @@ pub enum CommunityCommand {
     JoinStatus { guild_id: Id, slot: JoinStatusSlot },
     /// Take my application back (a click on Withdraw); `reply` says how it ended.
     WithdrawJoin { guild_id: Id, reply: Reply },
+    /// Pause or resume invites and DMs between members (a click on a Security actions button);
+    /// both pauses go out so the one not clicked keeps its end. `reply` says how it ended.
+    Incident { guild_id: Id, invites: Pause, dms: Pause, reply: Reply },
     /// One stage action in a stage channel (a click on the stage page or a member's menu).
     Stage { guild_id: Id, channel_id: Id, action: StageAction },
 }
@@ -199,6 +202,14 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
             EventChange::Cancel => rest(session, sink, move |api| async move { api.cancel_event(guild_id, event_id).await }, failed("Could not cancel the event")),
         },
         C::Stage { guild_id, channel_id, action } => stage::run(session, sink, guild_id, channel_id, action),
+        C::Incident { guild_id, invites, dms, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.incident_actions(guild_id, &invites, &dms).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r));
+                wake.wake();
+                None
+            });
+        }
         C::Onboarding { guild_id, slot } => {
             let (questions, wake) = (slot.clone(), sink.clone());
             rest(session, sink, move |api| async move { api.onboarding(guild_id).await }, move |r| {
@@ -279,6 +290,7 @@ const MOVE: &str = "You need the Move Members permission in their voice channel.
 const CONNECT: &str = "You can't connect to that channel, so you can't move anyone there.";
 const NOT_IN_VOICE: &str = "That member is not in a voice channel.";
 const CHANNELS: &str = "You need the Manage Channels permission.";
+const MANAGE_SERVER: &str = "You need the Manage Server permission.";
 const MOD_VIEW: &str = "You need a moderation permission (Kick, Ban, Time Out or Manage Server).";
 
 /// Anyone of these opens the Mod View.
@@ -345,6 +357,7 @@ impl CommunityCommand {
                 ok(have & perm::MANAGE_CHANNELS != 0, CHANNELS)
             }
             C::ModView { guild_id, .. } => can_mod_view(s, *guild_id),
+            C::Incident { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::MANAGE_GUILD != 0, MANAGE_SERVER),
             C::SaveEvent { guild_id, old, .. } => events::can_save(s, *guild_id, old.as_ref().map(|e| e.id)),
             C::ChangeEvent { guild_id, event_id, .. } => events::can_save(s, *guild_id, Some(*event_id)),
             C::Stage { channel_id, action, .. } => action.check(s, *channel_id),
