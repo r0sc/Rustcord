@@ -561,7 +561,7 @@ fn sections(ctx: &egui::Context, state: &AppState, ch: Id, search: &str, frequen
     };
     let favourite: Vec<Item> = favourites.iter().filter_map(|k| find(k)).collect();
     if !favourite.is_empty() {
-        out.push(Section { icon: Icon::Vector(Vector::Star), title: "Favourites".into(), items: favourite });
+        out.push(Section { icon: Icon::Vector(Vector::Star), title: "Favorites".into(), items: favourite });
     }
     let frequent: Vec<Item> = frequent.iter().filter_map(|(key, _)| find(key)).collect();
     if !frequent.is_empty() {
@@ -756,7 +756,7 @@ fn grid(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut Mem, all: &[S
                     let over = resp.hovered() || ui.rect_contains_pointer(cell);
                     let key = item_key(item);
                     let on = favs.contains(&key);
-                    let star_rect = Rect::from_min_size(pos2(cell.right() - 20.0, cell.top()), Vec2::splat(20.0));
+                    let star_rect = Rect::from_min_size(pos2(cell.right() - 12.0, cell.top()), Vec2::splat(12.0));
                     let star = (over && usable).then(|| ui.interact(star_rect, id.with("star"), Sense::click()));
                     if over {
                         hovered = Some(item.clone());
@@ -768,22 +768,22 @@ fn grid(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut Mem, all: &[S
                     paint_item(ui, cx, mem, item, cell.shrink(6.0), resp.hovered());
                     let mut toggle = false;
                     if let Some(star) = &star {
-                        let tip = if on { "Remove from favourites" } else { "Add to favourites" };
+                        let tip = if on { "Remove from favorites" } else { "Add to favorites" };
                         star.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
                         let color = if on { star_color() } else if star.hovered() { pal.text } else { pal.muted };
-                        icons::paint(ui.painter(), Vector::Star, star_rect.shrink(3.0), color, Color32::TRANSPARENT);
+                        icons::paint(ui.painter(), Vector::Star, star_rect.shrink(1.0), color, Color32::TRANSPARENT);
                         toggle = star.clone().on_hover_text(tip).on_hover_cursor(CursorIcon::PointingHand).clicked();
                     }
                     if usable {
                         resp.context_menu(|ui| {
                             menu_setup(ui);
-                            let label = if on { "Remove from favourites" } else { "Add to favourites" };
+                            let label = if on { "Remove from favorites" } else { "Add to favorites" };
                             toggle |= menu_item(ui, label, MenuIcon::Icon(Vector::Star), pal.text);
                         });
                     }
                     if toggle {
                         if !on && favs.len() >= sync::MAX_FAVOURITES {
-                            cx.view.toast(format!("You can keep up to {} favourite emoji.", sync::MAX_FAVOURITES), true);
+                            cx.view.toast(format!("You can keep up to {} favorite emoji.", sync::MAX_FAVOURITES), true);
                         } else {
                             sync::toggle_favourite(cx.state, &key);
                         }
@@ -1227,7 +1227,7 @@ mod tests {
         assert!(!Arc::ptr_eq(&b, &c), "frequently used changed");
         mem.search.clear();
         let d = cached_sections(&ctx, &state, &mut mem, ch, &[("👍".into(), 1)], &["🔥".to_owned()]);
-        assert!(!Arc::ptr_eq(&c, &d) && d[0].title == "Favourites" && d[0].items.len() == 1, "favourites come first and rebuild the sections");
+        assert!(!Arc::ptr_eq(&c, &d) && d[0].title == "Favorites" && d[0].items.len() == 1, "favourites come first and rebuild the sections");
     }
 
     #[test]
