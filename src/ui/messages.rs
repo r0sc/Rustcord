@@ -675,8 +675,8 @@ pub(super) fn message_card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, guil
                         });
                         ui.add(Label::new(RichText::new(time).size(pal.meta()).color(pal.muted)).selectable(false));
                     });
-                    if !msg.content.is_empty() {
-                        markdown::render(ui, cx, &msg.content, &MdOpts { guild_id, mentions: &msg.mentions, id_salt: msg.id, color: None, highlight, bg: None });
+                    if let Some(text) = Some(msg.fallback_text()).filter(|t| !t.is_empty()) {
+                        markdown::render(ui, cx, &text, &MdOpts { guild_id, mentions: &msg.mentions, id_salt: msg.id, color: None, highlight, bg: None });
                     }
                     for a in &msg.attachments {
                         icon_label(ui, Icon::Attach, &a.filename, pal.meta(), pal.muted, pal.bg);
