@@ -130,7 +130,7 @@ pub(super) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>, pal: &Pal, button: &e
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let list = listing(cx.state, ch, &commands::uses(cx));
         // Offline demo (`RUSTCORD_MSG_DEMO=slash-launcher-app`): the page of the app with id 20 stands open.
-        let demo = std::env::var("RUSTCORD_MSG_DEMO").is_ok_and(|v| v.split(',').any(|x| x == "slash-launcher-app")).then_some(Id(20));
+        let demo = (std::env::var_os("RUSTCORD_OFFLINE").is_some() && std::env::var("RUSTCORD_MSG_DEMO").is_ok_and(|v| v.split(',').any(|x| x == "slash-launcher-app"))).then_some(Id(20));
         let open = ctx.data(|d| d.get_temp::<Id>(page)).or(demo).and_then(|id| list.find(id));
         let step = match open {
             Some(row) => app_page(ui, pal, row),

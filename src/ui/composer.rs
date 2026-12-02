@@ -1102,7 +1102,7 @@ fn unix_ms() -> u64 {
 /// `RUSTCORD_MSG_DEMO` composer states (module doc), set once.
 fn demo_setup(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id) {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    if ONCE.is_completed() || std::env::var_os("RUSTCORD_MSG_DEMO").is_none() {
+    if ONCE.is_completed() || std::env::var_os("RUSTCORD_MSG_DEMO").is_none() || std::env::var_os("RUSTCORD_OFFLINE").is_none() {
         return;
     }
     ONCE.call_once(|| {
