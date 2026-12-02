@@ -584,9 +584,9 @@ fn email_tab(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
 /// above (the reset works by email). A phone number or nothing typed says so without asking Discord.
 fn forgot_password(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     let enabled = !cx.view.login_busy && !crate::config::offline_mode();
-    let accent = cx.theme.colors.accent.to_color32();
+    let link_color = cx.theme.colors.link.to_color32();
     ui.add_space(4.0);
-    let link = ui.add_enabled(enabled, text_button(RichText::new("Forgot your password?").color(accent)));
+    let link = ui.add_enabled(enabled, text_button(RichText::new("Forgot your password?").color(link_color)));
     let link = link.on_hover_text("Email a link to reset your password to the address above").on_hover_cursor(egui::CursorIcon::PointingHand);
     if !(enabled && link.clicked()) {
         return;
