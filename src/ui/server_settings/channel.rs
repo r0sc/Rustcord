@@ -98,9 +98,12 @@ pub(super) fn channel_overview(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: I
             forum::rows(ui, &pal, theme, ch, state.guild(guild_id).map_or(&[][..], |g| &g.emojis), s, can);
         }
     }
+    let mut fetch_regions = false;
     if matches!(ch.kind, ct::GUILD_VOICE | ct::GUILD_STAGE_VOICE) {
         let tier = state.guild(guild_id).map_or(0, |g| g.premium_tier);
-        voice::rows(ui, theme, ch, tier, s, can);
+        if voice::rows(ui, theme, ch, tier, s, can) {
+            fetch_regions = true;
+        }
     }
     if !category {
         ui.add_space(12.0);
@@ -135,6 +138,9 @@ pub(super) fn channel_overview(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: I
     let name_ok = s.channel.name.as_ref().is_none_or(|n| !n.trim().is_empty());
     let patch = s.channel.clone();
     let mut acts = Vec::new();
+    if fetch_regions {
+        acts.push(Act::Send(AccountCommand::FetchVoiceRegions));
+    }
     match save_bar(ui, cx, dirty, (!name_ok).then_some("A channel needs a name.")) {
         Some(true) => acts.push(Act::Save(AccountCommand::UpdateChannel { channel_id, patch })),
         Some(false) => reset(cx),

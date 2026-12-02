@@ -355,7 +355,7 @@ struct PendingMfa {
 
 /// A gated command kept for its retry.
 enum Retry {
-    Account(AccountCommand),
+    Account(Box<AccountCommand>),
     Community(CommunityCommand),
 }
 

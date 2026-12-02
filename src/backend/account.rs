@@ -200,6 +200,9 @@ pub enum AccountCommand {
     /// Same route with `{"channel_overrides":{"<c>":{…}}}`; `guild_id` = the channel's guild
     /// (None for a DM). `suppress_*` are ignored here.
     UpdateChannelOverride { guild_id: Option<Id>, channel_id: Id, patch: NotificationPatch },
+    /// `GET /voice/regions` when Edit channel's region list opens; the answer waits in
+    /// `api::guild_admin::voice_regions_known` (the page keeps its fixed list until then).
+    FetchVoiceRegions,
     /// `GET /users/@me/email-settings` when the Notifications page opens; the answer waits in
     /// `api::account::email_settings_known` (UNCONFIRMED wire format).
     FetchEmailSettings,
@@ -372,6 +375,7 @@ pub enum OpKind {
     DeleteInvite,
     FetchGuildInvites,
     UpdateGuildNotifications,
+    FetchVoiceRegions,
     FetchEmailSettings,
     SetEmailSettings,
     UpdateChannelOverride,
@@ -479,6 +483,7 @@ impl AccountCommand {
             C::FetchGuildInvites { guild_id } => (OpKind::FetchGuildInvites, Some(*guild_id)),
             C::UpdateGuildNotifications { guild_id, .. } => (OpKind::UpdateGuildNotifications, *guild_id),
             C::UpdateChannelOverride { channel_id, .. } => (OpKind::UpdateChannelOverride, Some(*channel_id)),
+            C::FetchVoiceRegions => (OpKind::FetchVoiceRegions, None),
             C::FetchEmailSettings => (OpKind::FetchEmailSettings, None),
             C::SetEmailSettings { .. } => (OpKind::SetEmailSettings, None),
             C::FetchGuildProfile { guild_id } => (OpKind::FetchGuildProfile, Some(*guild_id)),
@@ -696,7 +701,7 @@ fn rotate<T: Send + 'static, F>(
 pub(super) fn handle_account(cmd: AccountCommand, session: &mut Option<Session>, sink: &EventSink, finish: Option<MfaFinish>) {
     let op = cmd.op();
     if let Some(s) = session.as_mut() {
-        s.gate = cmd.mfa_retry().or_else(|| cmd.moderation_retry()).map(|retry| Gate { op, retry: Retry::Account(retry), finish });
+        s.gate = cmd.mfa_retry().or_else(|| cmd.moderation_retry()).map(|retry| Gate { op, retry: Retry::Account(Box::new(retry)), finish });
     }
     handle_account_cmd(cmd, op, session, sink);
     // Every arm spawns at most once; nothing may inherit this command's gate.
@@ -868,7 +873,7 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
                 Some(p) => {
                     let finish = Some((p.ticket, p.methods, kind, code, p.at));
                     match p.cmd {
-                        Retry::Account(c) => handle_account(c, session, sink, finish),
+                        Retry::Account(c) => handle_account(*c, session, sink, finish),
                         Retry::Community(c) => handle_community(c, session, sink, finish),
                     }
                 }
@@ -1079,6 +1084,7 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
             move |api| async move { api.update_notifications(guild_id, Some(channel_id), &patch).await },
             done(op, "Could not save the notification settings"),
         ),
+        C::FetchVoiceRegions => rest(session, sink, move |api| async move { api.voice_regions().await }, done(op, "Could not load the voice regions")),
         C::FetchEmailSettings => rest(session, sink, move |api| async move { api.email_settings().await }, done(op, "Could not load the email settings")),
         C::SetEmailSettings { changes } => rest(session, sink, move |api| async move { api.set_email_settings(&changes).await }, done(op, "Could not save the email settings")),
         C::FetchGuildProfile { guild_id } => rest(session, sink, move |api| async move { api.guild_profile(guild_id).await }, move |result| {

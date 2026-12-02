@@ -171,6 +171,16 @@ impl ApiClient {
         id_of(self.send_admin(Method::POST, url, Some(body), &[]).await?).await
     }
 
+    /// `GET /voice/regions` once the region list is opened; the names wait in `voice_regions_known`.
+    /// A failed read is not an error for the page: it keeps its fixed list.
+    pub async fn voice_regions(&self) -> Result<(), ApiError> {
+        let v: serde_json::Value = self.send_json(Method::GET, Self::url(&["voice", "regions"]), None).await?;
+        if let (Some(list), Ok(mut known)) = (parse_regions(&v), REGIONS.lock()) {
+            *known = Some(list);
+        }
+        Ok(())
+    }
+
     /// `PATCH /channels/{c}` with the set fields (`slowmode` -> `rate_limit_per_user`). A 429
     /// on name/topic edits is reported, never queued (the limiter gives up on long waits).
     pub async fn update_channel(&self, channel_id: Id, patch: &ChannelPatch) -> Result<(), ApiError> {
@@ -695,6 +705,26 @@ fn channel_body(name: &str, kind: u8, parent_id: Option<Id>) -> Result<Value, Ap
     Ok(body)
 }
 
+/// The voice regions `GET /voice/regions` last answered (id, name), without deprecated ones.
+static REGIONS: std::sync::Mutex<Option<Vec<(String, String)>>> = std::sync::Mutex::new(None);
+
+pub fn voice_regions_known() -> Option<Vec<(String, String)>> {
+    REGIONS.lock().ok()?.clone()
+}
+
+fn parse_regions(v: &Value) -> Option<Vec<(String, String)>> {
+    let list: Vec<_> = v
+        .as_array()?
+        .iter()
+        .filter(|r| !r["deprecated"].as_bool().unwrap_or(false))
+        .filter_map(|r| {
+            let id = r["id"].as_str()?;
+            Some((id.to_owned(), r["name"].as_str().unwrap_or(id).to_owned()))
+        })
+        .collect();
+    (!list.is_empty()).then_some(list)
+}
+
 fn channel_patch_body(p: &ChannelPatch) -> Result<Map<String, Value>, ApiError> {
     let mut m = Map::new();
     if let Some(name) = &p.name {
@@ -912,6 +942,14 @@ mod tests {
     use crate::api::extra_headers;
     use crate::model::Perms;
     use chrono::TimeZone as _;
+
+    #[test]
+    fn voice_regions_keep_the_current_ones_in_the_answers_words() {
+        let v = json!([{"id":"japan","name":"Japan","deprecated":false},{"id":"old","name":"Old","deprecated":true},{"id":"x"}]);
+        assert_eq!(parse_regions(&v), Some(vec![("japan".into(), "Japan".into()), ("x".into(), "x".into())]));
+        assert_eq!(parse_regions(&json!([])), None);
+        assert_eq!(parse_regions(&json!({})), None);
+    }
 
     #[test]
     fn audit_reasons_are_encoded_and_bounded() {
