@@ -1,12 +1,12 @@
 //! The server's banner above its channel list (16:9, the width of the card). The hash comes from
-//! `crate::model::banner_of` (what the server settings read); no banner, no space taken.
+//! what the server settings read, else `Guild.banner` from the gateway; no banner, no space taken.
 
 use super::*;
 use crate::api::cdn;
 
 /// Test hook `RUSTCORD_NAV_DEMO=banner` (offline only): a made-up banner on the open server.
 fn demo(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
-    if !nav_demo("banner") || crate::model::banner_of(guild_id).is_some() {
+    if !nav_demo("banner") || crate::model::banner_read(guild_id).is_some() {
         return;
     }
     crate::model::remember_banner(guild_id, Some("fixture".into()));
@@ -24,6 +24,12 @@ fn demo(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
     cx.images.on_loaded(ctx, url, Ok(img));
 }
 
+/// The banner hash to draw: what the settings page last read (it is the freshest), else the one
+/// the gateway carried for every member.
+fn hash(cx: &UiCx<'_>, guild_id: Id) -> Option<String> {
+    crate::model::banner_read(guild_id).unwrap_or_else(|| cx.state.guild(guild_id).and_then(|g| g.banner.clone()))
+}
+
 /// The banner's height for a card `width` wide.
 fn height(width: f32) -> f32 {
     (width * 9.0 / 16.0).round()
@@ -32,12 +38,12 @@ fn height(width: f32) -> f32 {
 /// Whether the open server has a banner (the list then starts at its top edge, `show` leaves the gap).
 pub(super) fn present(ui: &egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) -> bool {
     demo(ui.ctx(), cx, guild_id);
-    crate::model::banner_of(guild_id).is_some()
+    hash(cx, guild_id).is_some()
 }
 
 /// Draws the banner as the first item of the channel list (it scrolls away with it), if the server has one.
 pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
-    let Some(hash) = crate::model::banner_of(guild_id) else { return };
+    let Some(hash) = hash(cx, guild_id) else { return };
     let edge = line(&cx.theme.colors);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height(ui.available_width())), egui::Sense::hover());
     if ui.is_rect_visible(rect) {

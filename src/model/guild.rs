@@ -139,6 +139,9 @@ pub struct Guild {
     /// they are never written to the disk cache.
     #[serde(deserialize_with = "null_default", skip_serializing)]
     pub voice_states: Vec<VoiceState>,
+    /// Server banner hash (`banners/{g}/{hash}`) from READY, GUILD_CREATE and GUILD_UPDATE; None
+    /// = none. The channel list draws it for every member (the wire field is live-only).
+    pub banner: Option<String>,
 }
 
 impl Guild {
@@ -199,8 +202,16 @@ pub fn remember_banner(guild_id: Id, hash: Option<String>) {
     }
 }
 
-pub fn banner_of(guild_id: Id) -> Option<String> {
-    BANNERS.lock().ok()?.iter().find(|b| b.0 == guild_id)?.1.clone()
+/// What the server settings last read for this server, if they did: `Some(None)` = removed.
+pub fn banner_read(guild_id: Id) -> Option<Option<String>> {
+    Some(BANNERS.lock().ok()?.iter().find(|b| b.0 == guild_id)?.1.clone())
+}
+
+/// A GUILD_UPDATE carries the banner itself: what the settings page read is outdated.
+pub fn forget_banner(guild_id: Id) {
+    if let Ok(mut all) = BANNERS.lock() {
+        all.retain(|b| b.0 != guild_id);
+    }
 }
 
 /// `incidents_data` of a guild: when each pause ends and when Discord last saw a raid or DM
@@ -461,11 +472,13 @@ mod tests {
     #[test]
     fn a_remembered_banner_follows_the_latest_answer() {
         let g = Id(900_001);
-        assert_eq!(banner_of(g), None);
+        assert_eq!(banner_read(g), None);
         remember_banner(g, Some("a".into()));
-        assert_eq!(banner_of(g).as_deref(), Some("a"));
+        assert_eq!(banner_read(g), Some(Some("a".into())));
         remember_banner(g, None);
-        assert_eq!(banner_of(g), None, "removed on the server");
+        assert_eq!(banner_read(g), Some(None), "removed on the server");
+        forget_banner(g);
+        assert_eq!(banner_read(g), None, "the gateway's own value counts again");
     }
 
     #[test]

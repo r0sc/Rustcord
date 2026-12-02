@@ -1625,14 +1625,12 @@ fn merge_guild(old: &mut Guild, new: Guild) {
     if !new.emojis.is_empty() {
         old.emojis = new.emojis;
     }
-    old.default_message_notifications = new.default_message_notifications;
-    old.premium_tier = new.premium_tier;
+    (old.default_message_notifications, old.premium_tier) = (new.default_message_notifications, new.premium_tier);
     old.features = new.features;
     (old.premium_subscription_count, old.premium_progress_bar_enabled) = (new.premium_subscription_count, new.premium_progress_bar_enabled);
-    old.mfa_level = new.mfa_level;
-    old.nsfw_level = new.nsfw_level;
-    old.rules_channel_id = new.rules_channel_id;
-    old.unavailable = false;
+    (old.mfa_level, old.nsfw_level, old.rules_channel_id) = (new.mfa_level, new.nsfw_level, new.rules_channel_id);
+    crate::model::forget_banner(old.id);
+    (old.banner, old.unavailable) = (new.banner, false);
 }
 
 /// Custom emoji match by id, unicode emoji by name.
@@ -2739,9 +2737,9 @@ mod tests {
         s.apply_gateway(GatewayEvent::GuildUpdate(Box::new(Guild { id: G, name: "New".into(), owner_id: Id(999), ..Default::default() })), None);
         assert_eq!((s.guilds[0].name.as_str(), s.guilds[0].roles.len()), ("New", 3));
         // The boost mark follows GUILD_UPDATE (features and count are replaced, not kept).
-        let marked = Guild { id: G, features: vec!["VERIFIED".into()], premium_tier: 2, premium_subscription_count: 9, ..Default::default() };
+        let marked = Guild { id: G, features: vec!["VERIFIED".into()], premium_tier: 2, premium_subscription_count: 9, banner: Some("b".into()), ..Default::default() };
         s.apply_gateway(GatewayEvent::GuildUpdate(Box::new(marked)), None);
-        assert_eq!((s.guilds[0].features.len(), s.guilds[0].premium_subscription_count), (1, 9));
+        assert_eq!((s.guilds[0].features.len(), s.guilds[0].premium_subscription_count, s.guilds[0].banner.as_deref()), (1, 9, Some("b")));
         s.apply_gateway(GatewayEvent::GuildUpdate(Box::new(Guild { id: G, ..Default::default() })), None);
         assert_eq!((s.guilds[0].features.len(), s.guilds[0].premium_subscription_count, s.guilds[0].name.as_str()), (0, 0, "New"));
         // A repeated GUILD_CREATE replaces the channel list and repairs the selection.

@@ -297,6 +297,7 @@ struct GuildWire {
     rules_channel_id: Option<Id>,
     #[serde(deserialize_with = "null_default")]
     premium_progress_bar_enabled: bool,
+    banner: Option<String>,
     #[serde(deserialize_with = "null_default")]
     features: Vec<String>,
     /// Top level even with CLIENT_STATE_V2 (not in `properties`).
@@ -360,6 +361,7 @@ impl GuildWire {
             nsfw_level: self.nsfw_level,
             rules_channel_id: self.rules_channel_id,
             voice_states: self.voice_states,
+            banner: self.banner,
         };
         if let Some(p) = self.properties {
             if g.id.is_zero() {
@@ -375,6 +377,7 @@ impl GuildWire {
             g.nsfw_level = p.nsfw_level;
             g.rules_channel_id = p.rules_channel_id;
             g.premium_progress_bar_enabled = p.premium_progress_bar_enabled;
+            g.banner = p.banner;
         }
         // Only what the UI reads: a big guild lists ~40 features.
         // Server marks, role looks, Stage and Media channels (COMMUNITY), sticker and sound slots,
@@ -1136,6 +1139,12 @@ mod tests {
 
         let r = ev("GUILD_CREATE", r#"{"id":"10","name":"G","channels":[{"id":"1","type":0}],"members":[{"user":{"id":"1"},"roles":["9"]}]}"#);
         assert!(matches!(&r[..], [GatewayEvent::GuildCreate(g), GatewayEvent::MyMemberUpdate { .. }] if g.channels[0].guild_id == Some(Id(10))));
+
+        // The banner comes top level or inside `properties`, and GUILD_UPDATE carries it too.
+        let r = ev("GUILD_CREATE", r#"{"id":"10","properties":{"id":"10","banner":"abc"}}"#);
+        assert!(matches!(&r[..], [GatewayEvent::GuildCreate(g)] if g.banner.as_deref() == Some("abc")));
+        let r = ev("GUILD_UPDATE", r#"{"id":"10","banner":"def"}"#);
+        assert!(matches!(&r[..], [GatewayEvent::GuildUpdate(g)] if g.banner.as_deref() == Some("def")));
 
         let r = ev("CHANNEL_UNREAD_UPDATE", r#"{"guild_id":"10","channel_unread_updates":[{"id":"3","last_message_id":"9","last_pin_timestamp":null},{"id":"4","last_message_id":null}]}"#);
         assert!(matches!(&r[..], [GatewayEvent::ChannelLastMessage { updates }] if *updates == [(Id(3), Some(Id(9))), (Id(4), None)]));
