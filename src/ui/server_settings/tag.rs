@@ -102,7 +102,7 @@ pub(super) fn tag(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     }
     if perk == Some(false) {
         ui.add_space(8.0);
-        ui.add(egui::Label::new(RichText::new("Server tags are a boost perk. Spend your boosts on it in Discord, then come back to set the tag.").color(pal.muted)).wrap());
+        hint(ui, theme, "Server tags are a boost perk. Spend your boosts on it in Discord, then come back to set the tag.");
         if button(ui, &pal, Btn::Secondary, "Boost on Discord", true).on_hover_text("Opens Discord's own page: boosting is bought and applied there").clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(format!("https://discord.com/channels/{guild_id}")));
         }
