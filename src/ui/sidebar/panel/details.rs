@@ -110,7 +110,10 @@ fn body(ui: &mut egui::Ui, d: &Details, streams: &[(String, String)], colors: [C
     }
     if matches!(d.e2ee, E2ee::On(_)) {
         ui.add_space(4.0);
-        ui.label(RichText::new("Everyone in the call sees the same code. It changes when someone joins or leaves. If yours is different from theirs, the call is not private.").small().color(muted));
+        // A menu's layout is justified, which would stretch the wrapped lines' spaces.
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.label(RichText::new("Everyone in the call sees the same code. It changes when someone joins or leaves. If yours is different from theirs, the call is not private.").small().color(muted));
+        });
     }
 }
 
