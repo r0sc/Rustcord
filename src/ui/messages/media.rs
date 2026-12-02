@@ -219,6 +219,10 @@ fn mosaic_indices(msg: &Message, uploads_shown: bool) -> Vec<usize> {
 }
 
 fn attachments(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
+    // A Components V2 message shows its uploads only where its layout places them (components/v2.rs).
+    if msg.flags & IS_COMPONENTS_V2 != 0 {
+        return;
+    }
     let pal = lc.pal;
     let grid = mosaic_indices(msg, cx.state.account.settings.chat_shows(9));
     // Settings > Chat > "With image descriptions" (6.7, off by default): the ALT chip; the name stays.
