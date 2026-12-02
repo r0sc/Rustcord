@@ -73,27 +73,30 @@ pub(super) struct Env<'a> {
     pub clock: Clock,
 }
 
-/// Words split at spaces, except inside quotes (the quotes stay).
-fn tokens(text: &str) -> Vec<String> {
-    let (mut out, mut cur, mut quoted) = (Vec::new(), String::new(), false);
-    for c in text.chars() {
-        match c {
-            '"' => {
-                quoted = !quoted;
-                cur.push(c);
-            }
-            c if c.is_whitespace() && !quoted => {
-                if !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
-                }
-            }
-            c => cur.push(c),
+/// The byte ranges of the words of `text`, split at spaces except inside quotes (the quotes stay).
+pub(super) fn token_spans(text: &str) -> Vec<Range<usize>> {
+    let (mut out, mut start, mut quoted) = (Vec::new(), None, false);
+    for (i, c) in text.char_indices() {
+        if c == '"' {
+            quoted = !quoted;
+        }
+        if c.is_whitespace() && !quoted {
+            out.extend(start.take().map(|s| s..i));
+        } else {
+            start.get_or_insert(i);
         }
     }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
+    out.extend(start.map(|s| s..text.len()));
     out
+}
+
+fn tokens(text: &str) -> Vec<String> {
+    token_spans(text).into_iter().map(|r| text[r].to_owned()).collect()
+}
+
+/// Whether `token` is a filter (`from:alice`, `-has:link`): the search box draws it as a chip.
+pub(super) fn is_filter(token: &str) -> bool {
+    filter_of(token).is_some()
 }
 
 /// `-key:value` as (minus, key, value) when `key` is a filter.
@@ -434,6 +437,16 @@ mod tests {
         assert_eq!(p("before:soon").unwrap_err(), "before: takes a date like 2026-11-30, today or yesterday");
         assert_eq!(p("before:2026-13-45").unwrap_err(), "before: takes a date like 2026-11-30, today or yesterday");
         assert!(p("-before:today").is_err());
+    }
+
+    #[test]
+    fn token_spans_keep_quotes_together_and_tell_filters() {
+        let t = "hi from:\"Ann Lee\"  -has:link x:y";
+        let words: Vec<&str> = token_spans(t).into_iter().map(|r| &t[r]).collect();
+        assert_eq!(words, ["hi", "from:\"Ann Lee\"", "-has:link", "x:y"]);
+        assert_eq!(words.iter().map(|w| is_filter(w)).collect::<Vec<_>>(), [false, true, true, false]);
+        assert!(token_spans("  ").is_empty() && token_spans("").is_empty());
+        assert_eq!(token_spans("é a"), [0..2, 3..4], "byte ranges");
     }
 
     #[test]

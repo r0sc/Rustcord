@@ -52,6 +52,22 @@ fn text_id() -> egui::Id {
     egui::Id::unique("rc_search_text")
 }
 
+/// The box's text with every filter word (`from:alice`, `-has:link`) on a chip.
+fn chip_job(text: &str, pal: &Pal, wrap: f32) -> egui::text::LayoutJob {
+    let plain = egui::TextFormat { font_id: FontId::proportional(pal.meta()), color: pal.text, ..Default::default() };
+    let chip = egui::TextFormat { background: pal.tk.chip, color: pal.tk.accent_ink, ..plain.clone() };
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = wrap;
+    let mut at = 0;
+    for r in filters::token_spans(text) {
+        job.append(&text[at..r.start], 0.0, plain.clone());
+        job.append(&text[r.clone()], 0.0, if filters::is_filter(&text[r.clone()]) { chip.clone() } else { plain.clone() });
+        at = r.end;
+    }
+    job.append(&text[at..], 0.0, plain);
+    job
+}
+
 /// The header's search box (`width` px); `focus` = Ctrl+F was pressed. Enter searches, × clears
 /// the text and closes the results.
 pub(super) fn search_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, width: f32, focus: bool) {
@@ -104,7 +120,9 @@ pub(super) fn search_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, width:
     if on_list {
         ctx.options_mut(|o| o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Never);
     }
+    let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| ui.fonts_mut(|f| f.layout_job(chip_job(buf.as_str(), pal, wrap)));
     let edit = TextEdit::singleline(&mut text)
+        .layouter(&mut layouter)
         .id(edit_id)
         .hint_text(RichText::new("Search").color(pal.muted))
         .font(FontId::proportional(pal.meta()))
