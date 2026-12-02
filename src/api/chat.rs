@@ -317,6 +317,9 @@ fn search_url(scope: SearchScope, q: &SearchQuery) -> Url {
         for h in &q.has {
             p.append_pair("has", h);
         }
+        for t in &q.author_type {
+            p.append_pair("author_type", t);
+        }
         // `channel_id` is a guild-search filter only.
         if matches!(scope, SearchScope::Guild(_)) {
             for id in &q.channel_ids {
@@ -562,6 +565,7 @@ mod tests {
             has: vec!["image".into(), "-link".into()],
             channel_ids: vec![Id(4), Id(5)],
             pinned: Some(true),
+            author_type: vec!["bot".into(), "-webhook".into()],
             min_id: Some(Id(6)),
             max_id: Some(Id(7)),
             offset: 25,
@@ -573,7 +577,7 @@ mod tests {
         assert_eq!(
             u.query(),
             Some(
-                "content=hello+world&author_id=1&author_id=2&mentions=3&has=image&has=-link&channel_id=4&channel_id=5\
+                "content=hello+world&author_id=1&author_id=2&mentions=3&has=image&has=-link&author_type=bot&author_type=-webhook&channel_id=4&channel_id=5\
                  &pinned=true&min_id=6&max_id=7&sort_by=timestamp&sort_order=asc&offset=25&include_nsfw=true&limit=25"
             )
         );

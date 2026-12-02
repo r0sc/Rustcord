@@ -166,7 +166,8 @@ pub enum SearchScope {
 }
 
 /// Search filters (§1.5); list fields become repeated query keys. The UI parses `from:`,
-/// `mentions:`, `has:`, `in:`, `pinned:`, `before:`/`after:` (dates via `Id::from_timestamp_ms`).
+/// `mentions:`, `has:`, `in:`, `pinned:`, `author_type:`, `before:`/`during:`/`after:` (dates via
+/// `Id::from_timestamp_ms`) in `ui/search/filters.rs`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SearchQuery {
     /// Free text (≤ 1024 chars).
@@ -178,6 +179,8 @@ pub struct SearchQuery {
     /// Guild scope only (≤ 500).
     pub channel_ids: Vec<Id>,
     pub pinned: Option<bool>,
+    /// `user|bot|webhook`; `-x` negates (wire as the web client sends it, unverified).
+    pub author_type: Vec<String>,
     /// `after:` (exclusive lower bound).
     pub min_id: Option<Id>,
     /// `before:` (exclusive upper bound); also the cursor past offset 9975.

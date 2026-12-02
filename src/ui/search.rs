@@ -1,10 +1,14 @@
 //! Message search (FEATURES_NOTES §1.5, layout §4.5 / §4.9): the chat header's search box
 //! (Ctrl+F, Enter searches the server or the DM) and the results panel that replaces the member
 //! list, or the chat in narrow windows: hits grouped by channel, 25 a page, newest / oldest /
-//! relevant, the "still indexing" state with a retry, click = jump.
+//! relevant, the "still indexing" state with a retry, click = jump. Filters typed in the box
+//! (`from:`, `in:`, `has:`, dates, ...) are parsed in `search/filters.rs` and suggested by
+//! `search/suggest.rs` (test hook `RUSTCORD_MSG_DEMO=search-filter`); one Enter (or one picked recent search) is one request.
 //! OWNERSHIP: ui-messages implementer.
 
+mod filters;
 mod recent;
+mod suggest;
 
 use super::messages::{channel_prefix, icon_button, jump_to, menu_item, menu_setup, message_card, small_button, MenuIcon, Pal};
 use super::{UiCx, MEMBER_LIST_MIN_WINDOW_W};
@@ -52,6 +56,11 @@ fn text_id() -> egui::Id {
 /// the text and closes the results.
 pub(super) fn search_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, width: f32, focus: bool) {
     let mut text: String = ui.data(|d| d.get_temp(text_id())).unwrap_or_default();
+    // Offline demo (`RUSTCORD_MSG_DEMO=search-filter`): "from:al" typed and focused, so the suggestions show.
+    let demo = ui.ctx().cumulative_pass_nr() < 8 && std::env::var("RUSTCORD_MSG_DEMO").is_ok_and(|v| v.split(',').any(|x| x == "search-filter"));
+    if demo {
+        text = "from:al".into();
+    }
     let (rect, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
     let edit_id = text_id().with("edit");
     let focused = ui.memory(|m| m.has_focus(edit_id));
@@ -63,30 +72,52 @@ pub(super) fn search_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, width:
         super::messages::focus_ring(ui, pal, rect.shrink(2.0), f32::from(pal.radius.saturating_sub(2)));
     }
     let was_empty = text.is_empty();
+    // Focused and empty: the recent searches list under the box. A click on the list must not take
+    // the focus from the box (the list would be gone before the click lands).
+    let ctx = ui.ctx().clone();
+    let show_recent = focused && was_empty && !cx.settings.recent_searches.is_empty();
+    let sel = if show_recent { recent::step(&ctx, cx.settings.recent_searches.len()) } else { None };
+    // Filter suggestions for the word at the cursor: the keys that take a row are consumed before the box sees them.
+    let caret = egui::text_edit::TextEditState::load(&ctx, edit_id).and_then(|st| st.cursor.char_range()).map_or(text.chars().count(), |r| r.primary.index.0);
+    let word_range = filters::word_at(&text, caret);
+    let word: String = text.chars().skip(word_range.start).take(word_range.len()).collect();
+    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let sugs = match cx.state.selected_channel {
+        Some(ch) if focused && !word.is_empty() => filters::state_suggestions(cx.state, ch, &word, now_ms),
+        _ => Vec::new(),
+    };
+    let sug_sel = if sugs.is_empty() { None } else { suggest::step(&ctx, sugs.len(), ctx.data(|d| d.get_temp::<String>(edit_id.with("sug_word"))).as_deref() != Some(word.as_str())) };
+    ctx.data_mut(|d| d.insert_temp(edit_id.with("sug_word"), word.clone()));
+    let sug_key = if sugs.is_empty() { None } else { suggest::take_key(&ctx, sug_sel) };
+    let layer_here = ctx.pointer_interact_pos().and_then(|p| ctx.layer_id_at(p));
+    let on_list = (show_recent && layer_here == Some(recent::layer())) || (!sugs.is_empty() && layer_here == Some(suggest::layer()));
+    let surrender = ctx.options(|o| o.input_options.surrender_focus_on);
+    if on_list {
+        ctx.options_mut(|o| o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Never);
+    }
     let edit = TextEdit::singleline(&mut text)
         .id(edit_id)
         .hint_text(RichText::new("Search").color(pal.muted))
         .font(FontId::proportional(pal.meta()))
         .frame(Frame::NONE)
         .align(Align2::LEFT_CENTER);
-    // Focused and empty: the recent searches list under the box. A click on the list must not take
-    // the focus from the box (the list would be gone before the click lands).
-    let ctx = ui.ctx().clone();
-    let show_recent = focused && was_empty && !cx.settings.recent_searches.is_empty();
-    let sel = if show_recent { recent::step(&ctx, cx.settings.recent_searches.len()) } else { None };
-    let on_list = show_recent && ctx.pointer_interact_pos().and_then(|p| ctx.layer_id_at(p)) == Some(recent::layer());
-    let surrender = ctx.options(|o| o.input_options.surrender_focus_on);
-    if on_list {
-        ctx.options_mut(|o| o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Never);
-    }
     let resp = ui.put(Rect::from_min_max(rect.min + vec2(8.0, 0.0), rect.max - vec2(26.0, 0.0)), edit);
     ctx.options_mut(|o| o.input_options.surrender_focus_on = surrender);
     // Right-click: Cut, Copy, Paste, Select all (extra-003).
     super::composer::text_menu(ui, &resp, &mut text);
-    if focus {
+    if focus || demo {
         resp.request_focus();
     }
     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    // A suggestion taken (key or click) replaces the word at the cursor and the box keeps the focus.
+    let clicked_sug = if sugs.is_empty() { None } else { suggest::popup(&ctx, pal, rect, &sugs, sug_sel) };
+    if let Some(i) = sug_key.or(clicked_sug).and_then(|i| sugs.get(i)) {
+        let at = filters::apply(&mut text, word_range, &i.insert);
+        let mut st = egui::text_edit::TextEditState::load(&ctx, edit_id).unwrap_or_default();
+        st.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(at))));
+        st.store(&ctx, edit_id);
+        resp.request_focus();
+    }
     // What the list asked for: a row clicked, or Enter on the row the arrow keys are on.
     let listed = if show_recent { recent::popup(&ctx, cx, pal, rect, sel) } else { None };
     let again = match listed {
@@ -120,9 +151,19 @@ pub(super) fn search_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, width:
         if recent::remember(&mut cx.settings.recent_searches, &content) && let Err(e) = cx.settings.save() {
             cx.view.toast(format!("Could not save settings: {e}"), true);
         }
-        run(cx, scope, SearchQuery { content: Some(content), sort, ..Default::default() });
+        match parse(cx, &content, now_ms) {
+            Ok(parsed) => run(cx, scope, SearchQuery { sort, ..parsed }),
+            Err(e) => cx.view.toast(e, true),
+        }
     }
     ui.data_mut(|d| d.insert_temp(text_id(), text));
+}
+
+/// The filters and text of the box as a query (not sent yet): names are matched against what is loaded.
+fn parse(cx: &UiCx<'_>, text: &str, now_ms: u64) -> Result<SearchQuery, String> {
+    let ch = cx.state.selected_channel.ok_or("Open a channel to search")?;
+    let (user, channel) = (|n: &str| filters::find_member(cx.state, ch, n), |n: &str| filters::find_channel(cx.state, ch, n));
+    filters::parse(text, &filters::Env { me: cx.state.me.as_ref().map(|u| u.id), user: &user, channel: &channel, now_ms })
 }
 
 /// The results as a right panel replacing the member list (wide windows only; narrow ones show
