@@ -51,7 +51,7 @@ impl Place {
         }
     }
 
-    fn allows(&self, c: &Slash, app: Option<&IndexApp>) -> bool {
+    pub(super) fn allows(&self, c: &Slash, app: Option<&IndexApp>) -> bool {
         if self.guild {
             let in_servers = c.contexts.as_ref().is_none_or(|x| x.contains(&0));
             // Needed permissions; "0" means administrators only (Discord's own meaning).
@@ -373,6 +373,11 @@ pub(super) fn run(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, guild_id: Opti
         // The files go to storage first and are named in the request, like a popup form's.
         cx.cmd.send(Command::Chat(ChatCommand::ModalSubmit { nonce: nonce.clone(), channel_id: ch, body: run.body(), files }));
     }
+    // Counts for the launcher's "Most used" and the order of an app's commands.
+    cx.settings.note_command_run(c.slash.id);
+    if let Err(e) = cx.settings.save() {
+        cx.view.toast(format!("Could not save settings: {e}"), true);
+    }
     cx.state.start_run(CommandRun { nonce, channel_id: ch, name: c.slash.display(), app: c.app.clone(), status: RunStatus::Sending, since: std::time::Instant::now() });
     Ok(())
 }
@@ -582,7 +587,7 @@ fn app_heading(ui: &mut egui::Ui, pal: &Pal, w: f32, h: &Hit) {
 }
 
 /// `/name`, the options it needs as `<name>` and the description on the right.
-fn command_row(ui: &mut egui::Ui, pal: &Pal, h: &Hit, rect: Rect, name: &str) {
+pub(super) fn command_row(ui: &mut egui::Ui, pal: &Pal, h: &Hit, rect: Rect, name: &str) {
     let x = rect.left() + 12.0;
     let semibold = FontId::new(pal.size, crate::theme::semibold_family());
     let max_name = rect.width() * 0.5;

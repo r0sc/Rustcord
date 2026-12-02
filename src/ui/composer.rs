@@ -11,13 +11,14 @@
 //! emoji (synced setting), over-long text goes out as `message.txt`. Right-click: Cut, Copy, Paste,
 //! Select all (`composer/text_menu.rs`). A draft that is only `/name` opens the slash command picker
 //! (`composer/commands.rs`; the index is fetched once per server, DM and my own apps). The text shows
-//! styled while typing (`composer/style.rs`, a layouter only).
+//! styled while typing (`composer/style.rs`, a layouter only). The Apps button beside GIF opens the app launcher
+//! (`composer/launcher.rs`).
 //! Test hooks (`RUSTCORD_MSG_DEMO`, see `messages::demo`): `attach` (tray with sample files and
 //! an error), `upload` (an upload in flight), `typing` (two people typing), `gif` (GIF tab with
 //! placeholder categories and results), `ac` / `ac-channel` / `ac-emoji` (`@` / `#` / `:`
 //! autocomplete open), `cooldown` (send cooldown), `drop` (the drag-and-drop overlay), `online` (no
 //! "Offline" chip, for README screenshots), `select` (a draft with "brave" selected, for the keys), `play` (a game with a joinable party, so "+" offers Invite to play),
-//! `style` (markdown in the draft, styled), `slash` / `slash-chosen` / `slash-fuzzy` / `slash-none` / `slash-loading` / `slash-failed` / `slash-run` / `slash-options` / `slash-pick` / `slash-file` / `slash-mention` / `slash-restored` (the slash picker with a fixture index, or none).
+//! `style` (markdown in the draft, styled), `slash` / `slash-chosen` / `slash-fuzzy` / `slash-none` / `slash-loading` / `slash-failed` / `slash-run` / `slash-options` / `slash-pick` / `slash-file` / `slash-launcher` / `slash-launcher-app` (the index only, for a click on Apps; the app page stands open) / `slash-mention` / `slash-restored` (the slash picker with a fixture index, or none).
 //! OWNERSHIP: composer engineer.
 
 use super::autocomplete::{self, Row};
@@ -46,6 +47,7 @@ pub(in crate::ui) use keys::chat_keys;
 pub(super) mod commands;
 mod builtin;
 mod handoff;
+mod launcher;
 mod options;
 mod style;
 mod text_menu;
@@ -346,6 +348,8 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
                     }
                     let emoji = slot_button(ui, row_h, |ui| icon_button(ui, &pal, "☺", "Emoji", 24.0, picker_tab == Some(Tab::Emoji), pal.text));
                     let gif = slot_button(ui, row_h, |ui| painted_button(ui, &pal, "GIF", picker_tab == Some(Tab::Gif), paint_gif_badge));
+                    let apps = slot_button(ui, row_h, |ui| painted_button(ui, &pal, "Apps", false, launcher::paint_apps));
+                    launcher::show(&ctx, cx, &pal, &apps, ch, edit_id, apps.rect.top() - card_top + 8.0);
                     crate::plugins::chat::silent_button(ui, row_h, (pal.text, pal.muted, pal.tint()));
                     if emoji.clicked() {
                         toggle = Some(Tab::Emoji);
@@ -1166,7 +1170,7 @@ fn demo_setup(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id) {
                 cx.view.drafts.insert(ch, draft.into());
             }
         }
-        for (flag, draft) in [("slash", "/"), ("slash-chosen", "/role add "), ("slash-fuzzy", "/r a"), ("slash-none", "/zzz"), ("slash-loading", "/"), ("slash-failed", "/he"), ("slash-run", ""), ("slash-options", "/poll "), ("slash-pick", "/warn "), ("slash-file", "/describe "), ("slash-builtin", "/"), ("slash-builtin-chosen", "/timeout "), ("slash-mention", ""), ("slash-restored", "/poll")] {
+        for (flag, draft) in [("slash", "/"), ("slash-chosen", "/role add "), ("slash-fuzzy", "/r a"), ("slash-none", "/zzz"), ("slash-loading", "/"), ("slash-failed", "/he"), ("slash-run", ""), ("slash-options", "/poll "), ("slash-pick", "/warn "), ("slash-file", "/describe "), ("slash-launcher", ""), ("slash-launcher-app", ""), ("slash-builtin", "/"), ("slash-builtin-chosen", "/timeout "), ("slash-mention", ""), ("slash-restored", "/poll")] {
             if demo(flag) {
                 cx.view.drafts.insert(ch, draft.into());
                 commands::demo_index(cx.state, ch, flag);
