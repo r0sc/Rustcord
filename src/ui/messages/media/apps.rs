@@ -1,4 +1,4 @@
-//! "Edit image with Apps": a small button in the top-right corner of a picture, shown while the
+//! "Edit image with apps": a small button in the top-right corner of a picture, shown while the
 //! pointer is over it (or the button has the focus or its list is open), that lists the message
 //! commands of the apps usable here. A click on one runs it on this message (one
 //! `POST /interactions`); the app's answer is posted as a new message. The command index is asked
@@ -33,7 +33,7 @@ pub(in crate::ui::messages) fn button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: 
     let pal = lc.pal;
     let rect = Rect::from_min_size(pos2(image.right() - 8.0 - BUTTON, image.top() + 8.0), Vec2::splat(BUTTON));
     let resp = ui.interact(rect, ui.make_persistent_id(("rc_image_apps", msg.id.0, salt)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Edit image with Apps"));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Edit image with apps"));
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     if !(ui.rect_contains_pointer(image) || resp.has_focus() || open) {
         return;
@@ -47,7 +47,7 @@ pub(in crate::ui::messages) fn button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: 
     if resp.clicked() {
         cmds::fetch(cx, lc.ch, false);
     }
-    let resp = resp.on_hover_text("Edit image with Apps");
+    let resp = resp.on_hover_text("Edit image with apps");
     let mut run: Option<cmds::Hit> = None;
     egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_width(LIST_W);
@@ -63,7 +63,7 @@ pub(in crate::ui::messages) fn button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: 
         } else {
             Some(Empty::None)
         };
-        ui.add(Label::new(RichText::new("Edit image with Apps").size(pal.meta()).family(bold_family()).color(pal.muted)).selectable(false));
+        ui.add(Label::new(RichText::new("Edit image with apps").size(pal.meta()).family(bold_family()).color(pal.muted)).selectable(false));
         ui.add_space(4.0);
         match empty {
             Some(Empty::Loading) => {

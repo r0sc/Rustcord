@@ -610,7 +610,7 @@ pub(in crate::ui) fn fetch(cx: &mut UiCx<'_>, ch: Id, retry: bool) {
 }
 
 /// The message commands that may run on a message of `ch`, by app name then command name (the
-/// "Edit image with Apps" list).
+/// "Edit image with apps" list).
 pub(in crate::ui) fn message_commands(state: &AppState, ch: Id) -> Vec<Hit> {
     let place = Place::of(state, ch);
     let mut out: Vec<Hit> = Vec::new();
