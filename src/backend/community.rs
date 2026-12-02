@@ -22,6 +22,8 @@ mod applicant;
 pub use applicant::JoinStatusSlot;
 mod guide;
 pub use guide::GuideSlot;
+mod group_invite;
+pub use group_invite::{GroupInviteMade, GroupInvitesSlot};
 mod linked;
 pub use linked::LinkedSlot;
 mod onboarding;
@@ -147,6 +149,12 @@ pub enum CommunityCommand {
     LinkedRole { guild_id: Id, role_id: Id, slot: LinkedSlot },
     /// Get the linked role (`give`) or give it up (a click on Get role / Remove role).
     ClaimLinkedRole { guild_id: Id, role_id: Id, give: bool, reply: Reply },
+    /// Load a group DM's invite links (the Add friends to DM dialog opening).
+    GroupInvites { channel_id: Id, slot: GroupInvitesSlot },
+    /// Make a 48 hour link for a group DM (a click on Create link).
+    GroupInviteCreate { channel_id: Id, slot: GroupInviteMade },
+    /// Revoke a group DM's link (a click on Revoke); the owner only. `reply` says how it ended.
+    GroupInviteRevoke { channel_id: Id, code: String, reply: Reply },
     /// One stage action in a stage channel (a click on the stage page or a member's menu).
     Stage { guild_id: Id, channel_id: Id, action: StageAction },
 }
@@ -383,6 +391,30 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
                 None
             });
         }
+        C::GroupInvites { channel_id, slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.group_invites(channel_id).await }, move |r| {
+                put(&slot, |v| *v = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::GroupInviteCreate { channel_id, slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.create_group_invite(channel_id).await }, move |r| {
+                put(&slot, |v| *v = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::GroupInviteRevoke { code, reply, .. } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.delete_invite(&code).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r));
+                wake.wake();
+                None
+            });
+        }
         C::WelcomeGet { guild_id, slot } => {
             let wake = sink.clone();
             rest(session, sink, move |api| async move { api.welcome_screen(guild_id).await }, move |r| {
@@ -550,6 +582,9 @@ impl CommunityCommand {
             C::SaveEvent { guild_id, old, .. } => events::can_save(s, *guild_id, old.as_ref().map(|e| e.id)),
             C::ChangeEvent { guild_id, event_id, .. } => events::can_save(s, *guild_id, Some(*event_id)),
             C::Stage { channel_id, action, .. } => action.check(s, *channel_id),
+            C::GroupInvites { channel_id, .. } => group_invite::check(s, *channel_id, false),
+            C::GroupInviteCreate { channel_id, .. } => group_invite::check(s, *channel_id, true),
+            C::GroupInviteRevoke { channel_id, .. } => group_invite::check_revoke(s, *channel_id),
             C::InviteFriend { .. } | C::Events { .. } | C::Interested { .. } | C::Onboarding { .. } | C::OnboardingLoad { .. } | C::WelcomeGet { .. } | C::SaveOnboarding { .. } | C::Guide { .. } | C::JoinStatus { .. } | C::WithdrawJoin { .. } | C::LinkedRole { .. } | C::ClaimLinkedRole { .. } => Ok(()),
         }
     }

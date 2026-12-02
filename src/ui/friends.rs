@@ -21,6 +21,7 @@ use crate::model::{CustomStatus, Emoji, GatewayEvent, Id, Presence, Relationship
 use crate::state::AppState;
 use crate::state::social::{AddFriendView, FriendsTab};
 use egui::{Color32, CursorIcon, FontId, Frame, Margin, Rect, RichText, Sense, Shape, Stroke, Vec2, pos2, vec2};
+mod invite_link;
 mod menu;
 pub use menu::{dm_menu_items, user_menu_items};
 #[cfg(test)]
@@ -62,6 +63,8 @@ pub struct FriendsUi {
     /// that was open under it comes back when it closes.
     pub ask: Option<Ask>,
     ask_prev: Option<Modal>,
+    /// The open group's invite links (`invite_link.rs`).
+    link: Option<invite_link::LinkUi>,
 }
 
 /// A question with more than the stock confirm's one button: `Modal::GroupDm` draws it.
@@ -1000,7 +1003,7 @@ fn open_picker(cx: &mut UiCx<'_>, channel_id: Option<Id>) {
 
 fn close_modal(cx: &mut UiCx<'_>) {
     let f = &mut cx.view.friends_ui;
-    f.ask = None;
+    (f.ask, f.link) = (None, None);
     (f.picked, f.pick_query, f.rename) = (Vec::new(), String::new(), None);
     cx.view.modal = None;
 }
@@ -1046,6 +1049,9 @@ pub fn group_dm_modal(ctx: &egui::Context, cx: &mut UiCx<'_>, channel_id: Option
                 pick_row(ui, cx, &pal, id, left > 0);
             }
         });
+        if let (Some(c), true) = (channel_id, group) {
+            invite_link::section(ui, cx, &pal, c);
+        }
         dialog_buttons(ui, &theme, action, false, picked > 0)
     });
     match resp.inner {
@@ -1219,7 +1225,8 @@ pub(super) fn demo_wave(state: &mut AppState, ch: Id) {
 
 /// `RUSTCORD_NAV_DEMO=ask:<block|leave|remove|owner|crown>` (sidebar::nav_demo): the Block question
 /// for the first friend, or Leave Group for the first group DM; `remove` and `owner` make me the
-/// group's owner and ask about its first other member, `crown` only makes me the owner.
+/// group's owner and ask about its first other member, `crown` only makes me the owner, `links` makes
+/// me the owner and opens Add friends to DM for it (the invite links).
 pub(super) fn demo_ask(cx: &mut UiCx<'_>) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     let Some(which) = sidebar::nav_demo_value("ask") else { return };
@@ -1229,12 +1236,13 @@ pub(super) fn demo_ask(cx: &mut UiCx<'_>) {
         let owned = group.and_then(|c| {
             let me = cx.state.me.as_ref()?.id;
             let ch = cx.state.channels.get_mut(&c)?;
-            if matches!(which, "remove" | "owner" | "crown") {
+            if matches!(which, "remove" | "owner" | "crown" | "links") {
                 ch.owner_id = Some(me);
             }
             Some((c, ch.recipient_ids.iter().copied().find(|&u| u != me)?))
         });
         match (Some(which), first_friend, group) {
+            (Some("links"), ..) => cx.view.modal = Some(Modal::GroupDm { channel_id: owned.map(|o| o.0) }),
             (Some("remove"), ..) => open_ask(cx, Ask::RemoveMember { channel: owned.unwrap().0, user: owned.unwrap().1 }),
             (Some("owner"), ..) => open_ask(cx, Ask::MakeOwner { channel: owned.unwrap().0, user: owned.unwrap().1 }),
             (Some("block"), Some(user), _) => open_ask(cx, Ask::Block { user, location: ContextLocation::Friends }),
