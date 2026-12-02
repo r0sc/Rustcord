@@ -158,6 +158,8 @@ pub struct ActivityState {
     pub added: Vec<AddedGame>,
     /// The detected game's eye is closed (Registered games): it is not shared; set each frame by `logic`.
     pub hidden: bool,
+    /// The game whose own presence is newest has a closed eye: it is not shared either; set each frame by `logic`.
+    rpc_hidden: bool,
     /// OBS or XSplit runs (from the process scan; local, never sent anywhere).
     pub broadcaster: bool,
     /// What `streamer_step` last saw of `broadcaster`, and whether it turned the mode on.
@@ -267,6 +269,11 @@ pub fn my_game(state: &AppState) -> Option<Activity> {
     state.activity.detected.as_ref().filter(|_| sharing(state) && !state.activity.hidden).map(GameActivity::to_activity)
 }
 
+/// A game's application name: the games list's, else a `/applications/public` answer.
+fn rpc_name(state: &AppState, app: Id) -> Option<String> {
+    state.activity.table.as_ref().and_then(|t| t.app(app)).map(|a| a.name.to_string()).or_else(|| state.rpc.name(app).map(str::to_owned))
+}
+
 /// A game's own activity (over the local pipe) while I share activity: the newest one, once its
 /// application's name is known (the games list, else a `/applications/public` answer).
 fn my_rpc(state: &AppState) -> Option<crate::rpc::Presence> {
@@ -274,7 +281,10 @@ fn my_rpc(state: &AppState) -> Option<crate::rpc::Presence> {
         return None;
     }
     let (app, activity) = state.rpc.newest()?;
-    let name = state.activity.table.as_ref().and_then(|t| t.app(app)).map(|a| a.name.to_string()).or_else(|| state.rpc.name(app).map(str::to_owned))?;
+    let name = rpc_name(state, app)?;
+    if state.activity.rpc_hidden {
+        return None;
+    }
     // "Friends can join my activities" (8.1) and "Voice channel members can join" (8.2), default on.
     let allowed = |field| state.account.settings.proto_varint(8, &[field], true).is_none_or(|v| v != 0);
     let privacy = crate::rpc::Privacy { friends: allowed(1), voice: allowed(2) };
@@ -345,6 +355,7 @@ pub fn logic(state: &mut AppState, settings: &crate::config::Settings, cmd: &Com
     // Offline mode (screenshots, measurements) never takes the pipe.
     crate::rpc::pump(state, cmd);
     state.activity.hidden = state.activity.detected.as_ref().is_some_and(|g| settings.game_hidden(&g.name, g.application_id));
+    state.activity.rpc_hidden = state.rpc.newest().is_some_and(|(app, _)| rpc_name(state, app).is_some_and(|n| settings.game_hidden(&n, Some(app))));
     state.rpc.sync(settings.game_connection && !crate::config::offline_mode(), state.me.as_ref(), cmd);
     if !online(state) {
         return;
@@ -438,6 +449,28 @@ mod tests {
         s.activity.sent = Default::default();
         logic(&mut s, &cfg, &cmd);
         assert!(sent(&mut rx).is_empty() && s.activity.app.is_some());
+    }
+
+    #[test]
+    fn a_hidden_games_own_presence_is_not_shared_either() {
+        use crate::rpc::{RpcEvent, test_presence};
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let cmd = CommandSender(tx);
+        let mut s = AppState::default();
+        s.conn = ConnState::Connected;
+        let mut cfg = crate::config::Settings { rustcord_presence: crate::config::RustcordPresence { enabled: false, ..Default::default() }, ..Default::default() };
+        s.me = Some(crate::model::User { id: Id(1), ..Default::default() });
+        let at = std::time::Instant::now();
+        s.rpc.apply(RpcEvent::Connected { conn: 1, app: Id(77) });
+        s.rpc.apply(RpcEvent::Activity { conn: 1, activity: Some(test_presence(Id(77), "Halo", serde_json::json!({"state": "In a match"})).activity), at });
+        s.rpc.apply(RpcEvent::AppName(Id(77), Some("Halo".into())));
+        logic(&mut s, &cfg, &cmd);
+        assert!(sent(&mut rx).iter().any(|c| c.contains(r#"name: "Halo""#)), "shared while the eye is open");
+        cfg.note_game("Halo", Some(Id(77)));
+        cfg.known_games[0].hidden = true;
+        logic(&mut s, &cfg, &cmd);
+        let out = sent(&mut rx);
+        assert!(out.len() == 1 && !out[0].contains("Halo") && my_rpc(&s).is_none(), "the eye closes: the presence goes: {out:?}");
     }
 
     #[test]
