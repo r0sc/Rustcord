@@ -66,9 +66,14 @@ impl AppState {
         Some((now_ms - start).max(0) as u64 / 1000)
     }
 
-    /// The Activities running in a voice channel or call, with their people.
-    pub fn voice_activities(&self, channel_id: Id) -> &[ActivityInfo] {
-        self.calls.info.activities.get(&channel_id).map_or(&[], Vec::as_slice)
+    /// The Activities running in a voice channel or call, with their people: only those still in
+    /// the channel, so someone who left voice (or a call that ended) no longer shows in one.
+    pub fn voice_activities(&self, channel_id: Id) -> Vec<ActivityInfo> {
+        let (Some(list), Some(here)) = (self.calls.info.activities.get(&channel_id), self.voice_states.get(&channel_id)) else { return Vec::new() };
+        list.iter()
+            .map(|a| ActivityInfo { users: a.users.iter().copied().filter(|u| here.contains_key(u)).collect(), ..a.clone() })
+            .filter(|a| !a.users.is_empty())
+            .collect()
     }
 
     /// What the voice task should use now: the connected channel's bitrate (bit/s) and video
@@ -170,10 +175,17 @@ mod tests {
     fn an_activity_lives_while_someone_is_in_it() {
         let mut s = AppState::default();
         let act = |instance: &str, users: &[u64]| VoiceInfoEvent::Activity { channel_id: Id(5), app: Id(77), instance: instance.into(), users: users.iter().map(|u| Id(*u)).collect() };
+        for u in [2, 3, 4] {
+            s.voice_states.entry(Id(5)).or_default().insert(Id(u), VoiceState { user_id: Id(u), channel_id: Some(Id(5)), ..Default::default() });
+        }
         _ = s.on_voice_info(act("a", &[2]));
         _ = s.on_voice_info(act("b", &[3]));
         _ = s.on_voice_info(act("a", &[2, 4]));
         assert_eq!(s.voice_activities(Id(5)).iter().map(|a| (a.instance.as_str(), a.users.len())).collect::<Vec<_>>(), [("b", 1), ("a", 2)]);
+        // Someone who left voice drops out of it; an Activity whose people all left is not shown.
+        s.voice_states.get_mut(&Id(5)).unwrap().remove(&Id(3));
+        s.voice_states.get_mut(&Id(5)).unwrap().remove(&Id(4));
+        assert_eq!(s.voice_activities(Id(5)).iter().map(|a| (a.instance.as_str(), a.users.clone())).collect::<Vec<_>>(), [("a", vec![Id(2)])]);
         _ = s.on_voice_info(act("a", &[]));
         _ = s.on_voice_info(act("b", &[]));
         assert!(s.voice_activities(Id(5)).is_empty());

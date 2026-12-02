@@ -29,7 +29,7 @@ pub(in crate::ui) fn who(cx: &UiCx<'_>, guild_id: Option<Id>, a: &ActivityInfo) 
 /// The header chip (right of the status chip) for the channel's first Activity, "+n" when there are
 /// more. Returns the right edge, or `x` when nothing runs.
 pub(super) fn chip(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, x: f32, cy: f32, max_right: f32) -> f32 {
-    let list = cx.state.voice_activities(ch).to_vec();
+    let list = cx.state.voice_activities(ch);
     let Some(first) = list.first() else { return x };
     if max_right - x < 80.0 {
         return x;

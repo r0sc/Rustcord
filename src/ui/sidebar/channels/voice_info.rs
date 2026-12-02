@@ -66,7 +66,7 @@ pub(super) fn rows(ui: &mut egui::Ui, cx: &mut UiCx<'_>, channel_id: Id) {
     }
     // Running Activities, read-only: the app and how many are in it, the people on hover.
     let guild_id = cx.state.channels.get(&channel_id).and_then(|c| c.guild_id);
-    for a in cx.state.voice_activities(channel_id).to_vec() {
+    for a in cx.state.voice_activities(channel_id) {
         let row = info_row(ui);
         if in_view(ui, row) {
             let label = crate::ui::call::activity::text(&crate::ui::call::activity::name(cx, a.app), a.users.len());
