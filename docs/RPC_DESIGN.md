@@ -36,11 +36,17 @@ v1 (this design):
 - rich-presence invites in chats (message `activity.type` 1) with a "Join" button; join requests
   (type 5) shown as a line
 
-Later (phase 2, separate OK): the **host side**, i.e. others asking to join *my* game
-(`ACTIVITY_JOIN_REQUEST` to my game, the game's `SEND_ACTIVITY_JOIN_INVITE` /
-`CLOSE_ACTIVITY_JOIN_REQUEST`, an "Invite" button on a join request), `ACTIVITY_INVITE` /
-`ACTIVITY_INVITE_USER` / `ACCEPT_ACTIVITY_INVITE` (Game SDK in-game invites), launching a game
-that is not running, spectating.
+Built after v1 (the host side, answering others who ask to join *my* game): `ACTIVITY_JOIN_REQUEST`
+reaches my game when a friend's Ask to Join arrives, and the game's answer comes back as
+`SEND_ACTIVITY_JOIN_INVITE` or `CLOSE_ACTIVITY_JOIN_REQUEST`. **Nothing is sent to that person
+without a click in Rustcord**: a `SEND_ACTIVITY_JOIN_INVITE` shows a prompt (the game's name, the
+person, "Send invite" and "Don't send"); the one invite message goes to their DM only on "Send
+invite". "Don't send", Esc, a click beside the prompt, two minutes without an answer and the game
+closing send nothing. The game's own command is answered at once, whatever the user does.
+
+Later (phase 2, separate OK): `ACTIVITY_INVITE` / `ACTIVITY_INVITE_USER` /
+`ACCEPT_ACTIVITY_INVITE` (Game SDK in-game invites), launching a game that is not running,
+spectating.
 
 Never: OAuth over RPC (`AUTHORIZE`, `AUTHENTICATE`), voice/guild/channel RPC commands, a
 WebSocket or HTTP RPC port, the Flatpak/Snap subdirectory pipes.
@@ -103,15 +109,16 @@ and no `args`. Every command gets exactly one response with the same `nonce` and
 | `SET_ACTIVITY` | `pid`, `activity` (absent or null: clear) | the activity as sent on (§3), or null |
 | `SUBSCRIBE` | `evt`: `ACTIVITY_JOIN`, `ACTIVITY_SPECTATE`, `ACTIVITY_JOIN_REQUEST`, `ACTIVITY_INVITE` | `{"evt":"<name>"}`, `"evt":null`; another event → ERROR 4000 |
 | `UNSUBSCRIBE` | same | same |
-| `SEND_ACTIVITY_JOIN_INVITE`, `CLOSE_ACTIVITY_JOIN_REQUEST`, `CLOSE_ACTIVITY_REQUEST` | `user_id` | v1: ERROR 4012 (`INVALID_ACTIVITY_JOIN_REQUEST`): no join request is ever pending in v1 (host side is phase 2) |
+| `SEND_ACTIVITY_JOIN_INVITE`, `CLOSE_ACTIVITY_JOIN_REQUEST` | `user_id` | null when that person's join request was handed to this game; else ERROR 4012 (`INVALID_ACTIVITY_JOIN_REQUEST`). `SEND_ACTIVITY_JOIN_INVITE` then asks the user (§1): it is no invite yet |
+| `CLOSE_ACTIVITY_REQUEST` | `user_id` | ERROR 4012 |
 | anything else (`AUTHORIZE`, `GET_GUILDS`, …) | | ERROR 4002 (`INVALID_COMMAND`), message "Not supported by Rustcord" |
 
 An error response is `{"cmd":<cmd>,"evt":"ERROR","data":{"code":…,"message":…},"nonce":…}`.
 discord-rpc reads only errors and events; it ignores successful responses.
 
 The subscriptions are accepted for every event discord-rpc and the Game SDK use, so games that
-subscribe to all of them right after READY do not get errors; in v1 only `ACTIVITY_JOIN` is ever
-dispatched.
+subscribe to all of them right after READY do not get errors; only `ACTIVITY_JOIN` and
+`ACTIVITY_JOIN_REQUEST` are ever dispatched.
 
 ### 2.5 Events (FRAME, Rustcord → game, no nonce)
 
@@ -119,7 +126,8 @@ dispatched.
 |---|---|---|
 | `ACTIVITY_JOIN` | my click on "Join" (§4.1) or on a "Join" invite (§4.3) | `{"secret":"<join secret>"}` |
 | `ACTIVITY_SPECTATE` | never (spectating is deprecated) | |
-| `ACTIVITY_JOIN_REQUEST`, `ACTIVITY_INVITE` | phase 2 | |
+| `ACTIVITY_JOIN_REQUEST` | a friend's Ask to Join arrived (a fresh type 5 message, only while the game subscribed) | `{"user": the asker}`; the game answers with `SEND_ACTIVITY_JOIN_INVITE` (which shows my prompt, §1) or `CLOSE_ACTIVITY_JOIN_REQUEST` |
+| `ACTIVITY_INVITE` | phase 2 | |
 
 An event goes only to connections of the matching application (`client_id` = the activity's
 `application_id`) that subscribed to it.
@@ -439,7 +447,10 @@ Turning it off closes every connection (CLOSE 1000) and removes the RPC activity
   missing client id → 4000; FRAME before handshake → 1003; PING → PONG with the same body;
   `SET_ACTIVITY` (the §3.1 fixture, a pypresence one with ms timestamps and buttons, a null
   clear) → response and `RpcEvent::Activity`; `SUBSCRIBE ACTIVITY_JOIN` → `{"evt":…}`;
-  unknown command → 4002; `SEND_ACTIVITY_JOIN_INVITE` → 4012.
+  unknown command → 4002; `SEND_ACTIVITY_JOIN_INVITE` for nobody who asked → 4012, for one who did → null and an `Invite` event.
+- the invite prompt: an `Invite` event queues a question, not a message; "Send invite" queues the one
+  invite message to that person's DM, "Don't send", dismissing, two minutes and the game closing send
+  nothing; the same person twice is one question.
 - `activity`: §3.2 rules: seconds → ms, flags (instance, join, privacy × settings), dropped
   buttons with a secret, invalid lengths → ERROR, the op 3 JSON next to the existing
   `presence_payload` tests (order, replacement of the detected game, gated by 11.3).

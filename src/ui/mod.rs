@@ -20,6 +20,7 @@ pub mod dm_call;
 pub mod forum;
 pub mod forward;
 pub mod frame_stats;
+pub mod game_invite;
 pub mod friends;
 pub mod guild_card;
 pub mod icons;
@@ -920,6 +921,7 @@ impl RustcordApp {
                     s if let Some(u) = s.strip_prefix("card:").and_then(|id| id.parse().ok()).map(Id) => {
                         self.view.open_profile(u, self.state.selected_guild, egui::pos2(GUILD_BAR_W + CHANNEL_LIST_W + 16.0, 120.0));
                     }
+                    "modal:invite" => game_invite::demo(&mut self.state),
                     s if s.starts_with("modal:app") => app_modal::demo(&mut self.state, &s["modal:".len()..]),
                     s if let Some(name) = s.strip_prefix("modal:") => self.view.modal = demo_modal(&self.state, name),
                     "confirm" if let Some(g) = self.state.selected_guild => server_menu::ask_leave(&mut self.view, &self.state, g),
@@ -1697,6 +1699,7 @@ pub fn show_modals(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     }
     onboarding::show(ctx, cx);
     app_modal::show(ctx, cx);
+    game_invite::show(ctx, cx);
     confirm_dialog(ctx, cx);
 }
 

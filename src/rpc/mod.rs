@@ -152,6 +152,22 @@ pub enum RpcEvent {
     Images(Id, Vec<(String, Option<String>)>),
 }
 
+/// A game's answer to a join request (its SEND_ACTIVITY_JOIN_INVITE), waiting for my click: the
+/// invite message goes to that person only on "Send invite".
+#[derive(Clone, Debug, PartialEq)]
+pub struct InvitePrompt {
+    pub conn: ConnId,
+    pub app: Id,
+    pub user: Id,
+    pub party_id: String,
+    since: Instant,
+}
+
+/// A prompt nobody answered is dropped after this: nothing is sent.
+const PROMPT_KEPT: Duration = Duration::from_secs(120);
+/// Prompts waiting at once; a game that asks more is not heard.
+const MAX_PROMPTS: usize = 5;
+
 /// What a card's Join / Ask to Join button shows; `hover` explains a disabled one.
 #[derive(Debug, PartialEq)]
 pub struct JoinButton {
@@ -193,7 +209,9 @@ pub struct RpcState {
     pub session_id: String,
     /// (user, party) I asked to join this session.
     asked: HashSet<(Id, String)>,
-    /// Games' answers to join requests, waiting for `pump` to send them: (application, person, party).
+    /// Games' answers to join requests the user has not answered yet (`game_invite` shows the first).
+    prompts: Vec<InvitePrompt>,
+    /// Invites the user agreed to, waiting for `pump` to send them: (application, person, party).
     invites: Vec<(Id, Id, String)>,
     /// Fresh Ask to Join messages (message, application, party, asker) waiting for a listening game.
     asks: Vec<(Id, Id, String, RpcUser)>,
@@ -226,16 +244,38 @@ impl RpcState {
             }
             RpcEvent::Closed { conn } => {
                 self.conns.remove(&conn);
+                self.prompts.retain(|p| p.conn != conn);
             }
             RpcEvent::AppName(id, name) => {
                 self.names.insert(id, name);
             }
             RpcEvent::Images(app, found) => self.proxied.extend(found.into_iter().map(|(url, path)| ((app, url), path))),
+            // Never sent at once: the user answers the prompt first.
             RpcEvent::Invite { conn, user, party_id } => {
-                if let Some(c) = self.conns.get(&conn) {
-                    self.invites.push((c.app, user, party_id));
+                if let Some(c) = self.conns.get(&conn)
+                    && self.prompts.len() < MAX_PROMPTS
+                    && !self.prompts.iter().any(|p| p.app == c.app && p.user == user)
+                {
+                    self.prompts.push(InvitePrompt { conn, app: c.app, user, party_id, since: Instant::now() });
                 }
             }
+        }
+    }
+
+    /// The game's answer the user is asked about now.
+    pub fn invite_prompt(&self) -> Option<&InvitePrompt> {
+        self.prompts.first()
+    }
+
+    /// The user's answer to `invite_prompt`: `send` queues the one invite message (`pump` sends
+    /// it); anything else (Don't send, Esc, a click beside) sends nothing.
+    pub fn answer_invite(&mut self, send: bool) {
+        if self.prompts.is_empty() {
+            return;
+        }
+        let p = self.prompts.remove(0);
+        if send {
+            self.invites.push((p.app, p.user, p.party_id));
         }
     }
 
@@ -431,10 +471,11 @@ pub fn on_gateway(rpc: &mut RpcState, ev: &crate::model::GatewayEvent, me: Optio
     }
 }
 
-/// Each frame (`activity::logic`): the host side of Ask to Join (§4.4). Games' answers become one
-/// invite message each; and, only while a game listens for join requests, each fresh Ask to Join
+/// Each frame (`activity::logic`): the host side of Ask to Join (§4.4). A game's answer is a prompt
+/// first; the invites the user agreed to become one invite message each; and, only while a game listens for join requests, each fresh Ask to Join
 /// that `on_gateway` caught goes to it once.
 pub fn pump(state: &mut crate::state::AppState, cmd: &CommandSender) {
+    state.rpc.prompts.retain(|p| p.since.elapsed() < PROMPT_KEPT);
     let session = state.rpc.session_id.clone();
     for (app, user, party_id) in std::mem::take(&mut state.rpc.invites) {
         if !session.is_empty() {
@@ -952,8 +993,28 @@ mod tests {
         on_gateway(&mut st.rpc, &ev(ask(Id(5 << 22), 42)), Some(Id(1)));
         pump(&mut st, &cmd);
         assert!(sent_cmds(&mut rx).is_empty());
-        // The game's answer: one invite to that person's DM.
+        // The game's answer is a prompt: nothing is sent until the user says so.
         st.rpc.apply(RpcEvent::Invite { conn: 1, user: Id(42), party_id: "p1".into() });
+        st.rpc.apply(RpcEvent::Invite { conn: 1, user: Id(42), party_id: "p1".into() });
+        pump(&mut st, &cmd);
+        assert!(sent_cmds(&mut rx).is_empty(), "no click, no invite");
+        assert_eq!(st.rpc.prompts.len(), 1, "the same person twice is one question");
+        assert_eq!(st.rpc.invite_prompt().map(|p| (p.app, p.user)), Some((Id(8), Id(42))));
+        // Don't send, dismiss and timeout send nothing.
+        st.rpc.answer_invite(false);
+        pump(&mut st, &cmd);
+        assert!(sent_cmds(&mut rx).is_empty() && st.rpc.invite_prompt().is_none());
+        st.rpc.apply(RpcEvent::Invite { conn: 1, user: Id(43), party_id: "p1".into() });
+        st.rpc.prompts[0].since -= PROMPT_KEPT + Duration::from_secs(1);
+        pump(&mut st, &cmd);
+        assert!(sent_cmds(&mut rx).is_empty() && st.rpc.invite_prompt().is_none(), "unanswered: gone, nothing sent");
+        st.rpc.apply(RpcEvent::Invite { conn: 1, user: Id(44), party_id: "p1".into() });
+        st.rpc.apply(RpcEvent::Closed { conn: 1 });
+        assert!(st.rpc.invite_prompt().is_none(), "the game is gone: its question too");
+        st.rpc.apply(RpcEvent::Connected { conn: 1, app: Id(8) });
+        // Send invite: one invite to that person's DM.
+        st.rpc.apply(RpcEvent::Invite { conn: 1, user: Id(42), party_id: "p1".into() });
+        st.rpc.answer_invite(true);
         pump(&mut st, &cmd);
         let sent = sent_cmds(&mut rx);
         assert_eq!(sent.len(), 1);
