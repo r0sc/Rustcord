@@ -44,6 +44,7 @@ pub enum Command {
     Captcha(CaptchaReply),
     /// How the widget of a friend request, a new DM or a send ended (`captcha_desk`): that request goes
     /// out once more with the answer, or fails when the user gave up.
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // only the webview sends it
     CaptchaFor { id: u64, reply: CaptchaReply },
     /// A bot's profile asks for its app (where to add it, what data it reads): the answer lands in `slot`.
     AppInfo { app: Id, slot: AppInfoSlot },
