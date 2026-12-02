@@ -278,7 +278,7 @@ fn file_field(ui: &mut egui::Ui, pal: &Pal, o: &CommandOption, e: &mut Entry, li
             return;
         };
         // Read once per picked file, not on every frame (a slow network path would stall the UI).
-        let size = ui.data_mut(|d| *d.get_temp_mut_or_insert_with(ui.id().with(("file-size", &path)), || std::fs::metadata(&path).map_or(0, |m| m.len())));
+        let size = ui.data_mut(|d| *d.get_temp_mut_or_insert_with(ui.scope_id().with(("file-size", &path)), || std::fs::metadata(&path).map_or(0, |m| m.len())));
         if vector_button(ui, pal, crate::ui::icons::Icon::Close, "Remove the file", 24.0, false, pal.text).clicked() {
             *e = Entry::default();
         }
