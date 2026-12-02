@@ -195,8 +195,8 @@ pub struct RpcState {
     asked: HashSet<(Id, String)>,
     /// Games' answers to join requests, waiting for `pump` to send them: (application, person, party).
     invites: Vec<(Id, Id, String)>,
-    /// The newest message `pump` has handed to a game as a join request.
-    requests_seen: Id,
+    /// Fresh Ask to Join messages (message, application, party, asker) waiting for a listening game.
+    asks: Vec<(Id, Id, String, RpcUser)>,
 }
 
 impl RpcState {
@@ -418,9 +418,22 @@ fn nonce() -> String {
 /// A join request is handed to a game only this long after it was sent.
 const REQUEST_FRESH_MS: u64 = 2 * 60_000;
 
+/// A message arrives (`ui` gateway loop, before the state drops messages of DMs it has not
+/// loaded): a fresh Ask to Join (type 5) from someone else waits for `pump`.
+pub fn on_gateway(rpc: &mut RpcState, ev: &crate::model::GatewayEvent, me: Option<Id>) {
+    let crate::model::GatewayEvent::MessageCreate(m) = ev else { return };
+    let (Some(a), Some(app)) = (m.activity.as_ref().filter(|a| a.kind == 5), m.app_id()) else { return };
+    if !rpc.on || Some(m.author.id) == me || rpc.asks.len() >= 20 {
+        return;
+    }
+    if let Some(party_id) = a.party_id.clone() {
+        rpc.asks.push((m.id, app, party_id, RpcUser::of(&m.author)));
+    }
+}
+
 /// Each frame (`activity::logic`): the host side of Ask to Join (§4.4). Games' answers become one
-/// invite message each; and, only while a game listens for join requests, the newest message of a
-/// DM that is a fresh Ask to Join for that game's party goes to it.
+/// invite message each; and, only while a game listens for join requests, each fresh Ask to Join
+/// that `on_gateway` caught goes to it once.
 pub fn pump(state: &mut crate::state::AppState, cmd: &CommandSender) {
     let session = state.rpc.session_id.clone();
     for (app, user, party_id) in std::mem::take(&mut state.rpc.invites) {
@@ -428,24 +441,18 @@ pub fn pump(state: &mut crate::state::AppState, cmd: &CommandSender) {
             cmd.send(crate::backend::Command::RpcRequest(RpcRequest::InviteToPlay { to: InviteTo::User(user), app, party_id, session_id: session.clone(), nonce: nonce() }));
         }
     }
-    if !state.rpc.on || !state.rpc.conns.values().any(|c| c.events.contains(&"ACTIVITY_JOIN_REQUEST")) {
-        return;
-    }
-    let me = state.me.as_ref().map(|u| u.id);
     let now = crate::activity::now_ms();
-    let mut newest = state.rpc.requests_seen;
-    for ch in &state.dm_order {
-        let Some(m) = state.messages.get(ch).and_then(|l| l.msgs.last()) else { continue };
-        if m.id <= state.rpc.requests_seen || Some(m.author.id) == me {
+    let listening = state.rpc.on && state.rpc.conns.values().any(|c| c.events.contains(&"ACTIVITY_JOIN_REQUEST"));
+    for (id, app, party_id, user) in std::mem::take(&mut state.rpc.asks) {
+        if id.timestamp_ms() + REQUEST_FRESH_MS < now {
             continue;
         }
-        newest = newest.max(m.id);
-        let (Some(a), Some(app)) = (m.activity.as_ref().filter(|a| a.kind == 5), m.app_id()) else { continue };
-        if let (Some(party_id), true) = (a.party_id.as_deref(), m.id.timestamp_ms() + REQUEST_FRESH_MS >= now) {
-            cmd.send(crate::backend::Command::Rpc(RpcCommand::JoinRequest { app, party_id: party_id.to_owned(), user: RpcUser::of(&m.author) }));
+        if listening {
+            cmd.send(crate::backend::Command::Rpc(RpcCommand::JoinRequest { app, party_id, user }));
+        } else {
+            state.rpc.asks.push((id, app, party_id, user));
         }
     }
-    state.rpc.requests_seen = newest;
 }
 
 /// Handle of the server thread; it ends with the last handle.
@@ -930,7 +937,10 @@ mod tests {
             activity: Some(MessageActivity { kind: 5, party_id: Some("p1".into()) }),
             ..Default::default()
         };
-        st.messages.entry(Id(50)).or_default().msgs.push(ask(fresh, 42));
+        // The DM is not loaded (no message list): the gateway event alone is enough.
+        let ev = |m: Message| crate::model::GatewayEvent::MessageCreate(Box::new(m));
+        assert!(!st.messages.contains_key(&Id(50)));
+        on_gateway(&mut st.rpc, &ev(ask(fresh, 42)), Some(Id(1)));
         pump(&mut st, &cmd);
         let sent = sent_cmds(&mut rx);
         assert_eq!(sent.len(), 1, "{sent:?}");
@@ -938,8 +948,8 @@ mod tests {
         pump(&mut st, &cmd);
         assert!(sent_cmds(&mut rx).is_empty(), "not handed twice");
         // Mine, or old, is not a request to me.
-        st.messages.get_mut(&Id(50)).unwrap().msgs.push(ask(Id(fresh.0 + 1), 1));
-        st.messages.get_mut(&Id(50)).unwrap().msgs.push(ask(Id(5 << 22), 42));
+        on_gateway(&mut st.rpc, &ev(ask(Id(fresh.0 + 1), 1)), Some(Id(1)));
+        on_gateway(&mut st.rpc, &ev(ask(Id(5 << 22), 42)), Some(Id(1)));
         pump(&mut st, &cmd);
         assert!(sent_cmds(&mut rx).is_empty());
         // The game's answer: one invite to that person's DM.
