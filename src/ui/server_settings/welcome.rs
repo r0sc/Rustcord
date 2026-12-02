@@ -52,6 +52,13 @@ fn settle(mut w: WelcomeScreen, feature: bool) -> WelcomeScreen {
     w
 }
 
+/// Drops `enabled` from an edit that left the switch as loaded.
+fn keep_switch(edit: &mut WelcomeScreen, base: &WelcomeScreen) {
+    if edit.enabled == base.enabled {
+        edit.enabled = None;
+    }
+}
+
 /// Offline sample over the fixture server's own channels.
 fn demo(state: &AppState, guild_id: Id) -> WelcomeScreen {
     let channels = pickable(state, guild_id);
@@ -128,7 +135,15 @@ fn channel_row(ui: &mut egui::Ui, pal: &Pal, c: &mut WelcomeChannel, channels: &
 /// Where a click on Save sends the page: the sample takes the edits offline.
 fn save(cx: &mut UiCx<'_>, guild_id: Id) {
     let op = op(guild_id);
-    let Some(edit) = cx.view.server_settings_ui.welcome.draft.clone() else { return };
+    let Some(mut edit) = cx.view.server_settings_ui.welcome.draft.clone() else { return };
+    // The switch goes out only when it was flipped: a description edit must not turn a live screen off.
+    let loaded = cx.view.server_settings_ui.welcome.slot.as_ref().and_then(|s| match &*s.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
+        Fetch::Ready(w) => Some(w.clone()),
+        _ => None,
+    });
+    if let Some(base) = loaded {
+        keep_switch(&mut edit, &settle(base, feature_on(cx.state, guild_id)));
+    }
     if !cx.state.account.begin(op) {
         return;
     }
@@ -244,6 +259,17 @@ mod tests {
         assert_eq!(settle(WelcomeScreen::default(), true).enabled, Some(true));
         assert_eq!(settle(WelcomeScreen::default(), false).enabled, Some(false));
         assert_eq!(settle(WelcomeScreen { enabled: Some(false), ..WelcomeScreen::default() }, true).enabled, Some(false), "the answer wins");
+    }
+
+    #[test]
+    fn a_description_edit_sends_no_switch() {
+        let base = settle(WelcomeScreen::default(), true);
+        let mut edit = WelcomeScreen { description: "new".into(), ..base.clone() };
+        keep_switch(&mut edit, &base);
+        assert_eq!(edit.enabled, None);
+        let mut flipped = WelcomeScreen { enabled: Some(false), ..base.clone() };
+        keep_switch(&mut flipped, &base);
+        assert_eq!(flipped.enabled, Some(false));
     }
 
     #[test]

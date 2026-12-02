@@ -375,11 +375,11 @@ impl GuildWire {
         }
         // Only what the UI reads: a big guild lists ~40 features.
         // Server marks, role looks, Stage and Media channels (COMMUNITY), sticker and sound slots,
-        // the Channels & roles and Server guide rows, the Applications page (manual approval).
+        // the Channels & roles and Server guide rows, the Applications page (manual approval), the Welcome screen switch.
         g.features.retain(|f| {
             matches!(
                 f.as_str(),
-                "VERIFIED" | "PARTNERED" | "ROLE_ICONS" | "ENHANCED_ROLE_COLORS" | "COMMUNITY" | "MORE_STICKERS" | "MORE_SOUNDBOARD" | "GUILD_ONBOARDING" | "GUILD_SERVER_GUIDE" | "MEMBER_VERIFICATION_MANUAL_APPROVAL"
+                "VERIFIED" | "PARTNERED" | "ROLE_ICONS" | "ENHANCED_ROLE_COLORS" | "COMMUNITY" | "MORE_STICKERS" | "MORE_SOUNDBOARD" | "GUILD_ONBOARDING" | "GUILD_SERVER_GUIDE" | "MEMBER_VERIFICATION_MANUAL_APPROVAL" | "WELCOME_SCREEN_ENABLED"
             )
         });
         // Channels and voice states inside guild dispatches may lack guild_id.
@@ -1175,9 +1175,9 @@ mod tests {
         );
         let g = &r.data.guilds[0];
         assert_eq!((g.features.as_slice(), g.premium_tier, g.premium_subscription_count), (&["VERIFIED".to_owned(), "COMMUNITY".to_owned(), "ROLE_ICONS".to_owned(), "MEMBER_VERIFICATION_MANUAL_APPROVAL".to_owned()][..], 2, 9));
-        let out = ev("GUILD_UPDATE", r#"{"id":"10","name":"N","features":["PARTNERED","BANNER"],"premium_tier":1,"premium_subscription_count":3}"#);
+        let out = ev("GUILD_UPDATE", r#"{"id":"10","name":"N","features":["PARTNERED","BANNER","WELCOME_SCREEN_ENABLED"],"premium_tier":1,"premium_subscription_count":3}"#);
         let [GatewayEvent::GuildUpdate(g)] = &out[..] else { panic!("{out:?}") };
-        assert_eq!((g.features.as_slice(), g.premium_tier, g.premium_subscription_count), (&["PARTNERED".to_owned()][..], 1, 3));
+        assert_eq!((g.features.as_slice(), g.premium_tier, g.premium_subscription_count), (&["PARTNERED".to_owned(), "WELCOME_SCREEN_ENABLED".to_owned()][..], 1, 3));
         let out = ev("GUILD_UPDATE", r#"{"id":"10","name":"N","features":null,"premium_subscription_count":null}"#);
         let [GatewayEvent::GuildUpdate(g)] = &out[..] else { panic!("{out:?}") };
         assert!(g.features.is_empty() && g.premium_subscription_count == 0);
