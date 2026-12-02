@@ -95,6 +95,7 @@ fn inlines(ctx: &egui::Context, state: &AppState, g: Option<Id>, items: &[Inline
             Inline::Everyone => out.append("@everyone", 0.0, token(look)),
             Inline::Here => out.append("@here", 0.0, token(look)),
             Inline::SlashCommand { name, .. } => out.append(&format!("/{name}"), 0.0, token(look)),
+            Inline::GuildNav(nav) => out.append(super::nav_label(*nav), 0.0, token(look)),
             Inline::CustomEmoji { name, .. } => out.append(&format!(":{name}:"), 0.0, token(look)),
             Inline::Timestamp { unix, style } => {
                 let now = chrono::Utc::now().timestamp();

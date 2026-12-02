@@ -18,6 +18,15 @@ pub struct Style {
     pub strike: bool,
 }
 
+/// What `<id:...>` points at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuildNav {
+    Customize,
+    Browse,
+    Guide,
+    LinkedRoles,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 #[allow(clippy::enum_variant_names)] // InlineCode vs CodeBlock reads clearer than Code
 pub enum Inline {
@@ -37,6 +46,8 @@ pub enum Inline {
     Timestamp { unix: i64, style: char },
     /// `</name sub:id>` -> "name sub" and the command's id.
     SlashCommand { name: String, id: Id },
+    /// `<id:customize>` and its three siblings: a link to a place in the open server.
+    GuildNav(GuildNav),
     LineBreak,
 }
 
@@ -139,7 +150,7 @@ struct Parser {
 type Rule = fn(&mut Parser, &str, usize, Ctx, &mut Out) -> Option<usize>;
 
 /// Discord's rule order (first match wins); plain text is the fallback in `run`.
-const RULES: [Rule; 17] = [
+const RULES: [Rule; 18] = [
     Parser::newline,
     Parser::escape,
     Parser::bold,
@@ -156,6 +167,7 @@ const RULES: [Rule; 17] = [
     Parser::list,
     Parser::token,
     Parser::angle_link,
+    Parser::mail_link,
     Parser::autolink,
 ];
 
@@ -616,6 +628,11 @@ impl Parser {
         } else if let Some(t) = r.strip_prefix("</") {
             let (name, id, n) = slash_command(t)?;
             (Inline::SlashCommand { name, id }, 2 + n)
+        } else if let Some(t) = r.strip_prefix("<id:") {
+            let (nav, n) = [("customize>", GuildNav::Customize), ("browse>", GuildNav::Browse), ("guide>", GuildNav::Guide), ("linked-roles>", GuildNav::LinkedRoles)]
+                .into_iter()
+                .find_map(|(name, nav)| t.starts_with(name).then_some((nav, name.len())))?;
+            (Inline::GuildNav(nav), 4 + n)
         } else if r.starts_with("<:") || r.starts_with("<a:") {
             custom_emoji(r)?
         } else if r.starts_with("@everyone") {
@@ -649,6 +666,19 @@ impl Parser {
         self.mark(i, i + url.len() + 2, 1, 1, MarkKind::Link);
         out.inline(Inline::Link { label: vec![Inline::Text(url.to_owned(), c.style)], url: url.to_owned(), masked: false });
         Some(url.len() + 2)
+    }
+
+    /// `<name@host>`: a mail link.
+    fn mail_link(&mut self, s: &str, i: usize, c: Ctx, out: &mut Out) -> Option<usize> {
+        let t = s[i..].strip_prefix('<')?;
+        let end = t.bytes().take(255).position(|b| b == b'>')?;
+        let addr = &t[..end];
+        if !is_mail(addr) {
+            return None;
+        }
+        self.mark(i, i + end + 2, 1, 1, MarkKind::Link);
+        out.inline(Inline::Link { label: vec![Inline::Text(addr.to_owned(), c.style)], url: format!("mailto:{addr}"), masked: false });
+        Some(end + 2)
     }
 
     fn autolink(&mut self, s: &str, i: usize, c: Ctx, out: &mut Out) -> Option<usize> {
@@ -854,6 +884,13 @@ fn timestamp(t: &str) -> Option<(Inline, usize)> {
         k += 2;
     }
     t[k..].starts_with('>').then_some((Inline::Timestamp { unix, style }, k + 1))
+}
+
+/// `name@host.tld` made of plain address characters.
+fn is_mail(a: &str) -> bool {
+    let Some((name, host)) = a.split_once('@') else { return false };
+    let word = |s: &str, extra: &[char]| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(&c));
+    word(name, &['.', '_', '%', '+', '-']) && host.contains('.') && host.split('.').all(|l| word(l, &['-']) && !l.starts_with('-') && !l.ends_with('-'))
 }
 
 /// After `</`: up to three space-separated name parts of 1..=32 chars, then `:id>`.
@@ -1233,6 +1270,18 @@ mod tests {
         literal("https://x");
         literal("http protocol");
         literal("<https:/>");
+    }
+
+    #[test]
+    fn guild_links_and_mail_links() {
+        assert_eq!(inl("<id:customize>"), vec![Inline::GuildNav(GuildNav::Customize)]);
+        assert_eq!(inl("a <id:linked-roles>"), vec![t("a "), Inline::GuildNav(GuildNav::LinkedRoles)]);
+        assert_eq!(inl("<id:guide><id:browse>"), vec![Inline::GuildNav(GuildNav::Guide), Inline::GuildNav(GuildNav::Browse)]);
+        literal("<id:other>");
+        assert_eq!(inl("<me@x.org>"), vec![Inline::Link { label: vec![t("me@x.org")], url: "mailto:me@x.org".into(), masked: false }]);
+        literal("<me@host>");
+        literal("<a b@x.org>");
+        literal("<@x.org>");
     }
 
     #[test]

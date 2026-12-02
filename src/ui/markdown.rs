@@ -16,7 +16,7 @@ use crate::model::{Id, Member, MemberListItem, User};
 use crate::state::AppState;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, CursorIcon, FontFamily, FontId, Label, Margin, Rect, RichText, Sense, Stroke, Ui};
-use parse::{Block, Doc, Inline, Style};
+use parse::{Block, Doc, GuildNav, Inline, Style};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -340,9 +340,33 @@ impl Md<'_, '_> {
                     crate::ui::composer::commands::fill(ui.ctx(), self.cx, ch, name, *id);
                 }
             }
+            Inline::GuildNav(nav) => self.guild_nav(ui, *nav, look),
             Inline::CustomEmoji { name, id, animated } => self.emoji(ui, name, *id, *animated, look.size),
             Inline::Timestamp { unix, style } => self.timestamp(ui, *unix, *style, look),
             Inline::Text(..) | Inline::InlineCode(_) | Inline::LineBreak => {}
+        }
+    }
+
+    /// `<id:...>`: a chip that opens the place in the server the message sits in. Without a
+    /// server (a DM) or without the page for it, the chip only names the place.
+    fn guild_nav(&mut self, ui: &mut Ui, nav: GuildNav, look: Look<'_>) {
+        let feature = match nav {
+            GuildNav::Customize | GuildNav::Browse => Some("GUILD_ONBOARDING"),
+            GuildNav::Guide => Some("GUILD_SERVER_GUIDE"),
+            GuildNav::LinkedRoles => None,
+        };
+        let guild = self.opts.guild_id.filter(|g| self.cx.state.guild(*g).is_some_and(|g| feature.is_none_or(|f| g.features.iter().any(|x| x == f))));
+        let r = pill(ui, nav_label(nav), self.pal.ink, self.pal.chip, look.size);
+        let Some(g) = guild else {
+            r.on_hover_text("Not available here");
+            return;
+        };
+        if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            match nav {
+                GuildNav::Customize | GuildNav::Browse => crate::ui::onboarding::open(ui.ctx(), self.cx, g),
+                GuildNav::Guide => crate::ui::onboarding::open_guide(ui.ctx(), self.cx, g),
+                GuildNav::LinkedRoles => crate::ui::server_settings::open(self.cx, g, crate::ui::server_settings::Page::Roles),
+            }
         }
     }
 
@@ -484,6 +508,21 @@ pub fn is_web_scheme(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
 
+/// The words of an `<id:...>` link.
+fn nav_label(nav: GuildNav) -> &'static str {
+    match nav {
+        GuildNav::Customize => "Channels & roles",
+        GuildNav::Browse => "Browse channels",
+        GuildNav::Guide => "Server guide",
+        GuildNav::LinkedRoles => "Linked roles",
+    }
+}
+
+/// What a click on a link may open: web links, and the mail links `<name@host>` makes.
+fn openable(url: &str) -> bool {
+    is_web_scheme(url) || url.starts_with("mailto:")
+}
+
 /// Emit the batched text run as one label (a link label when inside a link).
 fn flush(ui: &mut Ui, cx: &mut UiCx<'_>, job: &mut LayoutJob, look: Look<'_>) {
     if job.text.is_empty() {
@@ -496,7 +535,7 @@ fn flush(ui: &mut Ui, cx: &mut UiCx<'_>, job: &mut LayoutJob, look: Look<'_>) {
         }
         Some((url, masked)) => {
             let r = ui.add(Label::new(job).selectable(false).sense(Sense::click()));
-            let web = is_web_scheme(url);
+            let web = openable(url);
             super::messages::targets::note(ui.ctx(), r.rect, || web.then(|| super::messages::targets::Target::Link(url.to_owned())));
             let inside = inside_target(cx.state, url);
             let tip = if !web {
