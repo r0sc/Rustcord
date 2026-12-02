@@ -33,7 +33,7 @@ pub use linked::LinkedRole;
 mod onboarding;
 pub use onboarding::{Choice, Onboarding, Prompt, answer_problem, answers_body};
 mod profile;
-pub use profile::{MAX_DESCRIPTION, MAX_GAMES, MAX_LABEL, MAX_TAG, MAX_TRAITS, Profile, ProfilePatch, Trait};
+pub use profile::{MAX_DESCRIPTION, MAX_GAMES, MAX_LABEL, MAX_TAG, MAX_TRAITS, ProfilePatch};
 mod safety;
 pub use safety::{Pause, RAID_ALERTS_OFF};
 mod stage;

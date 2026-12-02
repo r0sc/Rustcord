@@ -5,8 +5,8 @@
 //! written into a shared slot the UI keeps; the backend then wakes the UI for one pass.
 
 use super::*;
-use crate::api::community::{WebPresence, AuditFilter, EventDraft, Onboarding, VerificationForm, ModMember, Pause, Profile, ProfilePatch, WelcomeScreen};
-use crate::model::{GatewayEvent, Member, ScheduledEvent, event_status, perm};
+use crate::api::community::{WebPresence, AuditFilter, EventDraft, Onboarding, VerificationForm, ModMember, Pause, ProfilePatch, WelcomeScreen};
+use crate::model::{GatewayEvent, GuildProfile, Member, ScheduledEvent, event_status, perm};
 use crate::state::AppState;
 use std::sync::{Mutex, PoisonError};
 
@@ -46,7 +46,7 @@ pub enum VoiceChange {
 pub type Reply = Arc<Mutex<Option<Result<(), String>>>>;
 
 /// The server profile the editor shows: the backend fills it, the UI reads it every pass.
-pub type ProfileSlot = Arc<Mutex<Fetch<Profile>>>;
+pub type ProfileSlot = Arc<Mutex<Fetch<GuildProfile>>>;
 
 /// A part of the Mod View that is still loading, arrived, or failed.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -266,7 +266,7 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
         },
         C::ProfileGet { guild_id, slot } => {
             let wake = sink.clone();
-            rest(session, sink, move |api| async move { api.edit_profile(guild_id).await }, move |r| {
+            rest(session, sink, move |api| async move { api.guild_profile(guild_id).await.map(Option::unwrap_or_default) }, move |r| {
                 put(&slot, |v| *v = r.into());
                 wake.wake();
                 None

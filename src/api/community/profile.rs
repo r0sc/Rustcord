@@ -1,11 +1,12 @@
-//! A server's own profile (the card people see when they find it): read it for the editor
-//! (`GET /guilds/{g}/profile`) and save what changed (`PATCH /guilds/{g}/profile`, Manage Server).
+//! A server's own profile (the card people see when they find it): the editor reads it with
+//! `guild_profile` (`GET /guilds/{g}/profile`, `GuildProfile`) and saves what changed (`PATCH /guilds/{g}/profile`, Manage Server).
 //! One request per click; only the fields that changed go out.
 // UNCONFIRMED: the PATCH route and its body come from the shape of the GET answer and the web
-// client's field names; no request was captured. A 404 on the GET is taken as "no profile
-// yet" and opens an empty editor.
+// client's field names; no request was captured. A 403 or 404 on the GET (`guild_profile`
+// answers None) is taken as "no profile yet" and opens an empty editor.
 
 use super::*;
+use crate::model::GuildTrait;
 
 /// The longest description and trait label Discord's editor takes.
 pub const MAX_DESCRIPTION: usize = 300;
@@ -17,21 +18,10 @@ pub const MAX_TRAITS: usize = 5;
 /// Games a profile may list.
 pub const MAX_GAMES: usize = 5;
 
-/// One trait chip: an emoji and a short label.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct Trait {
-    /// A custom emoji's id; None for a unicode emoji (then `emoji_name` is the emoji).
-    pub emoji_id: Option<Id>,
-    pub emoji_name: Option<String>,
-    pub emoji_animated: bool,
-    pub label: String,
-}
-
-impl Trait {
+impl GuildTrait {
     /// A trait with a unicode emoji.
-    pub fn new(emoji: &str, label: &str) -> Trait {
-        Trait { emoji_id: None, emoji_name: Some(emoji.trim().to_owned()), emoji_animated: false, label: label.trim().to_owned() }
+    pub fn new(emoji: &str, label: &str) -> GuildTrait {
+        GuildTrait { emoji_name: Some(emoji.trim().to_owned()), label: label.trim().to_owned(), ..GuildTrait::default() }
     }
 
     /// Why this trait can't be saved, if it can't.
@@ -51,34 +41,13 @@ impl Trait {
     }
 }
 
-/// What the editor reads of the profile.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct Profile {
-    pub description: Option<String>,
-    /// "#rrggbb".
-    pub brand_color_primary: Option<String>,
-    #[serde(deserialize_with = "crate::model::null_default")]
-    pub game_application_ids: Vec<Id>,
-    #[serde(deserialize_with = "crate::model::null_default")]
-    pub traits: Vec<Trait>,
-    /// The server tag, its badge colours and the badge Discord drew from them
-    /// (`clan-badges/{g}/{hash}.png`).
-    pub tag: Option<String>,
-    pub badge_color_primary: Option<String>,
-    pub badge_color_secondary: Option<String>,
-    pub badge_hash: Option<String>,
-    /// Who may join: 1 public, 2 invite only, 3 apply to join (None = not sent).
-    pub visibility: Option<u8>,
-}
-
 /// The fields of a save: None = unchanged.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProfilePatch {
     pub description: Option<String>,
     pub brand_color_primary: Option<String>,
     pub game_application_ids: Option<Vec<Id>>,
-    pub traits: Option<Vec<Trait>>,
+    pub traits: Option<Vec<GuildTrait>>,
     pub tag: Option<String>,
     pub badge_color_primary: Option<String>,
     pub badge_color_secondary: Option<String>,
@@ -111,7 +80,7 @@ impl ProfilePatch {
         if self.game_application_ids.as_ref().is_some_and(|g| g.len() > MAX_GAMES) {
             return Some("A profile lists at most 5 games.");
         }
-        self.traits.iter().flatten().find_map(Trait::problem)
+        self.traits.iter().flatten().find_map(GuildTrait::problem)
     }
 
     /// The request body: changed fields only, traits numbered in their order.
@@ -165,19 +134,6 @@ pub fn valid_hex(s: &str) -> bool {
 }
 
 impl ApiClient {
-    /// `GET /guilds/{g}/profile` for the editor. 404 -> an empty profile (none yet).
-    pub async fn edit_profile(&self, guild_id: Id) -> Result<Profile, ApiError> {
-        let url = Self::url(&["guilds", &guild_id.to_string(), "profile"]);
-        match self.send_coded(Method::GET, url, None, &[]).await {
-            Ok(resp) => {
-                let bytes = resp.bytes().await.map_err(net_err)?;
-                serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))
-            }
-            Err((ApiError::NotFound, _)) => Ok(Profile::default()),
-            Err((e, _)) => Err(e),
-        }
-    }
-
     /// `PATCH /guilds/{g}/profile` with the changed fields.
     pub async fn save_profile(&self, guild_id: Id, patch: &ProfilePatch) -> Result<(), ApiError> {
         if let Some(why) = patch.problem() {
@@ -191,23 +147,24 @@ impl ApiClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::GuildProfile;
 
     #[test]
     fn the_profile_reads_the_documented_shape() {
-        let p: Profile = serde_json::from_str(
+        let p: GuildProfile = serde_json::from_str(
             r##"{"id":"5","description":"Small, fast tools.","brand_color_primary":"#3d6f8e","game_application_ids":["1","2"],
             "traits":[{"emoji_id":null,"emoji_name":"🦀","emoji_animated":false,"label":"Rust","position":0}],"tag":"CRAB"}"##,
         )
         .unwrap();
         assert_eq!((p.description.as_deref(), p.brand_color_primary.as_deref(), p.game_application_ids.len()), (Some("Small, fast tools."), Some("#3d6f8e"), 2));
-        assert_eq!(p.traits, vec![Trait::new("🦀", "Rust")]);
-        let none: Profile = serde_json::from_str(r#"{"traits":null,"game_application_ids":null,"description":null}"#).unwrap();
-        assert_eq!(none, Profile::default());
+        assert_eq!(p.traits, vec![GuildTrait::new("🦀", "Rust")]);
+        let none: GuildProfile = serde_json::from_str(r#"{"traits":null,"game_application_ids":null,"description":null}"#).unwrap();
+        assert_eq!(none, GuildProfile::default());
     }
 
     #[test]
     fn a_save_sends_only_what_changed_and_numbers_the_traits() {
-        let patch = ProfilePatch { description: Some("  Hello  ".into()), traits: Some(vec![Trait::new("🦀", " Rust "), Trait::new("🎮", "Games")]), ..ProfilePatch::default() };
+        let patch = ProfilePatch { description: Some("  Hello  ".into()), traits: Some(vec![GuildTrait::new("🦀", " Rust "), GuildTrait::new("🎮", "Games")]), ..ProfilePatch::default() };
         let b = patch.body();
         assert_eq!(b["description"], "Hello");
         assert_eq!(b["traits"][1]["position"], 1);
@@ -226,10 +183,10 @@ mod tests {
         assert_eq!(p(|p| p.description = Some("x".repeat(301))), Some("The description can be at most 300 characters long."));
         assert!(p(|p| p.brand_color_primary = Some("3d6f8e".into())).is_some());
         assert_eq!(p(|p| p.brand_color_primary = Some("#3D6F8E".into())), None);
-        assert!(p(|p| p.traits = Some(vec![Trait::new("🦀", "Rust"); 6])).is_some());
-        assert_eq!(p(|p| p.traits = Some(vec![Trait::new("", "Rust")])), Some("Give every trait an emoji."));
-        assert_eq!(p(|p| p.traits = Some(vec![Trait::new("🦀", "  ")])), Some("Give every trait a label."));
-        assert!(p(|p| p.traits = Some(vec![Trait::new("🦀", &"x".repeat(31))])).is_some());
+        assert!(p(|p| p.traits = Some(vec![GuildTrait::new("🦀", "Rust"); 6])).is_some());
+        assert_eq!(p(|p| p.traits = Some(vec![GuildTrait::new("", "Rust")])), Some("Give every trait an emoji."));
+        assert_eq!(p(|p| p.traits = Some(vec![GuildTrait::new("🦀", "  ")])), Some("Give every trait a label."));
+        assert!(p(|p| p.traits = Some(vec![GuildTrait::new("🦀", &"x".repeat(31))])).is_some());
         assert!(p(|p| p.game_application_ids = Some(vec![Id(1); 6])).is_some());
         assert_eq!(p(|p| p.tag = Some("CRAB".into())), None);
         assert!(p(|p| p.tag = Some("CRABS".into())).is_some() && p(|p| p.tag = Some("C-B".into())).is_some());
@@ -246,8 +203,8 @@ mod tests {
 
     #[test]
     fn the_join_mode_is_its_own_field() {
-        let p: Profile = serde_json::from_str(r#"{"visibility":3}"#).unwrap();
-        assert_eq!(p.visibility, Some(3));
+        let p: GuildProfile = serde_json::from_str(r#"{"visibility":3}"#).unwrap();
+        assert_eq!(p.visibility, 3);
         let b = ProfilePatch { visibility: Some(2), ..ProfilePatch::default() }.body();
         assert_eq!(b, json!({ "visibility": 2 }));
     }

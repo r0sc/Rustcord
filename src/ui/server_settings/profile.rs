@@ -5,7 +5,8 @@
 //! (Manage Server). The endpoint is unconfirmed (api/community/profile.rs).
 
 use super::*;
-use crate::api::community::{MAX_DESCRIPTION, MAX_GAMES, MAX_LABEL, MAX_TRAITS, Profile, ProfilePatch, Trait};
+use crate::api::community::{MAX_DESCRIPTION, MAX_GAMES, MAX_LABEL, MAX_TRAITS, ProfilePatch};
+use crate::model::{GuildProfile, GuildTrait};
 use crate::backend::{CommunityCommand, Fetch, ProfileSlot, Reply};
 
 /// The edits (None = as saved).
@@ -14,7 +15,7 @@ pub(super) struct Draft {
     description: Option<String>,
     color: Option<String>,
     games: Option<Vec<Id>>,
-    traits: Option<Vec<Trait>>,
+    traits: Option<Vec<GuildTrait>>,
 }
 
 #[derive(Debug, Default)]
@@ -39,8 +40,8 @@ pub(super) fn op(guild_id: Id) -> AccountOp {
 }
 
 /// Offline sample.
-pub(super) fn demo() -> Profile {
-    Profile { description: Some("A workshop for people who write Rust and want a second pair of eyes.".into()), brand_color_primary: Some("#3d6f8e".into()), game_application_ids: Vec::new(), traits: vec![Trait::new("🦀", "Rust"), Trait::new("🛠", "Tools")], ..Profile::default() }
+pub(super) fn demo() -> GuildProfile {
+    GuildProfile { description: Some("A workshop for people who write Rust and want a second pair of eyes.".into()), brand_color_primary: Some("#3d6f8e".into()), game_application_ids: Vec::new(), traits: vec![GuildTrait::new("🦀", "Rust"), GuildTrait::new("🛠", "Tools")], ..GuildProfile::default() }
 }
 
 /// Asks for the profile; offline a sample takes its place.
@@ -59,8 +60,8 @@ pub(super) fn fetch(cx: &mut UiCx<'_>, guild_id: Id) {
 }
 
 /// What the profile is with the draft applied.
-fn effective(saved: &Profile, d: &Draft) -> Profile {
-    Profile {
+fn effective(saved: &GuildProfile, d: &Draft) -> GuildProfile {
+    GuildProfile {
         description: d.description.clone().or_else(|| saved.description.clone()),
         brand_color_primary: d.color.clone().or_else(|| saved.brand_color_primary.clone()),
         game_application_ids: d.games.clone().unwrap_or_else(|| saved.game_application_ids.clone()),
@@ -75,7 +76,7 @@ fn patch_of(d: &Draft) -> ProfilePatch {
 }
 
 /// Offline: the sample after a save.
-fn applied(mut p: Profile, patch: &ProfilePatch) -> Profile {
+fn applied(mut p: GuildProfile, patch: &ProfilePatch) -> GuildProfile {
     if let Some(d) = &patch.description {
         p.description = Some(d.clone());
     }
@@ -183,7 +184,7 @@ pub(super) fn profile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                 traits.remove(i);
             }
             if button(ui, &pal, Btn::Secondary, "Add trait", can && traits.len() < MAX_TRAITS).clicked() {
-                traits.push(Trait::default());
+                traits.push(GuildTrait::default());
             }
             s.draft.traits = (traits != saved.traits).then_some(traits);
 
@@ -285,7 +286,7 @@ mod tests {
 
     #[test]
     fn a_save_carries_the_draft_and_the_sample_takes_it() {
-        let d = Draft { color: Some("#112233".into()), traits: Some(vec![Trait::new("🎮", "Games")]), ..Draft::default() };
+        let d = Draft { color: Some("#112233".into()), traits: Some(vec![GuildTrait::new("🎮", "Games")]), ..Draft::default() };
         let patch = patch_of(&d);
         assert_eq!(patch.problem(), None);
         assert!(patch.description.is_none() && patch.game_application_ids.is_none());

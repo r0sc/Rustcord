@@ -8,7 +8,8 @@
 
 use super::profile::{colour_row, demo, op};
 use super::*;
-use crate::api::community::{MAX_TAG, Profile, ProfilePatch};
+use crate::api::community::{MAX_TAG, ProfilePatch};
+use crate::model::GuildProfile;
 use crate::backend::{CommunityCommand, Fetch, ProfileSlot, Reply};
 use crate::model::PrimaryGuild;
 
@@ -40,7 +41,7 @@ fn patch_of(d: &Draft) -> ProfilePatch {
 }
 
 /// Offline: the sample after a save.
-fn applied(mut p: Profile, patch: &ProfilePatch) -> Profile {
+fn applied(mut p: GuildProfile, patch: &ProfilePatch) -> GuildProfile {
     if let Some(t) = &patch.tag {
         p.tag = Some(t.trim().to_owned());
     }
@@ -61,7 +62,7 @@ pub(super) fn fetch(cx: &mut UiCx<'_>, guild_id: Id) {
     }
     let slot = ProfileSlot::default();
     if crate::config::offline_mode() {
-        let sample = Profile { tag: Some("RUST".into()), badge_color_primary: Some("#32a070".into()), badge_color_secondary: Some("#57b59e".into()), ..demo() };
+        let sample = GuildProfile { tag: Some("RUST".into()), badge_color_primary: Some("#32a070".into()), badge_color_secondary: Some("#57b59e".into()), ..demo() };
         *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Fetch::Ready(sample);
         cx.view.server_settings_ui.tag.slot = Some(slot);
         return;
@@ -199,7 +200,7 @@ mod tests {
         let patch = patch_of(&d);
         assert_eq!(patch.problem(), None);
         assert!(patch.badge_color_primary.is_none() && patch.description.is_none());
-        let after = applied(Profile::default(), &patch);
+        let after = applied(GuildProfile::default(), &patch);
         assert_eq!((after.tag.as_deref(), after.badge_color_secondary.as_deref(), after.badge_color_primary), (Some("CRAB"), Some("#112233"), None));
         assert!(patch_of(&Draft::default()).is_empty());
         assert!(patch_of(&Draft { tag: Some("TOO LONG".into()), ..Draft::default() }).problem().is_some());

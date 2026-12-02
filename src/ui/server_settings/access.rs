@@ -9,7 +9,7 @@
 
 use super::*;
 use crate::api::community::{MAX_CHOICES, MAX_QUESTIONS, MAX_RULES, MAX_TEXT, Question, QuestionKind, VerificationForm, parse_verification_form};
-use crate::api::community::Profile;
+use crate::model::GuildProfile;
 use crate::backend::{CommunityCommand, Fetch, ProfileSlot, Reply, VerificationSlot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,7 +64,7 @@ pub(super) fn fetch(cx: &mut UiCx<'_>, guild_id: Id) {
     let (slot, profile) = (VerificationSlot::default(), ProfileSlot::default());
     if crate::config::offline_mode() {
         *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Fetch::Ready(demo());
-        *profile.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Fetch::Ready(Profile { visibility: Some(3), ..Profile::default() });
+        *profile.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Fetch::Ready(GuildProfile { visibility: 3, ..GuildProfile::default() });
     } else {
         cx.cmd.send(Command::Community(CommunityCommand::VerificationGet { guild_id, slot: slot.clone() }));
         cx.cmd.send(Command::Community(CommunityCommand::ProfileGet { guild_id, slot: profile.clone() }));
@@ -253,7 +253,7 @@ pub(super) fn access(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     // The page waits for the profile too, so the mode does not flip when it arrives.
     let saved = if matches!(profile, Some(Fetch::Loading)) { Some(Fetch::Loading) } else { saved };
     let visibility = match profile {
-        Some(Fetch::Ready(p)) => p.visibility,
+        Some(Fetch::Ready(p)) => Some(p.visibility).filter(|v| *v != 0),
         _ => None,
     };
     let s = &mut cx.view.server_settings_ui.access;
@@ -356,7 +356,7 @@ pub(super) fn access(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
             let edit = cx.view.server_settings_ui.access.draft.clone();
             let reviews = cx.state.guild(guild_id).is_some_and(|g| g.features.iter().any(|f| f == "MEMBER_VERIFICATION_MANUAL_APPROVAL"));
             let visibility = match cx.view.server_settings_ui.access.profile.as_ref().map(|s| s.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()) {
-                Some(Fetch::Ready(p)) => p.visibility,
+                Some(Fetch::Ready(p)) => Some(p.visibility).filter(|v| *v != 0),
                 _ => None,
             };
             let base = match cx.view.server_settings_ui.access.slot.as_ref().map(|s| s.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()) {
@@ -375,7 +375,7 @@ pub(super) fn access(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                     let s = &cx.view.server_settings_ui.access;
                     put_ready(&s.slot, form);
                     if let Some(v) = mode {
-                        put_ready(&s.profile, Profile { visibility: Some(v), ..Profile::default() });
+                        put_ready(&s.profile, GuildProfile { visibility: v, ..GuildProfile::default() });
                     }
                     cx.state.account.ops.insert(op, OpState::Done(None));
                 } else {

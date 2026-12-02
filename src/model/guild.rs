@@ -365,8 +365,9 @@ fn message_notifications_default<'de, D: Deserializer<'de>>(d: D) -> Result<u8, 
     Ok(Option::<u8>::deserialize(d)?.unwrap_or(3))
 }
 
-/// `GET /guilds/{g}/profile`: what the server tag card shows (docs/GUILD_CARD_NOTES.md).
-#[derive(Clone, Debug, Default, Deserialize)]
+/// `GET /guilds/{g}/profile`: what the server tag card shows (docs/GUILD_CARD_NOTES.md) and what
+/// the Server profile, Server tag and Access pages edit (one read per page open).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct GuildProfile {
     pub id: Id,
@@ -381,8 +382,14 @@ pub struct GuildProfile {
     /// "#rrggbb".
     pub brand_color_primary: Option<String>,
     pub tag: Option<String>,
-    /// `clan-badges/{g}/{hash}.png`.
+    /// The tag badge's colours ("#rrggbb"); `badge_hash` is the badge Discord drew from them
+    /// (`clan-badges/{g}/{hash}.png`).
+    pub badge_color_primary: Option<String>,
+    pub badge_color_secondary: Option<String>,
     pub badge_hash: Option<String>,
+    /// The games the profile lists (application ids).
+    #[serde(deserialize_with = "null_default")]
+    pub game_application_ids: Vec<Id>,
     #[serde(deserialize_with = "null_default")]
     pub traits: Vec<GuildTrait>,
     /// Community features only: COMMUNITY, DISCOVERABLE, PARTNERED, VERIFIED,
@@ -403,7 +410,7 @@ pub struct GuildProfile {
 /// A guild profile's trait chip ("Rust" with its emoji): a unicode emoji (`emoji_name` is the
 /// emoji, or its shortcode name like "speaking_head") or a custom one (`emoji_id`, `emoji_name`
 /// its name).
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct GuildTrait {
     pub emoji_id: Option<Id>,
