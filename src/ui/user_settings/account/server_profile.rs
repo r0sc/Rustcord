@@ -99,6 +99,9 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, me: &User) {
     if let Some(OpState::Done(_)) = state {
         d.base = d.sent.clone();
         cx.state.account.ops.remove(&op(guild_id));
+        // The cached profile is older than the save: read it again (Remove shows only with a banner).
+        cx.state.social.profiles.retain(|e| (e.user_id, e.guild_id) != (me.id, Some(guild_id)));
+        d.loaded = false;
     }
     let pending = state == Some(OpState::Pending);
     let ready = d.loaded && gate.is_none() && !pending;
@@ -108,7 +111,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, me: &User) {
         ui.add_space(6.0);
     }
     if let Some(e) = &d.error {
-        ui.label(RichText::new(format!("This server's profile didn't load ({e}). Pick the server again to retry.")).size(pal.meta()).color(pal.danger));
+        ui.label(RichText::new(format!("This server's profile didn't load ({e}).")).size(pal.meta()).color(pal.danger));
         if crate::ui::messages::button(ui, &pal, Btn::Ghost, "Try again", true).clicked() {
             d.error = None;
             cx.state.social.profiles.retain(|e| (e.user_id, e.guild_id) != (me.id, Some(guild_id)));
@@ -216,10 +219,10 @@ mod tests {
 
     #[test]
     fn nitro_unlocks_the_fields_and_the_nickname_stays_free() {
-        assert!(server_profile_problem(0).is_some());
-        for nitro in [1, 2, 3] {
-            assert!(server_profile_problem(nitro).is_none(), "premium_type {nitro}");
+        for other in [0, 1, 3] {
+            assert!(server_profile_problem(other).is_some(), "premium_type {other}");
         }
+        assert!(server_profile_problem(2).is_none());
     }
 
     #[test]

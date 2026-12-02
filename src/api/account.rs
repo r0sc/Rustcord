@@ -93,9 +93,9 @@ pub fn noted_premium_type() -> u8 {
 }
 
 /// Why a server profile (avatar, banner, About me, pronouns in one server) is out of reach: it needs
-/// any Nitro. The nickname is free and has its own call.
+/// full Nitro (type 2, like the animated banner). The nickname is free and has its own call.
 pub fn server_profile_problem(premium_type: u8) -> Option<&'static str> {
-    (premium_type == 0).then_some("Server profiles need Nitro.")
+    (premium_type != 2).then_some("Server profiles need Nitro.")
 }
 
 /// Animated avatars need Nitro or Nitro Classic; an animated banner only full Nitro (type 2).
