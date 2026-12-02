@@ -8,6 +8,7 @@ pub(super) fn dm_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>, area: egui::ScrollAr
         cx.view.hidden_dms.remove(&open);
     }
     let query = cx.view.dm_filter.trim().to_lowercase();
+    crate::plugins::sidebar::sync_pins(&cx.settings.pinned_dms);
     let (ids, pins) = listed_dms(cx.state, cx.view);
     let (requests, spam) = cx.state.request_counts();
     // The "Message requests" row, while there are any or its page is open.
@@ -48,7 +49,7 @@ pub(super) fn dm_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>, area: egui::ScrollAr
     }))
 }
 
-/// The DM ids as the list shows them (not closed, matching the filter, PinDMs' pinned ones on
+/// The DM ids as the list shows them (not closed, matching the filter, the pinned ones on
 /// top) and how many are pinned.
 pub(in crate::ui) fn listed_dms(s: &AppState, view: &ViewState) -> (Vec<Id>, usize) {
     let query = view.dm_filter.trim().to_lowercase();

@@ -165,22 +165,29 @@ pub fn force_open(open: bool, holds_selected: bool) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// PinDMs
+// Pinned DMs (native: settings.toml `pinned_dms`; Discord's synced field is not confirmed)
 // ---------------------------------------------------------------------------
 
-/// Pinned DM channels (plugins.toml `[PinDMs] pinned = ["<channel id>", …]`), newest pin last.
-fn pinned() -> Vec<Id> {
-    let Some(toml::Value::Array(list)) = super::opt_raw(Plugin::PinDms, "pinned") else { return Vec::new() };
-    list.iter().filter_map(|v| v.as_str()?.parse().ok().map(Id)).collect()
+/// This run's copy of `Settings::pinned_dms`, so the DM list, the quick switcher and the slide
+/// direction all order DMs the same way without a settings handle.
+static PINS: Mutex<Vec<Id>> = Mutex::new(Vec::new());
+
+fn pins() -> std::sync::MutexGuard<'static, Vec<Id>> {
+    PINS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The DM list (`sidebar.rs` dm_list): pinned DMs on top, both groups in their own order.
+/// Takes `saved` (the settings' list) as the pinned DMs; drawn every frame of the DM list.
+pub fn sync_pins(saved: &[Id]) {
+    let mut p = pins();
+    if p.as_slice() != saved {
+        *p = saved.to_vec();
+    }
+}
+
+/// The DM list (`sidebar/dms.rs`): pinned DMs on top, both groups in their own order.
 /// Returns how many are pinned (they get their own "Pinned" header).
 pub fn pins_first(ids: &mut [Id]) -> usize {
-    if !enabled(Plugin::PinDms) {
-        return 0;
-    }
-    let pins = pinned();
+    let pins = pins();
     order(ids, &pins);
     ids.iter().take_while(|id| pins.contains(id)).count()
 }
@@ -189,24 +196,27 @@ fn order(ids: &mut [Id], pins: &[Id]) {
     ids.sort_by_key(|id| !pins.contains(id));
 }
 
+/// Pins `id` (at the end of the pinned ones) or unpins it; true when it is pinned now.
+pub fn toggle_pin(saved: &mut Vec<Id>, id: Id) -> bool {
+    let on = !saved.contains(&id);
+    if on {
+        saved.push(id);
+    } else {
+        saved.retain(|p| *p != id);
+    }
+    sync_pins(saved);
+    on
+}
+
 /// "Pin DM" / "Unpin DM" in the DM menu (`item` draws the caller's menu row).
 pub fn pin_item(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, item: super::menus::Item<'_>) {
-    if !enabled(Plugin::PinDms) {
-        return;
-    }
-    let mut pins = pinned();
-    let pinned = pins.contains(&id);
+    let pinned = cx.settings.pinned_dms.contains(&id);
     if !item(ui, if pinned { "Unpin DM" } else { "Pin DM" }, "📌") {
         return;
     }
-    if pinned {
-        pins.retain(|p| *p != id);
-    } else {
-        pins.push(id);
-    }
-    let list = pins.iter().map(|p| toml::Value::String(p.0.to_string())).collect();
-    if let Err(e) = super::set(Plugin::PinDms, "pinned", toml::Value::Array(list)) {
-        cx.view.toast(format!("Could not save plugin settings: {e}"), true);
+    toggle_pin(&mut cx.settings.pinned_dms, id);
+    if let Err(e) = cx.settings.save() {
+        cx.view.toast(format!("Could not save settings: {e}"), true);
     }
 }
 
@@ -269,9 +279,15 @@ mod tests {
         order(&mut ids, &[Id(4), Id(2), Id(9)]);
         // Pinned first, each group keeps the list's (most recent) order.
         assert_eq!(ids, [Id(2), Id(4), Id(1), Id(3), Id(5)]);
-        // Off by default: untouched.
+        // Nothing pinned: untouched; a toggle pins at the end and takes the pin off again.
+        let mut saved = Vec::new();
         let mut ids = [Id(3), Id(1)];
         assert_eq!(pins_first(&mut ids), 0);
         assert_eq!(ids, [Id(3), Id(1)]);
+        assert!(toggle_pin(&mut saved, Id(1)));
+        assert_eq!(pins_first(&mut ids), 1);
+        assert_eq!(ids, [Id(1), Id(3)]);
+        assert!(!toggle_pin(&mut saved, Id(1)));
+        assert_eq!(pins_first(&mut ids), 0);
     }
 }
