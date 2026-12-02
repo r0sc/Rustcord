@@ -4,6 +4,7 @@
 
 use super::{LEVELS, UiCx, menu_setup, mute_items, notification_menu, notify_state};
 use crate::model::{Id, channel_type as ct};
+use crate::state::{AppState, SidebarItem};
 use crate::ui::icons::Icon;
 use crate::ui::messages::{Pal, vector_button};
 use egui::RichText;
@@ -16,32 +17,20 @@ pub(super) fn summary(muted: bool, level: u8) -> Option<&'static str> {
     LEVELS.iter().find(|(_, l)| *l == level).map(|(label, _)| *label)
 }
 
-/// (category position and id, channel after its category, position, id)
-type SortKey = ((i32, Id), u8, i32, Id);
-
-/// The channels of `guild_id` with an active mute or their own level, in the sidebar's order:
-/// uncategorised channels first, then each category followed by its channels.
-pub(super) fn overridden(cx: &UiCx<'_>, guild_id: Id) -> Vec<(Id, &'static str)> {
-    let Some(s) = cx.state.guild_settings.get(&Some(guild_id)) else { return Vec::new() };
-    let chans = &cx.state.channels;
-    let mut rows: Vec<(Id, &'static str, SortKey)> = s
-        .channel_overrides
-        .iter()
-        .filter(|o| chans.contains_key(&o.channel_id))
-        .filter_map(|o| {
-            let c = &chans[&o.channel_id];
-            let muted = crate::state::mute_active(o.muted, &o.mute_config);
-            let group = if c.kind == ct::GUILD_CATEGORY {
-                (c.position, c.id)
-            } else {
-                c.parent_id.and_then(|p| chans.get(&p)).map_or((-1, Id::default()), |p| (p.position, p.id))
-            };
-            let key = (group, u8::from(c.kind != ct::GUILD_CATEGORY), c.position, c.id);
-            summary(muted, o.message_notifications).map(|t| (o.channel_id, t, key))
+/// The channels of `guild_id` with an active mute or their own level, in the sidebar's order
+/// (`sidebar_channels_with`, hidden channels too): uncategorised channels first, then each
+/// category followed by its channels.
+pub(super) fn overridden(state: &AppState, guild_id: Id) -> Vec<(Id, &'static str)> {
+    let Some(s) = state.guild_settings.get(&Some(guild_id)) else { return Vec::new() };
+    let what = |ch: Id| s.channel_overrides.iter().find(|o| o.channel_id == ch).and_then(|o| summary(crate::state::mute_active(o.muted, &o.mute_config), o.message_notifications));
+    state
+        .sidebar_channels_with(guild_id, true)
+        .into_iter()
+        .map(|item| match item {
+            SidebarItem::Category { id, .. } | SidebarItem::Channel { id } => id,
         })
-        .collect();
-    rows.sort_by_key(|r| r.2);
-    rows.into_iter().map(|(c, t, _)| (c, t)).collect()
+        .filter_map(|id| what(id).map(|t| (id, t)))
+        .collect()
 }
 
 /// A row's name: "#" for text channels, a kind word after the name for the rest.
@@ -59,7 +48,7 @@ fn row_label(cx: &UiCx<'_>, ch: Id) -> String {
 pub(super) fn list(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     let text = cx.theme.colors.text.to_color32();
     let muted = cx.theme.colors.text_muted.to_color32();
-    let rows = overridden(cx, guild_id);
+    let rows = overridden(cx.state, guild_id);
     ui.separator();
     ui.menu_button(RichText::new("Notification overrides").color(text), |ui| {
         menu_setup(ui);
@@ -108,6 +97,22 @@ mod tests {
         assert_eq!(summary(true, 0), Some("Muted"));
         assert_eq!(summary(false, 1), Some("Only @mentions"));
         assert_eq!(summary(false, 3), None, "inherit is no override");
+    }
+
+    #[test]
+    fn overrides_follow_the_sidebar_order() {
+        let mut s = AppState::default();
+        let g = Id(9);
+        s.guilds.push(crate::model::Guild { id: g, ..Default::default() });
+        // A category at 0 holding a voice channel at 0 and a text channel at 1, and an
+        // uncategorised text channel at 5: the sidebar puts that one first and text above voice.
+        for (id, kind, position, parent) in [(1, ct::GUILD_CATEGORY, 0, None), (2, ct::GUILD_VOICE, 0, Some(Id(1))), (3, ct::GUILD_TEXT, 1, Some(Id(1))), (4, ct::GUILD_TEXT, 5, None)] {
+            s.channels.insert(Id(id), crate::model::Channel { id: Id(id), kind, position, parent_id: parent, guild_id: Some(g), ..Default::default() });
+        }
+        let o = |id, muted, level| crate::model::ChannelOverride { channel_id: Id(id), muted, mute_config: None, message_notifications: level };
+        let settings = crate::model::GuildSettings { guild_id: Some(g), channel_overrides: vec![o(2, true, 3), o(3, false, 1), o(4, false, 2), o(1, false, 3)], ..Default::default() };
+        s.guild_settings.insert(Some(g), settings);
+        assert_eq!(overridden(&s, g), [(Id(4), "Nothing"), (Id(3), "Only @mentions"), (Id(2), "Muted")]);
     }
 
     #[test]
