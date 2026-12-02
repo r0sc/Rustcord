@@ -251,7 +251,7 @@ fn save_topic(cx: &mut UiCx<'_>, ch: Id) {
     }
 }
 
-/// The audience as chips, `per_row` to a row; a raised hand shows as a tag and, for people who can
+/// The audience as chips, `per_row` to a row; a raised hand shows as an icon and, for people who can
 /// invite, an Invite button.
 fn audience(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, aud: &[Tile], area: Rect, per_row: usize) {
     let guild = cx.state.channels.get(&ch).and_then(|c| c.guild_id);
@@ -277,15 +277,24 @@ fn audience(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, aud: &[Tile], area: Re
                 None => super::super::images::paint_initial(ui.painter(), avatar, 16.0, t.user.0, &t.name, true),
             }
             let invite = can_invite && (hand || resp.hovered());
-            // The hand icon follows the name (its words are the tooltip and the accessible name).
-            let (tag_w, icon_w) = (if invite { 60.0 } else { 0.0 }, if hand { 22.0 } else { 0.0 });
+            // The hand icon follows the name; beside Invite there is no room for both, so it sits on the
+            // avatar's corner (its words are the tooltip and the accessible name either way).
+            let badge = hand && invite;
+            let (tag_w, icon_w) = (if invite { 60.0 } else { 0.0 }, if hand && !badge { 22.0 } else { 0.0 });
             let name_left = avatar.right() + 8.0;
             let g = one_line(ui, &t.name, FontId::proportional(14.0), FG, (at.right() - 8.0 - tag_w - icon_w - name_left).max(24.0));
             let name_w = g.size().x;
             ui.painter().galley(pos2(name_left, at.center().y - g.size().y / 2.0), g, FG);
             if hand {
-                let r = Rect::from_center_size(pos2(name_left + name_w + 6.0 + 8.0, at.center().y), Vec2::splat(16.0));
-                icons::paint(ui.painter(), Icon::Hand, r, crate::theme::readable_on(accent, TILE), fill);
+                let r = if badge {
+                    let dot = Rect::from_center_size(avatar.right_bottom() - vec2(4.0, 4.0), Vec2::splat(18.0));
+                    ui.painter().circle_filled(dot.center(), 9.0, accent);
+                    ui.painter().circle_stroke(dot.center(), 9.0, egui::Stroke::new(1.5, fill));
+                    Rect::from_center_size(dot.center(), Vec2::splat(12.0))
+                } else {
+                    Rect::from_center_size(pos2(name_left + name_w + 6.0 + 8.0, at.center().y), Vec2::splat(16.0))
+                };
+                icons::paint(ui.painter(), Icon::Hand, r, crate::theme::readable_on(accent, if badge { accent } else { TILE }), if badge { accent } else { fill });
                 ui.interact(r, ui.make_persistent_id(("stage_hand", t.user)), Sense::hover()).on_hover_text("Hand raised");
             }
             resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{}{}", t.name, if hand { ", hand raised" } else { "" })));
