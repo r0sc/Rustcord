@@ -178,6 +178,9 @@ pub struct Settings {
     /// Favorites: channels and DMs (up to 200, oldest first) listed at the top of the DM list.
     /// Local, like `pinned_dms`: the synced field is not confirmed.
     pub favorites: Vec<crate::model::Id>,
+    /// The Apps submenu: how often each app command was run from here, most-run first, at most
+    /// `MAX_COMMAND_USES`. Local: Discord's frecency list (settings-proto 2) is not read.
+    pub command_uses: Vec<CommandUse>,
     /// Account popout > status flyout: custom statuses saved on this device (newest first), at most
     /// `MAX_STATUS_PRESETS`. Never synced to Discord.
     pub status_presets: Vec<StatusPreset>,
@@ -459,6 +462,15 @@ pub struct StatusPreset {
     pub clear: String,
 }
 
+/// An app command and how often it ran from the Apps submenu.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandUse {
+    pub id: crate::model::Id,
+    pub runs: u32,
+}
+
+/// Bound of `Settings::command_uses`.
+pub const MAX_COMMAND_USES: usize = 50;
 /// Bound of `Settings::trusted_domains`.
 pub const MAX_TRUSTED_DOMAINS: usize = 200;
 /// Bound of `Settings::recent_searches`.
@@ -502,6 +514,7 @@ impl Default for Settings {
             favorite_emoji: Vec::new(),
             pinned_dms: Vec::new(),
             favorites: Vec::new(),
+            command_uses: Vec::new(),
             status_presets: Vec::new(),
             favorite_gifs: Vec::new(),
             favorite_sounds: Vec::new(),
@@ -619,6 +632,19 @@ impl Settings {
         crate::names::publish(&self.custom_names);
         crate::voice::levels::publish(&self.user_audio);
         crate::voice::dave::set_device_key(self.call_device_key);
+    }
+
+    /// One more run of app command `id`; the list stays sorted by runs (ties keep their order)
+    /// and the least-run ones fall off the end.
+    pub fn note_command_run(&mut self, id: crate::model::Id) {
+        match self.command_uses.iter_mut().find(|u| u.id == id) {
+            Some(u) => u.runs = u.runs.saturating_add(1),
+            None => {
+                self.command_uses.truncate(MAX_COMMAND_USES - 1);
+                self.command_uses.push(CommandUse { id, runs: 1 });
+            }
+        }
+        self.command_uses.sort_by_key(|u| std::cmp::Reverse(u.runs));
     }
 
     /// Adds a detected game to the list (once). True when the list changed.
@@ -980,5 +1006,23 @@ idle_minutes = 5
         assert_eq!(s.notification("Ann", "hi"), Some(("Ann", "hi")));
         s.desktop_notifications = false;
         assert_eq!(s.notification("Ann", "hi"), None);
+    }
+
+    #[test]
+    fn app_commands_keep_their_run_counts_most_run_first() {
+        let mut s = Settings::default();
+        let id = crate::model::Id;
+        for c in [1, 2, 2, 3, 3, 3] {
+            s.note_command_run(id(c));
+        }
+        assert_eq!(s.command_uses.iter().map(|u| (u.id.0, u.runs)).collect::<Vec<_>>(), [(3, 3), (2, 2), (1, 1)]);
+        for c in 10..10 + MAX_COMMAND_USES as u64 + 5 {
+            s.note_command_run(id(c));
+        }
+        assert_eq!(s.command_uses.len(), MAX_COMMAND_USES);
+        assert_eq!(s.command_uses[0].id, id(3), "the most-run stays first");
+        assert!(s.command_uses.iter().any(|u| u.id == id(10 + MAX_COMMAND_USES as u64 + 4)), "a new one still gets in");
+        let back: Settings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.command_uses, s.command_uses);
     }
 }

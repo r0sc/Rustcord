@@ -1,5 +1,6 @@
 use super::*;
 
+mod apps;
 mod reactions;
 pub(in crate::ui) mod targets;
 
@@ -166,6 +167,7 @@ pub(super) fn message_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mu
     // For the plugins' entries (Translate, Search Image, View Raw, …).
     let plugin_msg = msg.clone();
     let system = !normal_kind(msg.kind);
+    let ephemeral = msg.is_ephemeral();
     let own = lc.me == Some(msg.author.id);
     let moderator = is_moderator(cx.state, lc);
     let (can_edit, forwardable, forwarded) = (msg.can_edit(), msg.forwardable(), !msg.message_snapshots.is_empty());
@@ -312,6 +314,9 @@ pub(super) fn message_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mu
                 );
             }
             crate::plugins::menus::message_items(ui, cx, &plugin_msg, &mut |ui, text, glyph| menu_item(ui, text, MenuIcon::Glyph(glyph), pal.text));
+            if !system && !ephemeral {
+                apps::item(ui, cx, lc, &pal, mid);
+            }
             if can_delete(own, moderator, kind) {
                 ui.separator();
                 if menu_item(ui, "Delete message", MenuIcon::Glyph("🗑"), pal.danger) {

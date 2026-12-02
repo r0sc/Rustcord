@@ -627,6 +627,12 @@ pub(in crate::ui) fn message_commands(state: &AppState, ch: Id) -> Vec<Hit> {
     out
 }
 
+/// `hits` with the most-run commands first (`Settings::command_uses`); the order they came in
+/// (app, then name) holds among equals.
+pub(in crate::ui) fn most_run_first(hits: &mut [Hit], uses: &[crate::config::CommandUse]) {
+    hits.sort_by_key(|h| std::cmp::Reverse(uses.iter().find(|u| u.id == h.slash.id).map_or(0, |u| u.runs)));
+}
+
 /// A click on a message command: one `POST /interactions` (type 2, command type 3) naming
 /// `message`, and a row under the messages that shows its progress. The app's answer is a new
 /// message.
@@ -635,6 +641,10 @@ pub(in crate::ui) fn run_on_message(cx: &mut UiCx<'_>, ch: Id, guild_id: Option<
     if session_id.is_empty() {
         cx.view.toast("Not connected", true);
         return;
+    }
+    cx.settings.note_command_run(hit.slash.id);
+    if let Err(e) = cx.settings.save() {
+        cx.view.toast(format!("Could not save settings: {e}"), true);
     }
     let nonce = crate::ui::composer::new_nonce();
     let run = RunCommand { guild_id, channel_id: ch, session_id, nonce: nonce.clone(), command: hit.slash.clone(), options: Vec::new(), focused: None, target: Some(message) };
