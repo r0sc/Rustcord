@@ -128,12 +128,20 @@ impl AppState {
             self.users.insert(u.id, u);
         }
         let (guild, user) = (v.guild_id, v.user_id);
-        self.voice_states.retain(|_, users| {
+        // The channels they left (not the one they are in now): their Activities lose them.
+        let mut left = Vec::new();
+        self.voice_states.retain(|ch, users| {
             if users.get(&user).is_some_and(|old| old.guild_id == guild) {
                 users.remove(&user);
+                if v.channel_id != Some(*ch) {
+                    left.push(*ch);
+                }
             }
             !users.is_empty()
         });
+        for ch in left {
+            self.calls.info.forget_user(ch, user);
+        }
         if let Some(ch) = v.channel_id {
             self.voice_states.entry(ch).or_default().insert(user, v);
         }

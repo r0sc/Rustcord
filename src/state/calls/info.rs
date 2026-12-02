@@ -52,6 +52,25 @@ struct Preview {
     failed: bool,
 }
 
+impl VoiceInfo {
+    /// The call or channel is gone: its Activities go.
+    pub(in crate::state) fn forget_channel(&mut self, channel_id: Id) {
+        self.activities.remove(&channel_id);
+    }
+
+    /// `user` left `channel_id`: they are no longer in its Activities, and one without people is dropped.
+    pub(in crate::state) fn forget_user(&mut self, channel_id: Id, user: Id) {
+        let Some(list) = self.activities.get_mut(&channel_id) else { return };
+        for a in list.iter_mut() {
+            a.users.retain(|u| *u != user);
+        }
+        list.retain(|a| !a.users.is_empty());
+        if list.is_empty() {
+            self.activities.remove(&channel_id);
+        }
+    }
+}
+
 impl AppState {
     /// A voice channel's status line.
     pub fn voice_status(&self, channel_id: Id) -> Option<&str> {
@@ -190,6 +209,38 @@ mod tests {
         _ = s.on_voice_info(act("b", &[]));
         assert!(s.voice_activities(Id(5)).is_empty());
         assert!(s.voice_activities(Id(6)).is_empty());
+    }
+
+    #[test]
+    fn leaving_the_channel_or_the_call_ending_clears_the_activity_from_state() {
+        let mut s = AppState::default();
+        let act = |instance: &str, users: &[u64]| VoiceInfoEvent::Activity { channel_id: Id(5), app: Id(77), instance: instance.into(), users: users.iter().map(|u| Id(*u)).collect() };
+        _ = s.on_voice_info(act("a", &[2, 3]));
+        _ = s.on_voice_info(act("b", &[3]));
+        s.calls.info.forget_user(Id(5), Id(3));
+        assert_eq!(s.calls.info.activities[&Id(5)], [ActivityInfo { app: Id(77), instance: "a".into(), users: vec![Id(2)] }], "b had only them");
+        s.calls.info.forget_user(Id(6), Id(2));
+        s.calls.info.forget_user(Id(5), Id(2));
+        assert!(s.calls.info.activities.is_empty(), "the last one out leaves nothing behind");
+        _ = s.on_voice_info(act("a", &[2]));
+        s.calls.info.forget_channel(Id(5));
+        assert!(s.calls.info.activities.is_empty());
+    }
+
+    #[test]
+    fn a_voice_update_that_leaves_takes_the_person_out_of_the_activity() {
+        let mut s = AppState::default();
+        let state = |user: u64, ch: Option<u64>| VoiceState { user_id: Id(user), channel_id: ch.map(Id), ..Default::default() };
+        for u in [2, 3] {
+            s.on_voice_state(state(u, Some(5)));
+        }
+        _ = s.on_voice_info(VoiceInfoEvent::Activity { channel_id: Id(5), app: Id(77), instance: "a".into(), users: vec![Id(2), Id(3)] });
+        s.on_voice_state(state(3, None));
+        assert_eq!(s.calls.info.activities[&Id(5)][0].users, [Id(2)]);
+        s.on_voice_state(state(2, Some(5)));
+        assert_eq!(s.calls.info.activities[&Id(5)][0].users, [Id(2)], "an update inside the channel changes nothing");
+        s.on_voice_state(state(2, Some(6)));
+        assert!(s.calls.info.activities.is_empty(), "moving to another channel is leaving this one");
     }
 
     #[test]

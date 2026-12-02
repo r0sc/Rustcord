@@ -159,6 +159,8 @@ impl AppState {
     pub(super) fn on_call_delete(&mut self, channel_id: Id) -> Option<Notification> {
         self.calls.ringing.remove(&channel_id);
         self.calls.declined.remove(&channel_id);
+        // The call is over: so are the Activities that ran in it.
+        self.calls.info.forget_channel(channel_id);
         None
     }
 }
