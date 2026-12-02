@@ -441,4 +441,11 @@ pub enum VoiceInfoEvent {
     /// CHANNEL_INFO (the answer to op 43) or one VOICE_CHANNEL_STATUS_UPDATE /
     /// VOICE_CHANNEL_START_TIME_UPDATE: `None` in a field = not sent, `Some(None)` = cleared.
     Channel { id: Id, status: Option<Option<String>>, start: Option<Option<i64>> },
+    /// STREAM_CREATE / STREAM_UPDATE: who watches a stream and whether it is paused.
+    Stream { key: String, viewers: Vec<Id>, paused: bool },
+    /// STREAM_DELETE.
+    StreamEnded { key: String },
+    /// The answer to `GET /streams/{key}/preview`: the thumbnail's address (made by the backend,
+    /// not the gateway).
+    StreamPreview { key: String, result: Result<String, String> },
 }

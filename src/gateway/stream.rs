@@ -1,17 +1,18 @@
 //! Go Live on the main gateway (VOICE_NOTES §5.4): ops 18/19/20/22 and the STREAM_CREATE /
 //! STREAM_SERVER_UPDATE / STREAM_DELETE dispatches. The dispatches go to the voice module only
-//! (the server update carries a token); conn.rs routes them.
+//! (the server update carries a token); conn.rs routes them. STREAM_CREATE / _UPDATE / _DELETE
+//! also give the UI who watches and whether a stream is paused (`ui`).
 //!
 //! OWNERSHIP: contract owner of docs/VIDEO_DESIGN.md.
 
 use super::StreamOp;
 use super::normalize::data;
-use crate::model::{GatewayEvent, Id, null_default};
+use crate::model::{GatewayEvent, Id, VoiceInfoEvent, null_default};
 use serde::Deserialize;
 use serde_json::json;
 
 /// Names handled by `dispatch`.
-pub(super) const EVENTS: [&str; 3] = ["STREAM_CREATE", "STREAM_SERVER_UPDATE", "STREAM_DELETE"];
+pub(super) const EVENTS: [&str; 4] = ["STREAM_CREATE", "STREAM_UPDATE", "STREAM_SERVER_UPDATE", "STREAM_DELETE"];
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -54,6 +55,18 @@ pub(super) fn dispatch(t: &str, b: &[u8]) -> serde_json::Result<Option<GatewayEv
             token: crate::auth::Secret::new(w.token),
         }),
         "STREAM_DELETE" => Some(E::StreamDelete { stream_key: w.stream_key, reason: w.reason, unavailable: w.unavailable }),
+        _ => None,
+    })
+}
+
+/// What the UI learns from a stream event: viewers and pause from CREATE / UPDATE, the end from DELETE.
+pub(super) fn ui(t: &str, b: &[u8]) -> serde_json::Result<Option<GatewayEvent>> {
+    let w: Wire = data(b)?;
+    let key = w.stream_key;
+    Ok(match t {
+        _ if key.is_empty() => None,
+        "STREAM_CREATE" | "STREAM_UPDATE" => Some(GatewayEvent::VoiceInfo(VoiceInfoEvent::Stream { key, viewers: w.viewer_ids, paused: w.paused })),
+        "STREAM_DELETE" => Some(GatewayEvent::VoiceInfo(VoiceInfoEvent::StreamEnded { key })),
         _ => None,
     })
 }
@@ -103,6 +116,24 @@ mod tests {
         let del = ev("STREAM_DELETE", r#"{"stream_key":"call:2:3","reason":"stream_full","unavailable":true}"#);
         assert!(matches!(del, Some(GatewayEvent::StreamDelete { reason: Some(r), unavailable: true, .. }) if r == "stream_full"));
         assert!(ev("STREAM_DELETE", r#"{"reason":"stream_ended"}"#).is_none(), "no key");
+    }
+
+    #[test]
+    fn the_ui_hears_viewers_pause_and_the_end() {
+        let ui = |t: &str, d: &str| {
+            ui(t, format!(r#"{{"op":0,"d":{d}}}"#).as_bytes()).unwrap().map(|e| match e {
+                GatewayEvent::VoiceInfo(v) => v,
+                other => panic!("{other:?}"),
+            })
+        };
+        assert_eq!(
+            ui("STREAM_UPDATE", r#"{"stream_key":"guild:1:2:3","viewer_ids":["5","6"],"paused":true}"#),
+            Some(VoiceInfoEvent::Stream { key: "guild:1:2:3".into(), viewers: vec![Id(5), Id(6)], paused: true })
+        );
+        assert!(matches!(ui("STREAM_CREATE", r#"{"stream_key":"call:2:3","viewer_ids":null}"#), Some(VoiceInfoEvent::Stream { paused: false, .. })));
+        assert_eq!(ui("STREAM_DELETE", r#"{"stream_key":"call:2:3"}"#), Some(VoiceInfoEvent::StreamEnded { key: "call:2:3".into() }));
+        assert_eq!(ui("STREAM_UPDATE", r#"{"paused":true}"#), None);
+        assert!(dispatch("STREAM_UPDATE", br#"{"op":0,"d":{"stream_key":"k"}}"#).unwrap().is_none(), "the voice task needs nothing from it");
     }
 
     #[test]

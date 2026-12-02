@@ -72,8 +72,9 @@ pub(super) fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: &Tile, rect: Rect, (
         let colour = user.and_then(|u| crate::ui::aura::of(ui.ctx(), cx, u, guild_id)).unwrap_or(green);
         glow.push(crate::ui::light::soft_glow(rect, 8.0, colour.gamma_multiply(0.55 * lit * arrived).additive(), 36.0));
     }
-    if t.stream.is_some() {
+    if let Some(key) = &t.stream {
         live_pill(&p, rect.left_top() + vec2(8.0, 16.0), red);
+        super::viewers::paint(ui, cx, &p, rect, key);
     }
     if pill_room || ui.rect_contains_pointer(rect) {
         name_pill(ui, &p, t, rect, red);

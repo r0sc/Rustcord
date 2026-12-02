@@ -44,6 +44,22 @@ impl ApiClient {
         self.send(Method::PUT, url, Some(json!({ "status": status }))).await.map(drop)
     }
 
+    /// `GET /streams/{key}/preview` -> `{url}`: the thumbnail of a live stream (the body is
+    /// unconfirmed; a missing `url` is an error). Only keys of the stream forms are asked for.
+    pub async fn stream_preview(&self, stream_key: &str) -> Result<String, ApiError> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Preview {
+            url: Option<String>,
+        }
+        if crate::voice::video::stream::parse_stream_key(stream_key).is_none() {
+            return Err(ApiError::Decode("not a stream key".into()));
+        }
+        let url = Self::url(&["streams", stream_key, "preview"]);
+        let p = self.send_json::<Preview>(Method::GET, url, None).await?;
+        p.url.filter(|u| u.starts_with("https://")).ok_or_else(|| ApiError::Decode("no preview".into()))
+    }
+
     /// `GET /soundboard-default-sounds`: Discord's own sounds.
     pub async fn soundboard_defaults(&self) -> Result<Vec<Sound>, ApiError> {
         let url = Self::url(&["soundboard-default-sounds"]);

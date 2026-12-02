@@ -747,7 +747,7 @@ fn voice_users(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, channel_id: I
         .collect();
     people.sort_by_cached_key(|p| (p.name.to_lowercase(), p.id));
     for p in &people {
-        voice_user_row(ui, cx, guild_id, p, plate);
+        voice_user_row(ui, cx, (guild_id, channel_id), p, plate);
     }
     if listening > 0 {
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), VOICE_ROW_H), Sense::hover());
@@ -758,7 +758,7 @@ fn voice_users(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, channel_id: I
     }
 }
 
-fn voice_user_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, u: &VoiceUser, plate: &Plate) {
+fn voice_user_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, (guild_id, channel_id): (Id, Id), u: &VoiceUser, plate: &Plate) {
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), VOICE_ROW_H), Sense::hover());
     let bg_slot = ui.painter().add(Shape::Noop);
     let avatar = Rect::from_min_size(pos2(row.left() + 36.0, row.center().y - 12.0), Vec2::splat(24.0));
@@ -819,6 +819,8 @@ fn voice_user_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, u: &VoiceU
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{}{state}{live}{video}", u.name)));
     let at = (pos2(row.right() + 8.0, row.top()), Align2::LEFT_TOP);
     user_context_menu(&resp, cx, u.id, Some(guild_id), at);
+    // A streamer: after the tooltip delay a thumbnail card (`voice_info::stream_card`).
+    let resp = if u.live { resp.on_hover_ui(|ui| voice_info::stream_card(ui, cx, crate::voice::video::stream::stream_key(Some(guild_id), channel_id, u.id), &u.name)) } else { resp };
     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         cx.view.open_profile_at(u.id, Some(guild_id), at);
     }

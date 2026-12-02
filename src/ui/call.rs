@@ -20,6 +20,7 @@ mod preview;
 mod previews;
 mod status;
 mod tile;
+mod viewers;
 mod zoom;
 use tile::{arrives, tile};
 pub(in crate::ui) mod stage_page;

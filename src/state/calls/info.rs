@@ -5,6 +5,10 @@
 use crate::model::{Id, VoiceInfoEvent};
 use crate::state::{AppState, Notification};
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+/// A stream's thumbnail is asked for at most once per this long.
+pub const PREVIEW_EVERY: Duration = Duration::from_secs(60);
 
 /// `CallState::info`.
 #[derive(Debug, Default)]
@@ -13,6 +17,25 @@ pub struct VoiceInfo {
     status: HashMap<Id, String>,
     /// Channel -> when it became active, unix milliseconds.
     start: HashMap<Id, i64>,
+    /// Stream key -> who watches it and whether it is paused (STREAM_CREATE / STREAM_UPDATE).
+    streams: HashMap<String, StreamInfo>,
+    /// Stream key -> its thumbnail fetch.
+    previews: HashMap<String, Preview>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct StreamInfo {
+    pub viewers: Vec<Id>,
+    pub paused: bool,
+}
+
+#[derive(Debug)]
+struct Preview {
+    asked: Instant,
+    /// The thumbnail's address once Discord answered; kept while the next ask is pending.
+    url: Option<String>,
+    /// The last ask failed (shown as "No preview").
+    failed: bool,
 }
 
 impl AppState {
@@ -29,6 +52,27 @@ impl AppState {
         Some((now_ms - start).max(0) as u64 / 1000)
     }
 
+    /// Who watches this stream and whether it is paused, as far as Discord told.
+    pub fn stream_info(&self, key: &str) -> Option<&StreamInfo> {
+        self.calls.info.streams.get(key)
+    }
+
+    /// The thumbnail address fetched for a stream, and whether the last fetch failed.
+    pub fn stream_preview(&self, key: &str) -> (Option<&str>, bool) {
+        self.calls.info.previews.get(key).map_or((None, false), |p| (p.url.as_deref(), p.failed))
+    }
+
+    /// Whether to ask for this stream's thumbnail now: the first time, then at most once per
+    /// `PREVIEW_EVERY`. True marks it asked (the caller sends the request).
+    pub fn want_stream_preview(&mut self, key: &str, now: Instant) -> bool {
+        let p = &mut self.calls.info.previews;
+        if p.get(key).is_some_and(|p| now.duration_since(p.asked) < PREVIEW_EVERY) {
+            return false;
+        }
+        p.entry(key.to_owned()).and_modify(|p| p.asked = now).or_insert(Preview { asked: now, url: None, failed: false });
+        true
+    }
+
     pub(in crate::state) fn on_voice_info(&mut self, ev: VoiceInfoEvent) -> Option<Notification> {
         let info = &mut self.calls.info;
         match ev {
@@ -42,6 +86,19 @@ impl AppState {
                     Some(Some(t)) => _ = info.start.insert(id, t),
                     Some(None) => _ = info.start.remove(&id),
                     None => {}
+                }
+            }
+            VoiceInfoEvent::Stream { key, viewers, paused } => _ = info.streams.insert(key, StreamInfo { viewers, paused }),
+            VoiceInfoEvent::StreamEnded { key } => {
+                info.streams.remove(&key);
+                info.previews.remove(&key);
+            }
+            VoiceInfoEvent::StreamPreview { key, result } => {
+                if let Some(p) = info.previews.get_mut(&key) {
+                    (p.url, p.failed) = match result {
+                        Ok(url) => (Some(url), false),
+                        Err(_) => (p.url.take(), true),
+                    };
                 }
             }
         }
@@ -74,6 +131,34 @@ mod tests {
         assert_eq!((s.voice_status(ch), s.voice_active_secs(ch, 75_000)), (Some("Movie night"), None), "a field not sent stays");
         _ = s.on_voice_info(VoiceInfoEvent::Channel { id: ch, status: Some(None), start: None });
         assert_eq!(s.voice_status(ch), None);
+    }
+
+    #[test]
+    fn streams_keep_viewers_and_pause_until_they_end() {
+        let mut s = AppState::default();
+        let k = "guild:1:5:2";
+        _ = s.on_voice_info(VoiceInfoEvent::Stream { key: k.into(), viewers: vec![Id(3)], paused: false });
+        assert_eq!(s.stream_info(k), Some(&StreamInfo { viewers: vec![Id(3)], paused: false }));
+        _ = s.on_voice_info(VoiceInfoEvent::Stream { key: k.into(), viewers: vec![], paused: true });
+        assert_eq!(s.stream_info(k).map(|i| (i.viewers.len(), i.paused)), Some((0, true)));
+        _ = s.on_voice_info(VoiceInfoEvent::StreamEnded { key: k.into() });
+        assert_eq!(s.stream_info(k), None);
+    }
+
+    #[test]
+    fn a_thumbnail_is_asked_once_a_minute_per_stream() {
+        let mut s = AppState::default();
+        let (a, b, t0) = ("guild:1:5:2", "guild:1:5:3", Instant::now());
+        assert!(s.want_stream_preview(a, t0));
+        assert!(!s.want_stream_preview(a, t0 + Duration::from_secs(59)));
+        assert!(s.want_stream_preview(b, t0 + Duration::from_secs(1)), "another stream has its own minute");
+        _ = s.on_voice_info(VoiceInfoEvent::StreamPreview { key: a.into(), result: Ok("https://x/p.jpg".into()) });
+        assert_eq!(s.stream_preview(a), (Some("https://x/p.jpg"), false));
+        assert!(s.want_stream_preview(a, t0 + Duration::from_secs(61)));
+        _ = s.on_voice_info(VoiceInfoEvent::StreamPreview { key: a.into(), result: Err("404".into()) });
+        assert_eq!(s.stream_preview(a), (Some("https://x/p.jpg"), true), "the old picture stays, marked failed");
+        _ = s.on_voice_info(VoiceInfoEvent::StreamPreview { key: "gone".into(), result: Ok("u".into()) });
+        assert_eq!(s.stream_preview("gone"), (None, false), "an answer nobody asked for is dropped");
     }
 
     #[test]

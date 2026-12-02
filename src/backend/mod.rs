@@ -111,6 +111,10 @@ pub enum Command {
     /// `PUT /channels/{c}/voice-status` per Save click. The new status arrives as a gateway
     /// event; a failure is `ActionFailed`.
     SetVoiceStatus { channel_id: Id, status: Option<String> },
+    /// A live stream's thumbnail (`GET /streams/{key}/preview`), asked when the pointer rests on
+    /// the streamer (at most once a minute per stream, `AppState::want_stream_preview`). The
+    /// answer arrives as `VoiceInfoEvent::StreamPreview` through the gateway event path.
+    LoadStreamPreview { stream_key: String },
     /// Chat essentials (uploads, typing, status, pins, search, GIFs, message extras); answered
     /// with `BackendEvent::Chat`. docs/CHAT_ESSENTIALS_DESIGN.md.
     Chat(ChatCommand),
@@ -1217,6 +1221,18 @@ async fn run(
                 &sink,
                 |api| async move { api.set_voice_status(channel_id, status.as_deref()).await },
                 failed("Could not set the channel status"),
+            ),
+            Command::LoadStreamPreview { stream_key } => rest(
+                &mut session,
+                &sink,
+                {
+                    let key = stream_key.clone();
+                    |api| async move { api.stream_preview(&key).await }
+                },
+                move |result| {
+                    let ev = crate::model::VoiceInfoEvent::StreamPreview { key: stream_key, result };
+                    Some(BackendEvent::Gateway(GatewayEvent::VoiceInfo(ev)))
+                },
             ),
             Command::Chat(c) => handle_chat(c, &mut session, &sink, &props, &mut chat),
             Command::Social(c) => handle_social(c, &mut session, &sink),

@@ -2,7 +2,8 @@
 //! people are in it, how long it has been active (from the start time Discord sends). The timer
 //! repaints once a second, only while its row is on screen.
 //! Test hook `RUSTCORD_NAV_DEMO=voice-info` (with `voice-busy`): every voice channel gets a
-//! status, the first one also a start time an hour back.
+//! status, the first one also a start time an hour back, and its first person streams with two
+//! viewers (`RUSTCORD_POINTER` on that row shows the stream card).
 
 use super::*;
 use crate::model::{GatewayEvent, VoiceInfoEvent};
@@ -49,6 +50,36 @@ pub(super) fn rows(ui: &mut egui::Ui, cx: &mut UiCx<'_>, channel_id: Id) {
     }
 }
 
+/// Thumbnail card of a streamer's stream. Shown by egui once the pointer has rested on the row
+/// (its tooltip delay); the fetch is asked for here, once per stream per minute.
+pub(super) fn stream_card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, key: String, name: &str) {
+    if cx.state.want_stream_preview(&key, std::time::Instant::now()) {
+        cx.cmd.send(crate::backend::Command::LoadStreamPreview { stream_key: key.clone() });
+    }
+    let (w, h) = (240.0, 135.0);
+    ui.set_max_width(w);
+    ui.label(egui::RichText::new(format!("{name} is live")).strong());
+    let (url, failed) = cx.state.stream_preview(&key);
+    match url.map(str::to_owned) {
+        Some(url) => {
+            crate::ui::images::fit_image(ui, cx.images, &url, vec2(w, h), None, false);
+        }
+        None => {
+            let text = if failed { "No preview available" } else { "Loading the preview…" };
+            let (r, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+            ui.painter().rect_filled(r, 6, cx.theme.colors.sidebar.to_color32());
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, text, FontId::proportional(cx.theme.font.size - 1.0), cx.theme.colors.text_muted.to_color32());
+        }
+    }
+    if let Some(info) = cx.state.stream_info(&key) {
+        let watching = if info.viewers.is_empty() { String::new() } else { format!("{} watching", info.viewers.len()) };
+        let line = [watching.as_str(), if info.paused { "Paused" } else { "" }].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ");
+        if !line.is_empty() {
+            ui.label(egui::RichText::new(line).weak());
+        }
+    }
+}
+
 fn info_row(ui: &mut egui::Ui) -> Rect {
     ui.allocate_exact_size(vec2(ui.available_width(), INFO_ROW_H), Sense::hover()).0
 }
@@ -66,6 +97,21 @@ fn demo(state: &mut AppState) {
             let status = Some(Some(if i == 0 { "Movie night: the second half 🍿".to_owned() } else { "Quiet study hour".to_owned() }));
             let ev = VoiceInfoEvent::Channel { id, status, start: start.map(Some) };
             state.apply_gateway(GatewayEvent::VoiceInfo(ev), None);
+            // The first channel: its first person streams; everyone has viewers (the second one's
+            // stream is paused), for the call view's tiles too.
+            let mut users: Vec<Id> = state.voice_states.get(&id).map(|m| m.keys().copied().collect()).unwrap_or_default();
+            users.sort();
+            if i == 0 && users.len() > 2 {
+                let guild_id = state.channels.get(&id).and_then(|c| c.guild_id);
+                if let Some(v) = state.voice_states.get_mut(&id).and_then(|m| m.get_mut(&users[0])) {
+                    v.self_stream = true;
+                }
+                for (n, &user) in users.iter().enumerate() {
+                    let key = crate::voice::video::stream::stream_key(guild_id, id, user);
+                    let viewers = users.iter().copied().filter(|u| *u != user).take(if n == 1 { 5 } else { 2 }).collect();
+                    state.apply_gateway(GatewayEvent::VoiceInfo(VoiceInfoEvent::Stream { key, viewers, paused: n == 1 }), None);
+                }
+            }
         }
     });
 }
