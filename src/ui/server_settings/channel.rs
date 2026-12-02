@@ -2,6 +2,7 @@ use super::*;
 use crate::ui::threads::ARCHIVE_AFTER;
 
 mod forum;
+mod voice;
 
 /// Slowmode presets (seconds).
 pub(in crate::ui) const SLOWMODE: [(u32, &str); 14] = [
@@ -96,6 +97,10 @@ pub(super) fn channel_overview(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: I
         if forum {
             forum::rows(ui, &pal, theme, ch, state.guild(guild_id).map_or(&[][..], |g| &g.emojis), s, can);
         }
+    }
+    if matches!(ch.kind, ct::GUILD_VOICE | ct::GUILD_STAGE_VOICE) {
+        let tier = state.guild(guild_id).map_or(0, |g| g.premium_tier);
+        voice::rows(ui, theme, ch, tier, s, can);
     }
     if !category {
         ui.add_space(12.0);

@@ -721,6 +721,21 @@ fn channel_patch_body(p: &ChannelPatch) -> Result<Map<String, Value>, ApiError> 
         }
         m.insert("type".into(), k.into());
     }
+    if let Some(b) = p.bitrate {
+        if !(crate::model::MIN_VOICE_BITRATE..=crate::model::max_voice_bitrate(3)).contains(&b) {
+            return Err(local("The bitrate is 8 to 384 kbit/s."));
+        }
+        m.insert("bitrate".into(), b.into());
+    }
+    if let Some(l) = p.user_limit {
+        m.insert("user_limit".into(), l.min(crate::model::MAX_VOICE_LIMIT).into());
+    }
+    if let Some(q) = p.video_quality_mode {
+        m.insert("video_quality_mode".into(), q.clamp(1, 2).into());
+    }
+    if let Some(r) = &p.rtc_region {
+        m.insert("rtc_region".into(), json!(r));
+    }
     if let Some(l) = p.locked {
         m.insert("locked".into(), l.into());
     }
@@ -1052,6 +1067,12 @@ mod tests {
         assert!(channel_patch_body(&ChannelPatch { available_tags: Some(vec![tag(7, &"a".repeat(21), None)]), ..Default::default() }).is_err());
         assert!(channel_patch_body(&ChannelPatch { available_tags: Some((1..=21).map(|i| tag(i, "t", None)).collect()), ..Default::default() }).is_err());
         assert!(channel_patch_body(&ChannelPatch { default_auto_archive_duration: Some(61), ..Default::default() }).is_err());
+        let v = ChannelPatch { bitrate: Some(128_000), user_limit: Some(200), video_quality_mode: Some(2), rtc_region: Some(None), ..Default::default() };
+        let b = channel_patch_body(&v).unwrap();
+        assert_eq!((b["bitrate"].clone(), b["user_limit"].clone(), b["video_quality_mode"].clone(), b["rtc_region"].clone()), (json!(128_000), json!(99), json!(2), Value::Null));
+        let r = ChannelPatch { rtc_region: Some(Some("japan".into())), ..Default::default() };
+        assert_eq!(channel_patch_body(&r).unwrap()["rtc_region"], json!("japan"));
+        assert!(channel_patch_body(&ChannelPatch { bitrate: Some(1000), ..Default::default() }).is_err());
         assert!(channel_patch_body(&ChannelPatch { kind: Some(2), ..Default::default() }).is_err(), "only text and announcement switch");
 
         let r = RolePatch { name: Some("Mods".into()), permissions: Some(1 << 40), color: Some(0xFF0000), ..Default::default() };

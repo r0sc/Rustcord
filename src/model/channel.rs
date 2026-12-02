@@ -72,6 +72,15 @@ pub struct Channel {
     /// Voice channels: the most people allowed in (None / 0 = no limit).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_limit: Option<u32>,
+    /// Voice channels: the audio quality in bits per second (None = 64000).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bitrate: Option<u32>,
+    /// Voice channels: 1 auto, 2 full 720p.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_quality_mode: Option<u8>,
+    /// Voice and stage channels: the server region id, None = automatic.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rtc_region: Option<String>,
     /// ISO-8601 time of the newest pin (CHANNEL_PINS_UPDATE keeps it current).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_pin_timestamp: Option<String>,
@@ -349,6 +358,23 @@ pub struct StageInstance {
 /// Longest stage topic Discord takes.
 pub const STAGE_TOPIC_MAX: usize = 120;
 
+/// The most a voice channel's bitrate may be (bits per second) at a boost tier: 96, 128, 256
+/// and 384 kbit/s. What the server accepts is the same; the client only stops asking for more.
+pub fn max_voice_bitrate(premium_tier: u8) -> u32 {
+    match premium_tier {
+        0 => 96_000,
+        1 => 128_000,
+        2 => 256_000,
+        _ => 384_000,
+    }
+}
+
+/// The least a voice channel's bitrate may be.
+pub const MIN_VOICE_BITRATE: u32 = 8_000;
+
+/// Most people a voice channel can limit itself to (0 = no limit).
+pub const MAX_VOICE_LIMIT: u32 = 99;
+
 /// One page of a thread list (thread search or an archived list).
 #[derive(Clone, Debug, Default)]
 pub struct ThreadPage {
@@ -365,6 +391,21 @@ pub struct ThreadPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boost_tiers_lift_the_bitrate_cap() {
+        let caps: Vec<_> = (0..=4).map(max_voice_bitrate).collect();
+        assert_eq!(caps, [96_000, 128_000, 256_000, 384_000, 384_000]);
+    }
+
+    #[test]
+    fn voice_settings_parse_and_a_plain_channel_caches_none() {
+        let ch: Channel = serde_json::from_str(r#"{"id":"5","type":2,"bitrate":96000,"user_limit":0,"video_quality_mode":2,"rtc_region":"japan"}"#).unwrap();
+        assert_eq!((ch.bitrate, ch.user_limit, ch.video_quality_mode, ch.rtc_region.as_deref()), (Some(96_000), Some(0), Some(2), Some("japan")));
+        let none: Channel = serde_json::from_str(r#"{"id":"5","type":0,"rtc_region":null}"#).unwrap();
+        let out = serde_json::to_string(&none).unwrap();
+        assert!(!out.contains("bitrate") && !out.contains("rtc_region") && !out.contains("video_quality"));
+    }
 
     #[test]
     fn safety_warnings_read_leniently_and_are_not_cached() {

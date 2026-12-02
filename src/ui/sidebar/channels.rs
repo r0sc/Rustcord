@@ -579,6 +579,15 @@ fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, plate: &mut Plate, 
             super::super::call::live_pill(ui.painter(), pos2(right - w, row.center().y), crate::theme::Tokens::new(c).danger_fill);
             right -= w + 6.0;
         }
+        // A channel with a user limit and people in it: "3/5" (full ones in the danger colour).
+        if kind == ct::GUILD_VOICE && !hovered && let Some(text) = limit_text(cx.state, id) {
+            let full = text.split('/').next() == text.split('/').nth(1);
+            let tint = if full { c.danger.to_color32() } else { c.text_muted.to_color32() };
+            let g = ui.painter().layout_no_wrap(text, FontId::proportional(size - 2.0), tint);
+            let w = g.size().x;
+            ui.painter().galley(pos2(right - w, row.center().y - g.size().y / 2.0), g, tint);
+            right -= w + 6.0;
+        }
         // Out of view no dots either: they would only keep the 80 ms repaint going.
         right -= crate::plugins::sidebar::typing_dots(ui, cx.state, id, pos2(right, row.center().y));
         // Body 500; unread 600 (docs/DESIGN.md §10.2).
@@ -674,6 +683,13 @@ fn channel_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, guild_id: Option<I
     if cx.state.account.settings.developer_mode() && menu_item(ui, "Copy channel ID", MenuIcon::Glyph("🆔"), text) {
         ui.ctx().copy_text(id.0.to_string());
     }
+}
+
+/// "n/limit" for a voice channel that has a user limit and someone in it.
+fn limit_text(s: &AppState, id: Id) -> Option<String> {
+    let limit = s.channels.get(&id)?.user_limit.filter(|l| *l > 0)?;
+    let n = s.voice_states.get(&id).map_or(0, HashMap::len);
+    (n > 0).then(|| format!("{n}/{limit}"))
 }
 
 /// Someone in a voice channel, as listed under it.
@@ -840,5 +856,19 @@ mod tests {
         assert!(kept.contains(&open));
         assert!(!kept.contains(&voice_cat) && !kept.contains(&Id(1565443437363200014)));
         assert_eq!(kept.len(), all.len() - 2);
+    }
+
+    #[test]
+    fn a_limited_voice_channel_shows_n_over_limit_once_someone_is_in() {
+        let snap = serde_json::from_str(include_str!("../../../tests/fixtures/home/cache/snapshot.json")).unwrap();
+        let mut s = AppState::from_snapshot(snap);
+        let lounge = Id(1565443437363200014);
+        assert_eq!(limit_text(&s, lounge), None, "no limit");
+        s.channels.get_mut(&lounge).unwrap().user_limit = Some(5);
+        assert_eq!(limit_text(&s, lounge), None, "empty");
+        s.voice_states.entry(lounge).or_default().insert(Id(7), Default::default());
+        assert_eq!(limit_text(&s, lounge).as_deref(), Some("1/5"));
+        s.channels.get_mut(&lounge).unwrap().user_limit = Some(0);
+        assert_eq!(limit_text(&s, lounge), None, "0 = no limit");
     }
 }

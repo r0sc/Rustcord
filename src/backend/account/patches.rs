@@ -44,6 +44,15 @@ pub struct ChannelPatch {
     pub default_thread_slowmode: Option<u32>,
     /// 0 text / 5 announcement: the announcement switch (servers with the NEWS feature).
     pub kind: Option<u8>,
+    // ----- voice and stage channels
+    /// Bits per second, 8000 up to the boost tier's cap (voice only).
+    pub bitrate: Option<u32>,
+    /// 0 = no limit, up to 99 (voice only).
+    pub user_limit: Option<u32>,
+    /// 1 auto, 2 full 720p (voice only).
+    pub video_quality_mode: Option<u8>,
+    /// `Some(None)` = automatic region.
+    pub rtc_region: Option<Option<String>>,
     // ----- threads and forum posts (the same PATCH on the thread's id)
     /// A locked thread can only be unarchived by moderators.
     pub locked: Option<bool>,
