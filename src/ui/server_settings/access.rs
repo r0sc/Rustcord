@@ -1,18 +1,23 @@
 //! Server settings > Access: how people join (Invite only or Apply to join), the rules new
-//! members agree to and, for Apply to join, the questions applicants answer. The form is read
-//! when the page opens (`CommunityCommand::VerificationGet`); the edits are a draft that the
-//! page's Save sends as one PATCH (`VerificationSave`, Manage Server). Moderators answer the
+//! members agree to and, for Apply to join, the questions applicants answer. The form and the
+//! server profile's `visibility` (1 public, 2 invite only, 3 apply to join; the mode) are read
+//! when the page opens (`VerificationGet`, `ProfileGet`); the edits are a draft that the page's
+//! Save sends (`VerificationSave`, Manage Server): the form only when the rules or questions
+//! were edited, the mode as its own field only when it changed. Moderators answer the
 //! applications on the Applications page. Discoverable is listed but off: listing a server in
 //! Discovery is a later page. The wire format is unconfirmed (api/community/access.rs).
 
 use super::*;
 use crate::api::community::{MAX_CHOICES, MAX_QUESTIONS, MAX_RULES, MAX_TEXT, Question, QuestionKind, VerificationForm, parse_verification_form};
-use crate::backend::{CommunityCommand, Fetch, Reply, VerificationSlot};
+use crate::api::community::Profile;
+use crate::backend::{CommunityCommand, Fetch, ProfileSlot, Reply, VerificationSlot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     InviteOnly,
     Apply,
+    /// Public in Discovery: shown, not offered (listing is a later page).
+    Public,
 }
 
 /// What the page edits.
@@ -28,6 +33,8 @@ pub(super) struct State {
     /// The edits (None = as saved).
     draft: Option<Edit>,
     slot: Option<VerificationSlot>,
+    /// The server profile, for the mode (a failed read falls back to what the form says).
+    profile: Option<ProfileSlot>,
     /// The save on its way.
     save: Option<Reply>,
 }
@@ -54,27 +61,61 @@ pub(super) fn fetch(cx: &mut UiCx<'_>, guild_id: Id) {
     if allowed(cx.state, guild_id).is_err() {
         return;
     }
-    let slot = VerificationSlot::default();
+    let (slot, profile) = (VerificationSlot::default(), ProfileSlot::default());
     if crate::config::offline_mode() {
         *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Fetch::Ready(demo());
-        cx.view.server_settings_ui.access.slot = Some(slot);
-        return;
+        *profile.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Fetch::Ready(Profile { visibility: Some(3), ..Profile::default() });
+    } else {
+        cx.cmd.send(Command::Community(CommunityCommand::VerificationGet { guild_id, slot: slot.clone() }));
+        cx.cmd.send(Command::Community(CommunityCommand::ProfileGet { guild_id, slot: profile.clone() }));
     }
-    cx.view.server_settings_ui.access.slot = Some(slot.clone());
-    cx.cmd.send(Command::Community(CommunityCommand::VerificationGet { guild_id, slot }));
+    let s = &mut cx.view.server_settings_ui.access;
+    (s.slot, s.profile) = (Some(slot), Some(profile));
 }
 
 impl Edit {
-    /// The page as saved: Apply to join when the server says it reviews applications (its
+    /// The page as saved. The mode is the server profile's `visibility`; when the profile could
+    /// not be read it is Apply to join if the server says it reviews applications (its
     /// `MEMBER_VERIFICATION_MANUAL_APPROVAL` feature) or its form asks something.
-    fn saved(form: &VerificationForm, reviews: bool) -> Edit {
-        Edit { mode: if reviews || form.has_questions() { Mode::Apply } else { Mode::InviteOnly }, rules: form.rules.clone(), questions: form.questions.clone() }
+    fn saved(form: &VerificationForm, reviews: bool, visibility: Option<u8>) -> Edit {
+        let mode = match visibility {
+            Some(1) => Mode::Public,
+            Some(2) => Mode::InviteOnly,
+            Some(3) => Mode::Apply,
+            _ if reviews || form.has_questions() => Mode::Apply,
+            _ => Mode::InviteOnly,
+        };
+        Edit { mode, rules: form.rules.clone(), questions: form.questions.clone() }
     }
 
-    /// The form with these edits (what a save sends and what the offline sample becomes).
+    /// The form with these edits (what a save sends and what the offline sample becomes). The
+    /// questions are only editable while applying; otherwise the saved ones stay.
     fn into_form(self, base: &VerificationForm) -> VerificationForm {
-        let questions = if self.mode == Mode::Apply { self.questions } else { Vec::new() };
+        let questions = if self.mode == Mode::Apply { self.questions } else { base.questions.clone() };
         base.with(self.rules, questions)
+    }
+
+    /// What a save sends against the page as saved: the form (only when the rules or questions
+    /// changed) and the new `visibility` (only when the mode changed).
+    fn plan(&self, base: &Edit) -> (bool, Option<u8>) {
+        let visibility = match self.mode {
+            Mode::Apply if self.mode != base.mode => Some(3),
+            Mode::InviteOnly if self.mode != base.mode => Some(2),
+            _ => None,
+        };
+        (self.form_edited(base), visibility)
+    }
+
+    /// Were the rules or the (editable) questions changed?
+    fn form_edited(&self, base: &Edit) -> bool {
+        self.rules != base.rules || (self.mode == Mode::Apply && self.questions != base.questions)
+    }
+}
+
+/// Offline: a slot takes a value as if the server had answered.
+fn put_ready<T>(slot: &Option<std::sync::Arc<std::sync::Mutex<Fetch<T>>>>, v: T) {
+    if let Some(slot) = slot {
+        *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Fetch::Ready(v);
     }
 }
 
@@ -208,6 +249,13 @@ pub(super) fn access(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     // Offline there is no server to say it is a Community: the sample may apply.
     let community = community || crate::config::offline_mode();
     let saved = cx.view.server_settings_ui.access.slot.as_ref().map(|s| s.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone());
+    let profile = cx.view.server_settings_ui.access.profile.as_ref().map(|s| s.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone());
+    // The page waits for the profile too, so the mode does not flip when it arrives.
+    let saved = if matches!(profile, Some(Fetch::Loading)) { Some(Fetch::Loading) } else { saved };
+    let visibility = match profile {
+        Some(Fetch::Ready(p)) => p.visibility,
+        _ => None,
+    };
     let s = &mut cx.view.server_settings_ui.access;
     let mut retry = false;
     let mut problem = None;
@@ -228,7 +276,7 @@ pub(super) fn access(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
             retry = button(ui, &pal, Btn::Secondary, "Try again", true).clicked();
         }
         Some(Fetch::Ready(form)) => {
-            let base = Edit::saved(form, reviews);
+            let base = Edit::saved(form, reviews, visibility);
             let mut cur = s.draft.clone().unwrap_or_else(|| base.clone());
             section(ui, theme, "Who can join");
             ui.add_space(4.0);
@@ -247,7 +295,7 @@ pub(super) fn access(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                 hint(ui, theme, "Apply to join needs a Community server.");
             }
             ui.add_space(8.0);
-            radio_row(ui, &pal, "Discoverable", false, false).on_disabled_hover_text("Discovery listings aren't available in Rustcord yet.");
+            radio_row(ui, &pal, "Discoverable", cur.mode == Mode::Public, false).on_disabled_hover_text("Discovery listings aren't available in Rustcord yet.");
             hint(ui, theme, "Listing the server in Discovery isn't available in Rustcord yet.");
 
             section_count(ui, theme, "Rules", cur.rules.len());
@@ -287,7 +335,7 @@ pub(super) fn access(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                 }
             } else if !base.questions.is_empty() {
                 ui.add_space(12.0);
-                hint(ui, theme, "Saving with Invite only removes the questions applicants answered.");
+                hint(ui, theme, "The questions applicants answer stay saved for when you switch back to Apply to join.");
             }
             problem = cur.clone().into_form(form).problem(cur.mode == Mode::Apply);
             dirty = cur != base;
@@ -299,6 +347,11 @@ pub(super) fn access(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         Some(true) => {
             let op = op(guild_id);
             let edit = cx.view.server_settings_ui.access.draft.clone();
+            let reviews = cx.state.guild(guild_id).is_some_and(|g| g.features.iter().any(|f| f == "MEMBER_VERIFICATION_MANUAL_APPROVAL"));
+            let visibility = match cx.view.server_settings_ui.access.profile.as_ref().map(|s| s.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()) {
+                Some(Fetch::Ready(p)) => p.visibility,
+                _ => None,
+            };
             let base = match cx.view.server_settings_ui.access.slot.as_ref().map(|s| s.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()) {
                 Some(Fetch::Ready(f)) => Some(f),
                 _ => None,
@@ -308,17 +361,20 @@ pub(super) fn access(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
             {
                 cx.view.server_settings_ui.op = Some(op);
                 let apply = edit.mode == Mode::Apply;
+                let (send_form, mode) = edit.plan(&Edit::saved(&base, reviews, visibility));
                 let form = edit.into_form(&base);
                 if crate::config::offline_mode() {
                     // No backend offline: the sample takes the edits.
-                    if let Some(slot) = &cx.view.server_settings_ui.access.slot {
-                        *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Fetch::Ready(form);
+                    let s = &cx.view.server_settings_ui.access;
+                    put_ready(&s.slot, form);
+                    if let Some(v) = mode {
+                        put_ready(&s.profile, Profile { visibility: Some(v), ..Profile::default() });
                     }
                     cx.state.account.ops.insert(op, OpState::Done(None));
                 } else {
                     let reply = Reply::default();
                     cx.view.server_settings_ui.access.save = Some(reply.clone());
-                    cx.cmd.send(Command::Community(CommunityCommand::VerificationSave { guild_id, form: Box::new(form), apply, reply }));
+                    cx.cmd.send(Command::Community(CommunityCommand::VerificationSave { guild_id, form: send_form.then(|| Box::new(form)), apply, visibility: mode, reply }));
                 }
             }
         }
@@ -341,19 +397,37 @@ mod tests {
     fn the_mode_comes_from_the_server_or_its_questions() {
         let with = demo();
         let rules_only = demo().with(demo().rules, Vec::new());
-        assert_eq!(Edit::saved(&with, false).mode, Mode::Apply, "questions mean applying");
-        assert_eq!(Edit::saved(&rules_only, false).mode, Mode::InviteOnly);
-        assert_eq!(Edit::saved(&rules_only, true).mode, Mode::Apply, "the server says it reviews");
+        assert_eq!(Edit::saved(&with, false, None).mode, Mode::Apply, "questions mean applying");
+        assert_eq!(Edit::saved(&rules_only, false, None).mode, Mode::InviteOnly);
+        assert_eq!(Edit::saved(&rules_only, true, None).mode, Mode::Apply, "the server says it reviews");
+        // The profile's visibility wins over both.
+        assert_eq!(Edit::saved(&with, true, Some(2)).mode, Mode::InviteOnly);
+        assert_eq!(Edit::saved(&rules_only, false, Some(3)).mode, Mode::Apply);
+        assert_eq!(Edit::saved(&rules_only, false, Some(1)).mode, Mode::Public);
     }
 
     #[test]
-    fn invite_only_drops_the_questions_from_the_form() {
+    fn invite_only_keeps_the_questions_and_sends_only_the_mode() {
         let f = demo();
-        let mut e = Edit::saved(&f, false);
+        let base = Edit::saved(&f, false, Some(3));
+        let mut e = base.clone();
         assert_eq!(e.clone().into_form(&f), f, "untouched = the same form");
+        assert_eq!(e.plan(&base), (false, None), "nothing changed, nothing sent");
         e.mode = Mode::InviteOnly;
-        let out = e.into_form(&f);
-        assert!(out.questions.is_empty() && out.rules == f.rules);
+        assert_eq!(e.clone().into_form(&f), f, "the questions stay");
+        assert_eq!(e.plan(&base), (false, Some(2)), "only the mode goes out, not the form");
+        // Questions edited while hidden do not leak into a save.
+        e.questions.clear();
+        assert_eq!(e.clone().into_form(&f).questions, f.questions);
+        assert_eq!(e.plan(&base), (false, Some(2)));
+        // Rules edited: the form goes, with the questions as saved.
+        e.rules.push("New".into());
+        assert_eq!(e.plan(&base), (true, Some(2)));
+        // Back to applying with a new question: both go.
+        let mut a = Edit::saved(&f, false, Some(2));
+        a.mode = Mode::Apply;
+        a.questions.push(Question::new(QuestionKind::Short));
+        assert_eq!(a.plan(&Edit::saved(&f, false, Some(2))), (true, Some(3)));
     }
 
     #[test]

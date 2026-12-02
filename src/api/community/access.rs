@@ -165,8 +165,8 @@ impl Form {
         None
     }
 
-    /// The PATCH body. Applicant questions are sent only when the server reviews applications
-    /// (`apply`); `enabled` is on when there is anything to show a new member.
+    /// The PATCH body. `enabled` is on when the server reviews applications (`apply`) or there
+    /// are rules to show a new member.
     pub fn body(&self, apply: bool) -> Value {
         let mut fields: Vec<Value> = Vec::new();
         if !self.rules.is_empty() {
@@ -177,19 +177,18 @@ impl Form {
             t.insert("required".into(), true.into());
             fields.push(Value::Object(t));
         }
-        if apply {
-            for q in &self.questions {
-                let mut m = q.raw.clone().unwrap_or_default();
-                m.insert("field_type".into(), q.kind.wire().into());
-                m.insert("label".into(), q.label.trim().into());
-                m.insert("required".into(), q.required.into());
-                if q.kind == Kind::Choice {
-                    m.insert("choices".into(), json!(q.choices.iter().map(|c| c.trim()).collect::<Vec<_>>()));
-                } else {
-                    m.remove("choices");
-                }
-                fields.push(Value::Object(m));
+        // The questions always go back as they are: saving Invite only keeps them for later.
+        for q in &self.questions {
+            let mut m = q.raw.clone().unwrap_or_default();
+            m.insert("field_type".into(), q.kind.wire().into());
+            m.insert("label".into(), q.label.trim().into());
+            m.insert("required".into(), q.required.into());
+            if q.kind == Kind::Choice {
+                m.insert("choices".into(), json!(q.choices.iter().map(|c| c.trim()).collect::<Vec<_>>()));
+            } else {
+                m.remove("choices");
             }
+            fields.push(Value::Object(m));
         }
         fields.extend(self.other.iter().cloned());
         let mut body = json!({ "enabled": apply || !self.rules.is_empty(), "form_fields": fields });
@@ -222,6 +221,19 @@ impl ApiClient {
         }
         let url = Self::url(&["guilds", &guild_id.to_string(), "member-verification"]);
         self.admin(Method::PATCH, url, Some(form.body(apply)), &[]).await.map(drop)
+    }
+
+    /// One click on Save: the form only when the rules or questions were edited (a mode change
+    /// alone must not rewrite them), then who may join as its own field of the server profile.
+    // UNCONFIRMED: `visibility` on `PATCH /guilds/{g}/profile` (live-only).
+    pub async fn save_access(&self, guild_id: Id, form: Option<&Form>, apply: bool, visibility: Option<u8>) -> Result<(), ApiError> {
+        if let Some(f) = form {
+            self.save_verification_form(guild_id, f, apply).await?;
+        }
+        match visibility {
+            Some(v) => self.save_profile(guild_id, &ProfilePatch { visibility: Some(v), ..ProfilePatch::default() }).await,
+            None => Ok(()),
+        }
     }
 }
 
@@ -269,10 +281,10 @@ mod tests {
     }
 
     #[test]
-    fn invite_only_drops_the_questions_and_keeps_the_rules() {
+    fn invite_only_keeps_the_questions_and_the_rules() {
         let b = parse_form(&sample()).body(false);
         let kinds: Vec<&str> = b["form_fields"].as_array().unwrap().iter().filter_map(|f| f["field_type"].as_str()).collect();
-        assert_eq!(kinds, ["TERMS", "SOMETHING_NEW"]);
+        assert_eq!(kinds, ["TERMS", "TEXT_INPUT", "MULTIPLE_CHOICE", "SOMETHING_NEW"]);
         assert_eq!(b["enabled"], true, "the rules still need agreeing to");
         let none = Form::default().body(false);
         assert_eq!((none["enabled"].clone(), none["form_fields"].clone()), (json!(false), json!([])));

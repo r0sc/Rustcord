@@ -68,6 +68,8 @@ pub struct Profile {
     pub badge_color_primary: Option<String>,
     pub badge_color_secondary: Option<String>,
     pub badge_hash: Option<String>,
+    /// Who may join: 1 public, 2 invite only, 3 apply to join (None = not sent).
+    pub visibility: Option<u8>,
 }
 
 /// The fields of a save: None = unchanged.
@@ -80,6 +82,8 @@ pub struct ProfilePatch {
     pub tag: Option<String>,
     pub badge_color_primary: Option<String>,
     pub badge_color_secondary: Option<String>,
+    /// Who may join (2 invite only, 3 apply to join), the Access page's mode.
+    pub visibility: Option<u8>,
 }
 
 impl ProfilePatch {
@@ -129,6 +133,9 @@ impl ProfilePatch {
             if let Some(v) = v {
                 m.insert(key.into(), json!(v.trim()));
             }
+        }
+        if let Some(v) = self.visibility {
+            m.insert("visibility".into(), json!(v));
         }
         if let Some(t) = &self.traits {
             let list: Vec<Value> = t
@@ -235,6 +242,14 @@ mod tests {
         let b = patch.body();
         assert_eq!((b["tag"].as_str(), b["badge_color_primary"].as_str()), (Some("CRAB"), Some("#32a070")));
         assert_eq!(b.as_object().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_join_mode_is_its_own_field() {
+        let p: Profile = serde_json::from_str(r#"{"visibility":3}"#).unwrap();
+        assert_eq!(p.visibility, Some(3));
+        let b = ProfilePatch { visibility: Some(2), ..ProfilePatch::default() }.body();
+        assert_eq!(b, json!({ "visibility": 2 }));
     }
 
     #[test]
