@@ -34,10 +34,10 @@ pub(super) struct Pip {
 }
 
 impl Pip {
-    /// The stream key it keeps watched while the call view is closed.
+    /// The stream key it keeps watched while the call view is closed (not after the x).
     pub(super) fn stream(&self) -> Option<&str> {
         match &self.key {
-            Some(VideoKey::Stream(k)) => Some(k),
+            Some(VideoKey::Stream(k)) if !self.closed => Some(k),
             _ => None,
         }
     }
@@ -143,7 +143,10 @@ pub(in crate::ui) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             // Hover: the picture dims and says what a click does; the x appears.
             p.rect_filled(rect, 8, Color32::from_black_alpha(90));
             let say = p.layout_no_wrap("Back to call".into(), FontId::proportional(pal.ui()), FG);
-            p.galley(rect.center() - say.size() / 2.0 + vec2(10.0, 0.0), say.clone(), FG);
+            // On the same dark pill as the name, so the text reads over a light frame.
+            let at = rect.center() - say.size() / 2.0 + vec2(10.0, 0.0);
+            p.rect_filled(Rect::from_min_max(pos2(at.x - 34.0, at.y - 6.0), pos2(at.x + say.size().x + 10.0, at.y + say.size().y + 6.0)), 6, Color32::from_black_alpha(160));
+            p.galley(at, say.clone(), FG);
             icons::paint(p, icons::Icon::Expand, Rect::from_center_size(rect.center() - vec2(say.size().x / 2.0 + 2.0, 0.0), Vec2::splat(18.0)), FG, Color32::TRANSPARENT);
             p.circle_filled(x.center(), CLOSE / 2.0, if xr.hovered() { Color32::from_black_alpha(220) } else { Color32::from_black_alpha(150) });
             icons::paint(p, icons::Icon::Close, Rect::from_center_size(x.center(), Vec2::splat(14.0)), FG, Color32::TRANSPARENT);
@@ -205,6 +208,13 @@ mod tests {
         p.track(false, true, &set(&[]), Some(Id(1)), |_| true);
         assert_eq!(p.key(), Some(&cam), "kept while the call view is closed");
         assert!(p.closed);
+        let st = VideoKey::Stream("guild:5:6:7".into());
+        p.demo(st.clone());
+        assert_eq!(p.stream(), None, "after the x the stream is no longer watched");
+        p.closed = false;
+        assert_eq!(p.stream(), Some("guild:5:6:7"));
+        p.demo(cam.clone());
+        p.closed = true;
         p.track(true, true, &set(std::slice::from_ref(&cam)), Some(Id(1)), |_| true);
         assert!(!p.closed, "the call view opening brings it back");
         p.track(false, true, &set(&[]), Some(Id(1)), |_| false);
