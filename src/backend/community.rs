@@ -100,6 +100,11 @@ pub enum CommunityCommand {
     /// Pause or resume invites and DMs between members (a click on a Security actions button);
     /// both pauses go out so the one not clicked keeps its end. `reply` says how it ended.
     Incident { guild_id: Id, invites: Pause, dms: Pause, reply: Reply },
+    /// Raid alerts on or off (a click on the switch): `features` is the server's own list, which
+    /// goes back with the one entry changed.
+    RaidAlerts { guild_id: Id, on: bool, features: Vec<String>, reply: Reply },
+    /// Where the raid alerts go (a pick in the menu); None = nowhere.
+    AlertsChannel { guild_id: Id, channel_id: Option<Id>, reply: Reply },
     /// One stage action in a stage channel (a click on the stage page or a member's menu).
     Stage { guild_id: Id, channel_id: Id, action: StageAction },
 }
@@ -201,6 +206,22 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
             EventChange::End => rest(session, sink, move |api| async move { api.set_event_status(guild_id, event_id, event_status::COMPLETED).await }, failed("Could not end the event")),
             EventChange::Cancel => rest(session, sink, move |api| async move { api.cancel_event(guild_id, event_id).await }, failed("Could not cancel the event")),
         },
+        C::RaidAlerts { guild_id, on, features, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.raid_alerts(guild_id, &features, on).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r));
+                wake.wake();
+                None
+            });
+        }
+        C::AlertsChannel { guild_id, channel_id, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.alerts_channel(guild_id, channel_id).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r));
+                wake.wake();
+                None
+            });
+        }
         C::Stage { guild_id, channel_id, action } => stage::run(session, sink, guild_id, channel_id, action),
         C::Incident { guild_id, invites, dms, reply } => {
             let wake = sink.clone();
@@ -357,7 +378,7 @@ impl CommunityCommand {
                 ok(have & perm::MANAGE_CHANNELS != 0, CHANNELS)
             }
             C::ModView { guild_id, .. } => can_mod_view(s, *guild_id),
-            C::Incident { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::MANAGE_GUILD != 0, MANAGE_SERVER),
+            C::Incident { guild_id, .. } | C::RaidAlerts { guild_id, .. } | C::AlertsChannel { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::MANAGE_GUILD != 0, MANAGE_SERVER),
             C::SaveEvent { guild_id, old, .. } => events::can_save(s, *guild_id, old.as_ref().map(|e| e.id)),
             C::ChangeEvent { guild_id, event_id, .. } => events::can_save(s, *guild_id, Some(*event_id)),
             C::Stage { channel_id, action, .. } => action.check(s, *channel_id),

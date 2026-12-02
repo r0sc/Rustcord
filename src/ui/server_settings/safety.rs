@@ -5,7 +5,8 @@
 //! `GET /guilds/{g}` (`incidents_data`), which also says until when a pause lasts.
 
 use super::*;
-use crate::api::community::Pause;
+use super::overview::{channel_combo, channels_of};
+use crate::api::community::{Pause, RAID_ALERTS_OFF};
 use crate::backend::{CommunityCommand, Reply};
 use crate::model::Incidents;
 use chrono::{DateTime, Utc};
@@ -29,6 +30,15 @@ pub(super) struct State {
     failed: Option<String>,
     /// Offline only: the sample after clicks (no backend answers).
     demo: Option<Incidents>,
+    /// Offline only: the raid alerts switch and channel after clicks.
+    demo_raid: Option<(bool, Option<Id>)>,
+}
+
+/// What the page needs of the server's settings.
+struct Snapshot {
+    incidents: Incidents,
+    features: Vec<String>,
+    alerts_channel: Option<Id>,
 }
 
 /// The pauses to send when `row` is clicked: it becomes `change` (None = ended), the other row
@@ -104,6 +114,17 @@ fn pause_row(ui: &mut egui::Ui, pal: &Pal, row: Row, (label, tip): (&str, &str),
     out
 }
 
+/// A click on the raid protection rows.
+enum Change {
+    Raid(bool),
+    Channel(Option<Id>),
+}
+
+/// Raid alerts are on unless the server lists the feature that turns them off.
+fn raid_alerts_on(features: &[String]) -> bool {
+    !features.iter().any(|f| f == RAID_ALERTS_OFF)
+}
+
 /// One alert line: what Discord saw and when.
 fn alert_line(ui: &mut egui::Ui, pal: &Pal, what: &str, at: Option<&str>) {
     let (text, color) = match at {
@@ -130,11 +151,19 @@ pub(super) fn actions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     let state = &*cx.state;
     let can = CommunityCommand::Incident { guild_id, invites: Pause::Off, dms: Pause::Off, reply: Reply::default() }.check(state).is_ok();
     let known = match &state.account.guild_config {
-        Some((g, Some(Ok(cfg)))) if *g == guild_id => Some(cfg.incidents_data.clone().unwrap_or_default()),
+        Some((g, Some(Ok(cfg)))) if *g == guild_id => Some(Snapshot { incidents: cfg.incidents_data.clone().unwrap_or_default(), features: cfg.features.clone(), alerts_channel: cfg.safety_alerts_channel_id }),
         _ => None,
     };
+    let channels = channels_of(state, guild_id, &[crate::model::channel_type::GUILD_TEXT, crate::model::channel_type::GUILD_ANNOUNCEMENT]);
     let s = &mut cx.view.server_settings_ui.safety;
-    let Some(cur) = (if offline { Some(s.demo.clone().unwrap_or_else(|| demo(now))) } else { known }) else { return };
+    let snap = if offline {
+        let (off, channel) = s.demo_raid.unwrap_or((false, channels.first().map(|c| c.0)));
+        let features = if off { vec![RAID_ALERTS_OFF.to_owned()] } else { Vec::new() };
+        Some(Snapshot { incidents: s.demo.clone().unwrap_or_else(|| demo(now)), features, alerts_channel: channel })
+    } else {
+        known
+    };
+    let Some(Snapshot { incidents: cur, features, alerts_channel }) = snap else { return };
     let busy = s.pending.is_some();
     let rows = [
         (Row::Invites, "Pause invites", "Nobody can join through an invite while it's paused.", cur.invites_disabled_until.as_deref()),
@@ -153,12 +182,44 @@ pub(super) fn actions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     if let Some(why) = &s.failed {
         error_text(ui, theme, why);
     }
+    section(ui, theme, "Raid protection");
+    let raid_on = raid_alerts_on(&features);
+    let mut change = None;
+    ui.add_enabled_ui(can && !busy, |ui| {
+        if let Some(on) = switch_row(ui, &pal, "Raid alerts", "When Discord suspects a join raid, it posts an alert in the channel below.", raid_on, can && !busy) {
+            change = Some(Change::Raid(on));
+        }
+    });
+    field_label(ui, theme, "Alerts channel");
+    if let Some(c) = channel_combo(ui, "rc_alerts_channel", alerts_channel, &channels, "No channel", can && !busy && raid_on) {
+        change = Some(Change::Channel(c));
+    }
+    if !raid_on {
+        hint(ui, theme, "Turn raid alerts on to choose a channel.");
+    }
     section(ui, theme, "Activity alerts");
     hint(ui, theme, "Discord tells moderators when it sees a join raid or a burst of DM spam.");
     ui.add_space(4.0);
     alert_line(ui, &pal, "Last raid alert", cur.raid_detected_at.as_deref());
     alert_line(ui, &pal, "Last DM spam alert", cur.dm_spam_detected_at.as_deref());
     ui.add_space(24.0);
+    if let Some(change) = change {
+        let reply = Reply::default();
+        match change {
+            Change::Raid(on) if offline => s.demo_raid = Some((!on, alerts_channel)),
+            Change::Channel(c) if offline => s.demo_raid = Some((!raid_on, c)),
+            Change::Raid(on) => {
+                s.pending = Some(reply.clone());
+                s.failed = None;
+                cx.cmd.send(Command::Community(CommunityCommand::RaidAlerts { guild_id, on, features, reply }));
+            }
+            Change::Channel(channel_id) => {
+                s.pending = Some(reply.clone());
+                s.failed = None;
+                cx.cmd.send(Command::Community(CommunityCommand::AlertsChannel { guild_id, channel_id, reply }));
+            }
+        }
+    }
     if let Some((row, change)) = click {
         if offline {
             s.demo = Some(demo_after(now, &cur, row, change));
@@ -200,8 +261,19 @@ mod tests {
     }
 
     #[test]
-    fn only_managers_may_pause() {
-        let c = CommunityCommand::Incident { guild_id: Id(1), invites: Pause::Off, dms: Pause::Off, reply: Reply::default() };
-        assert!(c.check(&AppState::default()).is_err());
+    fn only_managers_may_pause_or_change_the_raid_alerts() {
+        let g = Id(1);
+        let all = [
+            CommunityCommand::Incident { guild_id: g, invites: Pause::Off, dms: Pause::Off, reply: Reply::default() },
+            CommunityCommand::RaidAlerts { guild_id: g, on: true, features: Vec::new(), reply: Reply::default() },
+            CommunityCommand::AlertsChannel { guild_id: g, channel_id: None, reply: Reply::default() },
+        ];
+        assert!(all.iter().all(|c| c.check(&AppState::default()).is_err()));
+    }
+
+    #[test]
+    fn raid_alerts_are_on_until_the_server_lists_the_off_feature() {
+        assert!(raid_alerts_on(&["COMMUNITY".to_owned()]));
+        assert!(!raid_alerts_on(&["COMMUNITY".to_owned(), RAID_ALERTS_OFF.to_owned()]));
     }
 }

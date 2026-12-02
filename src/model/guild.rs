@@ -174,6 +174,8 @@ pub struct GuildConfig {
     pub features: Vec<String>,
     /// Paused invites and DMs and the alerts of a raid or DM spam (moderators only get it).
     pub incidents_data: Option<Incidents>,
+    /// The channel Discord's raid alerts go to.
+    pub safety_alerts_channel_id: Option<Id>,
 }
 
 /// `incidents_data` of a guild: when each pause ends and when Discord last saw a raid or DM
