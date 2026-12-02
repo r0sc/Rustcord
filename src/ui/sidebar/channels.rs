@@ -1,5 +1,6 @@
 use super::*;
 
+mod boost;
 pub(super) mod events;
 mod pills;
 pub(super) mod reorder;
@@ -151,6 +152,7 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     if cx.view.hide_muted.contains(&guild_id) {
         drop_muted(cx.state, &mut items);
     }
+    boost::bar(ui, cx, guild_id);
     events::entry(ui, cx, guild_id);
     rows::guide_entry(ui, cx, guild_id);
     rows::onboarding_entry(ui, cx, guild_id);

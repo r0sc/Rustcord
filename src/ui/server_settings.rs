@@ -1,6 +1,6 @@
 //! Server settings (FEATURES_NOTES §3.3-§3.8, layout §4.9): a full-screen layer while
 //! `ViewState::server_settings` is `Some((guild, page))`, drawn by `main_layout` in the chat's
-//! place. Nav (shared chrome: `settings_layer`, `nav_item`): the server name, then Overview
+//! place. Nav (shared chrome: `settings_layer`, `nav_item`): the server name, then Overview, Server boost (open to every member: level, count, perks),
 //! (name, icon, default notifications: `UpdateGuild`), Roles (list with drag reorder:
 //! `ReorderRoles`; Create Role; `Page::Role` edits name / colour / hoist / mentionable /
 //! permissions: `UpdateRole`, `DeleteRole`), Emoji (`UploadEmoji` with an `rfd` picker,
@@ -40,6 +40,8 @@ use std::path::PathBuf;
 pub enum Page {
     #[default]
     Overview,
+    /// Boost level, count and perks: open to every member.
+    Boost,
     Roles,
     Emoji,
     Stickers,
@@ -70,7 +72,7 @@ pub enum Page {
 
 impl Page {
     /// Nav groups: the server's own pages, then User Management.
-    const SERVER: [Page; 7] = [Page::Overview, Page::Roles, Page::Emoji, Page::Stickers, Page::Soundboard, Page::Widget, Page::Template];
+    const SERVER: [Page; 8] = [Page::Overview, Page::Boost, Page::Roles, Page::Emoji, Page::Stickers, Page::Soundboard, Page::Widget, Page::Template];
     const PEOPLE: [Page; 4] = [Page::Members, Page::Applications, Page::Invites, Page::Bans];
     const MODERATION: [Page; 2] = [Page::Safety, Page::AutoMod];
     const APPS: [Page; 2] = [Page::Integrations, Page::Webhooks];
@@ -78,6 +80,7 @@ impl Page {
     pub fn title(self) -> &'static str {
         match self {
             Page::Overview | Page::Channel(_) => "Overview",
+            Page::Boost => "Server boost",
             Page::Roles | Page::Role(_) => "Roles",
             Page::Emoji => "Emoji",
             Page::Stickers => "Stickers",
@@ -99,6 +102,7 @@ impl Page {
     fn icon(self) -> Icon {
         match self {
             Page::Overview | Page::Channel(_) => Icon::Gear,
+            Page::Boost => Icon::Boost,
             Page::Roles | Page::Role(_) => Icon::Shield,
             Page::Emoji => Icon::Smile,
             Page::Stickers => Icon::Star,
@@ -116,12 +120,12 @@ impl Page {
         }
     }
 
-    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, roles, emoji, stickers, soundboard, widget, template, integrations, webhooks, members, applications, invites, bans, safety, automod,
+    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, boost, roles, emoji, stickers, soundboard, widget, template, integrations, webhooks, members, applications, invites, bans, safety, automod,
     /// `role-<id>` (Edit Role), `channel-<id>` (Edit Channel).
     pub fn from_name(name: &str) -> Option<Page> {
         let id = |prefix: &str| name.strip_prefix(prefix)?.parse().ok().map(Id);
         (Page::SERVER.into_iter().chain(Page::APPS).chain(Page::PEOPLE).chain(Page::MODERATION))
-            .find(|p| p.title().eq_ignore_ascii_case(name) || (*p == Page::Safety && name.eq_ignore_ascii_case("safety")) || (*p == Page::Template && name.eq_ignore_ascii_case("template")))
+            .find(|p| p.title().eq_ignore_ascii_case(name) || (*p == Page::Safety && name.eq_ignore_ascii_case("safety")) || (*p == Page::Boost && name.eq_ignore_ascii_case("boost")) || (*p == Page::Template && name.eq_ignore_ascii_case("template")))
             .or_else(|| id("role-").map(Page::Role))
             .or_else(|| id("channel-").map(Page::Channel))
     }
@@ -131,6 +135,7 @@ impl Page {
         let ok = |cmd: AccountCommand| state.account_check(&cmd).is_ok();
         match self {
             Page::Overview | Page::Safety => ok(AccountCommand::UpdateGuild { guild_id, patch: GuildPatch::default() }),
+            Page::Boost => state.guild(guild_id).is_some(),
             Page::Roles | Page::Role(_) => ok(AccountCommand::CreateRole { guild_id, role: RolePatch::default() }),
             Page::Emoji => ok(AccountCommand::UploadEmoji { guild_id, name: String::new(), path: PathBuf::new() }),
             Page::Stickers => ok(AccountCommand::UploadSticker { guild_id, name: String::new(), description: String::new(), tags: String::new(), path: PathBuf::new() }),
@@ -151,7 +156,8 @@ impl Page {
 
 /// The first server page I may use: what "Server Settings" opens (None = no such item).
 pub fn first_page(state: &AppState, guild_id: Id) -> Option<Page> {
-    Page::SERVER.into_iter().chain(Page::APPS).chain(Page::PEOPLE).chain(Page::MODERATION).find(|p| p.allowed(state, guild_id))
+    // Server boost is open to everyone: it alone is no reason to offer "Server Settings".
+    Page::SERVER.into_iter().filter(|p| *p != Page::Boost).chain(Page::APPS).chain(Page::PEOPLE).chain(Page::MODERATION).find(|p| p.allowed(state, guild_id))
 }
 
 /// Drafts of the server settings forms (in `ViewState::server_settings_ui`); a page change
@@ -407,6 +413,11 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
     };
     cx.view.server_settings = Some((guild_id, page));
     enter(cx, guild_id, page);
+    if let Some((g, Some(Ok(cfg)))) = &cx.state.account.guild_config
+        && *g == guild_id
+    {
+        boost::note_bar(guild_id, cfg.premium_progress_bar_enabled);
+    }
     // An answer that landed after the page was left must not keep the webhook tokens.
     if page != Page::Webhooks {
         webhooks::forget(&mut cx.state.account.extras);
@@ -462,6 +473,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
         |ui, cx| match page {
             Page::Overview => overview(ui, cx, guild_id),
             Page::Safety => safety(ui, cx, guild_id),
+            Page::Boost => boost::boost(ui, cx, guild_id),
             Page::Roles => roles(ui, cx, guild_id),
             Page::Role(r) => role_editor(ui, cx, guild_id, r),
             Page::Emoji => emoji(ui, cx, guild_id),
@@ -667,6 +679,7 @@ fn role_color(r: &GuildRole, pal: &Pal) -> Color32 {
 }
 
 mod automod;
+mod boost;
 mod channel;
 mod integrations;
 mod members;
@@ -678,6 +691,7 @@ mod template;
 mod webhooks;
 mod widget;
 
+pub(in crate::ui) use boost::{bar_shown, progress};
 pub(in crate::ui) use channel::SLOWMODE;
 use channel::{channel_overview, channel_permissions};
 use members::{bans, invites, members};
