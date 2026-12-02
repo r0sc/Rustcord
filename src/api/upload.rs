@@ -82,14 +82,20 @@ pub async fn send_with_files(
     };
     let mut body = send_body(channel_id, content, nonce, reply);
     body["attachments"] = attachments_json(&files, &slots);
-    let url = ApiClient::url(&["channels", &channel_id.to_string(), "messages"]);
-    match api.send_json(Method::POST, url, Some(body)).await {
+    match api.send_json(Method::POST, message_url(channel_id), Some(body)).await {
         Ok(m) => Ok(Some(m)),
         Err(e) => {
             delete_uploads(api, &started).await;
             Err(readable(e))
         }
     }
+}
+
+/// `POST /channels/{c}/messages`, the last step. It goes through `send_json`, so a captcha Discord
+/// asks for (400 with `captcha_key`) shows the user's captcha prompt like a plain send's and the
+/// request goes out once more with the answer; the uploads are deleted when it is given up.
+fn message_url(channel_id: Id) -> Url {
+    ApiClient::url(&["channels", &channel_id.to_string(), "messages"])
 }
 
 /// An app's popup form: its upload fields' files (if any) go to storage first and are named in
@@ -305,6 +311,14 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::sync::Arc;
+
+    #[test]
+    fn the_message_step_of_a_send_with_files_may_ask_a_captcha_but_the_upload_steps_do_not() {
+        let body = br#"{"captcha_key":["captcha-required"],"captcha_sitekey":"10000000-ffff-ffff-ffff-000000000001","captcha_service":"hcaptcha","captcha_rqtoken":"rq"}"#;
+        assert!(super::super::captcha_asked(&Method::POST, &message_url(Id(5)), 400, body).is_some(), "the same route a plain send uses");
+        let slots = ApiClient::url(&["channels", "5", "attachments"]);
+        assert!(super::super::captcha_asked(&Method::POST, &slots, 400, body).is_none(), "asking for upload slots is not a send");
+    }
 
     fn file(name: &str, spoiler: bool, description: Option<&str>) -> UploadFile {
         UploadFile {
