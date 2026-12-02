@@ -75,13 +75,41 @@ pub(super) fn is_stop(id: egui::Id) -> bool {
 /// Whether Up/Down and the letters may be taken: nothing has focus but the list's own Tab stop
 /// (not the composer, not a button), no popup, modal, confirmation, inline edit or lightbox is up.
 fn free(ctx: &egui::Context, cx: &UiCx<'_>, memo: &Memo) -> bool {
-    ctx.memory(|m| m.focused().is_none_or(is_stop) && m.top_modal_layer().is_none()) && !egui::Popup::is_any_open(ctx)
+    ctx.memory(|m| m.focused().is_none_or(is_stop)) && calm(ctx, cx, memo)
+}
+
+/// `free` without the focus rule: no modal, popup, menu, picker, inline edit, confirmation or lightbox.
+fn calm(ctx: &egui::Context, cx: &UiCx<'_>, memo: &Memo) -> bool {
+    ctx.memory(|m| m.top_modal_layer().is_none()) && !egui::Popup::is_any_open(ctx)
         && memo.menu.is_none()
         && memo.picker.is_none()
         && cx.view.editing.is_none()
         && cx.view.confirm_delete.is_none()
         && cx.view.media_ui.items.is_empty()
         && !ctx.input(|i| i.pointer.any_down())
+}
+
+/// How far Page Up / Page Down scroll: a screen less a few lines, at least 80 points.
+fn page_step(view_h: f32) -> f32 {
+    (view_h * 0.9).max(80.0)
+}
+
+/// Page Up / Page Down scroll the list a page, from the message box too (Discord does); in any other
+/// text field the keys stay the field's. Taken before the box sees them.
+fn page(ui: &egui::Ui, cx: &UiCx<'_>, lc: &Lcx, memo: &Memo) {
+    let ctx = ui.ctx();
+    let composer = crate::ui::tabs::composer_id(ctx, lc.ch);
+    if !ctx.memory(|m| m.focused().is_none_or(|f| is_stop(f) || Some(f) == composer)) || !calm(ctx, cx, memo) {
+        return;
+    }
+    let (up, down) = ctx.input_mut(|i| (i.consume_key(egui::Modifiers::NONE, egui::Key::PageUp), i.consume_key(egui::Modifiers::NONE, egui::Key::PageDown)));
+    let step = page_step(if memo.view_h > 0.0 { memo.view_h } else { ui.clip_rect().height() });
+    // A positive delta moves the content down: towards older messages.
+    match (up, down) {
+        (true, false) => ui.scroll_with_delta(egui::vec2(0.0, step)),
+        (false, true) => ui.scroll_with_delta(egui::vec2(0.0, -step)),
+        _ => {}
+    }
 }
 
 /// The messages the mode can land on: shown rows, not folded (blocked, hidden words).
@@ -123,6 +151,9 @@ pub(super) fn handle(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo
         Some(o) => o == lc.panel,
         None => pointer_over || !lc.panel,
     };
+    if mine && cx.state.selected_channel.is_some() {
+        page(ui, cx, lc, memo);
+    }
     if !mine || !free(ctx, cx, memo) || cx.state.selected_channel.is_none() {
         return false;
     }
@@ -247,6 +278,12 @@ fn act_on(ctx: &egui::Context, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, id:
 mod tests {
     use super::*;
     use egui::{Key, Modifiers as M};
+
+    #[test]
+    fn a_page_is_most_of_the_screen_and_never_tiny() {
+        assert_eq!(page_step(1000.0), 900.0);
+        assert_eq!(page_step(40.0), 80.0);
+    }
 
     const ALL: Facts = Facts { reply: true, edit: true, quote: true, pin: true, delete: true, react: true };
 

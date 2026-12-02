@@ -60,7 +60,7 @@ fn fresh(ctx: &egui::Context, k: &egui::KeyboardShortcut) -> bool {
     })
 }
 
-const KEYS: [Bind; 12] = [
+const KEYS: [Bind; 14] = [
     Bind::QuickSwitcher,
     Bind::Shortcuts,
     Bind::OpenSettings,
@@ -73,10 +73,13 @@ const KEYS: [Bind; 12] = [
     Bind::NextServer,
     Bind::MarkServerRead,
     Bind::FocusMode,
+    Bind::MemberList,
+    Bind::LastServer,
 ];
 
 /// The switcher's and the navigation shortcuts (called from `user_settings::app::global_keys`, main screen only).
 pub(super) fn keys(ctx: &egui::Context, cx: &mut UiCx<'_>) {
+    track_server(ctx, cx.state.selected_guild);
     let open = cx.view.modal == Some(Modal::QuickSwitcher);
     if cx.view.chat_hidden() || cx.view.editing.is_some() || messages::overlay_open(ctx, cx) || (cx.view.dialog_open() && !open) {
         return;
@@ -86,7 +89,7 @@ pub(super) fn keys(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     binds.sort_by_key(|(_, k)| std::cmp::Reverse(u8::from(k.modifiers.command || k.modifiers.ctrl) + u8::from(k.modifiers.alt) + u8::from(k.modifiers.shift)));
     for (b, k) in binds {
         // While the switcher is open only its own key (close) counts; Alt+Down etc. reach its list as Down.
-        if (open && b != Bind::QuickSwitcher) || !fresh(ctx, &k) {
+        if (open && b != Bind::QuickSwitcher) || (b == Bind::MemberList && text_keeps_it(ctx, cx.state.selected_channel)) || !fresh(ctx, &k) {
             continue;
         }
         act(ctx, cx, b, open);
@@ -124,6 +127,17 @@ fn act(ctx: &egui::Context, cx: &mut UiCx<'_>, b: Bind, open: bool) {
                 super::server_menu::mark_server_read(cx, g);
             }
         }
+        Bind::MemberList if !super::members::available(cx.state) => cx.view.toast("This chat has no member list", false),
+        Bind::MemberList => {
+            cx.settings.show_member_list = !cx.settings.show_member_list;
+            if let Err(e) = cx.settings.save() {
+                cx.view.toast(format!("Could not save settings: {e}"), true);
+            }
+        }
+        Bind::LastServer => match last_server(ctx, cx.state) {
+            Some(g) => cx.state.select_guild(g),
+            None => cx.view.toast("There is no other server to go back to yet", false),
+        },
         Bind::FocusMode => {
             cx.view.focus_mode = !cx.view.focus_mode;
             if cx.view.focus_mode && !std::mem::replace(&mut cx.view.focus_hint_shown, true) {
@@ -134,6 +148,56 @@ fn act(ctx: &egui::Context, cx: &mut UiCx<'_>, b: Bind, open: bool) {
         // The other binds are handled elsewhere.
         _ => {}
     }
+}
+
+/// Ctrl+U underlines in a text field, so the member list key leaves it there: in any text field but the
+/// message box, and in the message box while text is selected (the same key then underlines it).
+fn text_keeps_it(ctx: &egui::Context, channel: Option<Id>) -> bool {
+    if !ctx.egui_wants_keyboard_input() {
+        return false;
+    }
+    let focused = ctx.memory(|m| m.focused());
+    match channel.and_then(|ch| super::tabs::composer_id(ctx, ch)).filter(|c| Some(*c) == focused) {
+        Some(edit) => egui::text_edit::TextEditState::load(ctx, edit).and_then(|st| st.cursor.char_range()).is_some_and(|r| r.primary != r.secondary),
+        None => true,
+    }
+}
+
+/// The server open now and the one open before it (None inside is the DM home), kept in egui memory.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+struct Seen {
+    now: Option<Option<Id>>,
+    before: Option<Option<Id>>,
+}
+
+impl Seen {
+    /// Notes the open server; a change makes the old one the "last".
+    fn track(&mut self, open: Option<Id>) {
+        if self.now != Some(open) {
+            self.before = self.now;
+            self.now = Some(open);
+        }
+    }
+}
+
+fn seen_id() -> egui::Id {
+    egui::Id::unique("rc_last_server")
+}
+
+/// Every pass on the main screen: remembers which server was open before the current one.
+fn track_server(ctx: &egui::Context, open: Option<Id>) {
+    let mut seen = ctx.data(|d| d.get_temp::<Seen>(seen_id())).unwrap_or_default();
+    let before = seen;
+    seen.track(open);
+    if seen != before {
+        ctx.data_mut(|d| d.insert_temp(seen_id(), seen));
+    }
+}
+
+/// The server (None: Direct Messages) open before this one, when it is still there.
+fn last_server(ctx: &egui::Context, s: &AppState) -> Option<Option<Id>> {
+    let before = ctx.data(|d| d.get_temp::<Seen>(seen_id()))?.before?;
+    before.is_none_or(|g| s.guild(g).is_some_and(|g| !g.unavailable)).then_some(before)
 }
 
 /// The next (`down`) or previous entry of `list` after `at` that `ok` accepts, wrapping around;
@@ -560,6 +624,28 @@ fn row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, t: Target, selected: boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_server_is_the_one_open_before_the_current_and_home_counts() {
+        let mut s = Seen::default();
+        s.track(None);
+        assert_eq!(s.before, None, "nothing before the first");
+        s.track(Some(Id(5)));
+        s.track(Some(Id(5)));
+        assert_eq!((s.now, s.before), (Some(Some(Id(5))), Some(None)), "home is the last server too");
+        s.track(Some(Id(7)));
+        assert_eq!(s.before, Some(Some(Id(5))));
+        s.track(Some(Id(5)));
+        assert_eq!((s.now, s.before), (Some(Some(Id(5))), Some(Some(Id(7)))), "pressing twice goes back and forth");
+    }
+
+    #[test]
+    fn the_member_list_and_last_server_keys_have_defaults() {
+        let s = crate::config::Settings::default();
+        assert_eq!(shortcut(&s, Bind::MemberList), Some(egui::KeyboardShortcut::new(Modifiers::COMMAND, Key::U)));
+        assert_eq!(shortcut(&s, Bind::LastServer), Some(egui::KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT, Key::ArrowRight)));
+        assert!(KEYS.contains(&Bind::MemberList) && KEYS.contains(&Bind::LastServer));
+    }
 
     const fn id(n: u64) -> Id {
         Id(1565443437363200000 + n)

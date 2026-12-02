@@ -40,10 +40,12 @@ pub enum Bind {
     NextServer,
     MarkServerRead,
     FocusMode,
+    MemberList,
+    LastServer,
 }
 
 impl Bind {
-    pub(super) const ALL: [Bind; 24] = [
+    pub(super) const ALL: [Bind; 26] = [
         Bind::ToggleMute,
         Bind::ToggleDeafen,
         Bind::ToggleStreamerMode,
@@ -68,6 +70,8 @@ impl Bind {
         Bind::NextServer,
         Bind::MarkServerRead,
         Bind::FocusMode,
+        Bind::MemberList,
+        Bind::LastServer,
     ];
 
     /// Key in `Settings::keybinds`.
@@ -97,6 +101,8 @@ impl Bind {
             Bind::NextServer => "next_server",
             Bind::MarkServerRead => "mark_server_read",
             Bind::FocusMode => "focus_mode",
+            Bind::MemberList => "member_list",
+            Bind::LastServer => "last_server",
         }
     }
 
@@ -126,6 +132,8 @@ impl Bind {
             Bind::NextServer => "Next server",
             Bind::MarkServerRead => "Mark server as read",
             Bind::FocusMode => "Focus mode",
+            Bind::MemberList => "Toggle member list",
+            Bind::LastServer => "Switch to the last server or Direct Messages",
         }
     }
 
@@ -152,6 +160,8 @@ impl Bind {
             Bind::NextServer => "Ctrl+Alt+Down",
             Bind::MarkServerRead => "Shift+Escape",
             Bind::FocusMode => "Ctrl+Shift+F",
+            Bind::MemberList => "Ctrl+U",
+            Bind::LastServer => "Ctrl+Alt+Right",
         }
     }
 }
@@ -348,6 +358,8 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         ("Close settings, popups and dialogs", "Esc"),
         ("Mark channel as read", "Esc"),
         ("Jump to the oldest unread message", "Shift+PageUp"),
+        ("Scroll the chat a page up / down", "PageUp / PageDown"),
+        ("Decline an incoming call", "Esc"),
         ("Mark the top unread channel as read", "Ctrl+Shift+E"),
         ("Move the focused server or channel", "Ctrl+D, arrows, Enter"),
         ("Jump to the next / previous part of the window", "F6 / Shift+F6"),
