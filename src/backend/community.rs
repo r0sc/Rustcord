@@ -5,11 +5,13 @@
 //! written into a shared slot the UI keeps; the backend then wakes the UI for one pass.
 
 use super::*;
-use crate::api::community::{EventDraft, ModMember, Pause, Profile, ProfilePatch};
+use crate::api::community::{AuditFilter, EventDraft, ModMember, Pause, Profile, ProfilePatch};
 use crate::model::{GatewayEvent, Member, ScheduledEvent, event_status, perm};
 use crate::state::AppState;
 use std::sync::{Mutex, PoisonError};
 
+mod audit;
+pub use audit::AuditSlot;
 mod events;
 pub use events::{EventChange, EventsSlot, can_create_events, can_manage_event};
 mod applicant;
@@ -112,6 +114,9 @@ pub enum CommunityCommand {
     RaidAlerts { guild_id: Id, on: bool, features: Vec<String>, reply: Reply },
     /// Where the raid alerts go (a pick in the menu); None = nowhere.
     AlertsChannel { guild_id: Id, channel_id: Option<Id>, reply: Reply },
+    /// One page of the audit log (the page opening, a filter changing, Load more): `before` is
+    /// the last entry shown. View Audit Log.
+    AuditLog { guild_id: Id, filter: AuditFilter, before: Option<Id>, slot: AuditSlot },
     /// One stage action in a stage channel (a click on the stage page or a member's menu).
     Stage { guild_id: Id, channel_id: Id, action: StageAction },
 }
@@ -249,6 +254,14 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
                 None
             });
         }
+        C::AuditLog { guild_id, filter, before, slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.audit_log(guild_id, filter, before).await }, move |r| {
+                put(&slot, |v| *v = r.into());
+                wake.wake();
+                None
+            });
+        }
         C::Stage { guild_id, channel_id, action } => stage::run(session, sink, guild_id, channel_id, action),
         C::Incident { guild_id, invites, dms, reply } => {
             let wake = sink.clone();
@@ -339,6 +352,7 @@ const CONNECT: &str = "You can't connect to that channel, so you can't move anyo
 const NOT_IN_VOICE: &str = "That member is not in a voice channel.";
 const CHANNELS: &str = "You need the Manage Channels permission.";
 const MANAGE_SERVER: &str = "You need the Manage Server permission.";
+const AUDIT: &str = "You need the View Audit Log permission.";
 const MOD_VIEW: &str = "You need a moderation permission (Kick, Ban, Time Out or Manage Server).";
 
 /// Anyone of these opens the Mod View.
@@ -406,6 +420,7 @@ impl CommunityCommand {
             }
             C::ModView { guild_id, .. } => can_mod_view(s, *guild_id),
             C::Incident { guild_id, .. } | C::ProfileGet { guild_id, .. } | C::ProfileSave { guild_id, .. } | C::RaidAlerts { guild_id, .. } | C::AlertsChannel { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::MANAGE_GUILD != 0, MANAGE_SERVER),
+            C::AuditLog { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::VIEW_AUDIT_LOG != 0, AUDIT),
             C::SaveEvent { guild_id, old, .. } => events::can_save(s, *guild_id, old.as_ref().map(|e| e.id)),
             C::ChangeEvent { guild_id, event_id, .. } => events::can_save(s, *guild_id, Some(*event_id)),
             C::Stage { channel_id, action, .. } => action.check(s, *channel_id),
@@ -548,6 +563,14 @@ mod tests {
         assert!(alerts.mfa_retry().is_some() && raid.mfa_retry().is_some() && save.mfa_retry().is_some());
         let mute = CommunityCommand::VoiceMember { guild_id: G, user_id: Id(7), change: VoiceChange::Mute(true) };
         assert!(mute.mfa_retry().is_none());
+    }
+
+    #[test]
+    fn the_audit_log_needs_view_audit_log() {
+        let log = CommunityCommand::AuditLog { guild_id: G, filter: AuditFilter::default(), before: None, slot: AuditSlot::default() };
+        assert_eq!(log.check(&state(perm::VIEW_AUDIT_LOG)), Ok(()));
+        assert_eq!(log.check(&state(perm::MANAGE_GUILD)), Err(AUDIT), "managing the server is not enough");
+        assert!(log.mfa_retry().is_none(), "a read is never retried");
     }
 
     #[test]

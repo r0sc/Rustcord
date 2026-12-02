@@ -15,6 +15,8 @@ use serde::Deserialize;
 use serde_json::Map;
 use serde_json::{Value, json};
 
+mod audit;
+pub use audit::{ACTIONS, AuditEntry, Change as AuditChange, AuditFilter, AuditPage, AuditUser, action_label, sentence as audit_sentence};
 mod events;
 pub use events::{Cover, EventDraft, check_draft};
 mod applicant;

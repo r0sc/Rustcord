@@ -68,6 +68,8 @@ pub enum Page {
     Safety,
     /// AutoMod rules: blocked words, spam, mention spam, member profiles.
     AutoMod,
+    /// What moderators and admins changed, read only.
+    AuditLog,
     /// Edit Channel / Edit Category of this channel.
     Channel(Id),
     /// Roles > Edit Role.
@@ -78,7 +80,7 @@ impl Page {
     /// Nav groups: the server's own pages, then User Management.
     const SERVER: [Page; 10] = [Page::Overview, Page::Boost, Page::Profile, Page::Tag, Page::Roles, Page::Emoji, Page::Stickers, Page::Soundboard, Page::Widget, Page::Template];
     const PEOPLE: [Page; 4] = [Page::Members, Page::Applications, Page::Invites, Page::Bans];
-    const MODERATION: [Page; 2] = [Page::Safety, Page::AutoMod];
+    const MODERATION: [Page; 3] = [Page::Safety, Page::AutoMod, Page::AuditLog];
     const APPS: [Page; 2] = [Page::Integrations, Page::Webhooks];
 
     pub fn title(self) -> &'static str {
@@ -101,6 +103,7 @@ impl Page {
             Page::Bans => "Bans",
             Page::Safety => "Safety setup",
             Page::AutoMod => "AutoMod",
+            Page::AuditLog => "Audit log",
         }
     }
 
@@ -125,10 +128,11 @@ impl Page {
             Page::Bans => Icon::Ban,
             Page::Safety => Icon::Lock,
             Page::AutoMod => Icon::Block,
+            Page::AuditLog => Icon::File,
         }
     }
 
-    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, boost, profile, tag, roles, emoji, stickers, soundboard, widget, template, integrations, webhooks, members, applications, invites, bans, safety, automod,
+    /// `RUSTCORD_OPEN=server-settings:<name>`: overview, boost, profile, tag, roles, emoji, stickers, soundboard, widget, template, integrations, webhooks, members, applications, invites, bans, safety, automod, audit log,
     /// `role-<id>` (Edit Role), `channel-<id>` (Edit Channel).
     pub fn from_name(name: &str) -> Option<Page> {
         let id = |prefix: &str| name.strip_prefix(prefix)?.parse().ok().map(Id);
@@ -154,6 +158,7 @@ impl Page {
             Page::Integrations => integrations::allowed(state, guild_id).is_ok(),
             Page::Webhooks => webhooks::allowed(state, guild_id).is_ok(),
             Page::AutoMod => automod::allowed(state, guild_id).is_ok(),
+            Page::AuditLog => audit_log::allowed(state, guild_id).is_ok(),
             Page::Members => state.guild_permissions(guild_id) & (perm::KICK_MEMBERS | perm::BAN_MEMBERS | perm::MANAGE_ROLES | perm::MANAGE_NICKNAMES) != 0,
             // Only a server that reviews new members has applications.
             Page::Applications => members::applications::allowed(state, guild_id).is_ok() && state.guild(guild_id).is_some_and(|g| g.features.iter().any(|f| f == "MEMBER_VERIFICATION_MANUAL_APPROVAL")),
@@ -215,6 +220,8 @@ pub struct ServerSettingsUi {
     tag: tag::State,
     /// Safety setup: the pause lengths picked and the request on its way.
     safety: safety::State,
+    /// Audit log: the filters and the rows read so far.
+    audit: audit_log::State,
     /// Applications: the list's filter and the decline reason being typed.
     applications: members::applications::State,
     /// Edit role > Links.
@@ -331,6 +338,7 @@ fn enter(cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
         Page::Integrations => integrations::fetch(cx, guild_id),
         Page::Webhooks => webhooks::fetch(cx, guild_id),
         Page::AutoMod => automod::fetch(cx, guild_id),
+        Page::AuditLog => audit_log::fetch(cx, guild_id),
         Page::Applications => members::applications::fetch(cx, guild_id),
         _ => {}
     }
@@ -502,6 +510,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
             Page::Integrations => integrations::integrations(ui, cx, guild_id),
             Page::Webhooks => webhooks::webhooks(ui, cx, guild_id),
             Page::AutoMod => automod::automod(ui, cx, guild_id),
+            Page::AuditLog => audit_log::audit_log(ui, cx, guild_id),
             Page::Members => members(ui, cx, guild_id),
             Page::Applications => members::applications::applications(ui, cx, guild_id),
             Page::Invites => invites(ui, cx, guild_id),
@@ -696,6 +705,7 @@ fn role_color(r: &GuildRole, pal: &Pal) -> Color32 {
     if r.color == 0 { pal.muted } else { rgb(r.color) }
 }
 
+mod audit_log;
 mod automod;
 mod boost;
 mod channel;
@@ -737,6 +747,7 @@ mod tests {
         assert_eq!(Page::from_name("webhooks"), Some(Page::Webhooks));
         assert_eq!(Page::from_name("automod"), Some(Page::AutoMod));
         assert_eq!(Page::from_name("applications"), Some(Page::Applications));
+        assert_eq!(Page::from_name("audit log"), Some(Page::AuditLog));
         assert_eq!(Page::from_name("role-42"), Some(Page::Role(Id(42))));
         assert_eq!(Page::from_name("channel-7"), Some(Page::Channel(Id(7))));
         assert_eq!(Page::from_name("boost"), Some(Page::Boost));
