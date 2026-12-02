@@ -179,7 +179,9 @@ pub fn sync(view: &mut ViewState, state: &mut AppState, cmd: &CommandSender, fra
     let ui = &mut view.call_ui;
     ui.frames.get_or_insert_with(|| frames.clone());
     let mut want = std::mem::take(&mut ui.want);
-    want.extend(OVERLAY_VIDEOS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|k| state.voice.video.remote.contains_key(k)).cloned());
+    // The overlay only keeps decoded what the call view already shows: never a new subscription, never a camera I switched off.
+    let off = |k: &VideoKey| matches!(k, VideoKey::User(u) if ui.video_off.contains(u));
+    want.extend(OVERLAY_VIDEOS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|k| ui.visible.contains(k) && !off(k)).cloned());
     ui.remote = 0;
     // Ended videos start over: a camera back on (even within this batch of events) is asked
     // for again once painted, and never shows the frame from before it went off.
@@ -270,7 +272,8 @@ pub(super) fn paint_video(p: &egui::Painter, call: &mut CallUi, key: &VideoKey, 
     let fitted = fit(rect, tex.size_vec2());
     // A zoomed stream (never my own preview): the part of the enlarged picture inside the tile.
     let zoom = call.zoom.get(key).filter(|_| !mine);
-    let full = zoom.map_or(fitted, |z| z.image(fitted));
+    // The tile may have changed size since the pan was set (focus, resize): keep the picture over it.
+    let full = zoom.map_or(fitted, |z| zoom::Zoom { pan: crate::ui::viewer::clamp_pan(z.pan, fitted.size() * z.scale, rect.size()), ..*z }.image(fitted));
     let img = full.intersect(rect);
     // Rounded only when it covers the tile; letterboxed edges stay square inside the bars.
     let round = if img.width() >= rect.width() - 0.5 && img.height() >= rect.height() - 0.5 { 8 } else { 0 };
@@ -1028,6 +1031,28 @@ mod tests {
         sync(&mut view, &mut state, &cmd, &frames);
         assert!(matches!(rx.try_recv(), Ok(Command::Video(VideoCommand::SetVideoVisible { visible: false, .. }))));
         assert!(view.call_ui.video_off.is_empty(), "no call here: a finished call forgets it");
+    }
+
+    #[test]
+    fn the_overlay_never_asks_for_a_video_the_call_view_does_not_show() {
+        let ctx = egui::Context::default();
+        let frames = Arc::new(VideoFrames::new(ctx));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let cmd = CommandSender(tx);
+        let (mut state, mut view) = (AppState::default(), ViewState::default());
+        let key = VideoKey::User(Id(777));
+        overlay_videos(vec![key.clone()]);
+        sync(&mut view, &mut state, &cmd, &frames);
+        assert!(rx.try_recv().is_err() && view.call_ui.visible.is_empty(), "announced but not shown: no request");
+        // Shown by the call view: the overlay keeps it decoded after the view stops painting it...
+        view.call_ui.visible.insert(key.clone());
+        sync(&mut view, &mut state, &cmd, &frames);
+        assert!(view.call_ui.visible.contains(&key));
+        // ...but not one I switched off.
+        view.call_ui.video_off.insert(Id(777));
+        sync(&mut view, &mut state, &cmd, &frames);
+        assert!(!view.call_ui.visible.contains(&key));
+        overlay_videos(Vec::new());
     }
 
     #[test]

@@ -41,7 +41,7 @@ Linux/macOS. On Linux and macOS the page is hidden and the module compiles to a 
 - **Video widget** (pane `video`, `live.rs` `video_candidates`): under the voice widget in its corner while it shows,
   up to 3 thumbnails (160 x 90) of videos the call already receives (`state.voice.video.remote`): streams I watch first,
   then cameras by name, never my own. Each has its owner's name in a pill. The overlay starts no watch and subscribes
-  to nothing: it only keeps those videos decoded (`ui::call::overlay_videos`, merged into the call view's wanted set)
+  to nothing new: it only keeps those videos decoded (`ui::call::overlay_videos`, merged into the call view's wanted set, only for videos the call view already shows, never one I switched off)
   while it shows them, and a tile appears with the video's first frame. It follows the voice widget's corner
   (Off hides it) and the capture exclusion. Demo: `RUSTCORD_OVERLAY_DEMO` shows a made-up stream and camera picture
   (`-overlay-video.png`).
