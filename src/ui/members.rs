@@ -288,7 +288,7 @@ fn member_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, user: 
     let owner_label = owner_label(cx.state, guild_id, user.id);
     let owner_w = if owner_label.is_some() { 18.0 } else { 0.0 };
     // A boosting member wears the gem after that.
-    let boost_tip = cosmetics::boosting_tip(member);
+    let boost_tip = boosting_tip(member);
     let boost_w = if boost_tip.is_some() { 18.0 } else { 0.0 };
     // Plugin tags after the name get their room first: the name is cut with "…" instead.
     let plug_w = crate::plugins::people::member_row_width(ui, cx, guild_id, user, member);
@@ -499,6 +499,27 @@ pub(super) fn demo_presences(state: &mut AppState, items: &[MemberListItem]) {
     });
     let list = online.zip(extras.into_iter().chain(std::iter::repeat_with(UserPresence::default))).map(|((id, status), p)| (id, UserPresence { status, ..p })).collect();
     state.apply_gateway(GatewayEvent::PresenceUpdate(list), None);
+}
+
+/// The booster gem's tooltip: set for a member who boosts the server (the date is left out when unreadable).
+pub(crate) fn boosting_tip(member: Option<&Member>) -> Option<String> {
+    let iso = member?.premium_since.as_deref()?;
+    let date = chrono::DateTime::parse_from_rfc3339(iso).ok().map(|t| t.format("%b %-d, %Y").to_string());
+    Some(date.map_or_else(|| "Boosting this server".into(), |d| format!("Boosting this server since {d}")))
+}
+
+#[cfg(test)]
+mod boost_tests {
+    use super::*;
+
+    #[test]
+    fn the_boost_tip_needs_a_boosting_member() {
+        assert_eq!(boosting_tip(None), None);
+        assert_eq!(boosting_tip(Some(&Member::default())), None);
+        let m = |t: &str| Member { premium_since: Some(t.into()), ..Default::default() };
+        assert_eq!(boosting_tip(Some(&m("2021-03-04T00:00:00+00:00"))).as_deref(), Some("Boosting this server since Mar 4, 2021"));
+        assert_eq!(boosting_tip(Some(&m("soon"))).as_deref(), Some("Boosting this server"));
+    }
 }
 
 #[cfg(test)]

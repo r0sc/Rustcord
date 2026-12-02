@@ -373,7 +373,7 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user: &User, member: Op
                 if let Some((text, check)) = super::messages::chip::app_chip(user) {
                     super::messages::chip::show(ui, pal, text, check, pal.tk.chip);
                 }
-                if let Some(tip) = cosmetics::boosting_tip(member) {
+                if let Some(tip) = super::members::boosting_tip(member) {
                     let (r, _) = ui.allocate_exact_size(egui::Vec2::splat(16.0), Sense::hover());
                     super::icons::paint(ui.painter(), super::icons::Icon::Boost, r, pal.link, pal.bg);
                     ui.interact(r, ui.make_persistent_id("rc_card_boost"), Sense::hover()).on_hover_text(tip);

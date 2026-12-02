@@ -846,26 +846,6 @@ fn since(iso: Option<&str>) -> Option<String> {
     chrono::DateTime::parse_from_rfc3339(iso?).ok().map(|t| t.format("%b %-d, %Y").to_string())
 }
 
-#[cfg(test)]
-mod boost_tests {
-    use super::*;
-
-    #[test]
-    fn the_boost_tip_needs_a_boosting_member() {
-        assert_eq!(boosting_tip(None), None);
-        assert_eq!(boosting_tip(Some(&Member::default())), None);
-        let m = |t: &str| Member { premium_since: Some(t.into()), ..Default::default() };
-        assert_eq!(boosting_tip(Some(&m("2021-03-04T00:00:00+00:00"))).as_deref(), Some("Boosting this server since Mar 4, 2021"));
-        assert_eq!(boosting_tip(Some(&m("soon"))).as_deref(), Some("Boosting this server"));
-    }
-}
-
-/// The booster gem's tooltip: set for a member who boosts the server (the date is left out when unreadable).
-pub(crate) fn boosting_tip(member: Option<&Member>) -> Option<String> {
-    let iso = member?.premium_since.as_deref()?;
-    Some(since(Some(iso)).map_or_else(|| "Boosting this server".into(), |d| format!("Boosting this server since {d}")))
-}
-
 /// A profile's badges (+ the guild's in a guild context, the Nitro / boost ones with their
 /// dates), or the `public_flags` ones while no profile is loaded.
 pub fn badges(user: &User, profile: Option<&UserProfile>) -> Vec<ProfileBadge> {
