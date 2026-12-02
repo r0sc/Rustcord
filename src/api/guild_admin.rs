@@ -31,6 +31,7 @@ pub mod automod;
 mod extras;
 mod integrations;
 mod links;
+pub mod members;
 mod raw;
 pub mod requests;
 mod soundboard;

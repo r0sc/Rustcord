@@ -1,6 +1,8 @@
 use super::*;
+use crate::api::guild_admin::members::{MemberHit, Signal};
 
 pub(super) mod applications;
+mod search;
 
 /// A member object: from the member list, else from member search answers.
 pub(super) fn member_of(state: &AppState, guild_id: Id, user_id: Id) -> Option<&Member> {
@@ -9,54 +11,115 @@ pub(super) fn member_of(state: &AppState, guild_id: Id, user_id: Id) -> Option<&
     })
 }
 
+/// One row of the page: the member, and what a search answer says about their joining.
+struct Entry<'a> {
+    uid: Id,
+    member: &'a Member,
+    hit: Option<&'a MemberHit>,
+}
+
+/// A small amber label for a safety signal at `at` (left, centre); the x after it, or `from` when
+/// it does not fit before `right`.
+fn signal_pill(ui: &egui::Ui, pal: &Pal, sig: Signal, at: egui::Pos2, right: f32) -> f32 {
+    let label = one_line(ui, sig.label(), FontId::proportional(pal.meta()), pal.text, 150.0);
+    let w = label.size().x + 16.0;
+    if at.x + w > right {
+        return at.x;
+    }
+    let pill = Rect::from_min_size(pos2(at.x, at.y - 11.0), vec2(w, 22.0));
+    ui.painter().rect_filled(pill, (pal.radius / 2).max(2), pal.tk.attention.gamma_multiply(0.22));
+    let ink = crate::theme::readable_on(pal.tk.attention, pal.tk.hover);
+    ui.painter().galley(pos2(pill.left() + 8.0, pill.center().y - label.size().y / 2.0), label, ink);
+    at.x + w + 4.0
+}
+
 pub(super) fn members(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     let pal = Pal::new(cx.theme);
     page_title(ui, cx.theme, "Server members");
-    let s = &mut cx.view.server_settings_ui;
-    let changed = search_field(ui, &mut s.filter, "Search by name or ID");
-    let q = s.filter.trim().to_lowercase();
-    // Beyond the member list's first 100: op 8 search (the gateway debounces per guild).
-    if changed && cx.state.need_member_search(guild_id, &q, 100) {
+    let mut memo = search::memo(ui.ctx(), guild_id);
+    let mut changed = search_field(ui, &mut memo.query.text, "Search by name or ID");
+    changed |= search::toolbar(ui, cx, guild_id, &mut memo);
+    if changed {
+        memo.touch(ui.input(|i| i.time));
+    }
+    let mut memo = search::drive(ui, cx, guild_id, memo);
+    let q = memo.query.text.trim().to_lowercase();
+    // Without an answer from Discord the gateway's list is the page: beyond its first 100, op 8
+    // search (the gateway debounces per guild).
+    let fallback = search::page(cx.state, guild_id).is_none();
+    if changed && fallback && cx.state.need_member_search(guild_id, &q, 100) {
         cx.cmd.send(Command::Chat(ChatCommand::SearchMembers { guild_id, query: q.clone(), limit: 100 }));
     }
     let state = &*cx.state;
-    let listed = (state.member_lists.get(&guild_id).into_iter().flat_map(|l| &l.items)).filter_map(|it| match it {
-        MemberListItem::Member { member, .. } => Some(member),
-        MemberListItem::Group { .. } => None,
-    });
-    let found = (state.chat.member_search.iter()).filter(|s| !q.is_empty() && s.guild_id == guild_id).flat_map(|s| &s.members);
-    let mut ids: Vec<Id> = Vec::new();
-    for m in listed.chain(found) {
-        let Some(u) = &m.user else { continue };
-        let hit = q.is_empty()
-            || [Some(u.username.as_str()), u.global_name.as_deref(), m.nick.as_deref()].into_iter().flatten().any(|n| n.to_lowercase().contains(&q))
-            || u.id.to_string() == q;
-        if hit && !ids.contains(&u.id) {
-            ids.push(u.id);
+    let answer = search::page(state, guild_id);
+    let failed = search::error(state, guild_id).map(str::to_owned);
+    let mut entries: Vec<Entry<'_>> = Vec::new();
+    if let Some(p) = answer {
+        entries.extend(p.rows.iter().map(|h| Entry { uid: h.user_id, member: &h.member, hit: Some(h) }));
+    } else {
+        let listed = (state.member_lists.get(&guild_id).into_iter().flat_map(|l| &l.items)).filter_map(|it| match it {
+            MemberListItem::Member { member, .. } => Some(member),
+            MemberListItem::Group { .. } => None,
+        });
+        let found = (state.chat.member_search.iter()).filter(|s| !q.is_empty() && s.guild_id == guild_id).flat_map(|s| &s.members);
+        for m in listed.chain(found) {
+            let Some(u) = &m.user else { continue };
+            let hit = q.is_empty()
+                || [Some(u.username.as_str()), u.global_name.as_deref(), m.nick.as_deref()].into_iter().flatten().any(|n| n.to_lowercase().contains(&q))
+                || u.id.to_string() == q;
+            if hit && !entries.iter().any(|e| e.uid == u.id) {
+                entries.push(Entry { uid: u.id, member: m, hit: None });
+            }
         }
     }
-    // The server's count while not searching; none until the member list says it.
-    let total = state.member_lists.get(&guild_id).map_or(0, |l| l.member_count as usize);
-    match if q.is_empty() { total.max(ids.len()) } else { ids.len() } {
+    // What Discord counts for the whole search; else the server's count while not searching.
+    let total = match answer.and_then(|p| p.total) {
+        Some(t) => t as usize,
+        None if q.is_empty() => state.member_lists.get(&guild_id).map_or(0, |l| l.member_count as usize).max(entries.len()),
+        None => entries.len(),
+    };
+    match total {
         0 if q.is_empty() => section(ui, cx.theme, "Members"),
         n => section_count(ui, cx.theme, "Members", n),
     }
-    if ids.is_empty() {
-        empty(ui, &pal, if q.is_empty() { "Search to find members." } else { "No members found." });
+    let mut retry = false;
+    if let Some(e) = &failed {
+        ui.horizontal_wrapped(|ui| {
+            error_text(ui, cx.theme, e);
+            retry = button(ui, &pal, Btn::Secondary, "Try again", true).clicked();
+        });
+    }
+    if memo.waiting() && answer.is_none() && failed.is_none() {
+        ui.add(egui::Spinner::new().size(20.0).color(pal.muted));
+    }
+    if entries.is_empty() {
+        let text = match (memo.query.is_plain(), answer.is_some()) {
+            (true, false) => "Search to find members.",
+            (true, true) => "Nobody here yet.",
+            (false, _) => "No members match. Try another name or clear a filter.",
+        };
+        if answer.is_some() || !memo.waiting() {
+            empty(ui, &pal, text);
+        }
+        if retry {
+            memo.retry();
+        }
+        search::store(ui.ctx(), guild_id, memo);
         return;
     }
     // Once per frame, not per row: roles by rank, and whether I may hand out roles at all.
     let ranked: Vec<&GuildRole> = state.guild(guild_id).map(|g| sorted_roles(&g.roles)).unwrap_or_default();
     let manage_roles = state.guild_permissions(guild_id) & perm::MANAGE_ROLES != 0;
     let me = state.me.as_ref().map(|u| u.id);
+    let hide_codes = cx.settings.streamer.hides_invites();
+    let now = chrono::Utc::now();
     let images = &mut *cx.images;
     let (mut roles_for, mut menu_for) = (None, None);
-    for uid in ids {
+    for Entry { uid, member: m, hit } in entries {
         let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
         if !ui.is_rect_visible(row) {
             continue;
         }
-        let Some(m) = member_of(state, guild_id, uid) else { continue };
         // My own member object carries no user.
         let Some(u) = m.user.as_ref().or_else(|| state.users.get(&uid)).or(state.me.as_ref().filter(|me| me.id == uid)) else { continue };
         if resp.hovered() {
@@ -70,21 +133,31 @@ pub(super) fn members(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         let name_w = (row.width() * 0.4).max(120.0);
         let n = one_line(ui, name.clone(), FontId::new(pal.body(), crate::theme::medium_family()), color, name_w);
         ui.painter().galley(pos2(row.left() + 52.0, row.center().y - n.size().y), n, color);
-        let un = one_line(ui, format!("@{}", u.username), FontId::proportional(pal.meta()), pal.muted, name_w);
+        // A searched row says when and how they joined; the plain list shows the handle.
+        let sub = match hit.map(|h| search::join_line(state, h, hide_codes)).filter(|l| !l.is_empty()) {
+            Some(line) => format!("@{} · {line}", u.username),
+            None => format!("@{}", u.username),
+        };
+        let sub_w = if hit.is_some() { row.width() - 52.0 - 84.0 } else { name_w };
+        let un = one_line(ui, sub, FontId::proportional(pal.meta()), pal.muted, sub_w);
         ui.painter().galley(pos2(row.left() + 52.0, row.center().y + 1.0), un, pal.muted);
-        // Role pills while they fit, then "+N".
+        // Safety signals, then role pills while they fit, then "+N".
         let mut x = row.left() + 60.0 + name_w;
         let right = row.right() - 76.0;
+        let pill_y = if hit.is_some() { row.center().y - 12.0 } else { row.center().y };
+        for sig in hit.map(|h| h.signals(now)).unwrap_or_default() {
+            x = signal_pill(ui, &pal, sig, pos2(x, pill_y), right);
+        }
         let pills: Vec<&&GuildRole> = ranked.iter().filter(|r| m.roles.contains(&r.id)).collect();
         for (i, r) in pills.iter().enumerate() {
             let label = one_line(ui, r.name.clone(), FontId::proportional(pal.meta()), pal.text, 120.0);
             let w = label.size().x + 26.0;
             if x + w > right {
                 let more = format!("+{}", pills.len() - i);
-                ui.painter().text(pos2(x, row.center().y), Align2::LEFT_CENTER, more, FontId::proportional(pal.meta()), pal.muted);
+                ui.painter().text(pos2(x, pill_y), Align2::LEFT_CENTER, more, FontId::proportional(pal.meta()), pal.muted);
                 break;
             }
-            let pill = Rect::from_min_size(pos2(x, row.center().y - 11.0), vec2(w, 22.0));
+            let pill = Rect::from_min_size(pos2(x, pill_y - 11.0), vec2(w, 22.0));
             // A role chip (§9): chip radius, neutral fill, the role's colour dot.
             ui.painter().rect_filled(pill, (pal.radius / 2).max(2), pal.tk.hover);
             ui.painter().circle_filled(pos2(pill.left() + 11.0, pill.center().y), 4.5, role_color(r, &pal));
@@ -106,6 +179,17 @@ pub(super) fn members(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         });
         hairline(ui, &pal);
     }
+    // More rows: one request per click.
+    if let Some(cursor) = answer.and_then(|p| p.next_cursor()) {
+        ui.add_space(8.0);
+        if button(ui, &pal, Btn::Secondary, "Load more", !memo.waiting()).clicked() {
+            memo.more(cx, guild_id, cursor);
+        }
+    }
+    if retry {
+        memo.retry();
+    }
+    search::store(ui.ctx(), guild_id, memo);
     // The open popups, drawn with the whole `cx` (their items send).
     if let Some((uid, resp)) = roles_for {
         egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {

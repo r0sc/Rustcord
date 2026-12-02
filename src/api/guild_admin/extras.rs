@@ -7,6 +7,7 @@ use super::raw::{FormFile, multipart};
 use super::integrations::{Integration, Webhook};
 use super::automod::Rule;
 use super::links::RoleLinks;
+use super::members::MembersPage;
 use super::requests::{Application, JoinFilter};
 use super::{ApiClient, ApiError, json_of, local};
 use crate::model::Id;
@@ -36,6 +37,8 @@ pub enum ExtraKind {
     JoinRequests(JoinFilter),
     /// A role's connection requirements (Roles > Links).
     RoleLinks(Id),
+    /// The Members page's first unfiltered page (`AccountCommand::SearchMembers` asks for the rest).
+    Members,
 }
 
 /// One emoji with the roles that may use it (empty = everyone).
@@ -101,6 +104,7 @@ pub enum Extra {
     AutoMod(Vec<Rule>),
     JoinRequests(JoinFilter, Vec<Application>),
     RoleLinks(RoleLinks),
+    Members(MembersPage),
 }
 
 /// The answers of the open server's small pages (None = not asked yet or loading).
@@ -119,6 +123,8 @@ pub struct ServerExtras {
     pub join_requests: Option<(JoinFilter, Result<Vec<Application>, String>)>,
     /// The role asked about and its link settings.
     pub role_links: Option<(Id, Result<RoleLinks, String>)>,
+    /// The Members page's rows.
+    pub members: Option<Result<MembersPage, String>>,
 }
 
 impl ServerExtras {
@@ -138,6 +144,8 @@ impl ServerExtras {
             (ExtraKind::RoleLinks(r), Ok(Extra::RoleLinks(v))) => self.role_links = Some((r, Ok(v))),
             (ExtraKind::RoleLinks(r), Err(e)) => self.role_links = Some((r, Err(e))),
             (_, Ok(Extra::RoleLinks(_))) => {}
+            (_, Ok(Extra::Members(v))) => self.members = Some(Ok(MembersPage::merge(self.members.as_ref().and_then(|m| m.as_ref().ok()), v))),
+            (ExtraKind::Members, Err(e)) => self.members = Some(Err(e)),
             (ExtraKind::Stickers, Err(e)) => self.stickers = Some(Err(e)),
             (ExtraKind::Emojis, Err(e)) => self.emojis = Some(Err(e)),
             (ExtraKind::Vanity, Err(e)) => self.vanity = Some(Err(e)),
@@ -164,6 +172,7 @@ impl ServerExtras {
             ExtraKind::AutoMod => self.automod = None,
             ExtraKind::JoinRequests(_) => self.join_requests = None,
             ExtraKind::RoleLinks(_) => self.role_links = None,
+            ExtraKind::Members => self.members = None,
         }
     }
 
@@ -248,6 +257,7 @@ impl ApiClient {
             ExtraKind::AutoMod => Extra::AutoMod(self.automod_rules(guild_id).await?),
             ExtraKind::JoinRequests(filter) => Extra::JoinRequests(filter, self.join_applications(guild_id, filter).await?),
             ExtraKind::RoleLinks(role_id) => Extra::RoleLinks(self.role_links(guild_id, role_id).await?),
+            ExtraKind::Members => Extra::Members(self.search_members(guild_id, super::members::MemberQuery::default()).await?),
         })
     }
 

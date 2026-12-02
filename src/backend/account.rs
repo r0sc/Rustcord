@@ -271,6 +271,9 @@ pub enum AccountCommand {
     /// up to 160 characters the applicant sees. Kick Members; one click, one request. UNCONFIRMED
     /// wire format. The page asks `FetchServerExtra` again.
     ActionJoinRequest { guild_id: Id, request_id: Id, approve: bool, reason: Option<String> },
+    /// Members page: one page of `POST /guilds/{g}/members-search` -> `ServerExtra` (`Extra::Members`).
+    /// The wire format is unconfirmed.
+    SearchMembers { guild_id: Id, query: crate::api::guild_admin::members::MemberQuery },
 }
 
 /// Which action an `AccountEvent::Done` answers: the command kind plus its main target (see
@@ -383,6 +386,7 @@ pub enum OpKind {
     SaveAutoModRule,
     DeleteAutoModRule,
     ActionJoinRequest,
+    SearchMembers,
 }
 
 impl AccountCommand {
@@ -484,6 +488,7 @@ impl AccountCommand {
             C::SaveAutoModRule { guild_id, rule_id, .. } => (OpKind::SaveAutoModRule, Some(rule_id.unwrap_or(*guild_id))),
             C::DeleteAutoModRule { rule_id, .. } => (OpKind::DeleteAutoModRule, Some(*rule_id)),
             C::ActionJoinRequest { request_id, .. } => (OpKind::ActionJoinRequest, Some(*request_id)),
+            C::SearchMembers { guild_id, .. } => (OpKind::SearchMembers, Some(*guild_id)),
         };
         AccountOp { kind, target }
     }
@@ -990,6 +995,10 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
         C::Unban { guild_id, user_id } => {
             rest(session, sink, move |api| async move { api.unban(guild_id, user_id).await }, done(op, "Could not revoke the ban"));
         }
+        C::SearchMembers { guild_id, query } => rest(session, sink, move |api| async move { api.search_members(guild_id, query).await.map(crate::api::guild_admin::Extra::Members) }, move |r| {
+            let result = r.map_err(|e| format!("Could not load the members: {e}"));
+            Some(ev(AccountEvent::ServerExtra { guild_id, kind: ExtraKind::Members, result }))
+        }),
         C::FetchBans { guild_id, after } => {
             rest(session, sink, move |api| async move { api.bans(guild_id, after).await }, move |result| {
                 Some(ev(AccountEvent::BansLoaded { guild_id, after, result }))
