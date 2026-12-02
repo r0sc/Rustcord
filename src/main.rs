@@ -38,7 +38,7 @@ use std::time::{Duration, Instant};
 
 /// Flags: `--minimized` (sign-in autostart: start hidden in the tray), `--quit` (asks the running
 /// Rustcord to quit and waits for it; the installer uses it before replacing files),
-/// `--clear-login` (removes the saved login and the call device keys from the keyring and exits; `install.sh --uninstall --purge`),
+/// `--clear-login` (removes the saved login, the other accounts' tokens and the call device keys from the keyring and exits; `install.sh --uninstall --purge`),
 /// `--after-update` (started by the updater: waits up to 30 s for the previous
 /// version to release the instance lock instead of handing off to it, then cleans up its
 /// leftovers; docs/UPDATER_DESIGN.md §10).
@@ -51,6 +51,14 @@ fn main() -> eframe::Result {
             eprintln!("rustcord: {e}");
             std::process::exit(1);
         }
+        // Nor the other accounts' tokens and the list of who is signed in.
+        for account in cache::accounts::get().list {
+            if let Err(e) = auth::clear_account_token(account.id) {
+                eprintln!("rustcord: {e}");
+                std::process::exit(1);
+            }
+        }
+        cache::accounts::delete_file();
         // The purge should not leave the app lock's hash behind either.
         let _ = lock::clear_pin();
         // Nor the call device keys (Windows: the uninstaller lists its credentials itself).
@@ -89,11 +97,15 @@ fn main() -> eframe::Result {
         lock::arm(&settings.app_lock);
         // Autostart on once for an installed copy (never for dev builds or test runs).
         autostart::default_once(&mut settings);
-        let snapshot = cache::load_snapshot();
-        ui::images::mem_trace("snapshot_loaded");
         // The RUSTCORD_LOGIN_TAB test hook always shows the login screen, never a stored account.
         let skip = config::offline_mode() || std::env::var_os("RUSTCORD_LOGIN_TAB").is_some();
         let token = if skip { None } else { auth::load_token() };
+        // The cache of the account the token is of (the saved list says which was signed in last).
+        let snapshot = match token.as_ref().and_then(auth::Token::user_id) {
+            Some(user) => cache::load_snapshot_of(Some(user)),
+            None => cache::load_snapshot(),
+        };
+        ui::images::mem_trace("snapshot_loaded");
         (settings, snapshot, token)
     });
 

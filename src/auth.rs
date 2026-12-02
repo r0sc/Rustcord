@@ -86,6 +86,107 @@ pub fn clear_token() -> Result<(), String> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Several accounts (up to five): one entry each
+// ---------------------------------------------------------------------------
+
+/// The keyring account of a saved account's token: `account-token-<user id>`. The active account's
+/// token is also under `user-token`, which is what an older Rustcord signs in from.
+const ACCOUNT_PREFIX: &str = "account-token-";
+
+fn account_name(user: u64) -> String {
+    format!("{ACCOUNT_PREFIX}{user}")
+}
+
+/// Whether `account` names a saved account's token (a user id after the prefix).
+#[cfg_attr(windows, allow(dead_code, reason = "the Windows uninstaller lists its credentials itself"))]
+fn is_account_token(account: &str) -> bool {
+    account.strip_prefix(ACCOUNT_PREFIX).is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Where tokens are kept: the OS credential store, or a map in the tests.
+trait Store {
+    fn get(&self, account: &str) -> Option<String>;
+    fn set(&self, account: &str, value: &str) -> Result<(), String>;
+    fn delete(&self, account: &str) -> Result<(), String>;
+}
+
+struct Keyring;
+
+impl Keyring {
+    fn entry(account: &str) -> Result<keyring::Entry, String> {
+        keyring::Entry::new(SERVICE, account).map_err(|e| format!("credential store unavailable: {e}"))
+    }
+}
+
+impl Store for Keyring {
+    fn get(&self, account: &str) -> Option<String> {
+        Self::entry(account).ok()?.get_password().ok()
+    }
+    fn set(&self, account: &str, value: &str) -> Result<(), String> {
+        Self::entry(account)?.set_password(value).map_err(|e| format!("could not store token: {e}"))
+    }
+    fn delete(&self, account: &str) -> Result<(), String> {
+        match Self::entry(account)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(format!("could not remove token: {e}")),
+        }
+    }
+}
+
+impl Token {
+    /// The user id a token belongs to (its first part is the id in base64), None when it does not say.
+    pub fn user_id(&self) -> Option<u64> {
+        use base64::Engine as _;
+        let engine = base64::engine::GeneralPurpose::new(
+            &base64::alphabet::STANDARD,
+            base64::engine::GeneralPurposeConfig::new().with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent),
+        );
+        let bytes = engine.decode(self.0.split('.').next()?).ok()?;
+        std::str::from_utf8(&bytes).ok()?.parse().ok()
+    }
+}
+
+/// Copies the signed-in token (`user-token`) to `user`'s own entry, when it is that user's: a login
+/// that was not remembered leaves another account's token there. Returns whether it was copied.
+fn remember_in(store: &dyn Store, user: u64) -> bool {
+    let Some(token) = store.get(ACCOUNT).and_then(|t| Token::parse(&t)).filter(|t| t.user_id() == Some(user)) else { return false };
+    store.set(&account_name(user), token.expose()).is_ok()
+}
+
+/// Makes `to` the signed-in account: the current one (`from`) keeps its token under its own entry
+/// (a rotated token included), `to`'s goes under `user-token`. Entries are only swapped here, on the
+/// user's click. Err: no token of `to` is saved, or the store refused.
+fn activate_in(store: &dyn Store, from: Option<u64>, to: u64) -> Result<Token, String> {
+    if let Some(from) = from.filter(|f| *f != to) {
+        remember_in(store, from);
+    }
+    let token = store.get(&account_name(to)).and_then(|t| Token::parse(&t)).filter(|t| t.user_id().is_none_or(|id| id == to));
+    let token = token.ok_or("This account is not signed in on this device any more.")?;
+    store.set(ACCOUNT, token.expose())?;
+    Ok(token)
+}
+
+/// See `remember_in`. Blocking.
+pub fn remember_active(user: u64) -> bool {
+    !crate::config::offline_mode() && remember_in(&Keyring, user)
+}
+
+/// See `activate_in`. Blocking.
+pub fn activate(from: Option<u64>, to: u64) -> Result<Token, String> {
+    if crate::config::offline_mode() {
+        return Err("Offline mode never signs in.".into());
+    }
+    activate_in(&Keyring, from, to)
+}
+
+/// Removes an account's own entry (log out or remove it from this device). Not `user-token`.
+pub fn clear_account_token(user: u64) -> Result<(), String> {
+    if crate::config::offline_mode() {
+        return Ok(());
+    }
+    Keyring.delete(&account_name(user))
+}
 
 /// The keyring account of a call device key: `call-device-key-<user id>` (`device_entry`).
 const DEVICE_PREFIX: &str = "call-device-key-";
@@ -111,7 +212,7 @@ pub fn clear_device_keys() -> Result<(), String> {
     }
     let found = keyring_core::Entry::search(&HashMap::from([("service", SERVICE)])).map_err(|e| format!("could not look for call device keys: {e}"))?;
     for entry in found {
-        if entry.get_specifiers().is_some_and(|(service, account)| service == SERVICE && is_device_account(&account)) {
+        if entry.get_specifiers().is_some_and(|(service, account)| service == SERVICE && (is_device_account(&account) || is_account_token(&account))) {
             match entry.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => {}
                 Err(e) => return Err(format!("could not remove a call device key: {e}")),
@@ -203,6 +304,83 @@ mod tests {
         assert!(Token::parse("Bot abcdefghijklmnopqrstuvwxyz").is_none());
         assert!(Token::parse("abc def ghijklmnopqrstuvwxyz").is_none());
         assert_eq!(format!("{t:?}"), "Token(<redacted>)");
+    }
+
+    /// A map standing in for the credential store: the tests never touch the real one.
+    #[derive(Default)]
+    struct Map(std::cell::RefCell<std::collections::HashMap<String, String>>);
+
+    impl Store for Map {
+        fn get(&self, account: &str) -> Option<String> {
+            self.0.borrow().get(account).cloned()
+        }
+        fn set(&self, account: &str, value: &str) -> Result<(), String> {
+            self.0.borrow_mut().insert(account.to_owned(), value.to_owned());
+            Ok(())
+        }
+        fn delete(&self, account: &str) -> Result<(), String> {
+            self.0.borrow_mut().remove(account);
+            Ok(())
+        }
+    }
+
+    /// A token shaped like Discord's: the user id in base64, then two parts.
+    fn token_of(user: u64) -> String {
+        use base64::Engine as _;
+        format!("{}.GabcDE.abcdefghijklmnopqrstuvwxyz0123", base64::engine::general_purpose::STANDARD_NO_PAD.encode(user.to_string()))
+    }
+
+    #[test]
+    fn a_token_names_its_user() {
+        assert_eq!(Token::parse(&token_of(123456789012345678)).unwrap().user_id(), Some(123456789012345678));
+        assert_eq!(Token::parse("abcdefghijklmnopqrstuvwxyz.123").unwrap().user_id(), None);
+    }
+
+    #[test]
+    fn account_entries_are_told_from_the_others() {
+        assert!(is_account_token("account-token-123456789012345678"));
+        for other in ["user-token", "account-token-", "account-token-1x", "call-device-key-1", "xaccount-token-1", ""] {
+            assert!(!is_account_token(other), "{other:?}");
+        }
+        assert!(!is_device_account("account-token-1"));
+    }
+
+    #[test]
+    fn switching_swaps_the_entries_and_keeps_a_rotated_token() {
+        let store = Map::default();
+        let (a, b) = (token_of(11), token_of(22));
+        store.set(ACCOUNT, &a).unwrap();
+        assert!(remember_in(&store, 11));
+        store.set(&account_name(22), &b).unwrap();
+        // Account 11's token rotated while it was signed in.
+        let rotated = format!("{}x", token_of(11));
+        store.set(ACCOUNT, &rotated).unwrap();
+        let got = activate_in(&store, Some(11), 22).unwrap();
+        assert_eq!(got.expose(), b);
+        assert_eq!(store.get(ACCOUNT).unwrap(), b);
+        assert_eq!(store.get(&account_name(11)).unwrap(), rotated);
+        // And back.
+        assert_eq!(activate_in(&store, Some(22), 11).unwrap().expose(), rotated);
+        assert_eq!(store.get(ACCOUNT).unwrap(), rotated);
+    }
+
+    #[test]
+    fn a_login_that_was_not_remembered_is_never_filed_under_another_account() {
+        let store = Map::default();
+        store.set(ACCOUNT, &token_of(11)).unwrap();
+        // Signed in as 22 without staying signed in: `user-token` is still 11's.
+        assert!(!remember_in(&store, 22));
+        assert!(store.get(&account_name(22)).is_none());
+        assert!(activate_in(&store, Some(22), 22).is_err());
+        assert_eq!(store.get(ACCOUNT).unwrap(), token_of(11), "a failed switch leaves the sign-in alone");
+    }
+
+    #[test]
+    fn a_missing_or_foreign_entry_is_an_error() {
+        let store = Map::default();
+        assert!(activate_in(&store, None, 5).is_err());
+        store.set(&account_name(5), &token_of(6)).unwrap();
+        assert!(activate_in(&store, None, 5).is_err());
     }
 
     #[test]

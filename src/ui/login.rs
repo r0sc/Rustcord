@@ -7,6 +7,8 @@
 //! Passwords and 2FA codes live in `Zeroizing` buffers and leave as `auth::Secret`.
 //! OWNERSHIP: ui-shell implementer.
 
+pub(in crate::ui) mod accounts;
+
 use super::UiCx;
 use crate::auth::{Secret, Token};
 use crate::backend::{Command, CommandSender, LoginStep, MfaMethod};
@@ -79,6 +81,8 @@ pub struct LoginForm {
     show_password: bool,
     mfa: Option<Mfa>,
     reset: Reset,
+    /// Opened by Add account: another account is signed in and stays so (`accounts::add_account`).
+    adding: bool,
 }
 
 /// Where Forgot your password stands.
@@ -102,6 +106,7 @@ impl Default for LoginForm {
             show_password: false,
             mfa: None,
             reset: Reset::Idle,
+            adding: false,
         }
     }
 }
@@ -179,7 +184,8 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
                         })
                     })
                     .inner;
-                let tallest = card.response.rect.height().max(seen.map_or(0.0, |(_, h)| h));
+                let extra = accounts::saved_block(ui, cx, w);
+                let tallest = (card.response.rect.height() + extra).max(seen.map_or(0.0, |(_, h)| h));
                 ui.ctx().data_mut(|d| d.insert_temp(height_id, (avail_h, tallest)));
                 if tallest != card_h {
                     ui.ctx().request_discard("login card height"); // no frame at the old position
@@ -218,7 +224,8 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, compact: bool) {
         mfa_tab(ui, cx);
         return;
     }
-    header(ui, cx.theme, compact, "Sign in to Rustcord", (!compact).then_some("Use your Discord account."));
+    let (title, subtitle) = if cx.view.login_form.adding { ("Add an account", "Your other accounts stay signed in.") } else { ("Sign in to Rustcord", "Use your Discord account.") };
+    header(ui, cx.theme, compact, title, (!compact).then_some(subtitle));
     ui.add_space(gap);
     tabs(ui, cx);
     ui.add_space(gap);
@@ -979,10 +986,12 @@ pub fn on_step(view: &mut super::ViewState, step: LoginStep) {
 /// Test hook `RUSTCORD_LOGIN_TAB`: `mfa` shows the 2FA form with every method (no network).
 pub fn open_test_tab(view: &mut super::ViewState, tab: &str) {
     view.login_form.tab = match tab {
-        "email" | "mfa" => LoginTab::Email,
+        "email" | "mfa" | "add" => LoginTab::Email,
         "token" => LoginTab::Token,
         _ => LoginTab::Qr,
     };
+    // `add`: the screen Add account opens (the email tab).
+    view.login_form.adding = tab == "add";
     if tab == "mfa" {
         on_step(view, LoginStep::MfaRequired { methods: vec![MfaMethod::Totp, MfaMethod::Sms, MfaMethod::Backup] });
     }

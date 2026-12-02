@@ -6,6 +6,7 @@
 //! OWNERSHIP: `Snapshot` fields + pub fn signatures are a shared contract; bodies belong to
 //! the cache implementer.
 
+pub mod accounts;
 pub mod drafts;
 pub mod images;
 
@@ -34,10 +35,14 @@ pub struct Snapshot {
     pub recent_messages: Vec<(Id, Vec<Message>)>,
 }
 
-/// Load the snapshot (None if missing, unreadable, or a different version).
-pub fn load_snapshot() -> Option<Snapshot> {
-    let path = crate::config::paths().snapshot_file();
-    let bytes = std::fs::read(&path).ok()?;
+/// One snapshot per account: `snapshot-<user id>.json`. The file before several accounts, `snapshot.json`,
+/// is read for the account it belongs to, until that account writes its own.
+fn snapshot_path(user: u64) -> std::path::PathBuf {
+    crate::config::paths().cache_dir.join(format!("snapshot-{user}.json"))
+}
+
+fn read_snapshot(path: &std::path::Path) -> Option<Snapshot> {
+    let bytes = std::fs::read(path).ok()?;
     match serde_json::from_slice::<Snapshot>(&bytes) {
         Ok(snap) if snap.version == SNAPSHOT_VERSION => Some(snap),
         Ok(_) => None,
@@ -48,7 +53,21 @@ pub fn load_snapshot() -> Option<Snapshot> {
     }
 }
 
-/// Serialize + atomically write. Call from a background thread; it does blocking I/O.
+/// Load the signed-in account's snapshot (None if missing, unreadable, or a different version).
+pub fn load_snapshot() -> Option<Snapshot> {
+    load_snapshot_of(accounts::get().active)
+}
+
+/// The snapshot of one account (None: the one from before several accounts).
+pub fn load_snapshot_of(user: Option<u64>) -> Option<Snapshot> {
+    let legacy = || read_snapshot(&crate::config::paths().snapshot_file()).filter(|s| user.is_none_or(|u| s.me.as_ref().is_none_or(|m| m.id.0 == u)));
+    match user {
+        Some(u) => read_snapshot(&snapshot_path(u)).or_else(legacy),
+        None => legacy(),
+    }
+}
+
+/// Serialize + atomically write, to the file of the account it is of. Call from a background thread; it does blocking I/O.
 pub fn save_snapshot(snap: &Snapshot) -> Result<(), String> {
     // The version stamp is what load_snapshot checks, so never write a file without it.
     let fixed;
@@ -59,12 +78,32 @@ pub fn save_snapshot(snap: &Snapshot) -> Result<(), String> {
         &fixed
     };
     let bytes = serde_json::to_vec(snap).map_err(|e| e.to_string())?;
-    crate::config::write_atomic(&crate::config::paths().snapshot_file(), &bytes)
+    let legacy = crate::config::paths().snapshot_file();
+    match snap.me.as_ref().filter(|m| m.id.0 != 0) {
+        Some(me) => {
+            crate::config::write_atomic(&snapshot_path(me.id.0), &bytes)?;
+            // Its own file now: the old one is no one's any more.
+            let _ = std::fs::remove_file(legacy);
+            Ok(())
+        }
+        None => crate::config::write_atomic(&legacy, &bytes),
+    }
 }
 
-/// Delete snapshot and image cache (logout).
+/// Takes an account off this device: its snapshot, its saved token and its place in the list.
+pub fn forget(user: u64) {
+    let _ = std::fs::remove_file(snapshot_path(user));
+    let _ = crate::auth::clear_account_token(user);
+    accounts::update(|a| a.remove(user));
+}
+
+/// Logout (or a rejected token): the signed-in account's snapshot, its saved token and its place in
+/// the account list go; the image cache and drafts go too. The other accounts stay.
 pub fn clear_all() {
     let paths = crate::config::paths();
+    if let Some(user) = accounts::get().active {
+        forget(user);
+    }
     let _ = std::fs::remove_file(paths.snapshot_file());
     let _ = std::fs::remove_dir_all(paths.images_dir());
     let _ = std::fs::remove_file(paths.cache_dir.join(crate::quests::NOTIFIED_FILE));

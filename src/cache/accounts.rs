@@ -1,0 +1,195 @@
+//! The accounts signed in on this device (up to five): who they are, for the switcher. Never a
+//! token (those are in the OS credential store, `auth.rs`). A small file next to the settings.
+
+use crate::model::{Id, User};
+use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
+
+pub const MAX_ACCOUNTS: usize = 5;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedAccount {
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub avatar: Option<String>,
+}
+
+impl SavedAccount {
+    /// What the switcher draws the picture from.
+    pub fn user(&self) -> User {
+        User { id: Id(self.id), username: self.name.clone(), avatar: self.avatar.clone(), ..User::default() }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Accounts {
+    /// The one whose token is `user-token` (the one Rustcord signs in as at the next start).
+    pub active: Option<u64>,
+    pub list: Vec<SavedAccount>,
+}
+
+impl Accounts {
+    /// Adds the account, or updates its name and picture, and makes it the active one. False when
+    /// it is new and five are saved already (nothing changes then).
+    pub fn note(&mut self, account: SavedAccount) -> bool {
+        match self.list.iter().position(|a| a.id == account.id) {
+            Some(i) => self.list[i] = account.clone(),
+            None if self.full() => return false,
+            None => self.list.push(account.clone()),
+        }
+        self.active = Some(account.id);
+        true
+    }
+
+    /// Takes the account out; the active one is then none.
+    pub fn remove(&mut self, id: u64) {
+        self.list.retain(|a| a.id != id);
+        if self.active == Some(id) {
+            self.active = None;
+        }
+    }
+
+    pub fn full(&self) -> bool {
+        self.list.len() >= MAX_ACCOUNTS
+    }
+}
+
+/// How an account shows: the display name, else the username.
+pub fn saved_of(user: &User) -> SavedAccount {
+    let name = user.global_name.as_deref().filter(|n| !n.trim().is_empty()).unwrap_or(&user.username);
+    SavedAccount { id: user.id.0, name: name.to_owned(), avatar: user.avatar.clone() }
+}
+
+fn file() -> std::path::PathBuf {
+    crate::config::paths().config_dir.join("accounts.json")
+}
+
+/// Unit tests never read or write the real file.
+fn read() -> Accounts {
+    if cfg!(test) {
+        return Accounts::default();
+    }
+    std::fs::read(file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn store() -> &'static Mutex<Option<Accounts>> {
+    static S: Mutex<Option<Accounts>> = Mutex::new(None);
+    &S
+}
+
+/// The saved accounts (read from the file once, then kept).
+pub fn get() -> Accounts {
+    store().lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(read).clone()
+}
+
+/// Changes the saved accounts and writes the file.
+pub fn update<R>(f: impl FnOnce(&mut Accounts) -> R) -> R {
+    let mut guard = store().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let accounts = guard.get_or_insert_with(read);
+    let r = f(accounts);
+    if !cfg!(test) {
+        match serde_json::to_vec(&*accounts) {
+            Ok(bytes) => {
+                if let Err(e) = crate::config::write_atomic(&file(), &bytes) {
+                    eprintln!("rustcord: could not save the account list: {e}");
+                }
+            }
+            Err(e) => eprintln!("rustcord: could not save the account list: {e}"),
+        }
+    }
+    r
+}
+
+/// Removes the file (`--clear-login`).
+pub fn delete_file() {
+    let _ = std::fs::remove_file(file());
+}
+
+/// A READY arrived: this account is the signed-in one. A new one is saved only when its own token
+/// is in the credential store (a login that was not remembered stays out of the list); the copy
+/// is made off the UI thread.
+pub fn on_ready(user: &User) {
+    if cfg!(test) {
+        return;
+    }
+    let account = saved_of(user);
+    if crate::config::offline_mode() {
+        update(|a| a.note(account));
+        return;
+    }
+    if get().list.contains(&account) {
+        // Nothing changed; only the active mark may.
+        update(|a| a.active = Some(account.id));
+        return;
+    }
+    std::thread::spawn(move || {
+        if crate::auth::remember_active(account.id) {
+            update(|a| a.note(account));
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn acct(id: u64, name: &str) -> SavedAccount {
+        SavedAccount { id, name: name.into(), avatar: None }
+    }
+
+    #[test]
+    fn noting_adds_updates_and_marks_active() {
+        let mut a = Accounts::default();
+        assert!(a.note(acct(1, "one")));
+        assert!(a.note(acct(2, "two")));
+        assert_eq!(a.active, Some(2));
+        assert!(a.note(SavedAccount { avatar: Some("h".into()), ..acct(1, "uno") }));
+        assert_eq!((a.list.len(), a.active), (2, Some(1)));
+        assert_eq!(a.list[0].name, "uno");
+        assert_eq!(a.list[0].avatar.as_deref(), Some("h"));
+    }
+
+    #[test]
+    fn a_sixth_account_is_not_saved() {
+        let mut a = Accounts::default();
+        for i in 1..=5 {
+            assert!(a.note(acct(i, "x")));
+        }
+        assert!(a.full());
+        assert!(!a.note(acct(6, "six")));
+        assert_eq!((a.list.len(), a.active), (5, Some(5)));
+        // A saved one still updates when five are saved.
+        assert!(a.note(acct(2, "renamed")));
+    }
+
+    #[test]
+    fn removing_the_active_one_leaves_none_active() {
+        let mut a = Accounts::default();
+        a.note(acct(1, "one"));
+        a.note(acct(2, "two"));
+        a.remove(1);
+        assert_eq!(a.active, Some(2));
+        a.remove(2);
+        assert_eq!((a.active, a.list.len()), (None, 0));
+    }
+
+    #[test]
+    fn the_file_holds_no_token_and_reads_back() {
+        let mut a = Accounts::default();
+        a.note(acct(7, "seven"));
+        let json = serde_json::to_string(&a).unwrap();
+        assert_eq!(json, r#"{"active":7,"list":[{"id":7,"name":"seven","avatar":null}]}"#);
+        assert_eq!(serde_json::from_str::<Accounts>(&json).unwrap(), a);
+        assert_eq!(serde_json::from_str::<Accounts>("{}").unwrap(), Accounts::default());
+    }
+
+    #[test]
+    fn the_display_name_wins_over_the_username() {
+        let user = User { id: Id(3), username: "login".into(), global_name: Some(" ".into()), ..User::default() };
+        assert_eq!(saved_of(&user).name, "login");
+        let user = User { global_name: Some("Shown".into()), ..user };
+        assert_eq!(saved_of(&user).name, "Shown");
+    }
+}

@@ -3,6 +3,8 @@
 //! settings proto: `ChatCommand::SetStatus` (op 3), then `SetPersistentStatus` (the PATCH), and `SetCustomStatus`.
 //! OWNERSHIP: user-settings engineer (docs/SOCIAL_UI_DESIGN.md).
 
+mod accounts;
+
 use super::{Page, finish_op, op_line, op_state};
 use crate::api::cdn;
 use crate::api::settings_proto::SettingValue;
@@ -519,6 +521,7 @@ pub(in crate::ui) fn account_popout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &
     let mut pause_pick: Option<Option<DateTime<chrono::Local>>> = None;
     let now = chrono::Local::now();
     let (mut edit_status, mut clear_status, mut edit, mut copy_id) = (false, false, false, false);
+    let mut account_pick = None;
     // A 32 px menu row (§9 menus, ui 14/500): hover fill concentric with its group, the label at
     // x 32; `open` keeps the fill (its flyout is open).
     let item_r = pal.radius.saturating_sub(4).max(2);
@@ -689,15 +692,21 @@ pub(in crate::ui) fn account_popout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Edit profile"));
             edit = resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
         });
-        // Discord's second group. shortcut: no Switch Accounts row until Rustcord has multi-account.
+        // Discord's second group: Switch accounts, then Copy user ID.
         ui.add_space(8.0);
         Frame::new().fill(pal.bg).corner_radius(pal.radius).inner_margin(4).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            account_pick = accounts::switcher(ui, cx, pal, item_r);
             let (r, fill, resp) = row(ui, "Copy user ID", false, 0.0);
             icons::paint(ui.painter(), Icon::IdCard, Rect::from_center_size(pos2(r.left() + 16.0, r.center().y), Vec2::splat(18.0)), pal.muted, fill);
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Copy user ID"));
             copy_id = resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
         });
     });
+    if let Some(pick) = account_pick {
+        accounts::act(cx, pick);
+        return;
+    }
     if copy_id {
         ui.ctx().copy_text(me.0.to_string());
         cx.view.toast("Copied your user ID".to_owned(), false);
