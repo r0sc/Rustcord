@@ -95,6 +95,7 @@ fn detected_games(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
                         (false, true) => "Playing now",
                         (false, false) => "Seen on this computer",
                     };
+                    let line = if g.overlay_off && cfg!(windows) { format!("{line}. Overlay off") } else { line.to_owned() };
                     ui.label(RichText::new(line).size(pal.meta()).color(pal.muted));
                 });
             });

@@ -270,6 +270,8 @@ pub struct KnownGame {
     pub name: String,
     pub application_id: Option<crate::model::Id>,
     pub hidden: bool,
+    /// Game overlay: not drawn while this game is in front.
+    pub overlay_off: bool,
 }
 
 impl KnownGame {
@@ -608,13 +610,18 @@ impl Settings {
             let at = self.known_games.iter().position(|g| !g.hidden).unwrap_or(0);
             self.known_games.remove(at);
         }
-        self.known_games.push(KnownGame { name: name.to_owned(), application_id, hidden: false });
+        self.known_games.push(KnownGame { name: name.to_owned(), application_id, ..Default::default() });
         true
     }
 
     /// The eye of this game is closed: it stays out of my activity.
     pub fn game_hidden(&self, name: &str, application_id: Option<crate::model::Id>) -> bool {
         self.known_games.iter().any(|g| g.hidden && g.is(name, application_id))
+    }
+
+    /// The overlay is turned off for this game (Game overlay > Games).
+    pub fn overlay_off(&self, name: &str, application_id: Option<crate::model::Id>) -> bool {
+        self.known_games.iter().any(|g| g.overlay_off && g.is(name, application_id))
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -705,6 +712,10 @@ mod tests {
         }
         assert_eq!(s.known_games.len(), KNOWN_GAMES_MAX);
         assert!(s.game_hidden("mine", None), "a hidden game is the last to go");
+        let mut s = Settings::default();
+        s.note_game("Celeste", Some(Id(9)));
+        s.known_games[0].overlay_off = true;
+        assert!(s.overlay_off("Celeste", Some(Id(9))) && !s.overlay_off("Other", Some(Id(8))) && !s.game_hidden("Celeste", Some(Id(9))));
     }
 
     use super::*;

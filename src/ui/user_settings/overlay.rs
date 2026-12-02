@@ -32,7 +32,29 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         let text = "New direct messages and mentions, as your notification settings allow. Each one hides after 5 seconds.";
         changed |= choice_row(ui, theme, "notification_corner", "Position", Some(text), &mut o.notification_corner, &CORNERS);
     });
+    changed |= games(ui, cx);
+    let theme = &*cx.theme;
     ui.add_space(16.0);
     hint(ui, theme, "The overlay shows while a game from Registered games is in front. It's a separate Rustcord window: nothing is added to the game.");
+    changed
+}
+
+/// Games: one switch per game Rustcord has seen here; off keeps the overlay away while that game is in front.
+fn games(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
+    if cx.settings.known_games.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    section(ui, cx.theme, "Games");
+    hint(ui, cx.theme, "Off: nothing is drawn over that game, as if the overlay were off.");
+    ui.add_enabled_ui(cx.settings.overlay.enabled, |ui| {
+        for g in &mut cx.settings.known_games {
+            let mut on = !g.overlay_off;
+            if switch_row(ui, cx.theme, &g.name, None, &mut on) {
+                g.overlay_off = !on;
+                changed = true;
+            }
+        }
+    });
     changed
 }

@@ -212,15 +212,15 @@ impl Overlay {
         // A screenshot run (not a demo) never starts the thread; a disabled overlay neither.
         win32::watch(ctx);
         let o = &settings.overlay;
-        let table = state.activity.table.as_deref();
         let area = match demo {
             // Rustcord's own window plays the game, so nothing private is under the panes.
+            Some(Demo::Always) if demo_game_off(state, settings) => None,
             Some(Demo::Always) => ctx.input(|i| {
                 let v = i.viewport();
                 let k = v.native_pixels_per_point.unwrap_or(1.0);
                 v.inner_rect.map(|r| [(r.min.x * k).round() as i32, (r.min.y * k).round() as i32, (r.width() * k).round() as i32, (r.height() * k).round() as i32])
             }),
-            _ => win32::foreground().filter(|f| is_game(f, table, &state.activity.added)).and_then(|f| win32::game_area(f.hwnd)),
+            _ => win32::foreground().filter(|f| shows_in(f, state, settings)).and_then(|f| win32::game_area(f.hwnd)),
         };
 
         let now = Instant::now();
@@ -302,8 +302,8 @@ impl Overlay {
             return false;
         }
         let game = match demo() {
-            Some(Demo::Always) => true,
-            _ => win32::foreground().is_some_and(|f| is_game(&f, state.activity.table.as_deref(), &state.activity.added)),
+            Some(Demo::Always) => !demo_game_off(state, settings),
+            _ => win32::foreground().is_some_and(|f| shows_in(&f, state, settings)),
         };
         if !game {
             return false;
@@ -404,12 +404,31 @@ pub(super) fn place_want(w: &Want, ppp: f32) -> [i32; 4] {
 /// The foreground window is a game: same rule as `activity::scan::pick`: an added game by its
 /// full path, else the detectable-games table; a process that won't tell its path counts by its
 /// file name alone. Rustcord itself never is one.
+#[cfg(test)]
 fn is_game(fg: &win32::Foreground, table: Option<&Table>, added: &[AddedGame]) -> bool {
+    game_of(fg, table, added).is_some()
+}
+
+/// The game in front, as the name and application id Registered games knows it by (an added game: its name only).
+fn game_of(fg: &win32::Foreground, table: Option<&Table>, added: &[AddedGame]) -> Option<(String, Option<Id>)> {
     if fg.pid == std::process::id() {
-        return false;
+        return None;
     }
     let p = fg.path.as_deref().unwrap_or(&fg.name);
-    added.iter().any(|g| g.exe == p) || table.is_some_and(|t| t.find(p).is_some())
+    if let Some(g) = added.iter().find(|g| g.exe == p) {
+        return Some((g.name.clone(), None));
+    }
+    table?.find(p).map(|a| (a.name.to_string(), Some(a.id)))
+}
+
+/// A game is in front and its overlay is not turned off (Game overlay > Games).
+fn shows_in(fg: &win32::Foreground, state: &AppState, settings: &Settings) -> bool {
+    game_of(fg, state.activity.table.as_deref(), &state.activity.added).is_some_and(|(name, id)| !settings.overlay_off(&name, id))
+}
+
+/// Demo: Rustcord's own window plays the detected game (`RUSTCORD_FAKE_GAME`), so its switch counts.
+fn demo_game_off(state: &AppState, settings: &Settings) -> bool {
+    state.activity.detected.as_ref().is_some_and(|g| settings.overlay_off(&g.name, g.application_id))
 }
 
 /// Everyone in my call (me even before my voice state echoes), by lowercase name, then id.
@@ -594,6 +613,23 @@ mod tests {
         // A protected process gives only its name: bare-name entries match, folder entries do not.
         assert!(is_game(&fg(7, None, "factorio.exe"), Some(&t), &[]));
         assert!(!is_game(&fg(7, None, "celeste.exe"), Some(&t), &[]));
+        // The game is named as Registered games knows it: the table's name and id, an added game's name.
+        assert_eq!(game_of(&fg(7, Some("c:/games/factorio/factorio.exe"), "factorio.exe"), Some(&t), &[]), Some(("Factorio".into(), Some(Id(1)))));
+        assert_eq!(game_of(&fg(7, Some("c:/my/mygame.exe"), "mygame.exe"), None, &added), Some(("Mine".into(), None)));
+    }
+
+    #[test]
+    fn a_game_with_its_overlay_off_does_not_show_it() {
+        let t = Table::from_json(br#"[{"id":"1","name":"Factorio","executables":[{"name":"factorio.exe","os":"win32"}]}]"#).unwrap();
+        let mut st = AppState::default();
+        st.activity.apply(crate::activity::ActivityEvent::Table(std::sync::Arc::new(t)));
+        let fg = win32::Foreground { hwnd: 1, pid: 7, path: Some("c:/games/factorio/factorio.exe".into()), name: "factorio.exe".into() };
+        let mut s = Settings::default();
+        assert!(shows_in(&fg, &st, &s));
+        s.note_game("Factorio", Some(Id(1)));
+        assert!(shows_in(&fg, &st, &s), "known, overlay still on");
+        s.known_games[0].overlay_off = true;
+        assert!(!shows_in(&fg, &st, &s));
     }
 
     #[test]
