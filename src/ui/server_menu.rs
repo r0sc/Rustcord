@@ -1368,6 +1368,24 @@ mod tests {
     }
 
     #[test]
+    fn an_invite_offers_the_roles_i_may_give_never_everyone_or_managed_ones() {
+        use crate::model::{Channel, Member, Role};
+        let mut state = AppState::default();
+        let me = User { id: Id(1), ..Default::default() };
+        state.me = Some(me.clone());
+        let role = |id, name: &str, managed| Role { id: Id(id), name: name.into(), position: 1, managed, ..Default::default() };
+        state.guilds.push(Guild { id: Id(5), owner_id: Id(1), roles: vec![role(5, "@everyone", false), role(6, "Helpers", false), role(7, "Bot role", true)], ..Default::default() });
+        state.my_members.insert(Id(5), Member { user: Some(me), ..Default::default() });
+        state.channels.insert(Id(20), Channel { id: Id(20), guild_id: Some(Id(5)), ..Default::default() });
+        state.channels.insert(Id(21), Channel { id: Id(21), ..Default::default() });
+        assert_eq!(invite_role_choices(&state, Id(20)), [(Id(6), "Helpers".to_owned())]);
+        assert!(invite_role_choices(&state, Id(21)).is_empty(), "a DM has no roles");
+        assert!(invite_role_choices(&state, Id(22)).is_empty(), "an unknown channel");
+        state.guilds[0].owner_id = Id(2);
+        assert!(invite_role_choices(&state, Id(20)).is_empty(), "without Manage Roles nothing may be given");
+    }
+
+    #[test]
     fn stage_and_media_only_in_community_servers() {
         let mut state = AppState::default();
         state.guilds.push(Guild { id: Id(5), ..Default::default() });
