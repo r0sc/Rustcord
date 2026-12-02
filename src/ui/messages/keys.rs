@@ -240,7 +240,7 @@ fn act_on(ctx: &egui::Context, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, id:
     let facts = Facts {
         reply: lc.can_send && !system,
         edit: own && !system && msg.can_edit(),
-        quote: lc.can_send && !system && !msg.content.trim().is_empty(),
+        quote: lc.can_send && !system && !msg.fallback_text().trim().is_empty(),
         pin: lc.can_pin && !system,
         delete: menu::can_delete(own, menu::is_moderator(cx.state, lc), msg.kind),
         react: lc.can_react && !system,
@@ -257,7 +257,7 @@ fn act_on(ctx: &egui::Context, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, id:
     match act {
         Act::Reply => cx.view.reply_to = Some((lc.ch, id, crate::plugins::chat::reply_ping(cx.state, lc.ch, id))),
         Act::Edit => menu::start_edit(cx, lc.ch, id, &msg.content),
-        Act::Quote => composer::queue_quote(ctx, lc.ch, &msg.content),
+        Act::Quote => composer::queue_quote(ctx, lc.ch, &msg.fallback_text()),
         Act::Pin => super::super::pins::toggle_pin(cx, lc.ch, id, msg.pinned, mods.shift),
         Act::Delete => cx.view.confirm_delete = Some((lc.ch, id)),
         Act::MarkUnread => {
