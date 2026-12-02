@@ -47,6 +47,8 @@ pub enum Command {
     CaptchaFor { id: u64, reply: CaptchaReply },
     /// A bot's profile asks for its app (where to add it, what data it reads): the answer lands in `slot`.
     AppInfo { app: Id, slot: AppInfoSlot },
+    /// The user dismissed a DM's safety banner: one POST with the warning ids (wire format unverified).
+    AckSafety { channel_id: Id, ids: Vec<String> },
     /// Start a QR-code (remote auth) login; replaces a running one.
     StartQrLogin { remember: bool },
     /// Stop the QR login (other tab chosen / login screen left).
@@ -1019,6 +1021,12 @@ async fn run(
                 });
             }
             Command::AppInfo { app, slot } => app_info::handle(app, slot, &mut session, &sink),
+            Command::AckSafety { channel_id, ids } => {
+                if let Some(s) = &mut session {
+                    let api = s.api.clone();
+                    s.spawn(&sink, async move { api.ack_safety_warnings(channel_id, &ids).await }, |_| None);
+                }
+            }
             Command::CaptchaFor { id, reply } => {
                 if let Some(s) = &session {
                     s.captchas.reply(id, reply);

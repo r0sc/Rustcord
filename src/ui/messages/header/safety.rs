@@ -1,8 +1,9 @@
 //! The safety banner under the header of a 1:1 DM that Discord flagged (`Channel::safety_warnings`:
 //! a first conversation with someone I may not know, or one that may be inappropriate): what it
 //! is, then Block, Mute and Dismiss. Off with Settings > Privacy > "Warn me about risky
-//! conversations". Dismiss hides it for this run only: telling Discord needs a request whose
-//! shape is not confirmed yet, so none is sent.
+//! conversations". Dismiss hides it and sends one acknowledgement per click (`Command::AckSafety`; the
+//! request's shape is unverified, so it is live-only: if Discord refuses it, the banner is back on the
+//! next start).
 
 use super::*;
 use crate::backend::ContextLocation;
@@ -26,6 +27,12 @@ pub(super) fn shown(state: &crate::state::AppState, ch: Id, hidden: bool) -> Opt
     let channel = state.channels.get(&ch).filter(|c| c.kind == channel_type::DM)?;
     let on = state.account.settings.proto_varint(8, &[23], true).is_none_or(|v| v != 0);
     channel.safety_warnings.first().filter(|_| on && !hidden).cloned()
+}
+
+/// The warning ids the Dismiss click acknowledges (none: no warning carries an id, nothing to send).
+fn ack_ids(state: &crate::state::AppState, ch: Id) -> Option<Vec<String>> {
+    let ids: Vec<String> = state.channels.get(&ch)?.safety_warnings.iter().map(|w| w.id.clone()).filter(|i| !i.is_empty()).collect();
+    (!ids.is_empty()).then_some(ids)
 }
 
 /// The banner, a panel under the chat header. Call right after the header's panel.
@@ -61,6 +68,9 @@ pub(super) fn bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
         crate::ui::friends::ask_block(cx, user, ContextLocation::DmChannel);
     }
     if dismiss {
+        if let Some(ids) = ack_ids(cx.state, ch) {
+            cx.cmd.send(crate::backend::Command::AckSafety { channel_id: ch, ids });
+        }
         ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Vec<Id>>(dismissed_id()).push(ch));
     }
 }
@@ -98,6 +108,15 @@ mod tests {
     fn each_kind_has_its_own_line_with_the_name() {
         assert!(text(SafetyKind::Stranger, "Bob").contains("Bob") && text(SafetyKind::Inappropriate, "Bob").contains("Bob"));
         assert_ne!(text(SafetyKind::Stranger, "Bob"), text(SafetyKind::Inappropriate, "Bob"));
+    }
+
+    #[test]
+    fn dismiss_acknowledges_the_warning_ids_of_that_dm_only() {
+        let mut s = cx_state(SafetyKind::Stranger);
+        assert_eq!(ack_ids(&s, Id(5)), Some(vec!["9".to_string()]));
+        assert_eq!(ack_ids(&s, Id(6)), None, "unknown channel");
+        s.channels.get_mut(&Id(5)).unwrap().safety_warnings[0].id.clear();
+        assert_eq!(ack_ids(&s, Id(5)), None, "no id, nothing to send");
     }
 
     #[test]

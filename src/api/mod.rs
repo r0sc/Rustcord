@@ -501,6 +501,13 @@ impl ApiClient {
         self.send(Method::DELETE, super_reaction_url(channel_id, message_id, emoji, false)?, None).await.map(drop)
     }
 
+    /// `POST /channels/{c}/safety-warnings/ack {"warning_ids":[..]}`: tells Discord the user dismissed a DM's
+    /// safety banner. UNVERIFIED wire format (live only); one request per Dismiss click.
+    pub async fn ack_safety_warnings(&self, channel_id: Id, ids: &[String]) -> Result<(), ApiError> {
+        let url = Self::url(&["channels", &channel_id.to_string(), "safety-warnings", "ack"]);
+        self.send(Method::POST, url, Some(json!({ "warning_ids": ids }))).await.map(drop)
+    }
+
     /// `thread`: read-state `flags` 3 (IS_GUILD_CHANNEL | IS_THREAD) for types 10/11/12.
     pub async fn ack(&self, channel_id: Id, message_id: Id, thread: bool) -> Result<(), ApiError> {
         let url = Self::url(&["channels", &channel_id.to_string(), "messages", &message_id.to_string(), "ack"]);
