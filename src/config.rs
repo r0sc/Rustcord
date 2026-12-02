@@ -263,6 +263,8 @@ pub struct Settings {
     pub known_games: Vec<KnownGame>,
     /// Notifications > Enable unread message badge: the unread count on the taskbar button, Dock tile or launcher entry (`notify/badge.rs`).
     pub unread_badge: bool,
+    /// Voice & video > Advanced: the notice "No sound from your microphone" above the call controls (`ui/call.rs` `silent`).
+    pub silence_notice: bool,
 }
 
 /// A detected game (Settings > Registered games): `hidden` keeps it out of my activity.
@@ -530,6 +532,7 @@ impl Default for Settings {
             theme_dark: "Nightshade".into(),
             known_games: Vec::new(),
             unread_badge: true,
+            silence_notice: true,
         }
     }
 }
@@ -818,6 +821,10 @@ mod tests {
         assert!(!old.dark_sidebar && old.follow_os_contrast);
         let own: Settings = toml::from_str(&toml::to_string_pretty(&Settings { dark_sidebar: true, follow_os_contrast: false, ..Default::default() }).unwrap()).unwrap();
         assert!(own.dark_sidebar && !own.follow_os_contrast);
+        // The silence notice is on unless switched off; unread badge too; Sync with computer is off.
+        assert!(old.silence_notice && old.unread_badge && !old.sync_theme);
+        let off: Settings = toml::from_str(&toml::to_string_pretty(&Settings { silence_notice: false, ..Default::default() }).unwrap()).unwrap();
+        assert!(!off.silence_notice);
         assert_eq!(crate::theme::Theme::find(&old.theme).name, "Nightshade");
         assert!(old.streamer.hides_invites() && !old.streamer.hide_from_capture && !old.autostart_default_done);
         // Updates install automatically unless switched off; older files: on.

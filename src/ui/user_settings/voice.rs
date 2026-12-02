@@ -411,6 +411,10 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
         crate::voice::transport::qos::set_high_priority(cx.settings.voice_qos);
         cx.view.user_settings_ui.voice.dirty = true;
     }
+    // Read by the call view each frame.
+    if switch_row(ui, cx.theme, "Warn when my microphone is silent", Some("A notice above the call controls when an open microphone has sent no sound for a while."), &mut cx.settings.silence_notice) {
+        cx.view.user_settings_ui.voice.dirty = true;
+    }
 
     if cfg!(windows) {
         section(ui, cx.theme, "Attenuation");

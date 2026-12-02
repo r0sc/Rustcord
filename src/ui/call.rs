@@ -745,7 +745,7 @@ pub(in crate::ui) fn silent(ctx: &egui::Context, cx: &mut UiCx<'_>) -> bool {
     let me = s.me.as_ref().map(|u| u.id);
     let ch = s.voice.channel_id.filter(|_| s.voice.connected);
     let held = ch.and_then(|c| s.voice_states.get(&c)).and_then(|m| m.get(&me?)).is_some_and(|v| v.mute || v.suppress || v.deaf);
-    let open = ch.is_some_and(|c| s.can_speak(c) && s.can_use_vad(c)) && !held && !view.self_mute && !view.self_deaf && !cx.settings.push_to_talk && !crate::voice::audio::mic_testing();
+    let open = ch.is_some_and(|c| s.can_speak(c) && s.can_use_vad(c)) && !held && !view.self_mute && !view.self_deaf && !cx.settings.push_to_talk && !crate::voice::audio::mic_testing() && cx.settings.silence_notice;
     let mic = if ch.is_none() { Mic::NotInCall } else if open { Mic::Open } else { Mic::Closed };
     let after = if demo_wants("silence") { std::time::Duration::from_millis(400) } else { SilenceWatch::AFTER };
     let level = s.voice.level;
