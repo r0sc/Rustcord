@@ -28,6 +28,8 @@ pub struct Thumb {
 
 static STORE: LazyLock<Mutex<HashMap<ScreenSource, Arc<Thumb>>>> = LazyLock::new(Mutex::default);
 static SEQ: AtomicU64 = AtomicU64::new(1);
+/// Grows with every `clear`: a grab that started before one is dropped when it lands, not shown.
+static EPOCH: AtomicU64 = AtomicU64::new(0);
 
 /// The latest thumbnail of a source, if one was grabbed since the picker opened.
 pub fn get(source: ScreenSource) -> Option<Arc<Thumb>> {
@@ -36,12 +38,19 @@ pub fn get(source: ScreenSource) -> Option<Arc<Thumb>> {
 
 /// The picker closed: drop every picture.
 pub fn clear() {
-    STORE.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+    EPOCH.fetch_add(1, Ordering::AcqRel);
+    store.clear();
 }
 
-fn put(source: ScreenSource, width: u32, height: u32, rgba: Vec<u8>) {
-    let thumb = Arc::new(Thumb { width, height, rgba, seq: SEQ.fetch_add(1, Ordering::Relaxed) });
-    STORE.lock().unwrap_or_else(PoisonError::into_inner).insert(source, thumb);
+/// Stores a grab that started in `epoch`; false (dropped) when the picker was cleared since.
+fn put(epoch: u64, source: ScreenSource, width: u32, height: u32, rgba: Vec<u8>) -> bool {
+    let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+    if EPOCH.load(Ordering::Acquire) != epoch {
+        return false;
+    }
+    store.insert(source, Arc::new(Thumb { width, height, rgba, seq: SEQ.fetch_add(1, Ordering::Relaxed) }));
+    true
 }
 
 static WAKE: Mutex<Option<egui::Context>> = Mutex::new(None);
@@ -59,8 +68,9 @@ pub fn request(sources: Vec<ScreenSource>) {
     if BUSY.swap(true, Ordering::AcqRel) {
         return;
     }
+    let epoch = EPOCH.load(Ordering::Acquire);
     tokio::task::spawn_blocking(move || {
-        refresh(&sources);
+        refresh_in(epoch, &sources);
         BUSY.store(false, Ordering::Release);
         if let Some(ctx) = WAKE.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
             ctx.request_repaint();
@@ -70,10 +80,18 @@ pub fn request(sources: Vec<ScreenSource>) {
 
 /// Grabs a picture of each source (blocking: call it from `spawn_blocking`). A source that gives no
 /// frame (a minimized window, one that closed) keeps its last picture, or none.
+#[cfg(test)]
 pub fn refresh(sources: &[ScreenSource]) {
+    refresh_in(EPOCH.load(Ordering::Acquire), sources);
+}
+
+fn refresh_in(epoch: u64, sources: &[ScreenSource]) {
     for &source in sources.iter().take(MAX_PER_REQUEST) {
+        if EPOCH.load(Ordering::Acquire) != epoch {
+            return;
+        }
         if let Some((w, h, rgba)) = grab_one(source) {
-            put(source, w, h, rgba);
+            put(epoch, source, w, h, rgba);
         }
     }
 }
@@ -208,6 +226,18 @@ mod tests {
         let before = tm.seq;
         refresh(&[m]);
         assert!(get(m).unwrap().seq > before, "a new grab is a new sequence number");
+    }
+
+    #[test]
+    fn a_grab_that_lands_after_clear_is_dropped() {
+        let s = ScreenSource::Window(920_001);
+        // A grab from before a `clear` carries an older epoch (not cleared here: other tests share the store).
+        let stale = EPOCH.load(Ordering::Acquire).wrapping_sub(1);
+        assert!(!put(stale, s, 2, 2, vec![0; 16]), "the picker closed while the grab ran");
+        refresh_in(stale, &[s]);
+        assert!(get(s).is_none(), "nothing from before the clear is shown");
+        assert!(put(EPOCH.load(Ordering::Acquire), s, 2, 2, vec![0; 16]));
+        assert!(get(s).is_some());
     }
 
     #[test]
