@@ -14,6 +14,17 @@ pub(in crate::ui::server_settings) struct State {
     filter: JoinFilter,
     /// The application being declined and the reason typed so far.
     declining: Option<(Id, String)>,
+    /// The list as it stood when an answer landed, kept on show with its buttons off until the
+    /// re-read arrives (a second click would send a second PATCH).
+    stale: Option<Vec<Application>>,
+}
+
+/// Takes the shown list of `filter` out of the extras: the page keeps it dimmed until the new one lands.
+fn take_stale(extras: &mut crate::api::guild_admin::ServerExtras, filter: JoinFilter) -> Option<Vec<Application>> {
+    match extras.join_requests.take() {
+        Some((f, Ok(list))) if f == filter => Some(list),
+        _ => None,
+    }
 }
 
 const AVATAR_PX: u32 = 64;
@@ -84,7 +95,9 @@ fn demo(filter: JoinFilter) -> Vec<Application> {
 
 pub(in crate::ui::server_settings) fn applications(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     if settled(cx).is_some() {
+        let filter = cx.view.server_settings_ui.applications.filter;
         cx.view.server_settings_ui.applications.declining = None;
+        cx.view.server_settings_ui.applications.stale = take_stale(&mut cx.state.account.extras, filter);
         fetch(cx, guild_id);
     }
     let pal = Pal::new(cx.theme);
@@ -101,6 +114,14 @@ pub(in crate::ui::server_settings) fn applications(ui: &mut egui::Ui, cx: &mut U
         x if x.guild_id == guild_id => x.join_requests.as_ref().filter(|(f, _)| *f == filter).map(|(_, l)| l),
         _ => None,
     };
+    // The re-read after an answer is still on its way: the old list shows, answers off.
+    let stale = if list.is_none() { s.applications.stale.take() } else { s.applications.stale = None; None };
+    let busy = busy || stale.is_some();
+    let list = match (list, &stale) {
+        (Some(r), _) => Some(r.as_ref()),
+        (None, Some(l)) => Some(Ok(l)),
+        (None, None) => None,
+    };
     let (mut acts, mut retry, mut changed) = (Vec::new(), false, false);
     page_title(ui, theme, "Applications");
     hint(ui, theme, "When a server asks new members to apply, their answers wait here until a moderator approves or declines them.");
@@ -115,6 +136,7 @@ pub(in crate::ui::server_settings) fn applications(ui: &mut egui::Ui, cx: &mut U
     if pick != filter {
         s.applications.filter = pick;
         s.applications.declining = None;
+        s.applications.stale = None;
         changed = true;
     }
     if let Some(OpState::Failed(e)) = &status {
@@ -140,6 +162,10 @@ pub(in crate::ui::server_settings) fn applications(ui: &mut egui::Ui, cx: &mut U
                 card(ui, &pal, a, filter, guild_id, (busy, check.is_ok()), images, &mut s.applications, &mut acts);
             }
         }
+    }
+    // Not yet in: keep it for the next pass.
+    if list.is_some_and(|l| l.is_ok()) && stale.is_some() {
+        cx.view.server_settings_ui.applications.stale = stale;
     }
     apply(cx, guild_id, acts);
     if retry || changed {
@@ -272,6 +298,19 @@ mod tests {
         assert!(outcome(&a[0], JoinFilter::Approved).starts_with("Approved by Ana on "), "{}", outcome(&a[0], JoinFilter::Approved));
         assert!(outcome(&d[0], JoinFilter::Declined).ends_with(": This server is not for giveaways."));
         assert!(!outcome(&a[0], JoinFilter::Approved).contains(':'), "a reason belongs to a decline");
+    }
+
+    #[test]
+    fn the_list_on_show_is_kept_for_its_own_filter_until_the_re_read_lands() {
+        let mut x = crate::api::guild_admin::ServerExtras::default();
+        x.apply(Id(1), ExtraKind::JoinRequests(JoinFilter::Pending), Ok(Extra::JoinRequests(JoinFilter::Pending, demo(JoinFilter::Pending))));
+        let stale = take_stale(&mut x, JoinFilter::Pending);
+        assert_eq!(stale.map(|l| l.len()), Some(2));
+        assert!(x.join_requests.is_none(), "the page waits for the new list");
+        x.apply(Id(1), ExtraKind::JoinRequests(JoinFilter::Approved), Ok(Extra::JoinRequests(JoinFilter::Approved, demo(JoinFilter::Approved))));
+        assert!(take_stale(&mut x, JoinFilter::Pending).is_none(), "another filter's list isn't this one's");
+        x.apply(Id(1), ExtraKind::JoinRequests(JoinFilter::Pending), Err("x".into()));
+        assert!(take_stale(&mut x, JoinFilter::Pending).is_none(), "an error is not a list to keep");
     }
 
     #[test]
