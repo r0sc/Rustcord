@@ -241,6 +241,8 @@ fn previews() {
     m.content.clear();
     m.attachments.push(Attachment::default());
     assert_eq!(reply_preview(&m), "Click to see attachment");
+    let v2: Message = serde_json::from_str(r#"{"id":"5","content":"","flags":32768,"components":[{"type":10,"content":"\n  Layout title"},{"type":10,"content":"more"}]}"#).unwrap();
+    assert_eq!(reply_preview(&v2), "Layout title", "a layout message quotes its texts");
 }
 
 #[test]

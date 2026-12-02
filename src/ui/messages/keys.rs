@@ -246,8 +246,9 @@ fn act_on(ctx: &egui::Context, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, id:
         react: lc.can_react && !system,
     };
     let Some((key, mods)) = key else {
-        if !msg.content.is_empty() {
-            ctx.copy_text(msg.content.clone());
+        let text = msg.fallback_text();
+        if !text.is_empty() {
+            ctx.copy_text(text);
             cx.view.toast("Copied", false);
         }
         return true;

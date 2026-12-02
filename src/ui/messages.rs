@@ -3112,7 +3112,7 @@ fn reply_preview(m: &Message) -> String {
         return if inner.is_empty() { "Forwarded message".into() } else { inner };
     }
     // Masked over the whole text first: a spoiler may span several lines.
-    match mask_spoilers(&m.content).lines().map(str::trim).find(|l| !l.is_empty()) {
+    match mask_spoilers(&m.fallback_text()).lines().map(str::trim).find(|l| !l.is_empty()) {
         Some(line) => truncate_chars(line, 120),
         None if !m.attachments.is_empty() => "Click to see attachment".into(),
         None if !m.embeds.is_empty() => "Click to see embed".into(),
@@ -3160,7 +3160,7 @@ fn resolve_tokens(text: &str, mut name_of: impl FnMut(&str) -> Option<String>) -
 /// The whole text of a message with mentions, channels and custom emoji turned into the names
 /// shown (spoilers kept): what Translate sends, and nothing else of the message.
 pub(crate) fn readable_text(state: &AppState, m: &Message) -> String {
-    resolve_tokens(&m.content, |tok| token_name(state, m.guild_id, &m.mentions, tok))
+    resolve_tokens(&m.fallback_text(), |tok| token_name(state, m.guild_id, &m.mentions, tok))
 }
 
 /// Readable form of a mention / channel / custom emoji token (without the angle brackets).
