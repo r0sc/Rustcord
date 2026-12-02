@@ -383,11 +383,16 @@ fn select_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
     // An entity not loaded (a role or member of the defaults) shows its id rather than nothing.
     let lone_emoji = (chosen.len() == 1).then(|| opts.iter().find(|o| o.value == chosen[0]).and_then(|o| o.emoji)).flatten();
     let names: Vec<&str> = chosen.iter().filter_map(|v| opts.iter().find(|o| &o.value == v).map(|o| o.label.as_str()).or((c.kind != ct::STRING_SELECT).then_some(v.as_str()))).collect();
-    let text = if names.is_empty() {
-        RichText::new(c.placeholder.clone().filter(|p| !p.is_empty()).unwrap_or_else(|| "Make a selection".into())).color(pal.muted)
+    let text: egui::WidgetText = if names.is_empty() {
+        RichText::new(c.placeholder.clone().filter(|p| !p.is_empty()).unwrap_or_else(|| "Make a selection".into())).color(pal.muted).into()
+    } else if lone_emoji.is_some() {
+        // A single choice with a custom emoji: 24 px of room at the left (the 18 px emoji painted
+        // over it below, then a gap), so the label never runs under it.
+        let mut job = egui::text::LayoutJob::simple_singleline(names.join(", "), egui::TextStyle::Button.resolve(ui.style()), pal.text);
+        job.sections[0].leading_space = 24.0;
+        job.into()
     } else {
-        // A single choice with a custom emoji: room at the left, the emoji painted over it.
-        RichText::new(if lone_emoji.is_some() { format!(" {}", names.join(", ")) } else { names.join(", ") }).color(pal.text)
+        RichText::new(names.join(", ")).color(pal.text).into()
     };
     let mut send_now: Option<Vec<String>> = None;
     let mut open_now = false;
