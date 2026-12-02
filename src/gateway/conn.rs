@@ -1035,7 +1035,7 @@ impl Gateway {
         let payload = json!({"op": 37, "d": {"subscriptions": subs}}).to_string();
         match link.send(payload, false).await {
             Ok(()) => {
-                // The first time this session a server is opened: its voice channels' status and start.
+                // Each time another server is opened (and again in a new session): its voice channels' status and start.
                 if self.server_sub.is_none_or(|(g, _)| g != guild_id) && self.want_stream.len() < MAX_STREAM_OPS {
                     self.want_stream.push_back(channel_info_payload(guild_id));
                 }
