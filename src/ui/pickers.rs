@@ -785,7 +785,10 @@ fn grid(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut Mem, all: &[S
                         if !on && favs.len() >= sync::MAX_FAVOURITES {
                             cx.view.toast(format!("You can keep up to {} favorite emoji.", sync::MAX_FAVOURITES), true);
                         } else {
-                            sync::toggle_favourite(cx.state, &key);
+                            sync::toggle_favourite(cx.state, cx.settings, &key);
+                            if let Err(e) = cx.settings.save() {
+                                cx.view.toast(format!("Could not save settings: {e}"), true);
+                            }
                         }
                     } else if resp.clicked() && usable && !star.as_ref().is_some_and(|s| s.hovered()) {
                         pick = Some(item_text(item, mem.tone));

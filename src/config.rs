@@ -169,6 +169,9 @@ pub struct Settings {
     /// Emoji picker "Frequently used" (local only): unicode emoji or `<:name:id>`, use count;
     /// most used first, at most 27.
     pub frequent_emoji: Vec<(String, u32)>,
+    /// Emoji picker favourites (unicode emoji or `<:name:id>`, in the order starred, at most 100).
+    /// Kept here because the account's list (settings proto 2, field 5) is read, never written.
+    pub favorite_emoji: Vec<String>,
     /// Account popout > status flyout: custom statuses saved on this device (newest first), at most
     /// `MAX_STATUS_PRESETS`. Never synced to Discord.
     pub status_presets: Vec<StatusPreset>,
@@ -488,6 +491,7 @@ impl Default for Settings {
             voice_auto_sensitivity: false,
             camera: None,
             frequent_emoji: Vec::new(),
+            favorite_emoji: Vec::new(),
             status_presets: Vec::new(),
             favorite_gifs: Vec::new(),
             favorite_sounds: Vec::new(),

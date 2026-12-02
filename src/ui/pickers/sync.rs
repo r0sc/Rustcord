@@ -59,10 +59,11 @@ pub(in crate::ui) fn queue_use(key: &str, count: u32) {
 /// Most favourite emoji one account keeps here (the web client's own cap is not known).
 pub(in crate::ui) const MAX_FAVOURITES: usize = 100;
 
-/// Favourite emoji this run knows (local keys): the list stands in while the account has none,
-/// and after a write that did not go through. Not saved to disk (the settings file has no field
-/// for it yet).
+/// Favourite emoji (local keys): the list stands in while the account has none. `tick` loads it
+/// from `Settings::favorite_emoji` once; `toggle_favourite` saves it there.
 static LOCAL_FAVS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+static SEEDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn local_favs() -> std::sync::MutexGuard<'static, Vec<String>> {
     LOCAL_FAVS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -100,7 +101,7 @@ pub(in crate::ui) fn favourites(state: &AppState) -> Vec<String> {
 
 /// Stars `key` (unicode emoji or `<:name:id>`) or takes the star off: one write to come. False
 /// when it is not a favourite now (also when the list is full and `key` could not join).
-pub(in crate::ui) fn toggle_favourite(state: &AppState, key: &str) -> bool {
+pub(in crate::ui) fn toggle_favourite(state: &AppState, settings: &mut crate::config::Settings, key: &str) -> bool {
     let mut list = favourites(state);
     let on = match list.iter().position(|k| k == key) {
         Some(i) => {
@@ -113,6 +114,7 @@ pub(in crate::ui) fn toggle_favourite(state: &AppState, key: &str) -> bool {
         }
         None => false,
     };
+    settings.favorite_emoji = list.clone();
     *local_favs() = list.clone();
     if FAVORITE_EMOJIS_WRITABLE {
         queue().fav = Some(list);
@@ -144,7 +146,7 @@ pub(super) fn demo(state: &AppState) {
     if std::env::var_os("RUSTCORD_OFFLINE").is_some() && super::super::messages::demo("emoji-fav") {
         ONCE.call_once(|| {
             for e in ["🔥", "👍", "😀"] {
-                toggle_favourite(state, e);
+                toggle_favourite(state, &mut crate::config::Settings::default(), e);
             }
         });
     }
@@ -228,6 +230,10 @@ pub(super) fn merge_gifs(local: &[GifItem], account: Vec<GifItem>) -> Vec<GifIte
 
 /// Called every frame the composer is drawn: sends what is queued and takes the account's lists.
 pub(in crate::ui) fn tick(ctx: &egui::Context, cx: &mut UiCx<'_>) {
+    if !SEEDED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        let mut mine = local_favs();
+        *mine = merge_favs(&mine, cx.settings.favorite_emoji.clone());
+    }
     let mut q = queue();
     let field = |cx: &UiCx<'_>, top| cx.state.account.settings.proto.get(&top).cloned();
     if !q.gifs.is_empty() && !busy(cx, FAVORITE_GIFS) {
@@ -298,6 +304,10 @@ pub(in crate::ui) fn tick(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         let account: Vec<String> = proto::read_favorite_emojis(&bytes).iter().filter_map(|s| local_key(s, custom_key(cx.state))).collect();
         let mut mine = local_favs();
         *mine = merge_favs(&mine, account);
+        if cx.settings.favorite_emoji != *mine {
+            cx.settings.favorite_emoji = mine.clone();
+            changed = true;
+        }
     }
     q.seen = seen;
     drop(q);
@@ -356,12 +366,14 @@ mod tests {
     #[test]
     fn starring_an_emoji_keeps_it_in_this_runs_list_in_order_up_to_the_cap() {
         let s = AppState::default();
-        assert!(toggle_favourite(&s, "🔥") && toggle_favourite(&s, "👍"));
+        let mut st = crate::config::Settings::default();
+        assert!(toggle_favourite(&s, &mut st, "🔥") && toggle_favourite(&s, &mut st, "👍"));
+        assert_eq!(st.favorite_emoji, ["🔥", "👍"], "saved in the settings for the next start");
         assert_eq!(favourites(&s), ["🔥", "👍"]);
-        assert!(!toggle_favourite(&s, "🔥"), "a second star takes it off");
+        assert!(!toggle_favourite(&s, &mut st, "🔥"), "a second star takes it off");
         assert_eq!(favourites(&s), ["👍"]);
         for i in 0..MAX_FAVOURITES {
-            toggle_favourite(&s, &format!("<:e{i}:{i}>"));
+            toggle_favourite(&s, &mut st, &format!("<:e{i}:{i}>"));
         }
         assert_eq!(favourites(&s).len(), MAX_FAVOURITES, "the list stops at its cap");
         *local_favs() = Vec::new();
