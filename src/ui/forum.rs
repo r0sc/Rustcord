@@ -345,7 +345,7 @@ fn posts(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, forum: Id, available: 
         }
     });
     if let Some(id) = open {
-        threads::open_in_panel(cx, id);
+        threads::open(cx, id);
     }
 }
 

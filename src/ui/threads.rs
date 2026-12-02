@@ -7,7 +7,7 @@
 //! - `header_button`: the chat header's Threads button and its popout: Active (the known ones from
 //!   `active_threads` plus `ThreadList::Active` pages) and Archived (public, or private with
 //!   MANAGE_THREADS / the private ones I joined), Join / Leave per row, Create; a row opens the
-//!   thread in the panel. The list view is dropped when the popout closes.
+//!   thread in the panel (the whole chat area with "Open threads in split view" off, `open`). The list view is dropped when the popout closes.
 //! - `panel`: one thread docked right of its parent's chat (`ViewState::thread_panel`; the shell
 //!   loads its history, acks it and closes it with its parent): header (name, Join, the bell with
 //!   the notification items, "…" = `thread_menu`, ×), the archived bar, then
@@ -263,14 +263,39 @@ pub(super) fn known(state: &AppState, id: Id) -> Option<&Channel> {
     state.channels.get(&id).or_else(|| state.social.threads.as_ref()?.threads.iter().find(|t| t.id == id))
 }
 
-/// Opens a thread in the panel beside its parent (selecting the parent). One only known from a
-/// list view is added to the channels first.
+/// "Open threads in split view" (settings proto 6.3, default on).
+pub(super) fn split_view(state: &AppState) -> bool {
+    state.account.settings.proto_varint(6, &[3], true).is_none_or(|v| v != 0)
+}
+
+/// A thread one only knows from a list view is added to the channels first. False: unknown.
+fn adopt(cx: &mut UiCx<'_>, id: Id) -> bool {
+    if cx.state.channels.contains_key(&id) {
+        return true;
+    }
+    let Some(t) = cx.state.social.threads.as_ref().and_then(|v| v.threads.iter().find(|t| t.id == id)).cloned() else { return false };
+    // shortcut: inserted directly (`open_thread` would select it), so the unjoined-thread cap
+    // runs only at the next `open_thread` / thread event; fine while one click adds one.
+    cx.state.channels.insert(id, t);
+    true
+}
+
+/// Opens a thread as the setting wants it: in the panel beside its parent, or, with "Open threads
+/// in split view" off, in the whole chat area.
+pub(super) fn open(cx: &mut UiCx<'_>, id: Id) {
+    if split_view(cx.state) {
+        open_in_panel(cx, id);
+    } else if adopt(cx, id) {
+        cx.view.settings_open = false;
+        cx.view.thread_panel = None;
+        cx.state.select_channel(id);
+    }
+}
+
+/// Opens a thread in the panel beside its parent (selecting the parent), whatever the setting says.
 pub(super) fn open_in_panel(cx: &mut UiCx<'_>, id: Id) {
-    if !cx.state.channels.contains_key(&id) {
-        let Some(t) = cx.state.social.threads.as_ref().and_then(|v| v.threads.iter().find(|t| t.id == id)).cloned() else { return };
-        // shortcut: inserted directly (`open_thread` would select it), so the unjoined-thread cap
-        // runs only at the next `open_thread` / thread event; fine while one click adds one.
-        cx.state.channels.insert(id, t);
+    if !adopt(cx, id) {
+        return;
     }
     let Some(parent) = cx.state.channels.get(&id).and_then(|c| c.parent_id) else { return };
     if cx.state.selected_channel != Some(parent) {
@@ -432,7 +457,7 @@ fn popout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id) {
             });
         }
         if let Some(t) = open {
-            open_in_panel(cx, t);
+            self::open(cx, t);
             ui.close();
         }
     });
@@ -709,8 +734,11 @@ pub(super) fn track(cx: &mut UiCx<'_>, ppp: f32) {
             if let Some(v) = cx.state.social.threads.as_mut().filter(|v| v.channel_id == parent && !v.threads.iter().any(|x| x.id == t.id)) {
                 v.threads.insert(0, t.clone());
             }
-            cx.state.select_channel(parent);
-            cx.view.thread_panel = Some(t.id);
+            // With split view off it stays the open channel, the whole chat area.
+            if split_view(cx.state) {
+                cx.state.select_channel(parent);
+                cx.view.thread_panel = Some(t.id);
+            }
         } else if unix_ms() > sent + PENDING_MS {
             cx.view.threads_ui.pending = None;
         }
@@ -800,7 +828,7 @@ pub(super) fn starter_card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, msg:
         if let Some(c) = copy {
             cx.state.channels.insert(id, c);
         }
-        open_in_panel(cx, id);
+        open(cx, id);
     }
 }
 
@@ -917,5 +945,16 @@ second"));
         assert!(!lists(&v, Id(2), &wanted_list(Some(ArchivedThreads::Public))));
         let a = ThreadsView::new(Id(1), ThreadList::Active { offset: 25 });
         assert!(lists(&a, Id(1), &wanted_list(None)));
+    }
+
+    #[test]
+    fn split_view_is_on_unless_the_synced_row_says_off() {
+        use crate::api::settings_proto::SettingValue;
+        let mut s = AppState::default();
+        assert!(split_view(&s), "default on");
+        s.account.settings.set_local(6, &[(vec![3], SettingValue::Wrapped(0))]);
+        assert!(!split_view(&s));
+        s.account.settings.set_local(6, &[(vec![3], SettingValue::Wrapped(1))]);
+        assert!(split_view(&s));
     }
 }
