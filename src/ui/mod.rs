@@ -42,6 +42,7 @@ pub(crate) mod regions;
 pub mod requests;
 pub mod screen_share;
 pub mod search;
+mod pick;
 mod slide;
 use slide::arrival;
 #[cfg(test)]
