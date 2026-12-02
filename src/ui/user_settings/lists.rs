@@ -239,21 +239,36 @@ fn data_request(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     section(ui, cx.theme, "Copy of your data");
     hint(ui, cx.theme, "Discord emails you a link to a ZIP of the data it holds about you. You can ask once every 30 days, and it can take a while.");
     let busy = matches!(state, Some(crate::state::account::OpState::Pending));
+    let asked_already = matches!(state, Some(crate::state::account::OpState::Done(_)));
     let online = cx.state.conn == crate::backend::ConnState::Connected && !crate::config::offline_mode();
-    let asked = crate::ui::messages::button(ui, &pal, crate::ui::messages::Btn::Secondary, "Request my data", online && !busy)
-        .on_hover_text(if online { "Asks Discord to email you a copy" } else { "Needs a connection to Discord" })
-        .clicked();
-    if asked {
-        super::finish_op(cx, kind);
-        if cx.state.account.begin(AccountCommand::RequestDataExport.op()) {
-            cx.cmd.send(Command::Account(AccountCommand::RequestDataExport));
+    let tip = if asked_already { "Already asked; Discord allows one request every 30 days" } else if online { "Asks Discord to email you a copy" } else { "Needs a connection to Discord" };
+    let open = crate::ui::messages::button(ui, &pal, crate::ui::messages::Btn::Secondary, "Request my data", online && !busy && !asked_already).on_hover_text(tip).on_disabled_hover_text(tip).clicked();
+    // A stray click would use up the once-per-30-days request: ask first.
+    let confirm_id = egui::Id::NULL.with("rc_data_request_confirm");
+    if open {
+        ui.ctx().data_mut(|d| d.insert_temp(confirm_id, true));
+    }
+    if ui.ctx().data(|d| d.get_temp::<bool>(confirm_id)).unwrap_or(false) {
+        let theme = cx.theme.clone();
+        let r = crate::ui::dialog_closable(ui.ctx(), &theme, "rc_data_request", 420.0, "Request a copy of your data?", true, |ui| {
+            crate::ui::dialog_text(ui, &theme, "Discord emails you a link to a ZIP of your data. You can ask only once every 30 days.");
+            crate::ui::dialog_buttons(ui, &theme, "Request my data", false, true)
+        });
+        let answer = r.inner;
+        if answer.is_some() || r.should_close() {
+            ui.ctx().data_mut(|d| d.insert_temp(confirm_id, false));
+        }
+        if answer == Some(true) {
+            super::finish_op(cx, kind);
+            if cx.state.account.begin(AccountCommand::RequestDataExport.op()) {
+                cx.cmd.send(Command::Account(AccountCommand::RequestDataExport));
+            }
         }
     }
     let state = cx.state.account.ops.get(&super::my_op(kind)).cloned();
     super::op_line(ui, &pal, state.as_ref(), "Asking Discord…");
     if matches!(state, Some(crate::state::account::OpState::Done(_))) {
-        let email = cx.state.me.as_ref().and_then(|m| m.email.as_deref()).filter(|_| !cx.settings.streamer.hides_personal()).map_or("your email".to_owned(), |e| e.to_string());
-        hint(ui, cx.theme, &format!("Asked. Discord emails the link to {email} when it is ready."));
+        hint(ui, cx.theme, "Asked. Discord emails the link to your address when it is ready.");
     }
 }
 
