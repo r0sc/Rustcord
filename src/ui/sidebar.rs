@@ -1349,7 +1349,7 @@ pub(super) fn paint_status_text(
 
 // ---------------------------------------------------------------------------
 
-mod channels;
+pub(in crate::ui) mod channels;
 mod dark;
 mod dms;
 pub(in crate::ui) mod levels;

@@ -176,11 +176,16 @@ fn voice_channels(state: &crate::state::AppState) -> Vec<(Id, Id, String)> {
     use crate::model::channel_type::{GUILD_STAGE_VOICE, GUILD_VOICE};
     let mut out = Vec::new();
     for g in &state.guilds {
-        let mut channels: Vec<_> = state.channels.values().filter(|c| c.guild_id == Some(g.id) && matches!(c.kind, GUILD_VOICE | GUILD_STAGE_VOICE)).collect();
-        channels.sort_by(|a, b| (a.position, &a.name, a.id).cmp(&(b.position, &b.name, b.id)));
-        out.extend(channels.into_iter().map(|c| (g.id, c.id, format!("{} / {}", g.name, c.name.as_deref().unwrap_or("voice channel")))));
+        // Only channels the sidebar shows: the names of hidden ones stay hidden.
+        let items = state.sidebar_channels_with(g.id, false);
+        out.extend(items.iter().filter_map(|i| match i { crate::state::SidebarItem::Channel { id } => state.channels.get(id), _ => None }).filter(|c| matches!(c.kind, GUILD_VOICE | GUILD_STAGE_VOICE)).map(|c| (g.id, c.id, format!("{} / {}", g.name, c.name.as_deref().unwrap_or("voice channel")))));
     }
     out
+}
+
+/// The picked channel is still one the account can see.
+pub(super) fn can_join_pick(state: &crate::state::AppState, channel: Id) -> bool {
+    voice_channels(state).iter().any(|e| e.1 == channel)
 }
 
 /// Switch to voice channel's row below the key: the channel the key joins.
@@ -391,7 +396,9 @@ mod tests {
         assert_eq!(voice_target(&s), None);
 
         let mut state = crate::state::AppState::default();
-        state.guilds = vec![Guild { id: Id(1), name: "Rust".into(), ..Default::default() }, Guild { id: Id(2), name: "Games".into(), ..Default::default() }];
+        state.me = Some(crate::model::User { id: Id(5), ..Default::default() });
+        // I own Rust; in Games I hold no role that lets me see its channels.
+        state.guilds = vec![Guild { id: Id(1), name: "Rust".into(), owner_id: Id(5), ..Default::default() }, Guild { id: Id(2), name: "Games".into(), owner_id: Id(6), ..Default::default() }];
         let ch = |id, guild, kind, name: &str, position| Channel { id: Id(id), guild_id: Some(Id(guild)), kind, name: Some(name.into()), position, ..Default::default() };
         for c in [
             ch(11, 1, channel_type::GUILD_VOICE, "Lounge", 2),
@@ -402,7 +409,8 @@ mod tests {
             state.channels.insert(c.id, c);
         }
         let labels: Vec<_> = voice_channels(&state).into_iter().map(|e| e.2).collect();
-        assert_eq!(labels, ["Rust / Stage", "Rust / Lounge", "Games / Match"]);
+        assert_eq!(labels, ["Rust / Stage", "Rust / Lounge"], "a channel I cannot view is not listed");
+        assert!(can_join_pick(&state, Id(11)) && !can_join_pick(&state, Id(21)));
     }
 
     #[test]

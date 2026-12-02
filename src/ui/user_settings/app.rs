@@ -430,7 +430,13 @@ pub(in crate::ui) fn logic(ctx: &egui::Context, view: &mut ViewState, cmd: &Comm
     let mut changed = false;
     for bind in keybinds::global::take() {
         if view.screen == super::super::Screen::Main {
-            changed |= run_call_bind(bind, view, cmd, settings);
+            if bind == Bind::JoinVoice {
+                // Needs the state for the join checks: global_keys runs it next pass.
+                BG_JOIN.store(true, std::sync::atomic::Ordering::Relaxed);
+                ctx.request_repaint();
+            } else {
+                changed |= run_call_bind(bind, view, cmd, settings);
+            }
         }
     }
     if changed && let Err(e) = settings.save() {
@@ -560,11 +566,15 @@ fn sync_zoom(ctx: &egui::Context, cx: &mut UiCx<'_>) -> bool {
 fn global_keys(ctx: &egui::Context, cx: &mut UiCx<'_>) -> bool {
     let pressed = |b| keybinds::shortcut(cx.settings, b).is_some_and(|k| ctx.input_mut(|i| i.consume_shortcut(&k)));
     let (mic, phones, streamer) = (pressed(Bind::ToggleMute), pressed(Bind::ToggleDeafen), pressed(Bind::ToggleStreamerMode));
-    let calls: Vec<Bind> = [Bind::ToggleVad, Bind::Disconnect, Bind::JoinVoice].into_iter().filter(|&b| pressed(b)).collect();
+    let calls: Vec<Bind> = [Bind::ToggleVad, Bind::Disconnect].into_iter().filter(|&b| pressed(b)).collect();
     if mic || phones {
         toggle_voice(cx.view, cx.cmd, mic);
     }
     // The other call keys: toggle voice activity, disconnect, switch to a voice channel.
+    let bg_join = BG_JOIN.swap(false, std::sync::atomic::Ordering::Relaxed);
+    if pressed(Bind::JoinVoice) || bg_join {
+        join_picked_channel(cx);
+    }
     let mut call_keys = false;
     for b in calls {
         call_keys |= run_call_bind(b, cx.view, cx.cmd, cx.settings);
@@ -580,6 +590,19 @@ fn global_keys(ctx: &egui::Context, cx: &mut UiCx<'_>) -> bool {
     streamer || call_keys
 }
 
+/// A background press of Switch to voice channel, run by the next `global_keys` pass.
+static BG_JOIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Switch to voice channel: the normal join (permission, full channel and age checks), and only for
+/// a channel the account can see.
+fn join_picked_channel(cx: &mut UiCx<'_>) {
+    let id = keybinds::voice_target(cx.settings).map(|t| t.1).filter(|&c| keybinds::can_join_pick(cx.state, c));
+    match id {
+        Some(id) => super::super::sidebar::channels::join_voice(cx, id),
+        None => cx.view.toast("Pick a voice channel for this key on the Keybinds page.", true),
+    }
+}
+
 /// A call key (a window key or a global press): Disconnect leaves the call, Switch to voice channel
 /// joins the picked channel, Toggle voice activity flips the input mode (push to talk needs its key
 /// from Voice & video first). Mute and deafen are `toggle_voice`. True when a setting changed (save).
@@ -587,10 +610,7 @@ fn run_call_bind(bind: Bind, view: &mut ViewState, cmd: &CommandSender, settings
     match bind {
         Bind::ToggleMute | Bind::ToggleDeafen => toggle_voice(view, cmd, bind == Bind::ToggleMute),
         Bind::Disconnect => cmd.send(Command::LeaveVoice),
-        Bind::JoinVoice => match keybinds::voice_target(settings) {
-            Some((guild, channel_id)) => cmd.send(Command::JoinVoice { guild_id: Some(guild), channel_id }),
-            None => view.toast("Pick a voice channel for this key on the Keybinds page.", true),
-        },
+        Bind::JoinVoice => {} // join_picked_channel: it needs the state
         Bind::ToggleVad => {
             let push = !settings.push_to_talk;
             if super::voice::set_quick_mode(settings, push, cmd) {
@@ -620,7 +640,6 @@ fn toggle_voice(view: &mut ViewState, cmd: &CommandSender, mic: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Id;
 
     #[test]
     fn call_keys_send_their_commands() {
@@ -629,11 +648,7 @@ mod tests {
         assert!(!run_call_bind(Bind::Disconnect, &mut view, &cmd, &mut s));
         assert!(matches!(rx.try_recv(), Ok(Command::LeaveVoice)));
 
-        // Switch to voice channel: nothing without a picked channel, else that channel's join.
-        assert!(!run_call_bind(Bind::JoinVoice, &mut view, &cmd, &mut s) && rx.try_recv().is_err(), "tells the user to pick one");
-        s.keybinds.insert("join_voice.channel".into(), "10:20".into());
-        run_call_bind(Bind::JoinVoice, &mut view, &cmd, &mut s);
-        assert!(matches!(rx.try_recv(), Ok(Command::JoinVoice { guild_id: Some(Id(10)), channel_id: Id(20) })));
+        assert!(!run_call_bind(Bind::JoinVoice, &mut view, &cmd, &mut s) && rx.try_recv().is_err(), "the join runs with the state");
 
         // Toggle voice activity: needs a push to talk key, then flips there and back (settings changed each time).
         assert!(!run_call_bind(Bind::ToggleVad, &mut view, &cmd, &mut s) && rx.try_recv().is_err() && !s.push_to_talk);
