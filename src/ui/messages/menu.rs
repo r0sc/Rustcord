@@ -172,6 +172,8 @@ pub(super) fn message_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mu
     let moderator = is_moderator(cx.state, lc);
     let (can_edit, forwardable, forwarded) = (msg.can_edit(), msg.forwardable(), !msg.message_snapshots.is_empty());
     let content = msg.content.clone();
+    // A Components V2 message has no content: Copy text takes its text displays, like Ctrl+C.
+    let copy = msg.fallback_text();
     let (mid, pinned, flags, kind) = (msg.id, msg.pinned, msg.flags, msg.kind);
     let has_reactions = !msg.reactions.is_empty();
     let embeds = !msg.embeds.is_empty() && flags & SUPPRESS_EMBEDS == 0;
@@ -259,8 +261,8 @@ pub(super) fn message_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mu
             {
                 super::super::threads::open_create(cx, lc.ch, Some(mid));
             }
-            if !content.is_empty() && menu_item(ui, "Copy text", MenuIcon::Icon(Icon::Copy), pal.text) {
-                ctx.copy_text(content.clone());
+            if !copy.is_empty() && menu_item(ui, "Copy text", MenuIcon::Icon(Icon::Copy), pal.text) {
+                ctx.copy_text(copy.clone());
             }
             ui.separator();
             if lc.can_pin && !system && menu_item(ui, if pinned { "Unpin message" } else { "Pin message" }, MenuIcon::Glyph("📌"), pal.text) {
