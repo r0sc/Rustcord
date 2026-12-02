@@ -20,6 +20,22 @@ struct TokenAnswer {
     token: Option<String>,
 }
 
+/// The token a checked code gave, kept until the final request succeeds or a new code is asked
+/// for, so a retry after Discord's password or 2FA check does not send a used code again.
+/// (Process memory only, never logged; one slot per flow.)
+static EMAIL_TOKEN: std::sync::Mutex<Option<Secret>> = std::sync::Mutex::new(None);
+static PHONE_TOKEN: std::sync::Mutex<Option<Secret>> = std::sync::Mutex::new(None);
+
+fn kept(slot: &std::sync::Mutex<Option<Secret>>) -> Option<Secret> {
+    slot.lock().ok()?.clone()
+}
+
+fn keep(slot: &std::sync::Mutex<Option<Secret>>, token: Option<Secret>) {
+    if let Ok(mut s) = slot.lock() {
+        *s = token;
+    }
+}
+
 /// An address with one `@` and a dot in the domain, at most 256 characters.
 pub fn email_ok(email: &str) -> bool {
     let e = email.trim();
@@ -39,34 +55,56 @@ fn code_body(code: &Secret) -> Value {
 impl ApiClient {
     /// Sends the code to the inbox of my current email.
     pub async fn request_email_code(&self) -> Result<(), ApiError> {
+        keep(&EMAIL_TOKEN, None);
         self.send(Method::POST, Self::url(&["users", "@me", "email"]), Some(json!({}))).await.map(drop)
     }
 
-    /// The emailed code for the token, then the new address with it. USER_UPDATE carries the result.
+    /// The emailed code for the token (once: a retry after the password or 2FA check reuses it),
+    /// then the new address with it. USER_UPDATE carries the result.
     pub async fn change_email(&self, email: &str, code: &Secret) -> Result<(), ApiError> {
         if !email_ok(email) {
             return Err(local("Enter a valid email address."));
         }
-        let a: TokenAnswer = self.send_json(Method::POST, Self::url(&["users", "@me", "email", "verify-code"]), Some(code_body(code))).await?;
-        let token = a.token.filter(|t| !t.is_empty()).ok_or_else(|| ApiError::Decode("no email token".into()))?;
-        self.patch_me(false, json!({ "email": email.trim(), "email_token": token })).await.map_err(|(e, _)| e)
+        let token = match kept(&EMAIL_TOKEN) {
+            Some(t) => t,
+            None => {
+                let a: TokenAnswer = self.send_json(Method::POST, Self::url(&["users", "@me", "email", "verify-code"]), Some(code_body(code))).await?;
+                let t = Secret::new(a.token.filter(|t| !t.is_empty()).ok_or_else(|| ApiError::Decode("no email token".into()))?);
+                keep(&EMAIL_TOKEN, Some(t.clone()));
+                t
+            }
+        };
+        self.patch_me(false, json!({ "email": email.trim(), "email_token": token.expose() })).await.map_err(|(e, _)| e)?;
+        keep(&EMAIL_TOKEN, None);
+        Ok(())
     }
 
     /// Texts a code to the phone number.
     pub async fn request_phone_code(&self, phone: &str) -> Result<(), ApiError> {
         let phone = clean_phone(phone).ok_or_else(|| local("Enter the number with its country code, like +49 151 2345678."))?;
+        keep(&PHONE_TOKEN, None);
         let body = json!({ "phone": phone, "change_phone_reason": "user_action_required" });
         self.send(Method::POST, Self::url(&["users", "@me", "phone"]), Some(body)).await.map(drop)
     }
 
-    /// The texted code for the token, then the number with it. USER_UPDATE carries the result.
+    /// The texted code for the token (once, as for the email), then the number with it.
+    /// USER_UPDATE carries the result.
     pub async fn set_phone(&self, phone: &str, code: &Secret) -> Result<(), ApiError> {
         let phone = clean_phone(phone).ok_or_else(|| local("Enter the number with its country code, like +49 151 2345678."))?;
-        let mut body = code_body(code);
-        body["phone"] = phone.into();
-        let a: TokenAnswer = self.send_json(Method::POST, Self::url(&["phone-verifications", "verify"]), Some(body)).await?;
-        let token = a.token.filter(|t| !t.is_empty()).ok_or_else(|| ApiError::Decode("no phone token".into()))?;
-        self.send(Method::POST, Self::url(&["users", "@me", "phone"]), Some(json!({ "phone_token": token }))).await.map(drop)
+        let token = match kept(&PHONE_TOKEN) {
+            Some(t) => t,
+            None => {
+                let mut body = code_body(code);
+                body["phone"] = phone.into();
+                let a: TokenAnswer = self.send_json(Method::POST, Self::url(&["phone-verifications", "verify"]), Some(body)).await?;
+                let t = Secret::new(a.token.filter(|t| !t.is_empty()).ok_or_else(|| ApiError::Decode("no phone token".into()))?);
+                keep(&PHONE_TOKEN, Some(t.clone()));
+                t
+            }
+        };
+        self.send(Method::POST, Self::url(&["users", "@me", "phone"]), Some(json!({ "phone_token": token.expose() }))).await?;
+        keep(&PHONE_TOKEN, None);
+        Ok(())
     }
 
     pub async fn remove_phone(&self) -> Result<(), ApiError> {
@@ -97,5 +135,15 @@ mod tests {
     #[test]
     fn a_code_is_sent_as_its_digits() {
         assert_eq!(code_body(&Secret::new("123 456".into())), json!({"code": "123456"}));
+    }
+
+    #[test]
+    fn a_checked_code_is_kept_for_the_retry_and_dropped_by_a_new_one() {
+        let slot = std::sync::Mutex::new(None);
+        assert!(kept(&slot).is_none());
+        keep(&slot, Some(Secret::new("tok".into())));
+        assert_eq!(kept(&slot).unwrap().expose(), "tok");
+        keep(&slot, None);
+        assert!(kept(&slot).is_none());
     }
 }
