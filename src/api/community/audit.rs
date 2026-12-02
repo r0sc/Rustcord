@@ -64,7 +64,7 @@ impl AuditPage {
 }
 
 /// (type, group in the filter, filter label, sentence after the person's name; `{t}` = the target).
-pub const ACTIONS: [(u32, &str, &str, &str); 61] = [
+pub const ACTIONS: [(u32, &str, &str, &str); 68] = [
     (1, "Server", "Update server", "updated the server"),
     (10, "Channels", "Create channel", "created channel {t}"),
     (11, "Channels", "Update channel", "updated channel {t}"),
@@ -124,6 +124,13 @@ pub const ACTIONS: [(u32, &str, &str, &str); 61] = [
     (145, "AutoMod", "Time out member", "timed out {t} by AutoMod"),
     (150, "Creator", "Update monetization", "updated the server's monetization settings"),
     (151, "Creator", "Monetization terms", "accepted the monetization terms"),
+    (163, "Onboarding", "Create question", "added an onboarding question"),
+    (164, "Onboarding", "Update question", "updated an onboarding question"),
+    (165, "Onboarding", "Delete question", "deleted an onboarding question"),
+    (166, "Onboarding", "Set up onboarding", "set up onboarding"),
+    (167, "Onboarding", "Update onboarding", "updated onboarding"),
+    (190, "Server guide", "Create server guide", "set up the server guide"),
+    (191, "Server guide", "Update server guide", "updated the server guide"),
     (192, "Voice", "Set voice channel status", "set the status of {c}"),
     (193, "Voice", "Clear voice channel status", "cleared the status of {c}"),
 ];
@@ -265,6 +272,7 @@ mod tests {
         assert_eq!(sentence(72, "", ""), "deleted a message by an item in a channel");
         assert_eq!(sentence(999, "x", ""), "made a change (action 999)");
         assert_eq!(action_label(22), "Ban member");
+        assert_eq!((sentence(165, "", ""), sentence(191, "", "")), ("deleted an onboarding question".to_owned(), "updated the server guide".to_owned()));
         assert_eq!(action_label(999), "Action 999");
     }
 
