@@ -102,6 +102,11 @@ pub fn open(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
     start(ctx, cx, guild_id, Mode::Settings, Page::Questions);
 }
 
+/// Same dialog, on the Browse channels tab (`<id:browse>`).
+pub fn open_browse(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
+    start(ctx, cx, guild_id, Mode::Settings, Page::Browse);
+}
+
 fn start(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, mode: Mode, page: Page) {
     let slot = OnboardingSlot::default();
     cx.cmd.send(Command::Community(CommunityCommand::Onboarding { guild_id, slot: slot.clone() }));

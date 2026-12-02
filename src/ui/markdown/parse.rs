@@ -629,9 +629,15 @@ impl Parser {
             let (name, id, n) = slash_command(t)?;
             (Inline::SlashCommand { name, id }, 2 + n)
         } else if let Some(t) = r.strip_prefix("<id:") {
-            let (nav, n) = [("customize>", GuildNav::Customize), ("browse>", GuildNav::Browse), ("guide>", GuildNav::Guide), ("linked-roles>", GuildNav::LinkedRoles)]
+            let (nav, n) = [("customize>", GuildNav::Customize), ("browse>", GuildNav::Browse), ("guide>", GuildNav::Guide)]
                 .into_iter()
-                .find_map(|(name, nav)| t.starts_with(name).then_some((nav, name.len())))?;
+                .find_map(|(name, nav)| t.starts_with(name).then_some((nav, name.len())))
+                .or_else(|| {
+                    // `<id:linked-roles>` and `<id:linked-roles:123>`
+                    let rest = t.strip_prefix("linked-roles")?;
+                    let id = rest.strip_prefix(':').map_or(0, |d| 1 + d.bytes().take_while(u8::is_ascii_digit).count());
+                    rest[id..].starts_with('>').then_some((GuildNav::LinkedRoles, 12 + id + 1))
+                })?;
             (Inline::GuildNav(nav), 4 + n)
         } else if r.starts_with("<:") || r.starts_with("<a:") {
             custom_emoji(r)?
@@ -1276,6 +1282,7 @@ mod tests {
     fn guild_links_and_mail_links() {
         assert_eq!(inl("<id:customize>"), vec![Inline::GuildNav(GuildNav::Customize)]);
         assert_eq!(inl("a <id:linked-roles>"), vec![t("a "), Inline::GuildNav(GuildNav::LinkedRoles)]);
+        assert_eq!(inl("<id:linked-roles:123>"), vec![Inline::GuildNav(GuildNav::LinkedRoles)]);
         assert_eq!(inl("<id:guide><id:browse>"), vec![Inline::GuildNav(GuildNav::Guide), Inline::GuildNav(GuildNav::Browse)]);
         literal("<id:other>");
         assert_eq!(inl("<me@x.org>"), vec![Inline::Link { label: vec![t("me@x.org")], url: "mailto:me@x.org".into(), masked: false }]);

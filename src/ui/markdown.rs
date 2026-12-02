@@ -351,11 +351,12 @@ impl Md<'_, '_> {
     /// server (a DM) or without the page for it, the chip only names the place.
     fn guild_nav(&mut self, ui: &mut Ui, nav: GuildNav, look: Look<'_>) {
         let feature = match nav {
-            GuildNav::Customize | GuildNav::Browse => Some("GUILD_ONBOARDING"),
-            GuildNav::Guide => Some("GUILD_SERVER_GUIDE"),
-            GuildNav::LinkedRoles => None,
+            GuildNav::Customize | GuildNav::Browse => "GUILD_ONBOARDING",
+            GuildNav::Guide => "GUILD_SERVER_GUIDE",
+            // The member-side Linked roles view is not built: the chip only names it.
+            GuildNav::LinkedRoles => "",
         };
-        let guild = self.opts.guild_id.filter(|g| self.cx.state.guild(*g).is_some_and(|g| feature.is_none_or(|f| g.features.iter().any(|x| x == f))));
+        let guild = self.opts.guild_id.filter(|g| !feature.is_empty() && self.cx.state.guild(*g).is_some_and(|g| g.features.iter().any(|x| x == feature)));
         let r = pill(ui, nav_label(nav), self.pal.ink, self.pal.chip, look.size);
         let Some(g) = guild else {
             r.on_hover_text("Not available here");
@@ -363,9 +364,10 @@ impl Md<'_, '_> {
         };
         if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
             match nav {
-                GuildNav::Customize | GuildNav::Browse => crate::ui::onboarding::open(ui.ctx(), self.cx, g),
+                GuildNav::Customize => crate::ui::onboarding::open(ui.ctx(), self.cx, g),
+                GuildNav::Browse => crate::ui::onboarding::open_browse(ui.ctx(), self.cx, g),
                 GuildNav::Guide => crate::ui::onboarding::open_guide(ui.ctx(), self.cx, g),
-                GuildNav::LinkedRoles => crate::ui::server_settings::open(self.cx, g, crate::ui::server_settings::Page::Roles),
+                GuildNav::LinkedRoles => {}
             }
         }
     }
