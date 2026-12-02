@@ -1,4 +1,4 @@
-//! The captchas that a friend request, a new DM or a send runs into (`api::with_captcha`): the request
+//! The captchas that a friend request, a new DM, a send or adding a phone number runs into (`api::with_captcha`): the request
 //! waits here while the user solves the widget (`captcha::Inline`), then goes out once more with the
 //! answer. One click makes one request; nothing is solved or sent for the user.
 

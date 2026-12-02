@@ -243,11 +243,12 @@ pub async fn with_captcha<F: std::future::Future>(ask: CaptchaAsk, fut: F) -> F:
 }
 
 /// The routes that may ask a captcha of the user: `POST /users/@me/relationships` (a friend request),
-/// `POST /users/@me/channels` (a new DM) and `POST /channels/{c}/messages` (a send). Joins have their own flow.
+/// `POST /users/@me/channels` (a new DM), `POST /channels/{c}/messages` (a send) and
+/// `POST /users/@me/phone` (adding a phone number). Joins have their own flow.
 fn captcha_route(method: &Method, url: &Url) -> bool {
     let seg: Vec<&str> = url.path_segments().map(Iterator::collect).unwrap_or_default();
     // "/api/v9" first.
-    *method == Method::POST && matches!(seg.get(2..), Some(["users", "@me", "relationships" | "channels"] | ["channels", _, "messages"]))
+    *method == Method::POST && matches!(seg.get(2..), Some(["users", "@me", "relationships" | "channels" | "phone"] | ["channels", _, "messages"]))
 }
 
 /// The hCaptcha a refused request asks for, when the body carries one and the user may be asked.
@@ -721,6 +722,8 @@ mod tests {
         assert_eq!((found.sitekey.as_str(), found.rqtoken.as_deref()), ("10000000-ffff-ffff-ffff-000000000001", Some("rq")));
         assert!(ask(Method::POST, &["users", "@me", "relationships"], 400).is_some());
         assert!(ask(Method::POST, &["users", "@me", "channels"], 400).is_some());
+        assert!(ask(Method::POST, &["users", "@me", "phone"], 400).is_some(), "adding a phone number");
+        assert!(ask(Method::DELETE, &["users", "@me", "phone"], 400).is_none());
         // Not these: another route, another verb, another status; joins keep their own flow.
         assert!(ask(Method::PUT, &["users", "@me", "relationships"], 400).is_none());
         assert!(ask(Method::POST, &["invites", "abc"], 400).is_none());
