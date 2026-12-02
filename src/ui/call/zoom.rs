@@ -45,7 +45,8 @@ fn blend(from: Zoom, to: Zoom, k: f32) -> Zoom {
 /// The zoom to paint now: the target, or part of the way from where a reset or key move began.
 pub(super) fn shown(call: &mut CallUi, ctx: &egui::Context, key: &VideoKey) -> Option<Zoom> {
     let target = call.zoom.get(key).copied();
-    let g = call.glide.get(key).copied()?;
+    // No glide running: the target as it is (None = fitted).
+    let Some(g) = call.glide.get(key).copied() else { return target };
     let dur = motion::secs(ctx, g.secs);
     let lin = if dur > 0.0 { (ctx.input(|i| i.time) - g.at) as f32 / dur } else { 1.0 };
     if lin >= 1.0 {
@@ -177,6 +178,22 @@ mod tests {
         assert_eq!(blend(a, FITTED, 1.0), FITTED);
         let mid = blend(a, FITTED, 0.5);
         assert_eq!((mid.scale, mid.pan), (2.0, vec2(-30.0, 10.0)));
+    }
+
+    #[test]
+    fn shown_is_the_target_without_a_glide_and_blends_during_one() {
+        let ctx = egui::Context::default();
+        let key = VideoKey::Stream("k".into());
+        let a = Zoom { scale: 3.0, pan: vec2(10.0, 0.0) };
+        let mut call = CallUi::default();
+        call.zoom.insert(key.clone(), a);
+        assert_eq!(shown(&mut call, &ctx, &key), Some(a), "no glide: the zoom itself");
+        call.glide.insert(key.clone(), Glide { from: FITTED, at: -5.0e5, secs: 1.0e6 });
+        let mid = shown(&mut call, &ctx, &key).unwrap();
+        assert!(mid.scale < a.scale, "mid-glide: part of the way");
+        call.glide.insert(key.clone(), Glide { from: FITTED, at: -1.0e9, secs: 0.1 });
+        assert_eq!(shown(&mut call, &ctx, &key), Some(a), "finished: the target");
+        assert!(call.glide.is_empty(), "and the glide is gone");
     }
 
     #[test]
