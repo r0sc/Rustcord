@@ -116,10 +116,13 @@ fn section(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &Co
                 }
             }
         });
-        match acc {
-            Some(a) if a.kind == ct::THUMBNAIL => thumbnail(ui, cx, lc, msg, a, place(at, 3)),
-            Some(a) => super::button_of(ui, cx, lc, msg, a),
-            None => {}
+        // Flush with the right edge whatever its width turns out to be (the estimate above only
+        // leaves room for it).
+        if let Some(a) = acc {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| match a.kind {
+                ct::THUMBNAIL => thumbnail(ui, cx, lc, msg, a, place(at, 3)),
+                _ => super::button_of(ui, cx, lc, msg, a),
+            });
         }
     });
 }
@@ -234,7 +237,7 @@ fn file(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &Compo
     let Some(m) = &c.file else { return };
     let key = (msg.id, PIECE_KEY + at);
     if covered(c.spoiler, cx.state.spoilers_open(), false, cx.view.revealed_spoilers.contains(&key)) {
-        if cover(ui, &lc.pal, vec2(ui.available_width().min(280.0), 56.0), "Spoiler") {
+        if cover(ui, &lc.pal, vec2(ui.available_width().min(280.0), FILE_H), "Spoiler") {
             cx.view.revealed_spoilers.insert(key);
             ui.ctx().request_repaint();
         }
@@ -254,6 +257,32 @@ fn separator(ui: &mut egui::Ui, pal: &Pal, c: &Component) {
     ui.add_space((pad - GAP).max(0.0));
 }
 
+/// A file card's height.
+const FILE_H: f32 = 66.0;
+
+/// About how tall a piece is drawn, so the cover of a spoiler container is as tall as what it
+/// hides and not a fixed strip: a text 22 px a line (about 70 characters), a section its texts or its
+/// thumbnail, a gallery 240, a file card, a separator's padding, a row of controls 40, a container
+/// its pieces and its 24 px of padding; `GAP` between pieces.
+fn estimate_height(c: &Component, depth: usize) -> f32 {
+    let inner = |cs: &[Component]| cs.iter().take(MAX_PIECES).map(|p| estimate_height(p, depth + 1)).sum::<f32>() + GAP * cs.len().saturating_sub(1) as f32;
+    match c.kind {
+        ct::TEXT_DISPLAY => c.content.as_deref().map_or(0.0, |t| t.lines().map(|l| (l.chars().count() as f32 / 70.0).ceil().max(1.0)).sum::<f32>() * 22.0),
+        ct::SECTION => inner(&c.components).max(if c.accessory.as_ref().is_some_and(|a| a.kind == ct::THUMBNAIL) { THUMB } else { 0.0 }),
+        ct::MEDIA_GALLERY => 240.0,
+        ct::FILE => FILE_H,
+        ct::SEPARATOR => spacing_px(c.spacing) * 2.0 + 1.0,
+        ct::ACTION_ROW => 40.0,
+        ct::CONTAINER if depth < MAX_DEPTH => inner(&c.components) + 24.0,
+        _ => 0.0,
+    }
+}
+
+/// The cover of a spoiler container: its estimated height, never a sliver and never a screenful.
+fn cover_height(c: &Component) -> f32 {
+    estimate_height(c, 0).clamp(56.0, 640.0)
+}
+
 /// Discord's two paddings: 8 px small, 16 px large.
 fn spacing_px(spacing: Option<u8>) -> f32 {
     if spacing == Some(2) { 16.0 } else { 8.0 }
@@ -265,7 +294,7 @@ fn container(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
     let pal = lc.pal;
     let key = (msg.id, PIECE_KEY + at);
     if covered(c.spoiler, cx.state.spoilers_open(), false, cx.view.revealed_spoilers.contains(&key)) {
-        if cover(ui, &pal, vec2(ui.available_width().min(CONTAINER_W), 56.0), "Spoiler") {
+        if cover(ui, &pal, vec2(ui.available_width().min(CONTAINER_W), cover_height(c)), "Spoiler") {
             cx.view.revealed_spoilers.insert(key);
             ui.ctx().request_repaint();
         }
@@ -288,7 +317,8 @@ fn container(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
         Some(color) => {
             let inner = Rect::from_min_max(pos2(rect.left() + 4.0, rect.top()), rect.max);
             let card = CornerRadius { nw: r.saturating_sub(1), sw: r.saturating_sub(1), ne: r, se: r };
-            vec![Shape::rect_filled(rect, r, rgb(color)), Shape::rect_filled(inner, card, pal.surface)]
+            // The card's edge is drawn like a plain container's, apart from the accent bar's side.
+            vec![Shape::rect_filled(rect, r, rgb(color)), Shape::rect_filled(inner, card, pal.surface), Shape::rect_stroke(inner, card, Stroke::new(1.0, pal.tk.rule), egui::StrokeKind::Inside)]
         }
         None => vec![Shape::rect_filled(rect, r, pal.surface), Shape::rect_stroke(rect, r, Stroke::new(1.0, pal.tk.rule), egui::StrokeKind::Inside)],
     };
@@ -366,6 +396,20 @@ mod tests {
         assert_eq!((f.name.as_deref(), f.size, f.spoiler), (Some("f.pdf"), Some(10), true));
         assert_eq!((c.components[5].divider, c.components[5].spacing), (Some(false), Some(2)));
         assert_eq!(m.component_rows().count(), 0, "the classic row drawing leaves a layout alone");
+    }
+
+    #[test]
+    fn a_spoiler_cover_is_as_tall_as_what_it_hides() {
+        let m = v2(r#"[{"type":17,"spoiler":true,"components":[{"type":10,"content":"one line"},{"type":9,"components":[{"type":10,"content":"a"}],"accessory":{"type":11}},{"type":12,"items":[]},{"type":1,"components":[]}]}]"#);
+        let c = &m.layout()[0];
+        // 22 + 8 + 80 + 8 + 240 + 8 + 40 + 24 padding, 3 gaps.
+        assert_eq!(estimate_height(c, 0), 22.0 + 80.0 + 240.0 + 40.0 + 24.0 + 3.0 * GAP);
+        let tiny = v2(r#"[{"type":17,"components":[{"type":10,"content":"x"}]}]"#);
+        assert_eq!(cover_height(&tiny.layout()[0]), 56.0, "never a sliver");
+        let long = v2(&format!(r#"[{{"type":17,"components":[{{"type":10,"content":"{}"}}]}}]"#, "w".repeat(70 * 60)));
+        assert_eq!(cover_height(&long.layout()[0]), 640.0, "never a screenful");
+        let lines = v2(r#"[{"type":10,"content":"a\nb\nc"}]"#);
+        assert_eq!(estimate_height(&lines.layout()[0], 0), 66.0, "a line each");
     }
 
     #[test]
