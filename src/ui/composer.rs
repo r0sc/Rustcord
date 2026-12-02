@@ -941,7 +941,7 @@ fn ac_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, guild_id: Option<Id>,
 }
 
 /// `@query` beyond the local cache: op 8 once per new query (the gateway debounces).
-fn search_members(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, query: String) {
+pub(in crate::ui) fn search_members(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id, query: String) {
     let id = trays_id().with("member_search");
     let key = (guild_id, query);
     if key.1.trim().is_empty() || ctx.data(|d| d.get_temp::<(Id, String)>(id)).as_ref() == Some(&key) {

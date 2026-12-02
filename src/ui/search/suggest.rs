@@ -46,7 +46,7 @@ pub(super) fn take_key(ctx: &egui::Context, sel: Option<usize>) -> Option<usize>
 pub(super) fn popup(ctx: &egui::Context, pal: &Pal, anchor: Rect, rows: &[Sug], selected: Option<usize>) -> Option<usize> {
     let frame = Frame::popup(&ctx.global_style()).fill(pal.tk.raised).stroke(Stroke::new(1.0, pal.tk.rule)).corner_radius(pal.card_radius()).inner_margin(Margin::same(8));
     let mut out = None;
-    let w = anchor.width().max(280.0);
+    let w = anchor.width().max(400.0);
     egui::Area::new(layer().id).order(Order::Foreground).pivot(Align2::RIGHT_TOP).fixed_pos(anchor.right_bottom() + vec2(0.0, 6.0)).fade_in(false).show(ctx, |ui| {
         crate::ui::motion::own(ctx, ui.layer_id());
         frame.show(ui, |ui| {

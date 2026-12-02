@@ -56,10 +56,13 @@ fn text_id() -> egui::Id {
 /// the text and closes the results.
 pub(super) fn search_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, width: f32, focus: bool) {
     let mut text: String = ui.data(|d| d.get_temp(text_id())).unwrap_or_default();
-    // Offline demo (`RUSTCORD_MSG_DEMO=search-filter`): "from:al" typed and focused, so the suggestions show.
-    let demo = ui.ctx().cumulative_pass_nr() < 8 && std::env::var("RUSTCORD_MSG_DEMO").is_ok_and(|v| v.split(',').any(|x| x == "search-filter"));
+    // Offline demo (`RUSTCORD_MSG_DEMO=search-filter`): "from:al" typed and focused, so the suggestions show;
+    // `search-keys`: the box empty and focused, so the filter names list.
+    let hook = |name: &str| std::env::var("RUSTCORD_OFFLINE").is_ok() && ui.ctx().cumulative_pass_nr() < 8 && std::env::var("RUSTCORD_MSG_DEMO").is_ok_and(|v| v.split(',').any(|x| x == name));
+    let (typed, empty) = (hook("search-filter"), hook("search-keys"));
+    let demo = typed || empty;
     if demo {
-        text = "from:al".into();
+        text = if typed { "from:al".into() } else { String::new() };
     }
     let (rect, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
     let edit_id = text_id().with("edit");
@@ -83,12 +86,18 @@ pub(super) fn search_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, width:
     let word: String = text.chars().skip(word_range.start).take(word_range.len()).collect();
     let clock = filters::Clock::local();
     let sugs = match cx.state.selected_channel {
-        Some(ch) if focused && !word.is_empty() => filters::state_suggestions(cx.state, ch, &word, clock),
+        Some(ch) if focused => filters::state_suggestions(cx.state, ch, &word, clock),
         _ => Vec::new(),
     };
-    let sug_sel = if sugs.is_empty() { None } else { suggest::step(&ctx, sugs.len(), ctx.data(|d| d.get_temp::<String>(edit_id.with("sug_word"))).as_deref() != Some(word.as_str())) };
+    // A name typed after from: or mentions: asks the gateway for more members, like the @ in the composer.
+    if focused && let Some(name) = filters::member_value(&word) && let Some(g) = cx.state.selected_channel.and_then(|ch| cx.state.channels.get(&ch)).and_then(|c| c.guild_id) {
+        super::composer::search_members(&ctx, cx, g, name);
+    }
+    // The filter names under the recent searches are for the mouse; the keys belong to the recents then.
+    let keyed = !sugs.is_empty() && !show_recent;
+    let sug_sel = if !keyed { None } else { suggest::step(&ctx, sugs.len(), ctx.data(|d| d.get_temp::<String>(edit_id.with("sug_word"))).as_deref() != Some(word.as_str())) };
     ctx.data_mut(|d| d.insert_temp(edit_id.with("sug_word"), word.clone()));
-    let sug_key = if sugs.is_empty() { None } else { suggest::take_key(&ctx, sug_sel) };
+    let sug_key = if !keyed { None } else { suggest::take_key(&ctx, sug_sel) };
     let layer_here = ctx.pointer_interact_pos().and_then(|p| ctx.layer_id_at(p));
     let on_list = (show_recent && layer_here == Some(recent::layer())) || (!sugs.is_empty() && layer_here == Some(suggest::layer()));
     let surrender = ctx.options(|o| o.input_options.surrender_focus_on);
@@ -110,9 +119,10 @@ pub(super) fn search_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, width:
     }
     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     // A suggestion taken (key or click) replaces the word at the cursor and the box keeps the focus.
-    let clicked_sug = if sugs.is_empty() { None } else { suggest::popup(&ctx, pal, rect, &sugs, sug_sel) };
+    let clicked_sug = if sugs.is_empty() { None } else { suggest::popup(&ctx, pal, if show_recent { rect.translate(vec2(0.0, recent::height(cx.settings.recent_searches.len()) + 6.0)) } else { rect }, &sugs, sug_sel) };
     if let Some(i) = sug_key.or(clicked_sug).and_then(|i| sugs.get(i)) {
-        let at = filters::apply(&mut text, word_range, &i.insert);
+        let end = filters::word_end(&text, word_range.end);
+        let at = filters::apply(&mut text, word_range.start..end, &i.insert);
         let mut st = egui::text_edit::TextEditState::load(&ctx, edit_id).unwrap_or_default();
         st.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(at))));
         st.store(&ctx, edit_id);
@@ -148,11 +158,14 @@ pub(super) fn search_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, width:
         let sort = cx.state.chat.search.as_ref().map_or(SearchSort::Newest, |v| v.query.sort);
         let content: String = q.chars().take(1024).collect();
         text.clone_from(&content);
-        if recent::remember(&mut cx.settings.recent_searches, &content) && let Err(e) = cx.settings.save() {
-            cx.view.toast(format!("Could not save settings: {e}"), true);
-        }
         match parse(cx, &content, clock) {
-            Ok(parsed) => run(cx, scope, SearchQuery { sort, ..parsed }),
+            Ok(parsed) => {
+                // Only a search that was understood is kept.
+                if recent::remember(&mut cx.settings.recent_searches, &content) && let Err(e) = cx.settings.save() {
+                    cx.view.toast(format!("Could not save settings: {e}"), true);
+                }
+                run(cx, scope, SearchQuery { sort, ..parsed });
+            }
             Err(e) => cx.view.toast(e, true),
         }
     }

@@ -267,7 +267,19 @@ fn sug(label: &str, detail: &str, insert: String) -> Sug {
     Sug { label: label.to_owned(), detail: detail.to_owned(), insert }
 }
 
-const MAX_SUGS: usize = 8;
+/// Rows in the list: one more than the filter names, so the empty word lists them all.
+const MAX_SUGS: usize = 9;
+
+/// The end (char index) of the word that holds char `from`: the first space at or after it.
+pub(super) fn word_end(text: &str, from: usize) -> usize {
+    from + text.chars().skip(from).take_while(|c| !c.is_whitespace()).count()
+}
+
+/// The member name being typed after `from:` or `mentions:` (a minus allowed) in `word`.
+pub(super) fn member_value(word: &str) -> Option<String> {
+    let (key, value) = word.strip_prefix('-').unwrap_or(word).split_once(':')?;
+    (key.eq_ignore_ascii_case("from") || key.eq_ignore_ascii_case("mentions")).then(|| value.trim_matches('"').trim_start_matches('@').trim().to_owned()).filter(|v| !v.is_empty())
+}
 
 /// The word the cursor (char index `caret`) is in or at the end of: its char range in `text`.
 pub(super) fn word_at(text: &str, caret: usize) -> Range<usize> {
@@ -285,9 +297,6 @@ pub(super) fn suggestions(word: &str, clock: Clock, members: &dyn Fn(&str) -> Ve
     let sign = if minus { "-" } else { "" };
     let Some((key, partial)) = rest.split_once(':') else {
         let q = rest.to_lowercase();
-        if q.is_empty() {
-            return Vec::new();
-        }
         return KEYS.iter().filter(|(k, _)| k.starts_with(&q) && (!minus || matches!(*k, "has" | "author_type" | "pinned"))).map(|(k, d)| sug(&format!("{k}:"), d, format!("{sign}{k}:"))).take(MAX_SUGS).collect();
     };
     let Some(key) = KEYS.iter().map(|(k, _)| *k).find(|k| k.eq_ignore_ascii_case(key)) else { return Vec::new() };
@@ -461,7 +470,9 @@ mod tests {
 
     #[test]
     fn suggestions_offer_filter_names_then_their_values() {
-        assert!(s("").is_empty(), "nothing typed: the recent searches show instead");
+        assert_eq!(s("").len(), KEYS.len(), "nothing typed: every filter is listed");
+        assert_eq!(s("")[0], ("from:".into(), "from:".into()));
+        assert!(s("-").iter().all(|r| ["has:", "author_type:", "pinned:"].contains(&r.0.as_str())));
         assert_eq!(s("fr"), [("from:".into(), "from:".into())]);
         assert_eq!(s("a").iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["after:", "author_type:"]);
         assert!(s("zz").is_empty() && s("zz:").is_empty());
@@ -492,6 +503,11 @@ mod tests {
         let mut t = "ab".to_owned();
         assert_eq!(apply(&mut t, word_at("ab", 99), "has: "), 5);
         assert_eq!(word_at("a b", 0), 0..0);
+        assert_eq!(word_end("from:alxyz b", 7), 10, "the rest of the word");
+        assert_eq!(word_end("ab", 2), 2);
+        assert_eq!(member_value("-from:\"@Al"), Some("Al".into()));
+        assert_eq!(member_value("mentions:"), None);
+        assert_eq!(member_value("in:gen"), None);
         assert_eq!(word_at("a bé", 4), 2..4);
     }
 }
