@@ -281,7 +281,7 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   sent by the hook; an opened view sends its one fetch, answered "Not connected" offline):
   `settings:<page>`, `settings-search:<text>` (the settings sidebar search filled in), `server-settings[:<page>|role-<id>|channel-<id>]`, `server-menu`,
   `friends`, `inbox`, `threads`, `thread:<id>`, `card:<user id>`, `modal:<name>` (`modal:forward` = Forward on the newest message of the open channel, `modal:create-poll`), `confirm`, `mfa` (a kick waiting for its 2FA code: the "Confirm it's you" prompt, `user_settings/account/security.rs` `mfa_dialog`, drawn over any screen), `partial:<group dm id>` (a group call I'm in with one member, one rung and the rest not in it: their Ring buttons); see
-  `docs/SOCIAL_UI_DESIGN.md`. `modal:apply` / `modal:apply-rules`: the join form for the open
+  `docs/SOCIAL_UI_DESIGN.md`. `modal:app` (an app's popup form; `modal:app-more` adds selects and a check box, `modal:app-tried` shows it after a Submit on the empty form, `modal:app-files` has file fields), `modal:invite` (a game's Send invite prompt, needs another person in the fixture), `modal:apply` / `modal:apply-rules`: the join form for the open
   server with sample questions / its rules only (no fetch).
 - `RUSTCORD_PLUGINS=all|<Name>,<Name>`: switches those plugins on for this run (`plugins::apply_env`),
   without writing plugins.toml; `RUSTCORD_OPEN=settings:plugins` opens their page,

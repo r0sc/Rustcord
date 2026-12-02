@@ -582,8 +582,7 @@ impl Message {
         }
         let mut lines = Vec::new();
         walk(&self.components, 0, &mut lines);
-        lines.join("
-")
+        lines.join("\n")
     }
 
     /// The top-level pieces of a Components V2 message (`ui/messages/components/v2.rs`); none
@@ -906,9 +905,7 @@ mod tests {
             r#"[{"type":10,"content":"Title"},{"type":17,"components":[{"type":9,"components":[{"type":10,"content":"in a section"},{"type":10,"content":"  "}],"accessory":{"type":2,"label":"x","custom_id":"x"}},{"type":14},{"type":10,"content":"in a container"}]},{"type":1,"components":[{"type":2,"label":"Button","custom_id":"b"}]}]"#,
             "",
         );
-        assert_eq!(v2.fallback_text(), "Title
-in a section
-in a container", "in order, no blank lines, no buttons");
+        assert_eq!(v2.fallback_text(), "Title\nin a section\nin a container", "in order, no blank lines, no buttons");
         assert_eq!(m(r#"[{"type":10,"content":"ignored"}]"#, "own text").fallback_text(), "own text", "content wins");
         let classic: Message = serde_json::from_str(r#"{"id":"5","content":"","flags":0,"components":[{"type":10,"content":"x"}]}"#).unwrap();
         assert_eq!(classic.fallback_text(), "", "a classic message has no layout text");

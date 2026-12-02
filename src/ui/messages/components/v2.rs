@@ -100,7 +100,7 @@ fn accessory_width(ui: &egui::Ui, pal: &Pal, a: &Component) -> f32 {
     }
 }
 
-/// Texts at the left, the thumbnail or button at the right, centred on them.
+/// Texts at the left, the thumbnail or button flush right, level with the top.
 fn section(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &Component, bg: Color32, at: usize) {
     let acc = c.accessory.as_deref().filter(|a| matches!(a.kind, ct::THUMBNAIL | ct::BUTTON));
     let width = ui.available_width();
