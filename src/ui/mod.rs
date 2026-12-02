@@ -6,6 +6,7 @@
 //! the sub-module `pub fn` signatures are a shared contract between the ui implementers; add
 //! fields freely, don't remove/rename. Which file owns which surface: docs/SOCIAL_UI_DESIGN.md.
 
+pub mod app_modal;
 pub mod aura;
 pub mod light;
 pub mod autocomplete;
@@ -919,6 +920,7 @@ impl RustcordApp {
                     s if let Some(u) = s.strip_prefix("card:").and_then(|id| id.parse().ok()).map(Id) => {
                         self.view.open_profile(u, self.state.selected_guild, egui::pos2(GUILD_BAR_W + CHANNEL_LIST_W + 16.0, 120.0));
                     }
+                    s if s.starts_with("modal:app") => app_modal::demo(&mut self.state, &s["modal:".len()..]),
                     s if let Some(name) = s.strip_prefix("modal:") => self.view.modal = demo_modal(&self.state, name),
                     "confirm" if let Some(g) = self.state.selected_guild => server_menu::ask_leave(&mut self.view, &self.state, g),
                     "profile" if let Some(me) = &self.state.me => {
@@ -1694,6 +1696,7 @@ pub fn show_modals(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         }
     }
     onboarding::show(ctx, cx);
+    app_modal::show(ctx, cx);
     confirm_dialog(ctx, cx);
 }
 

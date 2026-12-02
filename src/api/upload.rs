@@ -92,6 +92,30 @@ pub async fn send_with_files(
     }
 }
 
+/// An app's popup form: its upload fields' files (if any) go to storage first and are named in
+/// `data.attachments` (ids "0", "1", ... in file order, which the fields' values refer to), then
+/// one `POST /interactions` (type 5). Never retried; a failed submit deletes the uploads.
+pub async fn submit_modal(api: &ApiClient, channel_id: Id, mut body: Value, files: Vec<UploadFile>) -> Result<(), ApiError> {
+    let mut started = Vec::new();
+    if !files.is_empty() {
+        let slots = match upload_all(api, channel_id, &files, &|_, _| {}, &mut started).await {
+            Ok(s) => s,
+            Err(e) => {
+                delete_uploads(api, &started).await;
+                return Err(e);
+            }
+        };
+        body["data"]["attachments"] = attachments_json(&files, &slots);
+    }
+    match api.send(Method::POST, ApiClient::url(&["interactions"]), Some(body)).await {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            delete_uploads(api, &started).await;
+            Err(readable(e))
+        }
+    }
+}
+
 /// Steps 1 and 2; returns the `upload_filename`s in file order. `started` collects every
 /// upload a PUT was begun for, so the caller can delete them on cancel or failure.
 pub(super) async fn upload_all(

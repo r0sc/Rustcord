@@ -802,6 +802,10 @@ pub(super) fn dispatch(t: &str, b: &[u8], me: Id) -> serde_json::Result<Vec<Gate
             };
             E::Interaction { nonce: f.nonce, stage }
         }
+        "INTERACTION_MODAL_CREATE" => match AppModal::parse(&data::<serde_json::Value>(b)?) {
+            Some(m) => E::AppModal(Box::new(m)),
+            None => return Ok(Vec::new()),
+        },
         "APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE" => {
             let f: Fields = data(b)?;
             // Discord allows 25; more is a bad answer and costs nothing to cut.
@@ -1082,6 +1086,10 @@ mod tests {
             let r = ev(t, r#"{"id":"9","nonce":"123"}"#);
             assert!(matches!(&r[..], [GatewayEvent::Interaction { nonce, stage: s }] if nonce == "123" && *s == stage), "{t}");
         }
+
+        let r = ev("INTERACTION_MODAL_CREATE", r#"{"id":"9","nonce":"5","application":{"id":"3"},"title":"Hi","custom_id":"c","components":[{"type":18,"label":"A","component":{"type":4,"custom_id":"a"}}]}"#);
+        assert!(matches!(&r[..], [GatewayEvent::AppModal(m)] if m.id == Id(9) && m.application_id == Id(3) && m.fields().count() == 1));
+        assert!(ev("INTERACTION_MODAL_CREATE", r#"{"id":"9","custom_id":"c","components":[]}"#).is_empty(), "a form with nothing to fill is dropped");
 
         let r = ev("APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE", r#"{"nonce":"55","choices":[{"name":"Rust","value":"rs"},{"name":"Seven","value":7},5]}"#);
         assert!(matches!(&r[..], [GatewayEvent::AutocompleteChoices { nonce, choices }] if nonce == "55" && choices.len() == 2 && choices[1].1 == 7));

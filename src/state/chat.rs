@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 mod commands;
 mod components;
-pub use components::{Click, ComponentState, FollowDraft};
+pub use components::{Click, ComponentState, FieldValue, FollowDraft, ModalDraft};
 pub use commands::{ChosenCommand, CommandRun, CommandState, RunStatus, RESPOND_AFTER};
 
 /// A typing indicator lasts this long after the last TYPING_START (UD).

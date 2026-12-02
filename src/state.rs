@@ -421,6 +421,7 @@ impl AppState {
                 self.click_ended(&nonce, stage);
                 self.on_interaction(&nonce, stage)
             }
+            GatewayEvent::AppModal(m) => self.open_modal(*m),
             GatewayEvent::AutocompleteChoices { nonce, choices } => self.on_autocomplete(&nonce, choices),
             GatewayEvent::PollVote { channel_id, message_id, user_id, answer_id, add } => {
                 let me = self.is_me(user_id);

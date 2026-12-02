@@ -90,6 +90,9 @@ pub enum ChatCommand {
     /// The user clicked an app's button or chose in its menu: `POST /interactions` (type 3), once,
     /// no retry -> `InteractionSent` with the click's nonce.
     ComponentClick(ComponentClick),
+    /// Submit an app's popup form: `POST /interactions` (type 5), once, no retry -> `InteractionSent`
+    /// with this nonce. `files` (the form's upload fields) are uploaded first and named in the body.
+    ModalSubmit { nonce: String, channel_id: Id, body: serde_json::Value, files: Vec<UploadFile> },
     /// Follow an announcement channel: `POST /channels/{source}/followers` -> `Followed`.
     FollowChannel { source: Id, target: Id },
 }
@@ -439,6 +442,9 @@ pub(super) fn handle_chat(cmd: ChatCommand, session: &mut Option<Session>, sink:
         C::ComponentClick(click) => {
             let nonce = click.nonce.clone();
             rest(session, sink, move |api| async move { api.component_interaction(&click).await }, move |result| Some(chat_ev(ChatEvent::InteractionSent { nonce, result })));
+        }
+        C::ModalSubmit { nonce, channel_id, body, files } => {
+            rest(session, sink, move |api| async move { crate::api::upload::submit_modal(&api, channel_id, body, files).await }, move |result| Some(chat_ev(ChatEvent::InteractionSent { nonce, result })));
         }
         C::FollowChannel { source, target } => rest(session, sink, move |api| async move { api.follow_channel(source, target).await }, move |result| Some(chat_ev(ChatEvent::Followed { source, target, result }))),
         C::RunCommand(run) => {

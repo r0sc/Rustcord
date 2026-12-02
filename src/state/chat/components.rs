@@ -5,6 +5,9 @@
 //! to answer) and a refusal comes back as a toast. The app's own answer is a message edit or a
 //! new message.
 
+mod modal;
+pub use modal::{FieldValue, ModalDraft};
+
 use super::AppState;
 use crate::model::Id;
 use std::time::{Duration, Instant};
@@ -42,6 +45,8 @@ pub struct ComponentState {
     /// Messages whose click the gateway reported as failed, until the UI has said so.
     pub failed: Vec<(Id, Instant)>,
     pub follow: Option<FollowDraft>,
+    /// The popup form an app opened (`chat/components/modal.rs`).
+    pub modal: modal::ModalState,
 }
 
 impl AppState {
@@ -63,6 +68,9 @@ impl AppState {
     /// The answer of `POST /interactions` for `nonce`: a refusal ends the wait and is returned
     /// for a toast. None when the nonce was no click of a component.
     pub(super) fn click_sent(&mut self, nonce: &str, result: &Result<(), String>) -> Option<String> {
+        if let Some(toast) = self.modal_sent(nonce, result) {
+            return toast;
+        }
         let clicks = &mut self.chat.components.clicks;
         let at = clicks.iter().position(|c| c.nonce == nonce)?;
         let error = result.as_ref().err()?;
@@ -74,6 +82,10 @@ impl AppState {
     /// answered) is kept for `take_click_failure`.
     pub fn click_ended(&mut self, nonce: &str, stage: crate::model::InteractionStage) {
         use crate::model::InteractionStage as S;
+        // A form may answer a click or a command of mine: remember the interaction once Discord took it.
+        if stage == S::Created && (self.chat.components.clicks.iter().any(|k| k.nonce == nonce) || self.chat.commands.runs.iter().any(|r| r.nonce == nonce)) {
+            self.note_interaction(nonce);
+        }
         let c = &mut self.chat.components;
         let Some(at) = c.clicks.iter().position(|k| k.nonce == nonce).filter(|_| stage != S::Created) else { return };
         let click = c.clicks.remove(at);

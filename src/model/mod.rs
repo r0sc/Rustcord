@@ -15,6 +15,7 @@ mod channel;
 mod event;
 mod guild;
 mod message;
+mod modal;
 pub mod perm;
 mod user;
 
@@ -22,6 +23,7 @@ pub use channel::*;
 pub use event::*;
 pub use guild::*;
 pub use message::*;
+pub use modal::*;
 pub use perm::Perms;
 pub use user::*;
 
@@ -177,6 +179,8 @@ pub enum GatewayEvent {
     PollVote { channel_id: Id, message_id: Id, user_id: Id, answer_id: u32, add: bool },
     /// INTERACTION_CREATE / _SUCCESS / _FAILURE of a command I ran, matched by its nonce.
     Interaction { nonce: String, stage: InteractionStage },
+    /// INTERACTION_MODAL_CREATE: the app answered one of my clicks or commands with a popup form.
+    AppModal(Box<AppModal>),
     /// APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE: the app's suggestions (name, value) for the
     /// option I am typing in, matched by the nonce of my type 4 request.
     AutocompleteChoices { nonce: String, choices: Vec<(String, serde_json::Value)> },
