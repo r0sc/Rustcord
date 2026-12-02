@@ -1,7 +1,7 @@
 //! "Apps" in a message's menu: the message commands (type 3) of the apps usable in this channel,
 //! the ones run most often first. It reads the command index already fetched (the composer's
 //! slash list and "Edit image with apps" ask for it); opening the menu sends nothing, and with no
-//! index or no command the item is not shown. A click runs one command on this message.
+//! index the item offers "Load apps" (one request on the click); with an index and no command it is not shown. A click runs one command on this message.
 
 use super::*;
 use crate::ui::composer::commands as cmds;
@@ -9,21 +9,35 @@ use crate::ui::composer::commands as cmds;
 /// The submenu, placed before the destructive items.
 pub(super) fn item(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, pal: &Pal, mid: Id) {
     let mut hits = cmds::message_commands(cx.state, lc.ch);
-    if hits.is_empty() {
+    let state = cx.state.channel_commands(lc.ch);
+    if hits.is_empty() && !state.ready.is_empty() && !state.loading {
         return;
     }
     cmds::most_run_first(&mut hits, &cx.settings.command_uses);
-    let mut run = None;
+    let (mut run, mut load) = (None, false);
     ui.menu_button("Apps", |ui| {
         menu_setup(ui);
-        ScrollArea::vertical().max_height(320.0).auto_shrink([true, true]).show(ui, |ui| {
-            for h in &hits {
-                if menu_item(ui, &label(h), MenuIcon::Glyph("▸"), pal.text) {
-                    run = Some(h.clone());
+        if !hits.is_empty() {
+            ScrollArea::vertical().max_height(320.0).auto_shrink([true, true]).show(ui, |ui| {
+                for h in &hits {
+                    if menu_item(ui, &label(h), MenuIcon::Glyph(""), pal.text) {
+                        run = Some(h.clone());
+                    }
                 }
-            }
-        });
+            });
+        } else if state.loading {
+            ui.label(RichText::new("Loading apps…").color(pal.muted));
+        } else if state.failed.is_some() {
+            ui.label(RichText::new("Could not load apps").color(pal.muted));
+            load = menu_item(ui, "Try again", MenuIcon::Glyph(""), pal.link);
+        } else {
+            // Nothing is asked for on hover: the click asks, once.
+            load = menu_item(ui, "Load apps", MenuIcon::Glyph(""), pal.text);
+        }
     });
+    if load {
+        cmds::fetch(cx, lc.ch, state.failed.is_some());
+    }
     if let Some(h) = run {
         cmds::run_on_message(cx, lc.ch, lc.guild_id, &h, mid);
     }
