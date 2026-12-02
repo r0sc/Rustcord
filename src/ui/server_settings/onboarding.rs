@@ -112,14 +112,20 @@ fn row_buttons(ui: &mut egui::Ui, pal: &Pal, (i, n): (usize, usize), what: &str,
 /// What an answer can point at: the roles and the channels of the server, as (id, name).
 type Lists<'a> = (&'a [(Id, String)], &'a [(Id, String)]);
 
-/// A menu that takes several of `items` (roles or channels): checked ones are `chosen`.
-fn multi_pick(ui: &mut egui::Ui, salt: (&str, usize, usize), none: &str, items: &[(Id, String)], chosen: &mut Vec<Id>, can: bool) {
+/// The closed menu's text: nothing, the one name, or a count ("2 roles"), so the card keeps its width.
+fn picked_text(none: &str, noun: &str, names: &[String]) -> String {
+    match names {
+        [] => none.to_owned(),
+        [one] => one.clone(),
+        many => format!("{} {noun}s", many.len()),
+    }
+}
+
+/// A menu that takes several of `items` (roles or channels, `noun` in the singular): checked ones
+/// are `chosen`.
+fn multi_pick(ui: &mut egui::Ui, salt: (&str, usize, usize), (none, noun): (&str, &str), items: &[(Id, String)], chosen: &mut Vec<Id>, can: bool) {
     let name = |id: &Id| items.iter().find(|i| i.0 == *id).map_or_else(|| format!("#{id}"), |i| i.1.clone());
-    let shown = match chosen.len() {
-        0 => none.to_owned(),
-        1..=2 => chosen.iter().map(name).collect::<Vec<_>>().join(", "),
-        n => format!("{n} selected"),
-    };
+    let shown = picked_text(none, noun, &chosen.iter().map(name).collect::<Vec<_>>());
     ui.add_enabled_ui(can, |ui| {
         egui::ComboBox::from_id_salt(salt).width(190.0).selected_text(shown).icon(crate::ui::user_settings::combo_icon).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
             ui.set_min_width(220.0);
@@ -171,9 +177,9 @@ fn answer_card(ui: &mut egui::Ui, pal: &Pal, c: &mut Choice, ids: (usize, usize,
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Gives roles").size(pal.meta()).color(pal.muted));
-            multi_pick(ui, ("rc_onb_roles", p, i), "No roles", lists.0, &mut c.role_ids, can);
+            multi_pick(ui, ("rc_onb_roles", p, i), ("No roles", "role"), lists.0, &mut c.role_ids, can);
             ui.label(RichText::new("Adds channels").size(pal.meta()).color(pal.muted));
-            multi_pick(ui, ("rc_onb_channels", p, i), "No channels", lists.1, &mut c.channel_ids, can);
+            multi_pick(ui, ("rc_onb_channels", p, i), ("No channels", "channel"), lists.1, &mut c.channel_ids, can);
         });
     });
     out
@@ -362,6 +368,15 @@ mod tests {
         assert_eq!(o.prompts.len(), 2);
         assert_eq!(o.problem(), None);
         assert!(o.prompts[0].required && o.prompts[1].single_select);
+    }
+
+    #[test]
+    fn a_menu_with_two_or_more_picks_shows_a_count() {
+        let n = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(picked_text("No roles", "role", &[]), "No roles");
+        assert_eq!(picked_text("No roles", "role", &n(&["Gamer"])), "Gamer");
+        assert_eq!(picked_text("No roles", "role", &n(&["Gamer", "Helper"])), "2 roles");
+        assert_eq!(picked_text("No channels", "channel", &n(&["#a", "#b", "#c"])), "3 channels");
     }
 
     #[test]
