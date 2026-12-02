@@ -557,6 +557,8 @@ impl RustcordApp {
                     // Keyword alerts see the message before the state takes it (crate::alerts).
                     let keyword = crate::alerts::on_gateway(&mut self.view.inbox_ui.keyword_hits, &self.settings.keyword_alerts, &self.state, &ev, focused_channel);
                     let jump = keyword.as_ref().map(|(n, id)| (n.channel_id, *id));
+                    // An Ask to Join from a friend reaches my game, also from a DM that is not loaded.
+                    crate::rpc::on_gateway(&mut self.state.rpc, &ev, self.state.me.as_ref().map(|u| u.id));
                     // Do Not Disturb and quiet hours: unread state still updates, but no toast, sound or taskbar flash.
                     // Discord's rules first; a keyword alert speaks where they stay silent (muted, mentions only).
                     if let Some(n) = self.state.apply_gateway(ev, focused_channel).or(keyword.map(|k| k.0)) {
@@ -1054,7 +1056,8 @@ impl eframe::App for RustcordApp {
             // A status I set for a time goes back to Online when it is up.
             user_settings::end_timed_status(ctx, &mut self.state, &self.backend.cmd);
             // My detected game (also listed in Registered games) and Rustcord's own presence in op 3, batched app-icon requests.
-            crate::activity::logic(&mut self.state, &self.settings, &self.backend.cmd); if let Some(g) = &self.state.activity.detected && self.settings.note_game(&g.name, g.application_id) { let _ = self.settings.save(); }
+            crate::activity::logic(&mut self.state, &self.settings, &self.backend.cmd);
+            user_settings::note_detected_game(&self.state, &mut self.settings, &mut self.view);
             // People who updated from 0.1.4 hear once that Rustcord now shows as their activity.
             if self.state.conn == ConnState::Connected && !self.settings.rustcord_presence.notice_seen {
                 self.settings.rustcord_presence.notice_seen = true;
@@ -1102,7 +1105,8 @@ impl eframe::App for RustcordApp {
         // Videos shown in the last pass stay decoded, the rest are hidden (also while minimized).
         call::sync(&mut self.view, &mut self.state, &self.backend.cmd, &self.backend.video);
         dm_call::logic(&mut self.state, &self.backend.cmd, &self.settings.camera);
-        self.sound_cues(); crate::notify::sync_badge(&self.state, &self.settings);
+        self.sound_cues();
+        crate::notify::sync_badge(&self.state, &self.settings);
         self.overlay.logic(ctx, &self.state, &self.view, &self.settings, &self.theme, &mut self.images);
         let pressed = |e: &egui::Event| matches!(e, egui::Event::PointerButton { pressed: true, .. } | egui::Event::Key { pressed: true, .. });
         self.interacted |= ctx.input(|i| i.events.iter().any(pressed));

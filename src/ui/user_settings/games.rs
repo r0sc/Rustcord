@@ -13,6 +13,16 @@ use egui::{FontId, Rect, RichText, Sense, Vec2, pos2, vec2};
 
 const ICON: f32 = 40.0;
 
+/// Each frame: the game I am playing joins the Detected games list (once).
+pub fn note_detected(state: &crate::state::AppState, settings: &mut crate::config::Settings, view: &mut crate::ui::ViewState) {
+    if let Some(g) = &state.activity.detected
+        && settings.note_game(&g.name, g.application_id)
+        && let Err(e) = settings.save()
+    {
+        view.toast(format!("Could not save settings: {e}"), true);
+    }
+}
+
 /// The page. `RUSTCORD_NAV_DEMO=games` opens the picker with sample windows (no OS call).
 pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     let pal = Pal::new(cx.theme);
@@ -84,6 +94,8 @@ fn detected_games(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
         ui.horizontal(|ui| {
             let shown = GameActivity { name: g.name.clone(), application_id: g.application_id, start_ms: 0 };
             ui.scope(|ui| {
+                // Room for the eye on the right: a long name is cut, not run under it.
+                ui.set_max_width((ui.available_width() - 40.0).max(0.0));
                 if g.hidden {
                     ui.multiply_opacity(0.5);
                 }

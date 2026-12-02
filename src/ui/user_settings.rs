@@ -48,6 +48,7 @@ pub(super) use alerts::time_combo;
 pub(super) use keybinds::{Bind, parse, shortcut};
 pub(super) use status::account_popout;
 pub use status::custom_status_modal;
+pub(super) use games::note_detected as note_detected_game;
 pub(super) use status::end_timed as end_timed_status;
 pub(super) use voice::{restore as restore_voice, set_quick_mode};
 
@@ -180,7 +181,7 @@ impl Page {
     /// shortcut: kept by hand next to the pages' code; move the labels into shared consts if they drift.
     fn local_labels(self) -> &'static [&'static str] {
         match self {
-            Page::Appearance => &["Theme", "Gradients", "Dark sidebar", "People's colours", "Message display", "Cozy", "Compact", "Use Discord font (gg sans)", "Show member list", "Show music controls"],
+            Page::Appearance => &["Theme", "Sync with computer", "Gradients", "Dark sidebar", "People's colours", "Message display", "Cozy", "Compact", "Use Discord font (gg sans)", "Show member list", "Show music controls"],
             Page::Accessibility if cfg!(windows) => &["Use High Contrast when Windows does", "Saturation", "Show role colours in names", "Chat font scaling", "Zoom level", "Space between message groups", "Show a Send button", "Reduced motion", "Play animated avatars, emoji and GIFs"],
             Page::Accessibility => &[
                 "Saturation",
@@ -199,6 +200,7 @@ impl Page {
             Page::Privacy => &["Send read receipts"],
             Page::Notifications => &[
                 "Desktop notifications",
+                "Enable unread message badge",
                 "Flash the taskbar",
                 "Quiet hours",
                 "Push notification inactive timeout",
@@ -228,10 +230,11 @@ impl Page {
                 "Stream start",
                 "Stream end",
             ],
-            Page::VoiceVideo => &["Input volume", "Output volume", "Input mode", "Voice activity", "Push to talk", "Input sensitivity", "Microphone and sound", "Mute", "Deafen", "Video", "Camera", "Automatically determine input sensitivity", "Push to talk release delay", "Advanced", "Automatic gain control", "High packet priority", "Attenuation", "When I speak", "When others speak", "Reset voice settings", "Noise suppression", "Input profile", "Voice isolation", "Studio"],
+            Page::VoiceVideo => &["Input volume", "Output volume", "Input mode", "Voice activity", "Push to talk", "Input sensitivity", "Microphone and sound", "Mute", "Deafen", "Video", "Camera", "Automatically determine input sensitivity", "Push to talk release delay", "Advanced", "Automatic gain control", "High packet priority", "Attenuation", "When I speak", "When others speak", "Reset voice settings", "Noise suppression", "Input profile", "Voice isolation", "Studio", "Warn when my microphone is silent"],
             Page::Advanced => &["Hardware acceleration"],
             Page::ActivityPrivacy => &["Let games show their activity"],
-            Page::GameOverlay => &["Enable in-game overlay", "Position", "Avatar size", "Show names", "Show users"],
+            Page::RegisteredGames => &["Detected games", "Added games"],
+            Page::GameOverlay => &["Enable in-game overlay", "Position", "Avatar size", "Show names", "Show users", "Games"],
             Page::ThemeEditor => &[
                 "Base", "Dark", "Light", "Gradient", "Background", "Sidebar", "Server bar", "Surface", "Text", "Muted text", "Primary", "Text on primary", "Message hover",
                 "Mention highlight", "Links", "Danger", "Code background", "UI font", "Monospace font", "Font size", "Corner radius", "Gradient angle", "Panel opacity",
@@ -1066,6 +1069,10 @@ mod tests {
         }
         let hits = |q: &str| all.iter().copied().filter(|p| p.matches(q)).collect::<Vec<_>>();
         assert_eq!(hits("zoom"), [Page::Accessibility]);
+        assert_eq!(hits("sync with computer"), [Page::Appearance]);
+        assert_eq!(hits("unread message badge"), [Page::Notifications]);
+        assert_eq!(hits("microphone is silent"), [Page::VoiceVideo]);
+        assert_eq!(hits("detected games"), [Page::RegisteredGames]);
         assert_eq!(hits("attenuation"), [Page::VoiceVideo]);
         assert_eq!(hits("high packet priority"), [Page::VoiceVideo]);
         assert_eq!(hits("reset voice"), [Page::VoiceVideo]);
