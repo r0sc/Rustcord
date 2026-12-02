@@ -39,6 +39,9 @@ pub enum Command {
     /// How the captcha in the login card ended (`LoginStep::Captcha`): the widget's token, the card's
     /// Cancel or the 10-minute cap, or no webview.
     Captcha(CaptchaReply),
+    /// How the widget of a friend request, a new DM or a send ended (`captcha_desk`): that request goes
+    /// out once more with the answer, or fails when the user gave up.
+    CaptchaFor { id: u64, reply: CaptchaReply },
     /// Start a QR-code (remote auth) login; replaces a running one.
     StartQrLogin { remember: bool },
     /// Stop the QR login (other tab chosen / login screen left).
@@ -136,6 +139,7 @@ pub use chat::*;
 pub use community::*;
 pub use social::*;
 pub use spotify::SpotifyCommand;
+mod captcha_desk;
 use account::handle_account;
 use chat::{ChatBackend, handle_chat};
 use community::handle_community;
@@ -341,6 +345,8 @@ struct Session {
     mfa: Arc<std::sync::Mutex<Option<PendingMfa>>>,
     /// Set by `handle_account` for the `spawn` of the command it handles.
     gate: Option<Gate>,
+    /// The captchas of friend requests, new DMs and sends (`api::with_captcha`).
+    captchas: Arc<captcha_desk::CaptchaDesk>,
 }
 
 /// A gated action that got 60003: its ticket, the methods, and the command to retry.
@@ -425,7 +431,7 @@ impl Session {
         let (mut tasks, auth_reported) = (tokio::task::JoinSet::new(), Arc::new(AtomicBool::new(false)));
         // Keeps my Spotify activity current while the Spotify connection shows it (idle otherwise).
         tasks.spawn(spotify::manager(api.clone()));
-        Self { api, gateway, tasks, auth_reported, voice: voice.clone(), remember, mfa: Default::default(), gate: None }
+        Self { api, gateway, tasks, auth_reported, voice: voice.clone(), remember, mfa: Default::default(), gate: None, captchas: Default::default() }
     }
 
     fn token_swap(&self, sink: &EventSink) -> TokenSwap {
@@ -452,6 +458,7 @@ impl Session {
         let sink = sink.clone();
         let auth_reported = self.auth_reported.clone();
         let (api, slot, gate) = (self.api.clone(), self.mfa.clone(), self.gate.take());
+        let call = crate::api::with_captcha(self.captchas.asker(&sink), call);
         self.tasks.spawn(async move {
             let (outcome, gate) = match gate {
                 Some(Gate { op, retry, finish: Some((ticket, methods, kind, code, at)) }) => match api.mfa_finish(&ticket, kind, &code).await {
@@ -988,6 +995,11 @@ async fn run(
                         }
                     }
                 });
+            }
+            Command::CaptchaFor { id, reply } => {
+                if let Some(s) = &session {
+                    s.captchas.reply(id, reply);
+                }
             }
             Command::Captcha(reply) => {
                 let Some(p) = lock(&parked).take() else { continue }; // late or duplicate

@@ -44,16 +44,38 @@ pub struct JoinOffer {
     pub server: Option<String>,
 }
 
+/// A friend request, a new DM or a send Discord wants a captcha for (`backend::captcha_desk`): the
+/// widget goes up and the answer goes back as `Command::CaptchaFor`, which sends that request once more.
+#[derive(Debug)]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // only the webview reads one
+pub struct ActionOffer {
+    pub id: u64,
+    pub challenge: CaptchaChallenge,
+}
+
+/// What waits for `Inline::sync`.
+#[derive(Debug)]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+enum Offered {
+    Join(Box<JoinOffer>),
+    Action(ActionOffer),
+}
+
 /// The offer waiting for `Inline::sync` (one at a time: a newer one replaces an older one there).
-static OFFER: Mutex<Option<JoinOffer>> = Mutex::new(None);
+static OFFER: Mutex<Option<Offered>> = Mutex::new(None);
 
 /// Hands a join's captcha to the widget (the state calls this on `AccountEvent::JoinCaptcha`).
 pub fn offer(o: JoinOffer) {
-    *OFFER.lock().unwrap_or_else(PoisonError::into_inner) = Some(o);
+    *OFFER.lock().unwrap_or_else(PoisonError::into_inner) = Some(Offered::Join(Box::new(o)));
+}
+
+/// Hands the captcha of a friend request, a new DM or a send to the widget.
+pub fn offer_action(o: ActionOffer) {
+    *OFFER.lock().unwrap_or_else(PoisonError::into_inner) = Some(Offered::Action(o));
 }
 
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // only the webview takes one
-fn take_offer() -> Option<JoinOffer> {
+fn take_offer() -> Option<Offered> {
     OFFER.lock().unwrap_or_else(PoisonError::into_inner).take()
 }
 
@@ -87,7 +109,7 @@ pub use imp::Inline;
 
 #[cfg(any(windows, target_os = "macos"))]
 mod imp {
-    use super::{CaptchaReply, JoinOffer, Secret, profiles, take_offer};
+    use super::{ActionOffer, CaptchaReply, JoinOffer, Offered, Secret, profiles, take_offer};
     use crate::backend::{AccountCommand, Command, CommandSender};
     use crate::theme::Theme;
     use crate::ui::ViewState;
@@ -341,14 +363,65 @@ document.head.appendChild(s);
         super::offer(JoinOffer { op: retry.op(), challenge, retry, server: Some("Rust Workshop".into()) });
     }
 
-    /// A join's captcha on screen: the offer and when it started.
+    /// A captcha on screen: the offer and when it started.
     struct Joining {
-        offer: JoinOffer,
+        offer: Offered,
         since: Instant,
     }
 
+    impl Offered {
+        fn challenge(&self) -> &crate::api::auth::CaptchaChallenge {
+            match self {
+                Offered::Join(j) => &j.challenge,
+                Offered::Action(a) => &a.challenge,
+            }
+        }
+
+        /// What gives the offer up: a join fails with its progress entry, a request is not sent.
+        fn give_up(self, unavailable: bool) -> Command {
+            match self {
+                Offered::Join(j) => Command::Account(AccountCommand::CancelJoinCaptcha { op: j.op, unavailable }),
+                Offered::Action(a) => Command::CaptchaFor { id: a.id, reply: if unavailable { CaptchaReply::Unavailable } else { CaptchaReply::Cancelled } },
+            }
+        }
+
+        /// What carries the user's answer back.
+        fn solved(self, token: String) -> Command {
+            match self {
+                Offered::Join(j) => Command::Account(AccountCommand::JoinWithCaptcha { retry: Box::new(j.retry), key: Secret::new(token), challenge: j.challenge }),
+                Offered::Action(a) => Command::CaptchaFor { id: a.id, reply: CaptchaReply::Solved(Secret::new(token)) },
+            }
+        }
+    }
+
+    /// The card around an action's widget: what the check is for.
+    fn action_card(ctx: &egui::Context, theme: &Theme) -> crate::ui::guild_card::captcha::Card {
+        let mut card = crate::ui::guild_card::captcha::Card::default();
+        let resp = crate::ui::dialog_closable(ctx, theme, "rc_action_captcha", 440.0, "Confirm you're a person", true, |ui| {
+            crate::ui::dialog_text(ui, theme, "Discord wants a quick check before it sends this. Solve it here, it only takes a moment.");
+            ui.add_space(12.0);
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 78.0), egui::Sense::hover());
+            card.slot = Some((rect, ui.clip_rect().contains_rect(rect)));
+            ui.add_space(8.0);
+            crate::ui::dialog_footer(ui, |ui| ui.button("Cancel").clicked())
+        });
+        card.cancel = resp.inner || resp.should_close();
+        card
+    }
+
+    /// `RUSTCORD_ACTION_CAPTCHA_DEMO=1` (offline only): once, a send asks for a captcha (the test
+    /// sitekey), so the card can be looked at. Nothing is sent; the answer finds no waiting request.
+    fn demo_action() {
+        static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if std::env::var_os("RUSTCORD_ACTION_CAPTCHA_DEMO").is_none() || !crate::config::offline_mode() || DONE.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let challenge = crate::api::auth::CaptchaChallenge { sitekey: "10000000-ffff-ffff-ffff-000000000001".into(), rqdata: None, rqtoken: Some("demo".into()), session_id: Some("demo".into()) };
+        super::offer_action(ActionOffer { id: u64::MAX, challenge });
+    }
+
     /// Discord's captcha inside the login card (`ViewState::login_captcha`), or over the screen for a
-    /// join (`captcha::offer`).
+    /// join or a request (`captcha::offer`, `offer_action`).
     #[derive(Default)]
     pub struct Inline(Option<Shown>, Option<Joining>);
 
@@ -357,16 +430,17 @@ document.head.appendChild(s);
         /// card, and hands the widget's token (or a missing webview) to the backend.
         pub fn sync(&mut self, ctx: &egui::Context, frame: &eframe::Frame, view: &mut ViewState, theme: &Theme, cmd: &CommandSender) {
             demo_offer();
+            demo_action();
             if let Some(offer) = take_offer() {
-                // A newer join replaces the one on screen, which fails.
+                // A newer one replaces the one on screen, which is given up.
                 if let Some(old) = self.1.take() {
-                    cmd.send(Command::Account(AccountCommand::CancelJoinCaptcha { op: old.offer.op, unavailable: false }));
+                    cmd.send(old.offer.give_up(false));
                 }
                 self.0 = None;
                 self.1 = Some(Joining { offer, since: Instant::now() });
             }
             if self.1.is_some() {
-                return self.sync_join(ctx, frame, theme, cmd);
+                return self.sync_offer(ctx, frame, theme, cmd);
             }
             let slot = view.login_captcha_slot.take();
             let Some((sitekey, rqdata)) = &view.login_captcha else {
@@ -386,17 +460,19 @@ document.head.appendChild(s);
             }
         }
 
-        /// The join's card and its widget; the answer goes back as `JoinWithCaptcha`, a way out as
-        /// `CancelJoinCaptcha`.
-        fn sync_join(&mut self, ctx: &egui::Context, frame: &eframe::Frame, theme: &Theme, cmd: &CommandSender) {
+        /// The card of a join or a request and its widget; the answer goes back as `JoinWithCaptcha` or
+        /// `CaptchaFor`, a way out as `CancelJoinCaptcha` or `CaptchaFor` with no answer.
+        fn sync_offer(&mut self, ctx: &egui::Context, frame: &eframe::Frame, theme: &Theme, cmd: &CommandSender) {
             let Some(j) = self.1.as_mut() else { return };
-            let op = j.offer.op;
-            let card = crate::ui::guild_card::captcha::show(ctx, theme, j.offer.server.as_deref());
+            let card = match &j.offer {
+                Offered::Join(o) => crate::ui::guild_card::captcha::show(ctx, theme, o.server.as_deref()),
+                Offered::Action(_) => action_card(ctx, theme),
+            };
             let waited = j.since.elapsed();
             let outcome = if card.cancel || waited >= JOIN_TIMEOUT {
                 Some(Err(false))
             } else {
-                match pump(&mut self.0, ctx, frame, theme, &j.offer.challenge.sitekey, j.offer.challenge.rqdata.as_deref(), card.slot) {
+                match pump(&mut self.0, ctx, frame, theme, &j.offer.challenge().sitekey, j.offer.challenge().rqdata.as_deref(), card.slot) {
                     Pump::Waiting => None,
                     Pump::Solved(token) => Some(Ok(token)),
                     Pump::Unavailable => Some(Err(true)),
@@ -408,10 +484,10 @@ document.head.appendChild(s);
             };
             self.0 = None;
             let Some(Joining { offer, .. }) = self.1.take() else { return };
-            cmd.send(Command::Account(match outcome {
-                Ok(token) => AccountCommand::JoinWithCaptcha { retry: Box::new(offer.retry), key: Secret::new(token), challenge: offer.challenge },
-                Err(unavailable) => AccountCommand::CancelJoinCaptcha { op, unavailable },
-            }));
+            cmd.send(match outcome {
+                Ok(token) => offer.solved(token),
+                Err(unavailable) => offer.give_up(unavailable),
+            });
         }
     }
 
@@ -488,8 +564,10 @@ mod tests {
         };
         offer(make(1));
         offer(make(2));
-        let taken = take_offer().expect("an offer");
+        let Some(Offered::Join(taken)) = take_offer() else { panic!("a join offer") };
         assert_eq!(taken.server.as_deref(), Some("server 2"));
+        offer_action(ActionOffer { id: 5, challenge: CaptchaChallenge { sitekey: "k".into(), rqdata: None, rqtoken: None, session_id: None } });
+        assert!(matches!(take_offer(), Some(Offered::Action(a)) if a.id == 5));
         assert!(take_offer().is_none());
     }
 }

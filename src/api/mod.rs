@@ -37,6 +37,10 @@ pub const API_BASE: &str = "https://discord.com/api/v9";
 const MFA_REQUIRED: u64 = 60003;
 /// What a captcha answer (400 with `captcha_key`) becomes; quests turn it into their own copy.
 pub(crate) const CAPTCHA_MSG: &str = "Discord wants a captcha for this action. Complete it in the official app, then try again.";
+/// A captcha asked on a friend request, a new DM or a send, then given up (Cancel, no widget, 10 minutes).
+pub(crate) const CAPTCHA_GIVEN_UP: &str = "Discord asked for a captcha and it wasn't finished, so nothing was sent. Try again when you're ready.";
+/// The answer was sent and Discord refused it too: not asked a second time.
+pub(crate) const CAPTCHA_REFUSED: &str = "Discord didn't accept the captcha. Try again.";
 /// Discord error codes of a send that was refused for a reason worth its own notice in chat: blocked
 /// by AutoMod (message, title), and a DM that could not be delivered.
 const AUTOMOD_CODES: [u64; 2] = [200_000, 200_001];
@@ -222,6 +226,37 @@ pub async fn with_mfa<F: std::future::Future>(jwt: &crate::auth::Secret, fut: F)
     MFA_AUTH.scope(std::cell::RefCell::new(value), fut).await
 }
 
+/// Shows Discord's captcha to the user and gives back the answer they solved, or `None` when they gave
+/// up or no widget could be made. The backend makes one per session (`backend::CaptchaDesk`).
+pub type CaptchaAsk = Arc<dyn Fn(auth::CaptchaChallenge) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<auth::CaptchaAnswer>> + Send>> + Send + Sync>;
+
+tokio::task_local! {
+    /// Who answers a captcha the requests of this task run into (`with_captcha`).
+    static CAPTCHA_ASK: CaptchaAsk;
+}
+
+/// Runs `fut` (one user action) so that a friend request, a new DM or a send that Discord answers with
+/// a captcha asks the user through `ask` and goes out once more with the answer.
+pub async fn with_captcha<F: std::future::Future>(ask: CaptchaAsk, fut: F) -> F::Output {
+    CAPTCHA_ASK.scope(ask, fut).await
+}
+
+/// The routes that may ask a captcha of the user: `POST /users/@me/relationships` (a friend request),
+/// `POST /users/@me/channels` (a new DM) and `POST /channels/{c}/messages` (a send). Joins have their own flow.
+fn captcha_route(method: &Method, url: &Url) -> bool {
+    let seg: Vec<&str> = url.path_segments().map(Iterator::collect).unwrap_or_default();
+    // "/api/v9" first.
+    *method == Method::POST && matches!(seg.get(2..), Some(["users", "@me", "relationships" | "channels"] | ["channels", _, "messages"]))
+}
+
+/// The hCaptcha a refused request asks for, when the body carries one and the user may be asked.
+fn captcha_asked(method: &Method, url: &Url, status: u16, body: &[u8]) -> Option<auth::CaptchaChallenge> {
+    if status != 400 || !captcha_route(method, url) {
+        return None;
+    }
+    auth::parse_captcha(&serde_json::from_slice::<Value>(body).ok()?)
+}
+
 /// Held while a token-rotating request is on its way (`ApiClient::rotation`).
 pub struct Rotation<'a>(&'a ApiClient);
 
@@ -299,7 +334,8 @@ impl ApiClient {
     }
 
     /// `send_with` whose error also carries Discord's JSON error `code` (e.g. 80013, "confirm
-    /// the stranger request"), for the few calls that branch on it.
+    /// the stranger request"), for the few calls that branch on it. A friend request, a new DM or a
+    /// send that Discord wants a captcha for asks the user (`with_captcha`) and goes out once more.
     async fn send_coded(
         &self,
         method: Method,
@@ -307,7 +343,36 @@ impl ApiClient {
         body: Option<Value>,
         extra: &[(&'static str, String)],
     ) -> Result<reqwest::Response, (ApiError, Option<u64>)> {
-        let fail = |e: ApiError| (e, None);
+        let (err, code, bytes) = match self.send_once(&method, &url, &body, extra, None).await {
+            Ok(resp) => return Ok(resp),
+            Err(f) => f,
+        };
+        let status = match &err {
+            ApiError::Http { status, .. } => *status,
+            _ => 0,
+        };
+        let (Some(challenge), Ok(ask)) = (captcha_asked(&method, &url, status, &bytes), CAPTCHA_ASK.try_with(Arc::clone)) else {
+            return Err((err, code));
+        };
+        let Some(answer) = ask(challenge).await else {
+            return Err((ApiError::Http { status: 400, message: CAPTCHA_GIVEN_UP.into() }, None));
+        };
+        self.send_once(&method, &url, &body, extra, Some(&answer)).await.map_err(|(e, code, bytes)| match captcha_asked(&method, &url, 400, &bytes) {
+            Some(_) => (ApiError::Http { status: 400, message: CAPTCHA_REFUSED.into() }, None),
+            None => (e, code),
+        })
+    }
+
+    /// One request; a failure keeps its body for the captcha check.
+    async fn send_once(
+        &self,
+        method: &Method,
+        url: &Url,
+        body: &Option<Value>,
+        extra: &[(&'static str, String)],
+        answer: Option<&auth::CaptchaAnswer>,
+    ) -> Result<reqwest::Response, (ApiError, Option<u64>, Vec<u8>)> {
+        let fail = |e: ApiError| (e, None, Vec::new());
         if self.unauthorized.load(Ordering::Relaxed) {
             return Err(fail(ApiError::Unauthorized));
         }
@@ -318,6 +383,7 @@ impl ApiClient {
             _ => return Err(fail(ApiError::Http { status: 0, message: "Internal error: refused a non-API URL.".into() })),
         };
         let mfa = MFA_AUTH.try_with(|m| m.borrow_mut().take()).ok().flatten();
+        let captcha = answer.map(auth::captcha_headers).unwrap_or_default();
         let key = ratelimit::route_key(method.as_str(), url.path());
         let resp = self
             .limiter
@@ -329,9 +395,12 @@ impl ApiClient {
                 for (name, value) in &extra {
                     req = req.header(name, value);
                 }
-                if let Some(b) = &body {
+                for (name, value) in &captcha {
+                    req = req.header(*name, value.clone());
+                }
+                if let Some(b) = body {
                     req = req.json(b);
-                } else if matches!(method, Method::POST | Method::PUT | Method::PATCH) {
+                } else if matches!(*method, Method::POST | Method::PUT | Method::PATCH) {
                     // Like browsers: hyper sends no length for an empty body, and bodyless
                     // POST/PUT (typing, pin, reactions) may otherwise get 411 Length Required.
                     req = req.header(header::CONTENT_LENGTH, "0");
@@ -355,7 +424,7 @@ impl ApiClient {
             }
         }
         let code = serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| v.get("code")?.as_u64());
-        Err((err, code))
+        Err((err, code, bytes.to_vec()))
     }
 
     async fn send_json<T: DeserializeOwned>(&self, method: Method, url: Url, body: Option<Value>) -> Result<T, ApiError> {
@@ -633,6 +702,25 @@ mod tests {
         }
         assert!(matches!(error_from(403, body(50_007).as_bytes()), ApiError::Http { status: 403, message } if message == NOT_DELIVERED));
         assert!(matches!(error_from(403, body(50_013).as_bytes()), ApiError::Forbidden(m) if m == "raw text"), "other 403s keep Discord's words");
+    }
+
+    #[test]
+    fn only_friend_requests_new_dms_and_sends_ask_a_captcha() {
+        let body = br#"{"captcha_key":["captcha-required"],"captcha_sitekey":"10000000-ffff-ffff-ffff-000000000001","captcha_service":"hcaptcha","captcha_rqtoken":"rq"}"#;
+        let ask = |m: Method, segs: &[&str], status: u16| captcha_asked(&m, &ApiClient::url(segs), status, body);
+        let found = ask(Method::POST, &["channels", "5", "messages"], 400).expect("a send may ask");
+        assert_eq!((found.sitekey.as_str(), found.rqtoken.as_deref()), ("10000000-ffff-ffff-ffff-000000000001", Some("rq")));
+        assert!(ask(Method::POST, &["users", "@me", "relationships"], 400).is_some());
+        assert!(ask(Method::POST, &["users", "@me", "channels"], 400).is_some());
+        // Not these: another route, another verb, another status; joins keep their own flow.
+        assert!(ask(Method::PUT, &["users", "@me", "relationships"], 400).is_none());
+        assert!(ask(Method::POST, &["invites", "abc"], 400).is_none());
+        assert!(ask(Method::POST, &["channels", "5", "messages", "6", "crosspost"], 400).is_none());
+        assert!(ask(Method::POST, &["channels", "5", "messages"], 429).is_none());
+        // reCAPTCHA and plain 400s are not ours to show.
+        let other = br#"{"captcha_key":["x"],"captcha_sitekey":"k","captcha_service":"recaptcha"}"#;
+        assert!(captcha_asked(&Method::POST, &ApiClient::url(&["channels", "5", "messages"]), 400, other).is_none());
+        assert!(captcha_asked(&Method::POST, &ApiClient::url(&["channels", "5", "messages"]), 400, b"{}").is_none());
     }
 
     #[test]
