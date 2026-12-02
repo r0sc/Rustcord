@@ -152,14 +152,14 @@ fn text_row(ui: &mut egui::Ui, pal: &Pal, text: &mut String, hint_text: &str, (i
 }
 
 #[derive(Clone, Copy)]
-enum Row {
+pub(super) enum Row {
     Up,
     Down,
     Remove,
 }
 
 /// Does the action on item `i` of a list.
-fn act<T>(v: &mut Vec<T>, i: usize, row: Row) {
+pub(super) fn act<T>(v: &mut Vec<T>, i: usize, row: Row) {
     match row {
         Row::Up => shift(v, i, -1),
         Row::Down => shift(v, i, 1),

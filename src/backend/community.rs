@@ -5,7 +5,7 @@
 //! written into a shared slot the UI keeps; the backend then wakes the UI for one pass.
 
 use super::*;
-use crate::api::community::{WebPresence, AuditFilter, EventDraft, VerificationForm, ModMember, Pause, Profile, ProfilePatch};
+use crate::api::community::{WebPresence, AuditFilter, EventDraft, Onboarding, VerificationForm, ModMember, Pause, Profile, ProfilePatch};
 use crate::model::{GatewayEvent, Member, ScheduledEvent, event_status, perm};
 use crate::state::AppState;
 use std::sync::{Mutex, PoisonError};
@@ -23,7 +23,7 @@ pub use applicant::JoinStatusSlot;
 mod guide;
 pub use guide::GuideSlot;
 mod onboarding;
-pub use onboarding::OnboardingSlot;
+pub use onboarding::{OnboardingEditSlot, OnboardingSlot};
 mod stage;
 pub use stage::{StageAction, clean_topic};
 
@@ -100,6 +100,10 @@ pub enum CommunityCommand {
     Onboarding { guild_id: Id, slot: OnboardingSlot },
     /// Send my picked options (`body` from `answers_body`); `reply` says how it ended.
     SaveOnboarding { guild_id: Id, body: serde_json::Value, reply: Reply },
+    /// Load the questions and default channels for the editor (Server settings > Onboarding).
+    OnboardingLoad { guild_id: Id, slot: OnboardingEditSlot },
+    /// Save the edited onboarding (a click on Save changes): Manage Server and Manage Roles.
+    OnboardingSave { guild_id: Id, onboarding: Box<Onboarding>, reply: Reply },
     /// Load a server's Server guide (a click on its entry).
     Guide { guild_id: Id, slot: GuideSlot },
     /// Where my application to a server stands (a click on Check status on its card).
@@ -156,6 +160,7 @@ impl CommunityCommand {
             C::VerificationSave { guild_id, form, apply, visibility, reply } => Some(C::VerificationSave { guild_id: *guild_id, form: form.clone(), apply: *apply, visibility: *visibility, reply: reply.clone() }),
             C::WebSave { guild_id, presence, reply } => Some(C::WebSave { guild_id: *guild_id, presence: *presence, reply: reply.clone() }),
             C::ProfileSave { guild_id, patch, reply } => Some(C::ProfileSave { guild_id: *guild_id, patch: patch.clone(), reply: reply.clone() }),
+            C::OnboardingSave { guild_id, onboarding, reply } => Some(C::OnboardingSave { guild_id: *guild_id, onboarding: onboarding.clone(), reply: reply.clone() }),
             _ => None,
         }
     }
@@ -333,6 +338,22 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
                 None
             });
         }
+        C::OnboardingLoad { guild_id, slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.onboarding(guild_id).await }, move |r| {
+                put(&slot, |v| *v = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::OnboardingSave { guild_id, onboarding, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.save_onboarding(guild_id, &onboarding).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r));
+                wake.wake();
+                None
+            });
+        }
         C::JoinStatus { guild_id, slot } => {
             let wake = sink.clone();
             rest(session, sink, move |api| async move { api.join_request_status(guild_id).await }, move |r| {
@@ -402,6 +423,13 @@ const CHANNELS: &str = "You need the Manage Channels permission.";
 const MANAGE_SERVER: &str = "You need the Manage Server permission.";
 const ADMIN_ONLY: &str = "Only the owner and administrators can change the web presence.";
 const AUDIT: &str = "You need the View Audit Log permission.";
+const ONBOARDING: &str = "You need the Manage Server and Manage Roles permissions.";
+
+/// May I edit the server's onboarding? Discord asks for Manage Server and Manage Roles.
+pub fn can_edit_onboarding(s: &AppState, guild_id: Id) -> Result<(), &'static str> {
+    let have = s.guild_permissions(guild_id);
+    if have & perm::MANAGE_GUILD != 0 && have & perm::MANAGE_ROLES != 0 { Ok(()) } else { Err(ONBOARDING) }
+}
 const MOD_VIEW: &str = "You need a moderation permission (Kick, Ban, Time Out or Manage Server).";
 
 /// Anyone of these opens the Mod View.
@@ -472,10 +500,11 @@ impl CommunityCommand {
             C::VerificationGet { guild_id, .. } | C::VerificationSave { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::MANAGE_GUILD != 0, MANAGE_SERVER),
             C::WebGet { guild_id, .. } | C::WebSave { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::ADMINISTRATOR != 0, ADMIN_ONLY),
             C::AuditLog { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::VIEW_AUDIT_LOG != 0, AUDIT),
+            C::OnboardingSave { guild_id, .. } => can_edit_onboarding(s, *guild_id),
             C::SaveEvent { guild_id, old, .. } => events::can_save(s, *guild_id, old.as_ref().map(|e| e.id)),
             C::ChangeEvent { guild_id, event_id, .. } => events::can_save(s, *guild_id, Some(*event_id)),
             C::Stage { channel_id, action, .. } => action.check(s, *channel_id),
-            C::InviteFriend { .. } | C::Events { .. } | C::Interested { .. } | C::Onboarding { .. } | C::SaveOnboarding { .. } | C::Guide { .. } | C::JoinStatus { .. } | C::WithdrawJoin { .. } => Ok(()),
+            C::InviteFriend { .. } | C::Events { .. } | C::Interested { .. } | C::Onboarding { .. } | C::OnboardingLoad { .. } | C::SaveOnboarding { .. } | C::Guide { .. } | C::JoinStatus { .. } | C::WithdrawJoin { .. } => Ok(()),
         }
     }
 }
@@ -633,6 +662,17 @@ mod tests {
             assert_eq!(c.check(&state(perm::KICK_MEMBERS)), Err(MANAGE_SERVER));
         }
         assert!(save.mfa_retry().is_some() && get.mfa_retry().is_none());
+    }
+
+    #[test]
+    fn the_onboarding_editor_needs_manage_server_and_manage_roles() {
+        let load = CommunityCommand::OnboardingLoad { guild_id: G, slot: OnboardingEditSlot::default() };
+        let save = CommunityCommand::OnboardingSave { guild_id: G, onboarding: Box::default(), reply: Reply::default() };
+        assert_eq!(load.check(&state(0)), Ok(()), "members read the questions too");
+        assert_eq!(save.check(&state(perm::MANAGE_GUILD | perm::MANAGE_ROLES)), Ok(()));
+        assert_eq!(save.check(&state(perm::MANAGE_GUILD)), Err(ONBOARDING));
+        assert_eq!(save.check(&state(perm::MANAGE_ROLES)), Err(ONBOARDING));
+        assert!(save.mfa_retry().is_some() && load.mfa_retry().is_none());
     }
 
     #[test]

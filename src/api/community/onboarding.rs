@@ -22,6 +22,8 @@ pub struct Onboarding {
     pub default_channel_ids: Vec<Id>,
     #[serde(deserialize_with = "null_default")]
     pub prompts: Vec<Prompt>,
+    /// 0 default, 1 advanced: sent back as received.
+    pub mode: u8,
 }
 
 /// One question.
@@ -38,6 +40,9 @@ pub struct Prompt {
     pub in_onboarding: bool,
     #[serde(deserialize_with = "null_default")]
     pub options: Vec<Choice>,
+    /// 0 multiple choice, 1 dropdown: sent back as received.
+    #[serde(rename = "type")]
+    pub kind: u8,
 }
 
 /// One option of a question: the roles and channels it gives.
@@ -52,6 +57,7 @@ pub struct Choice {
     pub emoji: Option<Emoji>,
     pub emoji_id: Option<Id>,
     pub emoji_name: Option<String>,
+    pub emoji_animated: bool,
     #[serde(deserialize_with = "null_default")]
     pub role_ids: Vec<Id>,
     #[serde(deserialize_with = "null_default")]
@@ -63,6 +69,7 @@ pub struct Choice {
 pub struct Emoji {
     pub id: Option<Id>,
     pub name: Option<String>,
+    pub animated: bool,
 }
 
 impl Choice {
@@ -104,6 +111,63 @@ impl Onboarding {
             }
         }
         out
+    }
+}
+
+/// A fresh id for something the editor adds: Discord's own clients stamp new questions and
+/// answers with a snowflake of the moment, `seq` apart so two made in one millisecond differ.
+fn fresh_id(now_ms: u64, seq: u64) -> Id {
+    Id(Id::from_timestamp_ms(now_ms).0 | (seq & 0x3f_ffff))
+}
+
+impl Onboarding {
+    /// Why this can't be saved, if it can't: a question and an answer each need a title and a
+    /// question needs an answer. (Discord's own checks on the default channels and the number
+    /// of questions come back from the server and are shown as they are.)
+    pub fn problem(&self) -> Option<&'static str> {
+        for p in &self.prompts {
+            if p.title.trim().is_empty() {
+                return Some("Give every question a title.");
+            }
+            if p.options.is_empty() {
+                return Some("Give every question at least one answer.");
+            }
+            if p.options.iter().any(|c| c.title.trim().is_empty()) {
+                return Some("Give every answer a title.");
+            }
+        }
+        None
+    }
+
+    /// The `PUT /guilds/{g}/onboarding` body: everything the page edits, the rest as received.
+    /// Questions and answers made on the page (id 0) get a fresh id stamped `now_ms`.
+    pub fn edit_body(&self, now_ms: u64) -> Value {
+        let mut seq = 0;
+        let mut next = |id: Id| {
+            seq += 1;
+            if id.is_zero() { fresh_id(now_ms, seq) } else { id }
+        };
+        let prompts: Vec<Value> = self
+            .prompts
+            .iter()
+            .map(|p| {
+                let options: Vec<Value> = p
+                    .options
+                    .iter()
+                    .map(|c| {
+                        let (emoji_id, emoji_name) = c.emoji();
+                        json!({
+                            "id": next(c.id), "title": c.title.trim(),
+                            "description": c.description.as_deref().map(str::trim).filter(|d| !d.is_empty()),
+                            "emoji_id": emoji_id, "emoji_name": emoji_name, "emoji_animated": c.emoji_animated || c.emoji.as_ref().is_some_and(|e| e.animated),
+                            "role_ids": c.role_ids, "channel_ids": c.channel_ids,
+                        })
+                    })
+                    .collect();
+                json!({ "id": next(p.id), "title": p.title.trim(), "single_select": p.single_select, "required": p.required, "in_onboarding": p.in_onboarding, "type": p.kind, "options": options })
+            })
+            .collect();
+        json!({ "enabled": self.enabled, "mode": self.mode, "default_channel_ids": self.default_channel_ids, "prompts": prompts })
     }
 }
 
@@ -158,6 +222,19 @@ impl ApiClient {
             o.guild_id = guild_id;
         }
         Ok(o)
+    }
+
+    /// `PUT /guilds/{g}/onboarding` with the edited questions and default channels (a click on
+    /// Save changes in Server settings, Manage Server and Manage Roles).
+    // UNCONFIRMED: the PUT body (`enabled`, `mode`, `default_channel_ids`, `prompts[]` with
+    // `options[]`) follows Discord's documented structures; no request was captured.
+    pub async fn save_onboarding(&self, guild_id: Id, onboarding: &Onboarding) -> Result<(), ApiError> {
+        if let Some(why) = onboarding.problem() {
+            return Err(text(why));
+        }
+        let url = Self::url(&["guilds", &guild_id.to_string(), "onboarding"]);
+        let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default();
+        self.admin(Method::PUT, url, Some(onboarding.edit_body(now)), &[]).await.map(drop)
     }
 
     /// `GET /guilds/{g}/onboarding-responses`: the options I picked.
@@ -241,6 +318,41 @@ mod tests {
         assert_eq!(b["onboarding_responses"], json!(["101", "102"]), "in question order, nothing foreign");
         assert_eq!(b["onboarding_prompts_seen"]["100"], 1_700_000_000_000u64);
         assert_eq!(b["onboarding_responses_seen"].as_object().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_save_sends_the_whole_page_and_stamps_what_is_new() {
+        let mut o = sample();
+        o.mode = 1;
+        o.prompts[0].kind = 1;
+        o.prompts[0].options.push(Choice { title: " New ".into(), ..Choice::default() });
+        o.prompts.push(Prompt { title: "Fresh".into(), options: vec![Choice { title: "A".into(), ..Choice::default() }], ..Prompt::default() });
+        let b = o.edit_body(1_800_000_000_000);
+        assert_eq!((b["enabled"].clone(), b["mode"].clone(), b["default_channel_ids"].clone()), (json!(true), json!(1), json!(["1", "2"])));
+        let p0 = &b["prompts"][0];
+        assert_eq!((p0["id"].as_str(), p0["type"].clone(), p0["required"].clone()), (Some("100"), json!(1), json!(true)));
+        assert_eq!(p0["options"][0]["emoji_name"], "🦀");
+        assert_eq!(p0["options"][0]["role_ids"], json!(["7"]));
+        assert_eq!((p0["options"][1]["emoji_id"].as_str(), p0["options"][1]["description"].is_null()), (Some("55"), true));
+        let new = p0["options"][2]["id"].as_str().unwrap();
+        assert!(new.parse::<u64>().unwrap() > 1 << 40, "an id of the moment, not zero");
+        assert_eq!(p0["options"][2]["title"], "New");
+        let ids: Vec<&str> = [new, b["prompts"][3]["id"].as_str().unwrap(), b["prompts"][3]["options"][0]["id"].as_str().unwrap()].to_vec();
+        assert!(ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2], "two made in one millisecond differ");
+    }
+
+    #[test]
+    fn a_question_needs_a_title_and_an_answer_with_a_title() {
+        assert_eq!(sample().problem(), Some("Give every question at least one answer."), "the sample's last question is empty");
+        let mut o = sample();
+        o.prompts.truncate(2);
+        assert_eq!(o.problem(), None);
+        o.prompts[1].title = "  ".into();
+        assert_eq!(o.problem(), Some("Give every question a title."));
+        o.prompts[1].title = "Pings?".into();
+        o.prompts[1].options[0].title.clear();
+        assert_eq!(o.problem(), Some("Give every answer a title."));
+        assert_eq!(Onboarding::default().problem(), None, "no questions is fine");
     }
 
     #[test]

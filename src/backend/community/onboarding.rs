@@ -12,3 +12,6 @@ pub struct OnboardingView {
 }
 
 pub type OnboardingSlot = Arc<Mutex<OnboardingView>>;
+
+/// The questions alone, for the editor in Server settings (no answers of mine to fetch).
+pub type OnboardingEditSlot = Arc<Mutex<Fetch<Onboarding>>>;

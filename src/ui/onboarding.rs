@@ -575,6 +575,7 @@ fn demo(ctx: &egui::Context, cx: &mut UiCx<'_>) {
                     ..Default::default()
                 },
             ],
+            ..Default::default()
         };
         keep_known(ctx, known_id(), guild_id, true);
         // The fixture's server has no onboarding: give it the feature so the entry shows.
