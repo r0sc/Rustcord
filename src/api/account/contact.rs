@@ -1,4 +1,4 @@
-//! My email and phone number (Settings > My Account). Each call is
+//! My email, phone number and data request (Settings > My Account, Data & privacy). Each call is
 //! one click; Discord's password and 2FA checks come back as `ApiError::MfaRequired` and are
 //! answered in the settings prompt (`security::mfa_dialog`), so no password is read here.
 //!
@@ -6,7 +6,7 @@
 //! (`POST /users/@me/email` sends the code to the current inbox, `.../email/verify-code` trades it
 //! for `email_token`, `PATCH /users/@me {email, email_token}`; `POST /users/@me/phone` texts a code,
 //! `POST /phone-verifications/verify` trades it for `token`, `POST /users/@me/phone {phone_token}`
-//! saves it, `DELETE /users/@me/phone`). None is confirmed offline.
+//! saves it, `DELETE /users/@me/phone`; `POST /users/@me/harvest`). None is confirmed offline.
 
 use super::{ApiClient, ApiError, local};
 use crate::auth::Secret;
@@ -71,6 +71,11 @@ impl ApiClient {
 
     pub async fn remove_phone(&self) -> Result<(), ApiError> {
         self.send(Method::DELETE, Self::url(&["users", "@me", "phone"]), None).await.map(drop)
+    }
+
+    /// Asks Discord to email a copy of my data (all categories, as the web client's default).
+    pub async fn request_data_export(&self) -> Result<(), ApiError> {
+        self.send(Method::POST, Self::url(&["users", "@me", "harvest"]), Some(json!({}))).await.map(drop)
     }
 }
 

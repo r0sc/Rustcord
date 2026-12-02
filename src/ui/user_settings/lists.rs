@@ -223,8 +223,41 @@ pub(super) fn authorized_apps(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     }
 }
 
-/// Data & Privacy's consents ("how we use your data").
+/// Data & Privacy: the copy of my data (above) and the consents ("how we use your data").
 pub(super) fn consents(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    data_request(ui, cx);
+    consent_switches(ui, cx);
+}
+
+/// "Request my data": one click asks Discord to email a ZIP of it (once every 30 days; Discord
+/// answers a second request with its own text, shown as it comes). Live-only: `POST
+/// /users/@me/harvest` with the default categories.
+fn data_request(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    let kind = crate::backend::OpKind::RequestDataExport;
+    let state = cx.state.account.ops.get(&super::my_op(kind)).cloned();
+    let pal = Pal::new(cx.theme);
+    section(ui, cx.theme, "Copy of your data");
+    hint(ui, cx.theme, "Discord emails you a link to a ZIP of the data it holds about you. You can ask once every 30 days, and it can take a while.");
+    let busy = matches!(state, Some(crate::state::account::OpState::Pending));
+    let online = cx.state.conn == crate::backend::ConnState::Connected && !crate::config::offline_mode();
+    let asked = crate::ui::messages::button(ui, &pal, crate::ui::messages::Btn::Secondary, "Request my data", online && !busy)
+        .on_hover_text(if online { "Asks Discord to email you a copy" } else { "Needs a connection to Discord" })
+        .clicked();
+    if asked {
+        super::finish_op(cx, kind);
+        if cx.state.account.begin(AccountCommand::RequestDataExport.op()) {
+            cx.cmd.send(Command::Account(AccountCommand::RequestDataExport));
+        }
+    }
+    let state = cx.state.account.ops.get(&super::my_op(kind)).cloned();
+    super::op_line(ui, &pal, state.as_ref(), "Asking Discord…");
+    if matches!(state, Some(crate::state::account::OpState::Done(_))) {
+        let email = cx.state.me.as_ref().and_then(|m| m.email.as_deref()).filter(|_| !cx.settings.streamer.hides_personal()).map_or("your email".to_owned(), |e| e.to_string());
+        hint(ui, cx.theme, &format!("Asked. Discord emails the link to {email} when it is ready."));
+    }
+}
+
+fn consent_switches(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     fetch_once(cx, Page::Privacy, AccountCommand::FetchConsents, |a| a.consents = None);
     demo(&mut cx.state.account);
     section(ui, cx.theme, "How we use your data");

@@ -75,6 +75,8 @@ pub enum AccountCommand {
     RequestPhoneCode { phone: String },
     SetPhone { phone: String, code: Secret },
     RemovePhone,
+    /// Data & privacy: Discord emails a copy of my data (`POST /users/@me/harvest`).
+    RequestDataExport,
     // ----- Password and Authentication (SETTINGS_NOTES §1 Account, FEATURES_NOTES §0.2, §3.2).
     // A rotated token replaces the session's everywhere: REST, the gateway (re-identify) and
     // the keyring only if this login is remembered; never a file. Commands marked "2FA" may
@@ -338,6 +340,7 @@ pub enum OpKind {
     RequestPhoneCode,
     SetPhone,
     RemovePhone,
+    RequestDataExport,
     ChangePassword,
     CheckTotpPassword,
     EnableTotp,
@@ -452,6 +455,7 @@ impl AccountCommand {
             C::RequestPhoneCode { .. } => (OpKind::RequestPhoneCode, None),
             C::SetPhone { .. } => (OpKind::SetPhone, None),
             C::RemovePhone => (OpKind::RemovePhone, None),
+            C::RequestDataExport => (OpKind::RequestDataExport, None),
             C::ChangePassword { .. } => (OpKind::ChangePassword, None),
             C::CheckTotpPassword { .. } => (OpKind::CheckTotpPassword, None),
             C::EnableTotp { .. } => (OpKind::EnableTotp, None),
@@ -831,6 +835,7 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
         C::RequestPhoneCode { phone } => rest(session, sink, move |api| async move { api.request_phone_code(&phone).await }, done(op, "Could not send the code")),
         C::SetPhone { phone, code } => rest(session, sink, move |api| async move { api.set_phone(&phone, &code).await }, done(op, "Could not save your phone number")),
         C::RemovePhone => rest(session, sink, move |api| async move { api.remove_phone().await }, done(op, "Could not remove your phone number")),
+        C::RequestDataExport => rest(session, sink, move |api| async move { api.request_data_export().await }, done(op, "Could not request your data")),
         C::UpdateUsername { username, password } => rest(
             session,
             sink,
