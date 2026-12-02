@@ -1,0 +1,96 @@
+//! My email and phone number (Settings > My Account). Each call is
+//! one click; Discord's password and 2FA checks come back as `ApiError::MfaRequired` and are
+//! answered in the settings prompt (`security::mfa_dialog`), so no password is read here.
+//!
+//! Live-only: the request sequences and field names follow the web client as far as known
+//! (`POST /users/@me/email` sends the code to the current inbox, `.../email/verify-code` trades it
+//! for `email_token`, `PATCH /users/@me {email, email_token}`; `POST /users/@me/phone` texts a code,
+//! `POST /phone-verifications/verify` trades it for `token`, `POST /users/@me/phone {phone_token}`
+//! saves it, `DELETE /users/@me/phone`). None is confirmed offline.
+
+use super::{ApiClient, ApiError, local};
+use crate::auth::Secret;
+use reqwest::Method;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Deserialize)]
+struct TokenAnswer {
+    #[serde(default, alias = "email_token", alias = "phone_token")]
+    token: Option<String>,
+}
+
+/// An address with one `@` and a dot in the domain, at most 256 characters.
+pub fn email_ok(email: &str) -> bool {
+    let e = email.trim();
+    e.chars().count() <= 256 && e.split_once('@').is_some_and(|(l, d)| !l.is_empty() && !d.contains('@') && d.contains('.') && !d.starts_with('.') && !d.ends_with('.')) && !e.contains(char::is_whitespace)
+}
+
+/// `+` and 7 to 15 digits (E.164), spaces and dashes allowed in what is typed.
+pub fn clean_phone(phone: &str) -> Option<String> {
+    let digits: String = phone.chars().filter(char::is_ascii_digit).collect();
+    (phone.trim_start().starts_with('+') && (7..=15).contains(&digits.len())).then(|| format!("+{digits}"))
+}
+
+fn code_body(code: &Secret) -> Value {
+    json!({ "code": code.expose().chars().filter(char::is_ascii_digit).collect::<String>() })
+}
+
+impl ApiClient {
+    /// Sends the code to the inbox of my current email.
+    pub async fn request_email_code(&self) -> Result<(), ApiError> {
+        self.send(Method::POST, Self::url(&["users", "@me", "email"]), Some(json!({}))).await.map(drop)
+    }
+
+    /// The emailed code for the token, then the new address with it. USER_UPDATE carries the result.
+    pub async fn change_email(&self, email: &str, code: &Secret) -> Result<(), ApiError> {
+        if !email_ok(email) {
+            return Err(local("Enter a valid email address."));
+        }
+        let a: TokenAnswer = self.send_json(Method::POST, Self::url(&["users", "@me", "email", "verify-code"]), Some(code_body(code))).await?;
+        let token = a.token.filter(|t| !t.is_empty()).ok_or_else(|| ApiError::Decode("no email token".into()))?;
+        self.patch_me(false, json!({ "email": email.trim(), "email_token": token })).await.map_err(|(e, _)| e)
+    }
+
+    /// Texts a code to the phone number.
+    pub async fn request_phone_code(&self, phone: &str) -> Result<(), ApiError> {
+        let phone = clean_phone(phone).ok_or_else(|| local("Enter the number with its country code, like +49 151 2345678."))?;
+        let body = json!({ "phone": phone, "change_phone_reason": "user_action_required" });
+        self.send(Method::POST, Self::url(&["users", "@me", "phone"]), Some(body)).await.map(drop)
+    }
+
+    /// The texted code for the token, then the number with it. USER_UPDATE carries the result.
+    pub async fn set_phone(&self, phone: &str, code: &Secret) -> Result<(), ApiError> {
+        let phone = clean_phone(phone).ok_or_else(|| local("Enter the number with its country code, like +49 151 2345678."))?;
+        let mut body = code_body(code);
+        body["phone"] = phone.into();
+        let a: TokenAnswer = self.send_json(Method::POST, Self::url(&["phone-verifications", "verify"]), Some(body)).await?;
+        let token = a.token.filter(|t| !t.is_empty()).ok_or_else(|| ApiError::Decode("no phone token".into()))?;
+        self.send(Method::POST, Self::url(&["users", "@me", "phone"]), Some(json!({ "phone_token": token }))).await.map(drop)
+    }
+
+    pub async fn remove_phone(&self) -> Result<(), ApiError> {
+        self.send(Method::DELETE, Self::url(&["users", "@me", "phone"]), None).await.map(drop)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emails_and_phone_numbers_are_checked_before_anything_is_sent() {
+        assert!(email_ok("ferris@rust-lang.org"));
+        for bad in ["", "ferris", "a@b", "@x.org", "a b@x.org", "a@@x.org", "a@x."] {
+            assert!(!email_ok(bad), "{bad}");
+        }
+        assert_eq!(clean_phone("+49 151 2345-678").as_deref(), Some("+491512345678"));
+        assert_eq!(clean_phone("0151 2345678"), None, "a country code is needed");
+        assert_eq!(clean_phone("+123"), None);
+    }
+
+    #[test]
+    fn a_code_is_sent_as_its_digits() {
+        assert_eq!(code_body(&Secret::new("123 456".into())), json!({"code": "123456"}));
+    }
+}

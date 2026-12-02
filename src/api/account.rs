@@ -9,6 +9,9 @@
 //!
 //! OWNERSHIP: settings engineer (docs/ACCOUNT_SERVER_DESIGN.md).
 
+mod contact;
+pub use contact::{clean_phone, email_ok};
+
 use super::{ApiClient, ApiError, settings_proto};
 use crate::auth::{Secret, Token};
 use crate::model::{AuthSession, AuthorizedApp, Consents, CustomStatus, Emoji, GuildFolder, Id, UserStatus};

@@ -67,6 +67,14 @@ pub enum AccountCommand {
     /// `PATCH /users/@me {"username","password"}` (needs the current password; may need the
     /// 2FA re-check: `AccountEvent::Mfa`).
     UpdateUsername { username: String, password: Secret },
+    /// Email: the code to the current inbox, then the new address with that code (one request
+    /// each; 2FA and password checks go through the settings prompt; sequence unverified).
+    RequestEmailCode,
+    ChangeEmail { email: String, code: Secret },
+    /// Phone: the SMS code, the number with its code, and removing it.
+    RequestPhoneCode { phone: String },
+    SetPhone { phone: String, code: Secret },
+    RemovePhone,
     // ----- Password and Authentication (SETTINGS_NOTES §1 Account, FEATURES_NOTES §0.2, §3.2).
     // A rotated token replaces the session's everywhere: REST, the gateway (re-identify) and
     // the keyring only if this login is remembered; never a file. Commands marked "2FA" may
@@ -325,6 +333,11 @@ pub enum OpKind {
     UpdatePronouns,
     UpdateAccentColor,
     UpdateUsername,
+    RequestEmailCode,
+    ChangeEmail,
+    RequestPhoneCode,
+    SetPhone,
+    RemovePhone,
     ChangePassword,
     CheckTotpPassword,
     EnableTotp,
@@ -434,6 +447,11 @@ impl AccountCommand {
             C::UpdatePronouns { .. } => (OpKind::UpdatePronouns, None),
             C::UpdateAccentColor { .. } => (OpKind::UpdateAccentColor, None),
             C::UpdateUsername { .. } => (OpKind::UpdateUsername, None),
+            C::RequestEmailCode => (OpKind::RequestEmailCode, None),
+            C::ChangeEmail { .. } => (OpKind::ChangeEmail, None),
+            C::RequestPhoneCode { .. } => (OpKind::RequestPhoneCode, None),
+            C::SetPhone { .. } => (OpKind::SetPhone, None),
+            C::RemovePhone => (OpKind::RemovePhone, None),
             C::ChangePassword { .. } => (OpKind::ChangePassword, None),
             C::CheckTotpPassword { .. } => (OpKind::CheckTotpPassword, None),
             C::EnableTotp { .. } => (OpKind::EnableTotp, None),
@@ -529,6 +547,11 @@ impl AccountCommand {
             C::RevokeAuthorizedApp { token_id } => C::RevokeAuthorizedApp { token_id: *token_id },
             C::UpdateUsername { username, password } => C::UpdateUsername { username: username.clone(), password: password.clone() },
             C::ChangePassword { password, new_password } => C::ChangePassword { password: password.clone(), new_password: new_password.clone() },
+            C::RequestEmailCode => C::RequestEmailCode,
+            C::ChangeEmail { email, code } => C::ChangeEmail { email: email.clone(), code: code.clone() },
+            C::RequestPhoneCode { phone } => C::RequestPhoneCode { phone: phone.clone() },
+            C::SetPhone { phone, code } => C::SetPhone { phone: phone.clone(), code: code.clone() },
+            C::RemovePhone => C::RemovePhone,
             C::DisableTotp => C::DisableTotp,
             C::SetSmsMfa { enable, password } => C::SetSmsMfa { enable: *enable, password: password.clone() },
             C::DeleteSecurityKey { id } => C::DeleteSecurityKey { id: *id },
@@ -803,6 +826,11 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
         C::UpdateCosmetics { patch } => {
             rest(session, sink, move |api| async move { api.update_cosmetics(&patch).await }, done(op, "Could not update your profile"));
         }
+        C::RequestEmailCode => rest(session, sink, move |api| async move { api.request_email_code().await }, done(op, "Could not send the code")),
+        C::ChangeEmail { email, code } => rest(session, sink, move |api| async move { api.change_email(&email, &code).await }, done(op, "Could not change your email")),
+        C::RequestPhoneCode { phone } => rest(session, sink, move |api| async move { api.request_phone_code(&phone).await }, done(op, "Could not send the code")),
+        C::SetPhone { phone, code } => rest(session, sink, move |api| async move { api.set_phone(&phone, &code).await }, done(op, "Could not save your phone number")),
+        C::RemovePhone => rest(session, sink, move |api| async move { api.remove_phone().await }, done(op, "Could not remove your phone number")),
         C::UpdateUsername { username, password } => rest(
             session,
             sink,

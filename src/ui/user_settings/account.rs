@@ -12,6 +12,7 @@
 pub(super) mod security;
 
 use super::{Page, field_label, finish_op, my_op, op_line, op_state, primary_button};
+mod contact;
 mod format;
 mod server_profile;
 mod server_tag;
@@ -50,6 +51,8 @@ pub(super) struct AccountForm {
     reveal: (bool, bool),
     /// Password and Authentication dialogs and the 2FA prompt.
     sec: security::Form,
+    /// The email and phone dialogs.
+    contact: contact::Form,
 }
 
 #[derive(Default)]
@@ -160,12 +163,25 @@ pub(super) fn my_account(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
             let none = |missing| if hide { "Hidden by Streamer Mode" } else if online { missing } else { "Shown once you're connected." };
             let reveal = &mut cx.view.user_settings_ui.account.reveal;
             // Discord's Edit / Add, only once it is known whether there is one.
-            let button = |v: Option<&str>| if v.is_some() { Some("Edit") } else { online.then_some("Add") };
+            let button = |v: Option<&str>| if v.is_some() { vec!["Edit"] } else if online { vec!["Add"] } else { Vec::new() };
             let email = me.email.as_deref().map(String::as_str);
-            secret_row(ui, &pal, "Email", email.filter(|_| !hide), mask_email, &mut reveal.0, none("You haven't added an email yet."), button(email));
+            let email_click = secret_row(ui, &pal, "Email", email.filter(|_| !hide), mask_email, &mut reveal.0, none("You haven't added an email yet."), &button(email));
             rule(ui, &pal);
             let phone = me.phone.as_deref().map(String::as_str);
-            secret_row(ui, &pal, "Phone number", phone.filter(|_| !hide), mask_phone, &mut reveal.1, none("You haven't added a phone number yet."), button(phone));
+            let mut phone_buttons = button(phone);
+            if phone.is_some() {
+                phone_buttons.push("Remove");
+            }
+            let phone_click = secret_row(ui, &pal, "Phone number", phone.filter(|_| !hide), mask_phone, &mut reveal.1, none("You haven't added a phone number yet."), &phone_buttons);
+            let contact = &mut cx.view.user_settings_ui.account.contact;
+            match (email_click, phone_click) {
+                // Without an email there is no inbox to send the code to: Discord's page.
+                (Some(_), _) if email.is_none() => open_account_page(ui),
+                (Some(_), _) => contact.open(contact::Flow::Email, false),
+                (_, Some(0)) => contact.open(contact::Flow::Phone, phone.is_none()),
+                (_, Some(_)) => contact.open(contact::Flow::RemovePhone, false),
+                _ => {}
+            }
             // Only when Discord names it (the wire field is unconfirmed): Adult, Teen or Unconfirmed.
             if let Some(group) = me.age_group_label() {
                 rule(ui, &pal);
@@ -174,6 +190,7 @@ pub(super) fn my_account(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         });
     });
     security::show(ui, cx, &pal, &me);
+    contact::show(ui.ctx(), cx, me.email.as_deref().map(String::as_str).filter(|_| !cx.settings.streamer.hides_personal()));
 }
 
 /// Age group: the state, and for Teen and Unconfirmed a link to how Discord lets you confirm an
@@ -204,10 +221,11 @@ fn rule(ui: &mut egui::Ui, pal: &Pal) {
     ui.add_space(12.0 - ui.spacing().item_spacing.y);
 }
 
-/// Email / phone in the account card: masked, Reveal shows it here (nothing is sent); changing
-/// it needs Discord's verification, so Edit opens the browser.
+/// Email / phone in the account card: masked, Reveal shows it here (nothing is sent); the
+/// buttons (first = rightmost) open the dialogs of `contact.rs`. The index of the one clicked.
 #[allow(clippy::too_many_arguments, reason = "one row's texts and state")]
-fn secret_row(ui: &mut egui::Ui, pal: &Pal, label: &str, value: Option<&str>, mask: fn(&str) -> String, reveal: &mut bool, none: &str, button: Option<&str>) {
+fn secret_row(ui: &mut egui::Ui, pal: &Pal, label: &str, value: Option<&str>, mask: fn(&str) -> String, reveal: &mut bool, none: &str, buttons: &[&str]) -> Option<usize> {
+    let mut clicked = None;
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             field_label(ui, pal, label);
@@ -224,14 +242,16 @@ fn secret_row(ui: &mut egui::Ui, pal: &Pal, label: &str, value: Option<&str>, ma
                 }
             });
         });
-        let Some(button) = button else { return };
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let edit = crate::ui::messages::button(ui, pal, Btn::Secondary, button, true);
-            if edit.on_hover_text("Opens discord.com: changing it needs a verification code").clicked() {
-                open_account_page(ui);
+            for (i, text) in buttons.iter().enumerate() {
+                let tip = if *text == "Remove" { "Removes it after Discord confirms it's you" } else { "Discord sends a code to confirm it" };
+                if crate::ui::messages::button(ui, pal, Btn::Secondary, text, true).on_hover_text(tip).clicked() {
+                    clicked = Some(i);
+                }
             }
         });
     });
+    clicked
 }
 
 /// Discord's account settings in the browser (a link the user clicks; Rustcord sends nothing).
