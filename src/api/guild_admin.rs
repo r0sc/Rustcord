@@ -447,8 +447,16 @@ impl ApiClient {
     /// `GET /guilds/{g}/member-verification` (rules and application questions, `with_guild`
     /// left out = false).
     pub async fn member_verification(&self, guild_id: Id) -> Result<MemberVerification, ApiError> {
+        self.member_verification_coded(guild_id).await.map_err(join_readable)
+    }
+
+    /// The one `GET /guilds/{g}/member-verification`: the answer, or what went wrong with
+    /// Discord's code. The Access editor reads its form
+    /// from this too (`community::verification_form`).
+    pub(crate) async fn member_verification_coded(&self, guild_id: Id) -> Result<MemberVerification, (ApiError, Option<u64>)> {
         let url = Self::url(&["guilds", &guild_id.to_string(), "member-verification"]);
-        json_of(self.send_coded(Method::GET, url, None, &[]).await.map_err(join_readable)?).await
+        let resp = self.send_coded(Method::GET, url, None, &[]).await?;
+        json_of(resp).await.map_err(|e| (e, None))
     }
 
     /// `PUT /guilds/{g}/requests/@me {"version","form_fields"}` (every field as received plus its

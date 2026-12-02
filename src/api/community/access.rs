@@ -110,6 +110,11 @@ pub fn parse_form(v: &Value) -> Form {
     form
 }
 
+/// The editor's form from the member-verification answer the applicant's side reads too.
+pub fn from_verification(m: &crate::model::MemberVerification) -> Form {
+    parse_form(&json!({ "version": m.version, "description": m.description, "form_fields": m.form_fields }))
+}
+
 impl Form {
     /// This form with other rules and questions (everything else as received).
     pub fn with(&self, rules: Vec<String>, questions: Vec<Question>) -> Form {
@@ -202,13 +207,8 @@ impl Form {
 impl ApiClient {
     /// `GET /guilds/{g}/member-verification` for the editor; 404 -> an empty form (none set up).
     pub async fn verification_form(&self, guild_id: Id) -> Result<Form, ApiError> {
-        let url = Self::url(&["guilds", &guild_id.to_string(), "member-verification"]);
-        match self.send_coded(Method::GET, url, None, &[]).await {
-            Ok(resp) => {
-                let bytes = resp.bytes().await.map_err(net_err)?;
-                let v: Value = serde_json::from_slice(&bytes).map_err(|e| ApiError::Decode(e.to_string()))?;
-                Ok(parse_form(&v))
-            }
+        match self.member_verification_coded(guild_id).await {
+            Ok(m) => Ok(from_verification(&m)),
             Err((ApiError::NotFound, _)) => Ok(Form::default()),
             Err((e, _)) => Err(e),
         }
@@ -251,6 +251,14 @@ mod tests {
                 { "field_type": "SOMETHING_NEW", "label": "x" }
             ]
         })
+    }
+
+    #[test]
+    fn the_applicants_answer_gives_the_same_form_as_the_raw_one() {
+        let m: crate::model::MemberVerification = serde_json::from_value(sample()).unwrap();
+        assert_eq!(from_verification(&m), parse_form(&sample()));
+        let none: crate::model::MemberVerification = serde_json::from_value(json!({ "form_fields": null })).unwrap();
+        assert_eq!(from_verification(&none), Form::default());
     }
 
     #[test]
