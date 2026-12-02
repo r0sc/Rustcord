@@ -7,6 +7,7 @@ mod pills;
 pub(super) mod reorder;
 mod rows;
 mod view_sync;
+mod voice_info;
 
 // Channel / DM list
 // ---------------------------------------------------------------------------
@@ -223,6 +224,7 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                         slots.push(reorder::Slot { id, top, category: false });
                         seen.push((id, top, pills::level(cx.state, id)));
                         if occupied {
+                            voice_info::rows(ui, cx, id);
                             voice_users(ui, cx, guild_id, id, &plate);
                         }
                         if let Some(t) = threads.get(&id) {

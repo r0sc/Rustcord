@@ -1034,7 +1034,13 @@ impl Gateway {
         );
         let payload = json!({"op": 37, "d": {"subscriptions": subs}}).to_string();
         match link.send(payload, false).await {
-            Ok(()) => self.server_sub = self.want_sub,
+            Ok(()) => {
+                // The first time this session a server is opened: its voice channels' status and start.
+                if self.server_sub.is_none_or(|(g, _)| g != guild_id) && self.want_stream.len() < MAX_STREAM_OPS {
+                    self.want_stream.push_back(channel_info_payload(guild_id));
+                }
+                self.server_sub = self.want_sub;
+            }
             Err(SendError::Limited(at)) => link.flush_at = Some(at),
             Err(SendError::Ws) => return Some(End::resume()),
         }
@@ -1074,6 +1080,11 @@ fn voice_state_payload(guild_id: Option<Id>, channel_id: Option<Id>, self_mute: 
         "self_mute": self_mute, "self_deaf": self_deaf, "self_video": self_video, "flags": 0,
     }})
     .to_string()
+}
+
+/// Op 43: the status and start time of a server's voice channels (answered by CHANNEL_INFO).
+fn channel_info_payload(guild_id: Id) -> String {
+    json!({"op": 43, "d": {"guild_id": guild_id, "fields": ["status", "voice_start_time"]}}).to_string()
 }
 
 /// Op 8 with `query` (§1.7); never presences.
@@ -1387,6 +1398,14 @@ mod tests {
         assert_eq!(h[header::PRAGMA], "no-cache");
         assert!(h.contains_key("sec-websocket-key"), "tungstenite defaults kept");
         assert_eq!(req.uri().path_and_query().unwrap().as_str(), QUERY);
+    }
+
+    #[test]
+    fn channel_info_is_op_43() {
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&channel_info_payload(Id(7))).unwrap(),
+            json!({"op":43,"d":{"guild_id":"7","fields":["status","voice_start_time"]}})
+        );
     }
 
     #[test]

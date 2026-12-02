@@ -18,6 +18,7 @@ pub(in crate::ui) mod menus;
 mod demo;
 mod preview;
 mod previews;
+mod status;
 mod tile;
 mod zoom;
 use tile::{arrives, tile};
@@ -500,11 +501,14 @@ fn header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
     let g = one_line(ui, cx.state.channel_name(ch), bold(size + 1.5), FG, (toggle.left() - 64.0 - left).max(80.0));
     let x = left + g.size().x + 12.0;
     ui.painter().galley(pos2(left, cy - g.size().y / 2.0), g, FG);
+    let mut x = x;
     if cx.state.voice.video.screen_share.is_some() {
         let w = live_pill(ui.painter(), pos2(x, cy), cx.theme.tokens().danger_fill);
         let pill = Rect::from_min_size(pos2(x, cy - 8.0), vec2(w, 16.0));
         ui.interact(pill, ui.make_persistent_id("call_live"), Sense::hover()).on_hover_text("You are sharing your screen");
+        x += w + 8.0;
     }
+    status::chip(ui, cx, ch, x, cy, toggle.left() - 44.0);
     let more = stage_button(ui, toggle.translate(vec2(-36.0, 0.0)), "call_more", Icon::More, "More options", false);
     view_menu(cx, &more);
     let chat = cx.view.call_ui.chat;

@@ -37,6 +37,13 @@ impl ApiClient {
 }
 
 impl ApiClient {
+    /// `PUT /channels/{c}/voice-status {"status": text | null}`: the status line under a voice
+    /// channel's name (null clears it). Needs Set Voice Channel Status while connected there.
+    pub async fn set_voice_status(&self, channel_id: Id, status: Option<&str>) -> Result<(), ApiError> {
+        let url = Self::url(&["channels", &channel_id.to_string(), "voice-status"]);
+        self.send(Method::PUT, url, Some(json!({ "status": status }))).await.map(drop)
+    }
+
     /// `GET /soundboard-default-sounds`: Discord's own sounds.
     pub async fn soundboard_defaults(&self) -> Result<Vec<Sound>, ApiError> {
         let url = Self::url(&["soundboard-default-sounds"]);

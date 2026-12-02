@@ -107,6 +107,10 @@ pub enum Command {
     /// One click on a sound in the picker: `POST /channels/{c}/send-soundboard-sound`
     /// (`source_guild_id` when the sound is another server's). Failures: `ActionFailed`.
     PlaySound { channel_id: Id, sound_id: Id, source_guild_id: Option<Id> },
+    /// Save the status under a voice channel's name (`None` clears it): one
+    /// `PUT /channels/{c}/voice-status` per Save click. The new status arrives as a gateway
+    /// event; a failure is `ActionFailed`.
+    SetVoiceStatus { channel_id: Id, status: Option<String> },
     /// Chat essentials (uploads, typing, status, pins, search, GIFs, message extras); answered
     /// with `BackendEvent::Chat`. docs/CHAT_ESSENTIALS_DESIGN.md.
     Chat(ChatCommand),
@@ -1207,6 +1211,12 @@ async fn run(
                 &sink,
                 |api| async move { api.send_sound(channel_id, sound_id, source_guild_id).await },
                 failed("Could not play the sound"),
+            ),
+            Command::SetVoiceStatus { channel_id, status } => rest(
+                &mut session,
+                &sink,
+                |api| async move { api.set_voice_status(channel_id, status.as_deref()).await },
+                failed("Could not set the channel status"),
             ),
             Command::Chat(c) => handle_chat(c, &mut session, &sink, &props, &mut chat),
             Command::Social(c) => handle_social(c, &mut session, &sink),

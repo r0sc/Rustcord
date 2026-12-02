@@ -433,3 +433,12 @@ mod tests {
         assert!(!serde_json::to_string(&g).unwrap().contains("voice_states"));
     }
 }
+
+/// What the gateway tells about voice channels and streams beyond who is in them (kept in
+/// `AppState::calls.info`, never cached).
+#[derive(Clone, Debug, PartialEq)]
+pub enum VoiceInfoEvent {
+    /// CHANNEL_INFO (the answer to op 43) or one VOICE_CHANNEL_STATUS_UPDATE /
+    /// VOICE_CHANNEL_START_TIME_UPDATE: `None` in a field = not sent, `Some(None)` = cleared.
+    Channel { id: Id, status: Option<Option<String>>, start: Option<Option<i64>> },
+}

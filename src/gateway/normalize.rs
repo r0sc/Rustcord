@@ -14,6 +14,7 @@ use std::marker::PhantomData;
 mod events;
 mod list;
 mod stage;
+mod voice_info;
 
 /// Envelope without `d`.
 #[derive(Deserialize)]
@@ -941,6 +942,7 @@ pub(super) fn dispatch(t: &str, b: &[u8], me: Id) -> serde_json::Result<Vec<Gate
         _ if super::quests::EVENTS.contains(&t) => return Ok(super::quests::dispatch(t, b)?.into_iter().collect()),
         _ if super::stream::EVENTS.contains(&t) => return Ok(super::stream::dispatch(t, b)?.into_iter().collect()),
         _ if super::calls::EVENTS.contains(&t) => return super::calls::dispatch(t, b),
+        _ if voice_info::EVENTS.contains(&t) => return voice_info::dispatch(t, b),
         _ if super::threads::EVENTS.contains(&t) => return Ok(super::threads::dispatch(t, b, me)?.into_iter().collect()),
         _ => return Ok(Vec::new()),
     };

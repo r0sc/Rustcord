@@ -7,6 +7,8 @@
 //! OWNERSHIP: dm-calls engineer.
 
 use super::{AppState, Notification};
+
+pub mod info;
 use crate::model::{Id, channel_type, relationship_type};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -19,6 +21,8 @@ const START_WAIT: Duration = Duration::from_secs(15);
 pub struct CallState {
     /// Calls going on, by DM / group DM id -> users being rung.
     pub ringing: HashMap<Id, Vec<Id>>,
+    /// Voice channel status and start time (`info.rs`).
+    pub info: info::VoiceInfo,
     /// Incoming calls I declined here, until the server stops ringing me.
     declined: HashSet<Id>,
     /// A call I started or accepted with a click, while its follow-ups are due.
@@ -152,9 +156,10 @@ impl AppState {
     }
 
     /// CALL_DELETE: the call ended (its voice states went with VOICE_STATE_UPDATEs).
-    pub(super) fn on_call_delete(&mut self, channel_id: Id) {
+    pub(super) fn on_call_delete(&mut self, channel_id: Id) -> Option<Notification> {
         self.calls.ringing.remove(&channel_id);
         self.calls.declined.remove(&channel_id);
+        None
     }
 }
 

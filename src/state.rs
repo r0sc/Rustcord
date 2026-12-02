@@ -575,10 +575,8 @@ impl AppState {
                 return None;
             }
             GatewayEvent::CallUpdate { channel_id, ringing } => return self.on_call_update(channel_id, ringing),
-            GatewayEvent::CallDelete { channel_id } => {
-                self.on_call_delete(channel_id);
-                return None;
-            }
+            GatewayEvent::CallDelete { channel_id } => return self.on_call_delete(channel_id),
+            GatewayEvent::VoiceInfo(ev) => return self.on_voice_info(ev),
             // Routed to the voice module by the gateway; nothing to keep here.
             GatewayEvent::VoiceServerUpdate { .. }
             | GatewayEvent::StreamCreate { .. }

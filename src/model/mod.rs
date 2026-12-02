@@ -247,6 +247,8 @@ pub enum GatewayEvent {
     CallUpdate { channel_id: Id, ringing: Vec<Id> },
     /// CALL_DELETE: the call ended.
     CallDelete { channel_id: Id },
+    /// A voice channel's status or start time (`src/state/calls/info.rs`).
+    VoiceInfo(VoiceInfoEvent),
     /// TYPING_START (never for me; in guilds only while subscribed with op 37 `typing:true`).
     TypingStart {
         channel_id: Id,
