@@ -226,9 +226,10 @@ pub async fn with_mfa<F: std::future::Future>(jwt: &crate::auth::Secret, fut: F)
     MFA_AUTH.scope(std::cell::RefCell::new(value), fut).await
 }
 
-/// Shows Discord's captcha to the user and gives back the answer they solved, or `None` when they gave
-/// up or no widget could be made. The backend makes one per session (`backend::CaptchaDesk`).
-pub type CaptchaAsk = Arc<dyn Fn(auth::CaptchaChallenge) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<auth::CaptchaAnswer>> + Send>> + Send + Sync>;
+/// Shows Discord's captcha to the user and gives back the answer they solved, `Some(None)` when they
+/// gave up, or `None` when the app cannot show one (the request then fails as the official app's
+/// sentence says). The backend makes one per session (`backend::CaptchaDesk`).
+pub type CaptchaAsk = Arc<dyn Fn(auth::CaptchaChallenge) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<Option<auth::CaptchaAnswer>>> + Send>> + Send + Sync>;
 
 tokio::task_local! {
     /// Who answers a captcha the requests of this task run into (`with_captcha`).
@@ -354,7 +355,8 @@ impl ApiClient {
         let (Some(challenge), Ok(ask)) = (captcha_asked(&method, &url, status, &bytes), CAPTCHA_ASK.try_with(Arc::clone)) else {
             return Err((err, code));
         };
-        let Some(answer) = ask(challenge).await else {
+        let Some(answer) = ask(challenge).await else { return Err((err, code)) };
+        let Some(answer) = answer else {
             return Err((ApiError::Http { status: 400, message: CAPTCHA_GIVEN_UP.into() }, None));
         };
         self.send_once(&method, &url, &body, extra, Some(&answer)).await.map_err(|(e, code, bytes)| match captcha_asked(&method, &url, 400, &bytes) {

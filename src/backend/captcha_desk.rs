@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use tokio::sync::oneshot;
 
-type Waiting = (CaptchaChallenge, oneshot::Sender<Option<CaptchaAnswer>>);
+type Waiting = (CaptchaChallenge, oneshot::Sender<Option<Option<CaptchaAnswer>>>);
 
 /// The requests waiting for a captcha, by id.
 #[derive(Default)]
@@ -33,10 +33,24 @@ impl CaptchaDesk {
                 }
                 let (tx, rx) = oneshot::channel();
                 let id = desk.next.fetch_add(1, Ordering::Relaxed);
-                desk.waiting.lock().unwrap_or_else(PoisonError::into_inner).insert(id, (challenge.clone(), tx));
+                {
+                    // The widget has one slot: a newer offer replaces the older one, so the older asker gives up.
+                    let mut waiting = desk.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+                    for (_, (_, old)) in waiting.drain() {
+                        let _ = old.send(Some(None));
+                    }
+                    waiting.insert(id, (challenge.clone(), tx));
+                }
                 crate::captcha::offer_action(ActionOffer { id, challenge });
                 sink.wake();
-                rx.await.ok().flatten()
+                // A widget nobody answers for ten minutes counts as given up.
+                match tokio::time::timeout(std::time::Duration::from_secs(600), rx).await {
+                    Ok(answer) => answer.ok().flatten(),
+                    Err(_) => {
+                        desk.waiting.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
+                        Some(None)
+                    }
+                }
             })
         })
     }
@@ -45,8 +59,9 @@ impl CaptchaDesk {
     pub(super) fn reply(&self, id: u64, reply: CaptchaReply) {
         let Some((challenge, tx)) = self.waiting.lock().unwrap_or_else(PoisonError::into_inner).remove(&id) else { return };
         let _ = tx.send(match reply {
-            CaptchaReply::Solved(key) => Some(challenge.answer(key)),
-            CaptchaReply::Cancelled | CaptchaReply::Unavailable => None,
+            CaptchaReply::Solved(key) => Some(Some(challenge.answer(key))),
+            CaptchaReply::Cancelled => Some(None),
+            CaptchaReply::Unavailable => None,
         });
     }
 }
@@ -66,20 +81,20 @@ mod tests {
         let (tx, rx) = oneshot::channel();
         desk.waiting.lock().unwrap().insert(3, (challenge(), tx));
         desk.reply(3, CaptchaReply::Solved(Secret::new("tok".into())));
-        let answer = rx.await.unwrap().expect("an answer");
+        let answer = rx.await.unwrap().flatten().expect("an answer");
         assert_eq!((answer.key.expose(), answer.rqtoken.as_deref(), answer.session_id.as_deref()), ("tok", Some("rq"), Some("sid")));
         desk.reply(3, CaptchaReply::Cancelled); // late: nothing
         assert!(desk.waiting.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
-    async fn cancel_and_a_missing_widget_give_no_answer() {
-        for reply in [CaptchaReply::Cancelled, CaptchaReply::Unavailable] {
+    async fn cancel_gives_up_and_a_missing_widget_is_unavailable() {
+        for (reply, want) in [(CaptchaReply::Cancelled, Some(false)), (CaptchaReply::Unavailable, None)] {
             let desk = Arc::new(CaptchaDesk::default());
             let (tx, rx) = oneshot::channel();
             desk.waiting.lock().unwrap().insert(0, (challenge(), tx));
             desk.reply(0, reply);
-            assert!(rx.await.unwrap().is_none());
+            assert_eq!(rx.await.unwrap().map(|a| a.is_some()), want);
         }
     }
 }
