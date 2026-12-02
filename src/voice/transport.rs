@@ -207,6 +207,8 @@ struct Conn {
     sent_speaking: Option<u8>,
     beat_interval: Option<Duration>,
     next_beat: Instant,
+    /// When the heartbeat now awaiting its ACK was sent (the ping).
+    beat_sent: Option<Instant>,
     acked: bool,
     resumes: u32,
     tasks: JoinSet<()>,
@@ -217,6 +219,9 @@ struct Conn {
 impl Conn {
     fn new(mut info: ConnectInfo, media: MediaLink, connected: Box<dyn FnOnce() + Send>) -> Conn {
         let (speaking_tx, speaking) = watch::channel(0u8);
+        if info.mark_priority {
+            super::details::begin(info.dave_group, &info.endpoint);
+        }
         Conn {
             // Same upgrade headers as the main gateway (user agent, locale).
             props: ClientProps::new(&crate::config::Settings::load()),
@@ -235,6 +240,7 @@ impl Conn {
             sent_speaking: None,
             beat_interval: None,
             next_beat: Instant::now(),
+            beat_sent: None,
             acked: true,
             resumes: 0,
             tasks: JoinSet::new(),
@@ -309,6 +315,7 @@ impl Conn {
                         return Err(Exit::Lost);
                     }
                     self.acked = false;
+                    self.beat_sent = Some(Instant::now());
                     send(ws, heartbeat_payload(self.seq_ack)).await?;
                     self.next_beat = Instant::now() + interval;
                 }
@@ -354,7 +361,13 @@ impl Conn {
                     self.playback.set_priority(s.ssrc, priority_flag(&s.speaking));
                 }
             }
-            6 => self.acked = true,
+            6 => {
+                self.acked = true;
+                // The call's own connection is the ping the voice panel shows.
+                if let Some(sent) = self.beat_sent.take().filter(|_| self.info.mark_priority) {
+                    super::details::set_rtt(sent.elapsed());
+                }
+            }
             8 => {
                 #[derive(Deserialize)]
                 struct Hello {
@@ -694,6 +707,7 @@ impl Receiver {
         };
         let Some(plain) = lock(&self.crypt).open(pkt, h.clear_len) else { return };
         let Some(frame) = h.payload(plain) else { return };
+        super::details::packet(h.ssrc, h.seq);
         let now = std::time::Instant::now();
         let user = lock(&self.users).get(&h.ssrc).copied();
         match user {

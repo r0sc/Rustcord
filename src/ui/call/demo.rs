@@ -19,7 +19,7 @@ use std::time::Instant;
 /// 2 s after start, then connected: the island's dot and width; local state only), `speak` (with
 /// `people`: the first person speaks from 2 s to 4 s, `demo_speak`), `verify` (everyone has keys:
 /// View verification code in their menus; `verify-open` also opens the first person's dialog), `preview` (half a second
-/// in, two messages arrive in the call's channel: the new message previews).
+/// in, two messages arrive in the call's channel: the new message previews), `details` (made-up ping, loss and privacy codes for the user panel's Voice connected popout; with `people`).
 /// `silence` (the silence notice after 0.4 s instead of 15 s), `rooms` (two more voice rooms: one locked, one
 /// full), `denied` (the connected channel takes Speak, Video and Use Voice Activity from everyone).
 /// `RUSTCORD_CALL_DEMO` lists `flag` (offline demos only).
@@ -49,6 +49,8 @@ pub(in crate::ui) fn demo(cx: &mut UiCx<'_>) {
     others.sort_unstable();
     for flag in flags.split(',').map(str::trim) {
         match flag {
+            // The voice panel's details popout gets made-up numbers and codes (the third person streams).
+            "details" => crate::voice::details::demo(ch, &crate::voice::video::stream::stream_key(guild_id, ch, others.get(2).copied().unwrap_or(me))),
             "people" => {
                 let states = cx.state.voice_states.entry(ch).or_default();
                 for (i, &user_id) in others.iter().take(4).enumerate() {

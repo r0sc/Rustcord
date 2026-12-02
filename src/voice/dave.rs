@@ -211,7 +211,6 @@ impl Dave {
     }
 
     /// 30-digit voice privacy code (groups of 5) once the group is established.
-    #[allow(dead_code, reason = "for the voice panel UI, which is not built yet")]
     pub fn privacy_code(&self) -> Option<String> {
         if self.protocol_version == 0 {
             return None;
@@ -539,6 +538,8 @@ pub fn device_key_pair(user: Id) -> Option<SigningKeyPair> {
 impl Dave {
     /// After a transition: who is in the group now, for `verification_code`.
     fn publish_peers(&self) {
+        // Every group (the call's and each Go Live's) tells the voice panel its privacy code.
+        super::details::set_code(self.group_id, self.protocol_version != 0, self.privacy_code());
         if !self.publishes {
             return;
         }
@@ -554,6 +555,10 @@ impl Dave {
 
 impl Drop for Dave {
     fn drop(&mut self) {
+        super::details::clear_code(self.group_id);
+        if self.publishes {
+            super::details::end(self.group_id);
+        }
         let mut peers = lock(&PEERS);
         if self.publishes && peers.as_ref().is_some_and(|p| p.group == self.group_id) {
             *peers = None;

@@ -1,5 +1,7 @@
 use super::*;
 
+mod details;
+
 // ---------------------------------------------------------------------------
 // User panel
 // ---------------------------------------------------------------------------
@@ -280,6 +282,10 @@ fn voice_panel(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
     }
 
     noise_button(ui, cx, noise);
+    // "Voice connected" opens the connection and privacy details.
+    if cx.state.voice.connected {
+        details::word(ui, cx, Rect::from_min_max(row.min, pos2(row.left() + max_w, row.center().y)));
+    }
 
     let resp = ui.interact(button, ui.make_persistent_id("voice_disconnect"), Sense::click());
     let hot = resp.hovered() || resp.has_focus();
