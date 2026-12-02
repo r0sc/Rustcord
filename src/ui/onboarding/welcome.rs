@@ -34,7 +34,8 @@ fn dialog_id() -> egui::Id {
 
 /// A server just joined and open: ask for its welcome screen if it has one on.
 pub(super) fn on_join(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
-    if !has_feature(cx, guild_id, FEATURE) {
+    // The Server guide replaces the Welcome screen for new members.
+    if !has_feature(cx, guild_id, FEATURE) || has_feature(cx, guild_id, "GUILD_SERVER_GUIDE") {
         return;
     }
     let slot = WelcomeSlot::default();
@@ -86,7 +87,7 @@ pub(super) fn show_welcome(ctx: &egui::Context, cx: &mut UiCx<'_>, questions_ope
             }
         }
         ui.add_space(12.0);
-        done = button(ui, &pal, Btn::Primary, "Got it", true).clicked();
+        done = crate::ui::dialog_footer(ui, |ui| button(ui, &pal, Btn::Primary, "Got it", true).clicked());
     });
     if let Some(ch) = go {
         super::open_chat(cx, ch);
