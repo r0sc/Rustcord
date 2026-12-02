@@ -13,7 +13,7 @@ pub(super) fn item(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, pal: &Pal, mi
     if hits.is_empty() && !state.ready.is_empty() && !state.loading {
         return;
     }
-    cmds::most_run_first(&mut hits, &cx.settings.command_uses);
+    cmds::most_run_first(&mut hits, &cmds::uses(cx));
     let (mut run, mut load) = (None, false);
     ui.menu_button("Apps", |ui| {
         menu_setup(ui);

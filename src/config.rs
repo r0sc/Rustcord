@@ -181,7 +181,7 @@ pub struct Settings {
     /// Local, like `pinned_dms`: the synced field is not confirmed.
     pub favorites: Vec<crate::model::Id>,
     /// The Apps submenu: how often each app command was run from here, most-run first, at most
-    /// `MAX_COMMAND_USES`. Local: Discord's frecency list (settings-proto 2) is not read.
+    /// `MAX_COMMAND_USES`. Local; the account's frecency counts (settings-proto 2, live-only) raise them in `commands::uses`.
     pub command_uses: Vec<CommandUse>,
     /// Account popout > status flyout: custom statuses saved on this device (newest first), at most
     /// `MAX_STATUS_PRESETS`. Never synced to Discord.

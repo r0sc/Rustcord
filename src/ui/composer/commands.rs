@@ -654,6 +654,19 @@ fn target_commands(state: &AppState, ch: Id, of: fn(&crate::backend::CommandInde
     out
 }
 
+/// What was run: this device's counts, raised to the account's frecency counts (settings-proto 2, field
+/// 7; live-only, see `APP_COMMAND_FRECENCY`) where those are higher.
+pub(in crate::ui) fn uses(cx: &UiCx<'_>) -> Vec<crate::config::CommandUse> {
+    let mut out = cx.settings.command_uses.clone();
+    for (id, runs) in cx.state.account.settings.proto.get(&crate::api::settings_proto::APP_COMMAND_FRECENCY).map(|b| crate::api::settings_proto::use_counts(b)).unwrap_or_default() {
+        match out.iter_mut().find(|u| u.id.0 == id) {
+            Some(u) => u.runs = u.runs.max(runs),
+            None => out.push(crate::config::CommandUse { id: Id(id), runs }),
+        }
+    }
+    out
+}
+
 /// `hits` with the most-run commands first (`Settings::command_uses`); the order they came in
 /// (app, then name) holds among equals.
 pub(in crate::ui) fn most_run_first(hits: &mut [Hit], uses: &[crate::config::CommandUse]) {

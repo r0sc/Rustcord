@@ -25,7 +25,7 @@ use base64::engine::general_purpose::STANDARD;
 
 mod frecency;
 pub use frecency::{
-    EMOJI_FRECENCY, FAVORITE_GIFS, FRECENCY, bumped_item, emoji_key, favorite_gif, next_order, read_favorite_gifs, read_item, read_map,
+    APP_COMMAND_FRECENCY, EMOJI_FRECENCY, FAVORITE_GIFS, FRECENCY, use_counts, bumped_item, emoji_key, favorite_gif, next_order, read_favorite_gifs, read_item, read_map,
 };
 
 /// `FrecencyUserSettings.favorite_emojis`: `FavoriteEmojis { repeated string emojis = 1 }`. UNVERIFIED
@@ -69,17 +69,17 @@ pub fn decode(b64: &str) -> Result<UserSettingsProto, String> {
     })
 }
 
-/// A base64 `FrecencyUserSettings` as a partial `UserSettingsProto` holding fields 2, 5 and 6 under
+/// A base64 `FrecencyUserSettings` as a partial `UserSettingsProto` holding fields 2, 5, 6, 7 and 9 under
 /// `FRECENCY + n` in `raw`. A full blob (`partial` false) also empties a field it does not
 /// carry (the last favourite was removed); a partial one leaves it alone.
 pub fn decode_frecency(b64: &str, partial: bool) -> Result<UserSettingsProto, String> {
     let bytes = from_b64(b64)?;
     let top = parse(&bytes)?;
     let mut raw = std::collections::BTreeMap::new();
-    for n in [2, 5, 6] {
+    for n in [2, 5, 6, 7, 9] {
         match merged(&top, n) {
             // shortcut: an account that dropped its last favourite emoji keeps the old list here, the picker ignores an empty list anyway
-            None if n == 5 => {}
+            None if n == 5 || n >= 7 => {}
             Some(b) => {
                 raw.insert(FRECENCY + n, b);
             }

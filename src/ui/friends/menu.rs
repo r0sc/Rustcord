@@ -180,7 +180,7 @@ fn apps_submenu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id) {
     if hits.is_empty() && !index.ready.is_empty() && !index.loading {
         return;
     }
-    cmds::most_run_first(&mut hits, &cx.settings.command_uses);
+    cmds::most_run_first(&mut hits, &cmds::uses(cx));
     let (text, muted) = (cx.theme.colors.text.to_color32(), cx.theme.colors.text_muted.to_color32());
     let (mut run, mut load) = (None, false);
     egui::containers::menu::SubMenuButton::new(RichText::new("Apps").color(text)).ui(ui, |ui| {

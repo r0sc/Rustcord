@@ -20,6 +20,12 @@ pub const FRECENCY: u32 = 0x100;
 pub const FAVORITE_GIFS: u32 = FRECENCY + 2;
 /// `FrecencyUserSettings.emoji_frecency`.
 pub const EMOJI_FRECENCY: u32 = FRECENCY + 6;
+/// `FrecencyUserSettings.application_command_frecency`: `map<string, FrecencyItem>`. UNVERIFIED: field
+/// number from discord-protos and the key (taken as the command id) are live-only; unread until a
+/// live payload is compared.
+/// Field 9, `application_frecency` (same map keyed by application id), is decoded and kept in `raw`
+/// too, with the same live-only caveat; nothing orders by it yet.
+pub const APP_COMMAND_FRECENCY: u32 = FRECENCY + 7;
 /// Discord keeps the last ten uses of an item.
 const RECENT: usize = 10;
 
@@ -105,6 +111,11 @@ pub fn read_item(item: &[u8]) -> (u32, Vec<u64>) {
         }
     }
     (u32::try_from(num(&f, 1)).unwrap_or(u32::MAX), recent)
+}
+
+/// `(id, total_uses)` of each entry of a `map<id string, FrecencyItem>` field (7 or 9).
+pub fn use_counts(msg: &[u8]) -> Vec<(u64, u32)> {
+    read_map(msg).into_iter().filter_map(|(k, v)| Some((k.parse().ok()?, read_item(&v).0))).collect()
 }
 
 /// Discord's frecency score: the use count times the average weight of the recent uses (100 up
@@ -211,6 +222,23 @@ mod tests {
         assert_eq!((read_item(&item).0, read_item(&item).1.len()), (14, RECENT));
         assert_eq!(score(2, &[now, now - 40 * 86_400_000], now), 2 * (100 + 30) / 2);
         assert_eq!(score(3, &[], now), 0);
+    }
+
+    #[test]
+    fn command_use_counts_read_by_id() {
+        let now = 1_000_000_000_000u64;
+        let mut field = Vec::new();
+        for (id, n) in [("42", 3u32), ("7", 1)] {
+            let mut item = Vec::new();
+            for i in 0..n {
+                item = bumped_item(Some(&item), 0, now + u64::from(i));
+            }
+            field = set_in(&field, &[1], &SettingValue::StrEntry { key: id.into(), value: Some(item) }).unwrap();
+        }
+        field = set_in(&field, &[1], &SettingValue::StrEntry { key: "not-an-id".into(), value: Some(bumped_item(None, 1, now)) }).unwrap();
+        let mut counts = use_counts(&field);
+        counts.sort();
+        assert_eq!(counts, [(7, 1), (42, 3)]);
     }
 
     #[test]
