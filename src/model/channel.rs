@@ -170,6 +170,10 @@ fn safety_warnings<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<SafetyWarning>
     Ok(list
         .iter()
         .filter_map(|w| {
+            // Already dismissed (here or on another device): shape unverified, a set timestamp counts.
+            if w.get("dismiss_timestamp").is_some_and(|t| !t.is_null()) {
+                return None;
+            }
             let kind = SafetyKind::from_wire(w.get("type")?)?;
             let id = match w.get("id") {
                 Some(serde_json::Value::String(s)) => s.clone(),
@@ -365,9 +369,9 @@ mod tests {
     #[test]
     fn safety_warnings_read_leniently_and_are_not_cached() {
         let parse = |s: &str| serde_json::from_str::<Channel>(s).unwrap();
-        let ch = parse(r#"{"id":"5","type":1,"safety_warnings":[{"id":"9","type":1},{"type":"inappropriate_conversation_tier_2","id":7},{"type":99},{"id":"x"},"junk"]}"#);
+        let ch = parse(r#"{"id":"5","type":1,"safety_warnings":[{"id":"9","type":1},{"type":"inappropriate_conversation_tier_2","id":7},{"type":99},{"id":"x"},"junk",{"id":"8","type":1,"dismiss_timestamp":"2026-01-01T00:00:00Z"},{"id":"6","type":1,"dismiss_timestamp":null}]}"#);
         let kinds: Vec<_> = ch.safety_warnings.iter().map(|w| (w.id.as_str(), w.kind)).collect();
-        assert_eq!(kinds, [("9", SafetyKind::Stranger), ("7", SafetyKind::Inappropriate)]);
+        assert_eq!(kinds, [("9", SafetyKind::Stranger), ("7", SafetyKind::Inappropriate), ("6", SafetyKind::Stranger)]);
         assert!(parse(r#"{"id":"5","safety_warnings":null}"#).safety_warnings.is_empty());
         assert!(parse(r#"{"id":"5","safety_warnings":{"a":1}}"#).safety_warnings.is_empty());
         assert!(parse(r#"{"id":"5"}"#).safety_warnings.is_empty());
