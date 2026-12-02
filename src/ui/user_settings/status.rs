@@ -410,7 +410,10 @@ fn emoji_grid(ui: &mut egui::Ui, images: &mut crate::ui::images::ImageCache, pal
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
             for s in list {
-                if icon_button(ui, pal, s, s, 32.0, true, pal.text).clicked() {
+                // Drawn like the picker's cells (colour font), not as the button's monochrome icon text.
+                let b = icon_button(ui, pal, "", s, 32.0, true, pal.text);
+                ui.painter().text(b.rect.center(), Align2::CENTER_CENTER, s, FontId::proportional(20.0), pal.text);
+                if b.clicked() {
                     picked = Some(Emoji { id: None, name: Some(s.to_owned()), animated: false });
                 }
             }
