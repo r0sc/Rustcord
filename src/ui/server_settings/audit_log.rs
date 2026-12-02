@@ -26,6 +26,8 @@ pub(super) struct State {
     entries: Vec<AuditEntry>,
     /// People named so far and the ones who acted (the user picker's list).
     users: HashMap<Id, AuditUser>,
+    /// Webhooks, integrations, threads, events and rules named by the answers.
+    names: HashMap<Id, String>,
     actors: Vec<Id>,
     /// A full page came: older entries may follow.
     more: bool,
@@ -73,6 +75,7 @@ fn apply(s: &mut State, page: AuditPage, more: bool) {
     for u in page.users {
         s.users.insert(u.id, u);
     }
+    s.names.extend(page.names);
     for e in &page.entries {
         if let Some(u) = e.user_id.filter(|u| !s.actors.contains(u)) {
             s.actors.push(u);
@@ -134,6 +137,9 @@ fn target_name(e: &AuditEntry, s: &State, state: &AppState, guild_id: Id) -> Str
         }
         if let Some(r) = state.guild(guild_id).and_then(|g| g.roles.iter().find(|r| r.id == t)) {
             return r.name.clone();
+        }
+        if let Some(n) = s.names.get(&t) {
+            return n.clone();
         }
     }
     // A created or deleted thing names itself in its changes.
@@ -360,7 +366,7 @@ fn demo_page(filter: AuditFilter, before: Option<Id>) -> AuditPage {
         .filter(|e| filter.user_id.is_none_or(|u| e.user_id == Some(u)) && filter.action_type.is_none_or(|a| e.action == a) && before.is_none_or(|b| e.id < b))
         .take(DEMO_PAGE)
         .collect();
-    AuditPage { entries, users }
+    AuditPage { entries, users, ..AuditPage::default() }
 }
 
 #[cfg(test)]
@@ -400,19 +406,29 @@ mod tests {
     fn rows_come_from_their_snowflake_and_filters_keep_the_people() {
         let mut s = State::default();
         let (entries, users) = demo_all();
-        apply(&mut s, AuditPage { entries, users }, false);
+        apply(&mut s, AuditPage { entries, users, ..AuditPage::default() }, false);
         assert!(s.loaded && !s.more && s.actors.len() == 3 && s.users.len() == 8);
         assert!(when(s.entries[0].id).contains(':'), "a time is shown");
         // A second page adds rows and keeps the earlier people.
-        apply(&mut s, AuditPage { entries: vec![AuditEntry { id: Id(1), user_id: Some(Id(9)), ..AuditEntry::default() }], users: vec![] }, true);
+        apply(&mut s, AuditPage { entries: vec![AuditEntry { id: Id(1), user_id: Some(Id(9)), ..AuditEntry::default() }], ..AuditPage::default() }, true);
         assert_eq!((s.entries.len(), s.actors.len(), s.more), (10, 3, true));
+    }
+
+    #[test]
+    fn a_webhook_or_rule_is_named_from_the_answer() {
+        let mut s = State::default();
+        let e = AuditEntry { id: Id(5), target_id: Some(Id(11)), action: 51, ..AuditEntry::default() };
+        let state = AppState::default();
+        assert_eq!(target_name(&e, &s, &state, Id(1)), "", "unknown until the answer names it");
+        apply(&mut s, AuditPage { names: vec![(Id(11), "Deploys".into())], ..AuditPage::default() }, false);
+        assert_eq!(target_name(&e, &s, &state, Id(1)), "Deploys");
     }
 
     #[test]
     fn a_failed_load_more_keeps_the_rows() {
         let mut s = State::default();
         let (entries, users) = demo_all();
-        apply(&mut s, AuditPage { entries, users }, true);
+        apply(&mut s, AuditPage { entries, users, ..AuditPage::default() }, true);
         let slot = AuditSlot::default();
         *slot.lock().unwrap() = Fetch::Failed("Discord is busy".into());
         s.pending = Some((slot, true));

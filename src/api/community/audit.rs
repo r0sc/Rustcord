@@ -54,6 +54,9 @@ pub struct AuditUser {
 pub struct AuditPage {
     pub entries: Vec<AuditEntry>,
     pub users: Vec<AuditUser>,
+    /// What the other things an entry targets are called: webhooks, integrations, threads,
+    /// scheduled events and AutoMod rules (the answer's own arrays), by id.
+    pub names: Vec<(Id, String)>,
 }
 
 impl AuditPage {
@@ -100,9 +103,9 @@ pub const ACTIONS: [(u32, &str, &str, &str); 68] = [
     (80, "Integrations", "Add integration", "added integration {t}"),
     (81, "Integrations", "Update integration", "updated integration {t}"),
     (82, "Integrations", "Remove integration", "removed integration {t}"),
-    (83, "Stages", "Start stage", "started a stage in {t}"),
-    (84, "Stages", "Update stage", "updated the stage in {t}"),
-    (85, "Stages", "End stage", "ended the stage in {t}"),
+    (83, "Stages", "Start stage", "started a stage in {c}"),
+    (84, "Stages", "Update stage", "updated the stage in {c}"),
+    (85, "Stages", "End stage", "ended the stage in {c}"),
     (90, "Stickers", "Create sticker", "added sticker {t}"),
     (91, "Stickers", "Update sticker", "updated sticker {t}"),
     (92, "Stickers", "Delete sticker", "deleted sticker {t}"),
@@ -210,7 +213,12 @@ pub fn parse_page(v: &Value) -> AuditPage {
             })
             .collect()
     });
-    AuditPage { entries, users }
+    let names = ["webhooks", "integrations", "threads", "guild_scheduled_events", "auto_moderation_rules"]
+        .iter()
+        .flat_map(|k| v.get(*k).and_then(Value::as_array).into_iter().flatten())
+        .filter_map(|o| Some((id_of(o.get("id"))?, o.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty())?.to_owned())))
+        .collect();
+    AuditPage { entries, users, names }
 }
 
 /// The request's query: `limit`, then only the filters set and `before`.
@@ -266,8 +274,24 @@ mod tests {
     }
 
     #[test]
+    fn the_answers_other_arrays_name_what_entries_target() {
+        let v = json!({
+            "audit_log_entries": [],
+            "webhooks": [{ "id": "11", "name": "Deploys" }, { "id": "12", "name": " " }],
+            "integrations": [{ "id": "13", "name": "Twitch" }],
+            "threads": [{ "id": "14", "name": "Ideas" }],
+            "guild_scheduled_events": [{ "id": "15", "name": "Game night" }],
+            "auto_moderation_rules": [{ "id": "16", "name": "No links" }, { "name": "no id" }]
+        });
+        let names = parse_page(&v).names;
+        assert_eq!(names.iter().map(|(i, n)| (i.0, n.as_str())).collect::<Vec<_>>(), [(11, "Deploys"), (13, "Twitch"), (14, "Ideas"), (15, "Game night"), (16, "No links")]);
+        assert!(parse_page(&json!({ "webhooks": null })).names.is_empty());
+    }
+
+    #[test]
     fn sentences_name_the_target_and_know_unknown_actions() {
         assert_eq!(sentence(22, "@bob", ""), "banned @bob");
+        assert_eq!(sentence(83, "", "#stage"), "started a stage in #stage");
         assert_eq!(sentence(72, "@bob", "#general"), "deleted a message by @bob in #general");
         assert_eq!(sentence(72, "", ""), "deleted a message by an item in a channel");
         assert_eq!(sentence(999, "x", ""), "made a change (action 999)");
@@ -302,7 +326,7 @@ mod tests {
     #[test]
     fn a_full_page_may_have_more() {
         let entry = AuditEntry { id: Id(1), ..AuditEntry::default() };
-        assert!(!AuditPage { entries: vec![entry.clone(); PAGE - 1], users: vec![] }.may_have_more());
-        assert!(AuditPage { entries: vec![entry; PAGE], users: vec![] }.may_have_more());
+        assert!(!AuditPage { entries: vec![entry.clone(); PAGE - 1], users: vec![], names: vec![] }.may_have_more());
+        assert!(AuditPage { entries: vec![entry; PAGE], users: vec![], names: vec![] }.may_have_more());
     }
 }
