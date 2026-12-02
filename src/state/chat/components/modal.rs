@@ -5,7 +5,9 @@
 //! x send nothing.
 
 use super::super::AppState;
+use crate::backend::{UploadFile, UploadSource};
 use crate::model::{modal_kind as mk, AppModal, Id, ModalField, ModalItem};
+use std::path::PathBuf;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -21,6 +23,16 @@ pub enum FieldValue {
     /// Chosen option values or ids (selects, radio and checkbox groups).
     Picks(Vec<String>),
     Check(bool),
+    /// Files the user picked for an upload field, in the order they will go.
+    Files(Vec<PickedFile>),
+}
+
+/// A file the user chose in the file dialog.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PickedFile {
+    pub path: PathBuf,
+    pub name: String,
+    pub size: u64,
 }
 
 #[derive(Debug)]
@@ -36,6 +48,8 @@ pub struct ModalDraft {
     pub error: Option<String>,
     /// A submit was tried: fields that are not right say so.
     pub tried: bool,
+    /// Largest file I may upload here (`AppState::upload_limit`).
+    pub limit: u64,
 }
 
 #[derive(Debug, Default)]
@@ -46,15 +60,15 @@ pub struct ModalState {
 }
 
 impl ModalDraft {
-    pub fn new(modal: AppModal, guild_id: Option<Id>, channel_id: Id) -> Self {
+    pub fn new(modal: AppModal, guild_id: Option<Id>, channel_id: Id, limit: u64) -> Self {
         let values = modal.items.iter().map(start_value).collect();
-        ModalDraft { modal, guild_id, channel_id, values, sending: None, error: None, tried: false }
+        ModalDraft { modal, guild_id, channel_id, values, sending: None, error: None, tried: false, limit }
     }
 
     /// What is wrong with field `i` (index into `modal.items`), in a few words.
     pub fn problem(&self, i: usize) -> Option<String> {
         let (ModalItem::Field(f), Some(v)) = (self.modal.items.get(i)?, self.values.get(i)) else { return None };
-        field_problem(f, v)
+        field_problem(f, v, self.limit)
     }
 
     /// The first field that is not right: its position and what is wrong.
@@ -62,9 +76,20 @@ impl ModalDraft {
         (0..self.modal.items.len()).find_map(|i| self.problem(i).map(|p| (i, p)))
     }
 
+    /// The files of every upload field, in the order the body's attachment ids ("0", "1", ...) name them.
+    pub fn files(&self) -> Vec<UploadFile> {
+        self.values
+            .iter()
+            .filter_map(|v| if let FieldValue::Files(f) = v { Some(f) } else { None })
+            .flatten()
+            .map(|f| UploadFile { source: UploadSource::Path(f.path.clone()), filename: f.name.clone(), spoiler: false, description: None })
+            .collect()
+    }
+
     /// The request body of type 5, as the web client posts a modal submit. UNVERIFIED against a
     /// live capture: Discord's refusal reaches the user in its own words.
     pub fn body(&self, session_id: &str, nonce: &str) -> Value {
+        let mut next = 0;
         let components: Vec<Value> = self
             .modal
             .items
@@ -74,6 +99,10 @@ impl ModalDraft {
                 let ModalItem::Field(f) = item else { return None };
                 let mut c = json!({"type": f.kind, "custom_id": f.custom_id});
                 match (f.kind, v) {
+                    (mk::FILE_UPLOAD, FieldValue::Files(files)) => {
+                        c["values"] = json!((next..next + files.len()).map(|i| i.to_string()).collect::<Vec<_>>());
+                        next += files.len();
+                    }
                     (mk::TEXT_INPUT, FieldValue::Text(t)) => c["value"] = json!(t),
                     (mk::RADIO_GROUP, FieldValue::Picks(p)) => c["value"] = json!(p.first()),
                     (mk::CHECKBOX, FieldValue::Check(on)) => c["value"] = json!(on),
@@ -104,12 +133,13 @@ fn start_value(item: &ModalItem) -> FieldValue {
         ModalItem::Field(f) => match f.kind {
             mk::TEXT_INPUT => FieldValue::Text(f.value.clone()),
             mk::CHECKBOX => FieldValue::Check(!f.defaults.is_empty()),
+            mk::FILE_UPLOAD => FieldValue::Files(Vec::new()),
             _ => FieldValue::Picks(f.defaults.clone()),
         },
     }
 }
 
-fn field_problem(f: &ModalField, v: &FieldValue) -> Option<String> {
+fn field_problem(f: &ModalField, v: &FieldValue, limit: u64) -> Option<String> {
     let name = if f.label.is_empty() { "This field" } else { f.label.as_str() };
     match v {
         FieldValue::Text(t) => {
@@ -124,6 +154,8 @@ fn field_problem(f: &ModalField, v: &FieldValue) -> Option<String> {
                 None
             }
         }
+        FieldValue::Files(p) if p.len() < f.min => Some(if f.min == 1 { format!("Add a file for {name}") } else { format!("Add at least {} files", f.min) }),
+        FieldValue::Files(p) => p.iter().find(|x| x.size > limit).map(|x| format!("{} is larger than {} MB", x.name, limit / (1024 * 1024))),
         FieldValue::Picks(p) if f.kind == mk::RADIO_GROUP => (p.is_empty() && f.required).then(|| format!("Choose one for {name}")),
         FieldValue::Picks(p) if p.len() < f.min => Some(if f.min == 1 { format!("Choose one for {name}") } else { format!("Choose at least {}", f.min) }),
         FieldValue::Picks(p) if p.len() > f.max => Some(format!("Choose at most {}", f.max)),
@@ -159,7 +191,8 @@ impl AppState {
         m.asked.remove(at);
         let Some(channel_id) = modal.channel_id.or(self.selected_channel) else { return };
         let guild_id = self.channels.get(&channel_id).and_then(|c| c.guild_id);
-        self.chat.components.modal.draft = Some(ModalDraft::new(modal, guild_id, channel_id));
+        let limit = self.upload_limit(channel_id);
+        self.chat.components.modal.draft = Some(ModalDraft::new(modal, guild_id, channel_id, limit));
     }
 
     /// The answer of `POST /interactions` for the form's submit: `Some` when `nonce` is the
@@ -219,7 +252,7 @@ mod tests {
 
     #[test]
     fn fields_are_checked_before_anything_is_sent() {
-        let mut d = ModalDraft::new(form(None), None, Id(3));
+        let mut d = ModalDraft::new(form(None), None, Id(3), 20 << 20);
         assert_eq!(d.first_problem().map(|p| p.0), Some(0), "a required text is empty");
         d.values[0] = FieldValue::Text("ab".into());
         assert!(d.problem(0).unwrap().contains("at least 3"));
@@ -235,7 +268,7 @@ mod tests {
 
     #[test]
     fn the_submit_body_names_the_form_and_every_field() {
-        let mut d = ModalDraft::new(form(None), Some(Id(2)), Id(3));
+        let mut d = ModalDraft::new(form(None), Some(Id(2)), Id(3), 20 << 20);
         d.values = vec![FieldValue::Text("Crash".into()), FieldValue::Picks(vec!["b".into()]), FieldValue::Picks(vec!["a".into(), "c".into()]), FieldValue::Check(true)];
         let b = d.body("sess", "77");
         assert_eq!((b["type"].as_u64(), b["application_id"].as_str(), b["channel_id"].as_str(), b["guild_id"].as_str()), (Some(5), Some("5"), Some("3"), Some("2")));
@@ -269,6 +302,44 @@ mod tests {
         s.chat.components.modal.draft.as_mut().unwrap().sending = Some("sub2".into());
         assert_eq!(s.modal_sent("sub2", &Ok(())), Some(None));
         assert!(s.chat.components.modal.draft.is_none());
+    }
+
+    fn with_files() -> ModalDraft {
+        let m = AppModal::parse(&json!({"id": "1", "application_id": "5", "custom_id": "up", "components": [
+            {"type": 18, "label": "Logs", "component": {"type": 19, "custom_id": "logs", "max_values": 3}},
+            {"type": 18, "label": "Name", "component": {"type": 4, "custom_id": "name", "required": false}},
+            {"type": 18, "label": "More", "component": {"type": 19, "custom_id": "more", "required": false}},
+        ]}))
+        .unwrap();
+        ModalDraft::new(m, None, Id(3), 20 << 20)
+    }
+
+    fn picked(name: &str, size: u64) -> PickedFile {
+        PickedFile { path: name.into(), name: name.into(), size }
+    }
+
+    #[test]
+    fn upload_fields_need_their_files_within_the_size_limit() {
+        let mut d = with_files();
+        assert!(d.problem(0).unwrap().contains("Add a file for Logs"));
+        d.values[0] = FieldValue::Files(vec![picked("a.txt", 10), picked("big.bin", 30 << 20)]);
+        assert!(d.problem(0).unwrap().contains("big.bin is larger than 20 MB"), "the account's limit for this chat");
+        d.values[0] = FieldValue::Files(vec![picked("a.txt", 10)]);
+        assert!(d.first_problem().is_none(), "an optional upload may stay empty");
+    }
+
+    #[test]
+    fn uploaded_files_are_numbered_across_fields_and_go_with_the_submit() {
+        let mut d = with_files();
+        d.values[0] = FieldValue::Files(vec![picked("a.txt", 10), picked("b.txt", 20)]);
+        d.values[2] = FieldValue::Files(vec![picked("c.txt", 5)]);
+        let names: Vec<String> = d.files().into_iter().map(|f| f.filename).collect();
+        assert_eq!(names, ["a.txt", "b.txt", "c.txt"]);
+        let b = d.body("s", "n");
+        let c = &b["data"]["components"];
+        assert_eq!(c[0]["component"], json!({"type": 19, "custom_id": "logs", "values": ["0", "1"]}));
+        assert_eq!(c[2]["component"], json!({"type": 19, "custom_id": "more", "values": ["2"]}));
+        assert!(b["data"].get("attachments").is_none(), "the backend names the uploads once they are stored");
     }
 
     #[test]

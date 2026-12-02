@@ -4,12 +4,13 @@
 //! per click and waits for Discord's answer; Cancel, Esc and the x send nothing. A field that is
 //! not right says so under itself once Submit was tried. Nothing here moves at rest.
 
-use super::messages::{callout, paint_checkbox, Callout, Pal};
+use super::icons::Icon;
+use super::messages::{button, callout, paint_checkbox, vector_button, Btn, Callout, Pal};
 use super::pick::{channel_opts, member_opts, option_row, role_opts, toggled, Opt, LISTED, MENU_W, SEARCHABLE};
 use super::{dialog_buttons, dialog_closable, markdown, UiCx};
 use crate::backend::{ChatCommand, Command};
 use crate::model::{modal_kind as mk, Id, ModalField, ModalItem};
-use crate::state::chat::{FieldValue, ModalDraft};
+use crate::state::chat::{FieldValue, ModalDraft, PickedFile};
 use crate::state::AppState;
 use egui::{pos2, vec2, CursorIcon, FontId, Rect, RichText, Sense, Stroke, TextEdit, Vec2};
 
@@ -38,7 +39,7 @@ pub fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let problems: Vec<Option<String>> = (0..n).map(|i| if d.tried { d.problem(i) } else { None }).collect();
     let title = if d.modal.title.is_empty() { "Form".to_owned() } else { d.modal.title.clone() };
     let salt = egui::Id::unique("rc_app_modal").with(d.modal.id.0);
-    let (guild, ch) = (d.guild_id, d.channel_id);
+    let (guild, ch, limit) = (d.guild_id, d.channel_id, d.limit);
     let first = d.modal.items.iter().position(|i| matches!(i, ModalItem::Field(f) if f.kind == mk::TEXT_INPUT));
     let ModalDraft { modal, values, error, tried, .. } = &mut d;
     let resp = dialog_closable(ctx, &theme, "rc_app_modal", 520.0, &title, !busy, |ui| {
@@ -52,7 +53,7 @@ pub fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
                     }
                     ModalItem::Field(f) => {
                         ui.add_space(4.0);
-                        field(ui, cx, &pal, f, value, key, guild, ch, first == Some(i));
+                        field(ui, cx, &pal, f, value, key, (guild, ch, limit), first == Some(i));
                         if let Some(p) = &problems[i] {
                             ui.label(RichText::new(p).size(pal.meta()).color(pal.danger));
                         }
@@ -91,12 +92,13 @@ fn submit(cx: &mut UiCx<'_>, d: &mut ModalDraft) {
     let nonce = super::composer::new_nonce();
     let body = d.body(&session_id, &nonce);
     d.sending = Some(nonce.clone());
-    cx.cmd.send(Command::Chat(ChatCommand::ModalSubmit { nonce, channel_id: d.channel_id, body, files: Vec::new() }));
+    let files = d.files();
+    cx.cmd.send(Command::Chat(ChatCommand::ModalSubmit { nonce, channel_id: d.channel_id, body, files }));
 }
 
 /// Label, description and the input of one field.
 #[allow(clippy::too_many_arguments)]
-fn field(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, f: &ModalField, value: &mut FieldValue, key: egui::Id, guild: Option<Id>, ch: Id, focus: bool) {
+fn field(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, f: &ModalField, value: &mut FieldValue, key: egui::Id, (guild, ch, limit): (Option<Id>, Id, u64), focus: bool) {
     // A lone check box carries its label itself.
     if f.kind != mk::CHECKBOX {
         let mut job = egui::text::LayoutJob::default();
@@ -146,9 +148,58 @@ fn field(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, f: &ModalField, value:
                 *on = !*on;
             }
         }
+        (mk::FILE_UPLOAD, FieldValue::Files(files)) => files_field(ui, pal, f, files, limit),
         (_, FieldValue::Picks(p)) if f.is_select() => select(ui, cx, pal, f, p, key, guild, ch),
         _ => {}
     }
+}
+
+/// "48 KB" or "2.4 MB" (whole MB from 10 up).
+fn human_size(bytes: u64) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    match bytes as f64 {
+        b if b >= 10.0 * MB => format!("{:.0} MB", b / MB),
+        b if b >= MB => format!("{:.1} MB", b / MB),
+        b => format!("{:.0} KB", (b / 1024.0).max(1.0)),
+    }
+}
+
+/// An upload field: the files the user picked (each removable), and a button to pick more. Only
+/// files chosen in the dialog are ever read; the size limit is the account's for this chat.
+fn files_field(ui: &mut egui::Ui, pal: &Pal, f: &ModalField, files: &mut Vec<PickedFile>, limit: u64) {
+    let mut remove = None;
+    for (i, p) in files.iter().enumerate() {
+        ui.horizontal(|ui| {
+            let width = ui.available_width() - 32.0 - ui.spacing().item_spacing.x;
+            let color = if p.size > limit { pal.danger } else { pal.text };
+            ui.allocate_ui_with_layout(vec2(width, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(format!("{}  ({})", p.name, human_size(p.size))).color(color)).truncate());
+            });
+            if vector_button(ui, pal, Icon::Close, "Remove file", 32.0, false, pal.text).clicked() {
+                remove = Some(i);
+            }
+        });
+    }
+    if let Some(i) = remove {
+        files.remove(i);
+    }
+    let room = f.max.saturating_sub(files.len());
+    ui.horizontal(|ui| {
+        let r = button(ui, pal, Btn::Secondary, if files.is_empty() { "Choose files" } else { "Add files" }, room > 0);
+        let r = if room == 0 { r.on_hover_text("That is the most this field takes") } else { r };
+        if r.clicked()
+            && let Some(paths) = rfd::FileDialog::new().set_title("Choose files").pick_files()
+        {
+            for path in paths.into_iter().take(room) {
+                let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                if !name.is_empty() && !files.iter().any(|p| p.path == path) {
+                    let size = std::fs::metadata(&path).map_or(0, |m| m.len());
+                    files.push(PickedFile { path, name, size });
+                }
+            }
+        }
+        ui.label(RichText::new(format!("{} of {} files, up to {}", files.len(), f.max, human_size(limit))).size(pal.meta()).color(pal.muted));
+    });
 }
 
 /// A radio button or a check box with its text: 32 px (44 with a description), the whole row clicks.
@@ -156,7 +207,7 @@ fn choice_row(ui: &mut egui::Ui, pal: &Pal, label: &str, desc: Option<&str>, on:
     let h = if desc.is_some() { 44.0 } else { 32.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    resp.widget_info(|| egui::WidgetInfo::selected(if radio { egui::WidgetType::RadioButton } else { egui::WidgetType::CheckBox }, ui.is_enabled(), on, label));
+    resp.widget_info(|| egui::WidgetInfo::selected(if radio { egui::Role::RadioButton } else { egui::Role::CheckBox }, ui.is_enabled(), on, label));
     if !ui.is_rect_visible(rect) {
         return resp;
     }
@@ -249,7 +300,13 @@ pub fn demo(state: &mut AppState, name: &str) {
     }
     let opts = |names: &[&str]| names.iter().map(|n| json!({"label": n, "value": n.to_lowercase(), "description": if *n == "Voice" { "Calls and streams" } else { "" }})).collect::<Vec<_>>();
     let field = |label: &str, desc: Option<&str>, c: serde_json::Value| json!({"type": 18, "label": label, "description": desc, "component": c});
-    let components = if more {
+    let components = if name == "app-files" {
+        vec![
+            json!({"type": 10, "content": "Attach what helps. Only the files you choose here are sent."}),
+            field("Files", Some("Up to three"), json!({"type": 19, "custom_id": "files", "max_values": 3, "min_values": 1})),
+            field("Anything else", None, json!({"type": 4, "custom_id": "note", "style": 2, "required": false})),
+        ]
+    } else if more {
         vec![
             field("Steps to reproduce", Some("What did you click?"), json!({"type": 4, "custom_id": "steps", "style": 2, "required": false, "max_length": 500, "placeholder": "First I opened settings"})),
             field("Area", None, json!({"type": 3, "custom_id": "area", "placeholder": "Pick an area", "options": opts(&["Chat", "Voice", "Settings"])})),
@@ -269,8 +326,12 @@ pub fn demo(state: &mut AppState, name: &str) {
     let raw = json!({"id": "7700000000000000001", "application_id": "7700000000000000002", "title": "Report a bug", "custom_id": "bug", "components": components});
     if let (Some(m), Some(ch)) = (crate::model::AppModal::parse(&raw), state.selected_channel) {
         let guild = state.channels.get(&ch).and_then(|c| c.guild_id);
-        let mut d = ModalDraft::new(m, guild, ch);
-        d.tried = name == "app-tried";
+        let mut d = ModalDraft::new(m, guild, ch, state.upload_limit(ch));
+        d.tried = name == "app-tried" || name == "app-files";
+        if name == "app-files" {
+            let picked = |n: &str, size| PickedFile { path: n.into(), name: n.into(), size };
+            d.values[1] = FieldValue::Files(vec![picked("crash-log.txt", 48_213), picked("recording-of-the-crash-with-a-long-name.mp4", 64 << 20)]);
+        }
         state.chat.components.modal.draft = Some(d);
     }
 }

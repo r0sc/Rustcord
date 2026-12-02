@@ -6,7 +6,7 @@
 //! new message.
 
 mod modal;
-pub use modal::{FieldValue, ModalDraft};
+pub use modal::{FieldValue, ModalDraft, PickedFile};
 
 use super::AppState;
 use crate::model::Id;

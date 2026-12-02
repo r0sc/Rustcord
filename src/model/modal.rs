@@ -20,6 +20,7 @@ pub mod modal_kind {
     pub const CHANNEL_SELECT: u8 = 8;
     pub const TEXT_DISPLAY: u8 = 10;
     pub const LABEL: u8 = 18;
+    pub const FILE_UPLOAD: u8 = 19;
     pub const RADIO_GROUP: u8 = 21;
     pub const CHECKBOX_GROUP: u8 = 22;
     pub const CHECKBOX: u8 = 23;
@@ -28,6 +29,8 @@ use modal_kind as mk;
 
 /// Top-level pieces of a form (Discord allows five).
 pub const MAX_ITEMS: usize = 5;
+/// Files one upload field takes.
+pub const MAX_FILES: usize = 10;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AppModal {
@@ -46,7 +49,7 @@ pub struct AppModal {
 pub enum ModalItem {
     /// A Text Display: markdown the user only reads.
     Text(String),
-    Field(ModalField),
+    Field(Box<ModalField>),
 }
 
 /// One input with its label.
@@ -69,7 +72,7 @@ pub struct ModalField {
     pub value: String,
     /// Selects, radio and checkbox groups.
     pub options: Vec<SelectOption>,
-    /// Fewest and most values (selects, checkbox groups).
+    /// Fewest and most values (selects, checkbox groups, file uploads).
     pub min: usize,
     pub max: usize,
     /// Channel selects: the channel types they list (empty: all).
@@ -112,19 +115,13 @@ impl AppModal {
         };
         let items: Vec<ModalItem> = v.get("components")?.as_array()?.iter().take(MAX_ITEMS).flat_map(item).collect();
         let custom_id = text(v, "custom_id")?;
-        items.iter().any(|i| matches!(i, ModalItem::Field(_))).then(|| AppModal {
-            id,
-            application_id,
-            nonce,
-            channel_id: v.get("channel_id").and_then(id_of),
-            title: clipped(text(v, "title").unwrap_or_default(), 45),
-            custom_id,
-            items,
-        })
+        let m = AppModal { id, application_id, nonce, channel_id: v.get("channel_id").and_then(id_of), title: clipped(text(v, "title").unwrap_or_default(), 45), custom_id, items };
+        let fillable = m.fields().next().is_some();
+        fillable.then_some(m)
     }
 
     pub fn fields(&self) -> impl Iterator<Item = &ModalField> {
-        self.items.iter().filter_map(|i| if let ModalItem::Field(f) = i { Some(f) } else { None })
+        self.items.iter().filter_map(|i| if let ModalItem::Field(f) = i { Some(&**f) } else { None })
     }
 }
 
@@ -136,7 +133,7 @@ fn item(c: &Value) -> Vec<ModalItem> {
             let Some(inner) = c.get("component") else { return Vec::new() };
             let label = clipped(text(c, "label").unwrap_or_default(), 45);
             let description = text(c, "description").map(|d| clipped(d, 100));
-            field(inner, label, description, false).map(ModalItem::Field).into_iter().collect()
+            field(inner, label, description, false).map(|f| ModalItem::Field(Box::new(f))).into_iter().collect()
         }
         mk::TEXT_DISPLAY => text(c, "content").map(ModalItem::Text).into_iter().collect(),
         mk::ACTION_ROW => c
@@ -146,7 +143,7 @@ fn item(c: &Value) -> Vec<ModalItem> {
             .flatten()
             .filter(|i| i.get("type").and_then(Value::as_u64) == Some(u64::from(mk::TEXT_INPUT)))
             .filter_map(|i| field(i, clipped(text(i, "label").unwrap_or_default(), 45), None, true))
-            .map(ModalItem::Field)
+            .map(|f| ModalItem::Field(Box::new(f)))
             .collect(),
         _ => Vec::new(),
     }
@@ -198,6 +195,13 @@ fn field(c: &Value, label: String, description: Option<String>, legacy: bool) ->
             f.required = false;
             if c.get("default").and_then(Value::as_bool) == Some(true) {
                 f.defaults = vec!["true".into()];
+            }
+        }
+        mk::FILE_UPLOAD => {
+            f.max = count(c, "max_values").unwrap_or(1).clamp(1, MAX_FILES);
+            f.min = count(c, "min_values").unwrap_or(1).min(f.max);
+            if required == Some(false) {
+                f.min = 0;
             }
         }
         _ => return None,
@@ -276,10 +280,12 @@ mod tests {
             {"type": 18, "label": "a", "component": {"type": 5, "custom_id": "u", "min_values": 0, "max_values": 3, "required": false, "default_values": [{"id": "42", "type": "user"}]}},
             {"type": 18, "label": "b", "component": {"type": 22, "custom_id": "g", "min_values": 2, "options": [{"label": "A", "value": "a"}, {"label": "B", "value": "b"}, {"label": "C", "value": "c"}]}},
             {"type": 18, "label": "c", "component": {"type": 23, "custom_id": "c", "default": true}},
+            {"type": 18, "label": "d", "component": {"type": 19, "custom_id": "f", "max_values": 99}},
         ]})).unwrap();
         let f: Vec<_> = m.fields().collect();
         assert_eq!((f[0].min, f[0].max, f[0].defaults.clone()), (0, 3, vec!["42".to_string()]));
         assert_eq!((f[1].min, f[1].max), (2, 3));
         assert!(!f[2].required && f[2].defaults == ["true"]);
+        assert_eq!((f[3].min, f[3].max), (1, MAX_FILES));
     }
 }
