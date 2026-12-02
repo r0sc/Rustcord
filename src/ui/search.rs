@@ -81,9 +81,9 @@ pub(super) fn search_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, width:
     let caret = egui::text_edit::TextEditState::load(&ctx, edit_id).and_then(|st| st.cursor.char_range()).map_or(text.chars().count(), |r| r.primary.index.0);
     let word_range = filters::word_at(&text, caret);
     let word: String = text.chars().skip(word_range.start).take(word_range.len()).collect();
-    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let clock = filters::Clock::local();
     let sugs = match cx.state.selected_channel {
-        Some(ch) if focused && !word.is_empty() => filters::state_suggestions(cx.state, ch, &word, now_ms),
+        Some(ch) if focused && !word.is_empty() => filters::state_suggestions(cx.state, ch, &word, clock),
         _ => Vec::new(),
     };
     let sug_sel = if sugs.is_empty() { None } else { suggest::step(&ctx, sugs.len(), ctx.data(|d| d.get_temp::<String>(edit_id.with("sug_word"))).as_deref() != Some(word.as_str())) };
@@ -151,7 +151,7 @@ pub(super) fn search_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, width:
         if recent::remember(&mut cx.settings.recent_searches, &content) && let Err(e) = cx.settings.save() {
             cx.view.toast(format!("Could not save settings: {e}"), true);
         }
-        match parse(cx, &content, now_ms) {
+        match parse(cx, &content, clock) {
             Ok(parsed) => run(cx, scope, SearchQuery { sort, ..parsed }),
             Err(e) => cx.view.toast(e, true),
         }
@@ -160,10 +160,10 @@ pub(super) fn search_box(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, width:
 }
 
 /// The filters and text of the box as a query (not sent yet): names are matched against what is loaded.
-fn parse(cx: &UiCx<'_>, text: &str, now_ms: u64) -> Result<SearchQuery, String> {
+fn parse(cx: &UiCx<'_>, text: &str, clock: filters::Clock) -> Result<SearchQuery, String> {
     let ch = cx.state.selected_channel.ok_or("Open a channel to search")?;
     let (user, channel) = (|n: &str| filters::find_member(cx.state, ch, n), |n: &str| filters::find_channel(cx.state, ch, n));
-    filters::parse(text, &filters::Env { me: cx.state.me.as_ref().map(|u| u.id), user: &user, channel: &channel, now_ms })
+    filters::parse(text, &filters::Env { me: cx.state.me.as_ref().map(|u| u.id), user: &user, channel: &channel, clock })
 }
 
 /// The results as a right panel replacing the member list (wide windows only; narrow ones show

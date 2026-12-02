@@ -33,6 +33,35 @@ const AUTHOR_TYPES: [&str; 3] = ["user", "bot", "webhook"];
 const MAX_IDS: usize = 25;
 const DAY_MS: u64 = 86_400_000;
 
+/// The moment and the time zone that "today" and the day filters are read in.
+#[derive(Clone, Copy)]
+pub(super) struct Clock {
+    /// Unix ms.
+    pub now_ms: u64,
+    /// Seconds the local day is ahead of UTC.
+    pub offset_secs: i32,
+}
+
+impl Clock {
+    /// Now, in this computer's time zone. shortcut: the offset of now is used for every day, a day
+    /// across a clock change is an hour off; upgrade when someone searches across one.
+    pub fn local() -> Self {
+        use chrono::{Local, Offset};
+        Self { now_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64), offset_secs: Local::now().offset().fix().local_minus_utc() }
+    }
+
+    /// The local calendar day of now.
+    pub fn today(self) -> Option<chrono::NaiveDate> {
+        let local = i64::try_from(self.now_ms).ok()? + i64::from(self.offset_secs) * 1000;
+        Some(chrono::DateTime::from_timestamp_millis(local)?.date_naive())
+    }
+
+    /// Unix ms of the start of local day `day`.
+    fn start_of(self, day: chrono::NaiveDate) -> Option<u64> {
+        u64::try_from(day.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis() - i64::from(self.offset_secs) * 1000).ok()
+    }
+}
+
 /// What names and dates are matched against.
 pub(super) struct Env<'a> {
     pub me: Option<Id>,
@@ -40,8 +69,8 @@ pub(super) struct Env<'a> {
     pub user: &'a dyn Fn(&str) -> Result<Id, String>,
     /// A channel of the server by what the user typed.
     pub channel: &'a dyn Fn(&str) -> Result<Id, String>,
-    /// Now, for `today` and `yesterday` (unix ms).
-    pub now_ms: u64,
+    /// Now and the zone, for `today`, `yesterday` and the day bounds.
+    pub clock: Clock,
 }
 
 /// Words split at spaces, except inside quotes (the quotes stay).
@@ -80,14 +109,14 @@ fn unquote(v: &str) -> &str {
 }
 
 /// Unix ms of the start of the day `v` names (`2026-11-30`, `today`, `yesterday`).
-fn day_start(v: &str, now_ms: u64) -> Option<u64> {
-    let today = chrono::DateTime::from_timestamp_millis(i64::try_from(now_ms).ok()?)?.date_naive();
+fn day_start(v: &str, clock: Clock) -> Option<u64> {
+    let today = clock.today()?;
     let day = match v.to_lowercase().as_str() {
         "today" => today,
         "yesterday" => today.pred_opt()?,
         other => chrono::NaiveDate::parse_from_str(other, "%Y-%m-%d").ok()?,
     };
-    u64::try_from(day.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis()).ok()
+    clock.start_of(day)
 }
 
 fn push_unique<T: PartialEq>(list: &mut Vec<T>, v: T) -> Result<(), String> {
@@ -160,7 +189,7 @@ pub(super) fn parse(text: &str, env: &Env<'_>) -> Result<SearchQuery, String> {
                 if minus {
                     return Err(format!("{key}: can't be turned around"));
                 }
-                let start = day_start(v, env.now_ms).ok_or_else(|| format!("{key}: takes a date like 2026-11-30, today or yesterday"))?;
+                let start = day_start(v, env.clock).ok_or_else(|| format!("{key}: takes a date like 2026-11-30, today or yesterday"))?;
                 // before: from the start of that day back; after: from its end on; during: that day.
                 let (lo, hi) = match key {
                     "before" => (None, Some(start)),
@@ -251,7 +280,7 @@ pub(super) fn word_at(text: &str, caret: usize) -> Range<usize> {
 /// Suggestions for `word` (the text before the cursor in its word): filter names while there is no
 /// colon, values after one. `yesterday` and `today` are dates for the day filters. Members and
 /// channels come from `members` / `channels` (each asked with what follows the colon).
-pub(super) fn suggestions(word: &str, now_ms: u64, members: &dyn Fn(&str) -> Vec<Sug>, channels: &dyn Fn(&str) -> Vec<Sug>) -> Vec<Sug> {
+pub(super) fn suggestions(word: &str, clock: Clock, members: &dyn Fn(&str) -> Vec<Sug>, channels: &dyn Fn(&str) -> Vec<Sug>) -> Vec<Sug> {
     let (minus, rest) = word.strip_prefix('-').map_or((false, word), |r| (true, r));
     let sign = if minus { "-" } else { "" };
     let Some((key, partial)) = rest.split_once(':') else {
@@ -278,10 +307,7 @@ pub(super) fn suggestions(word: &str, now_ms: u64, members: &dyn Fn(&str) -> Vec
         "author_type" => pick(&AUTHOR_TYPES),
         "pinned" => pick(&["true", "false"]),
         _ => {
-            let day = |back: u64| {
-                let ms = now_ms.saturating_sub(back * DAY_MS);
-                chrono::DateTime::from_timestamp_millis(i64::try_from(ms).unwrap_or(0)).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default()
-            };
+            let day = |back: u64| clock.today().and_then(|d| d.checked_sub_days(chrono::Days::new(back))).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
             [("today", 0), ("yesterday", 1)].iter().filter(|(n, _)| n.starts_with(&q)).map(|(n, back)| sug(n, &day(*back), format!("{sign}{key}:{} ", day(*back)))).collect()
         }
     };
@@ -292,7 +318,7 @@ pub(super) fn suggestions(word: &str, now_ms: u64, members: &dyn Fn(&str) -> Vec
 }
 
 /// The members and channels the box's suggestions draw on, from the loaded state.
-pub(super) fn state_suggestions(state: &AppState, ch: Id, word: &str, now_ms: u64) -> Vec<Sug> {
+pub(super) fn state_suggestions(state: &AppState, ch: Id, word: &str, clock: Clock) -> Vec<Sug> {
     let members = |q: &str| -> Vec<Sug> {
         autocomplete::suggest(state, ch, &format!("@{q}"), &|_| false).into_iter().take(MAX_SUGS).map(|r| Sug { insert: quote_if_spaced(&r.detail), label: r.label, detail: r.detail }).collect()
     };
@@ -302,7 +328,7 @@ pub(super) fn state_suggestions(state: &AppState, ch: Id, word: &str, now_ms: u6
         }
         autocomplete::suggest(state, ch, &format!("#{q}"), &|_| false).into_iter().take(MAX_SUGS).map(|r| Sug { insert: quote_if_spaced(&r.label), label: format!("#{}", r.label), detail: r.detail }).collect()
     };
-    suggestions(word, now_ms, &members, &channels)
+    suggestions(word, clock, &members, &channels)
 }
 
 fn quote_if_spaced(name: &str) -> String {
@@ -340,7 +366,7 @@ mod tests {
     }
 
     fn p(text: &str) -> Result<SearchQuery, String> {
-        parse(text, &Env { me: Some(Id(7)), user: &user, channel: &channel, now_ms: NOW })
+        parse(text, &Env { me: Some(Id(7)), user: &user, channel: &channel, clock: Clock { now_ms: NOW, offset_secs: 0 } })
     }
 
     #[test]
@@ -384,7 +410,7 @@ mod tests {
 
     #[test]
     fn dates_become_snowflake_bounds() {
-        let day = |s: &str| day_start(s, NOW).unwrap();
+        let day = |s: &str| day_start(s, Clock { now_ms: NOW, offset_secs: 0 }).unwrap();
         let start = day("2026-11-30");
         assert_eq!(p("before:2026-11-30").unwrap().max_id, Some(Id::from_timestamp_ms(start)));
         assert_eq!(p("after:2026-11-30").unwrap().min_id, Some(Id::from_timestamp_ms(start + DAY_MS)), "after a day means after all of it");
@@ -402,9 +428,22 @@ mod tests {
     }
 
     #[test]
+    fn days_are_local_days() {
+        // 23:30 UTC on day 20717 is 00:30 on day 20718 one hour east, and still 20717 one hour west.
+        let (east, west) = (Clock { now_ms: 20_718 * DAY_MS - 1_800_000, offset_secs: 3600 }, Clock { now_ms: 20_718 * DAY_MS - 1_800_000, offset_secs: -3600 });
+        assert_eq!(day_start("today", east), Some(20_718 * DAY_MS - 3_600_000), "the local midnight, an hour before the UTC one");
+        assert_eq!(day_start("today", west), Some(20_717 * DAY_MS + 3_600_000));
+        assert_eq!(day_start("yesterday", east), Some(20_717 * DAY_MS - 3_600_000));
+        assert_eq!(day_start("2026-11-30", east).unwrap() % DAY_MS, 23 * 3_600_000, "a typed date starts at local midnight");
+        let dates = suggestions("during:", east, &members, &channels);
+        assert_eq!(dates[0].detail, chrono::DateTime::from_timestamp_millis((20_718 * DAY_MS) as i64).unwrap().format("%Y-%m-%d").to_string());
+        assert_ne!(dates[0].detail, suggestions("during:", west, &members, &channels)[0].detail);
+    }
+
+    #[test]
     fn a_quoted_value_may_hold_spaces() {
         let user = |n: &str| if n == "Ann Lee" { Ok(Id(5)) } else { Err("no".to_owned()) };
-        let q = parse("from:\"Ann Lee\" hi", &Env { me: None, user: &user, channel: &channel, now_ms: NOW }).unwrap();
+        let q = parse("from:\"Ann Lee\" hi", &Env { me: None, user: &user, channel: &channel, clock: Clock { now_ms: NOW, offset_secs: 0 } }).unwrap();
         assert_eq!((q.author_ids, q.content.as_deref()), (vec![Id(5)], Some("hi")));
     }
 
@@ -417,7 +456,7 @@ mod tests {
     }
 
     fn s(word: &str) -> Vec<(String, String)> {
-        suggestions(word, NOW, &members, &channels).into_iter().map(|s| (s.label, s.insert)).collect()
+        suggestions(word, Clock { now_ms: NOW, offset_secs: 0 }, &members, &channels).into_iter().map(|s| (s.label, s.insert)).collect()
     }
 
     #[test]
@@ -434,7 +473,7 @@ mod tests {
         assert_eq!(s("has:-l"), [("link".into(), "has:-link ".into())]);
         assert_eq!(s("pinned:t"), [("true".into(), "pinned:true ".into())]);
         assert_eq!(s("-fr"), Vec::<(String, String)>::new(), "from can't be turned around");
-        let dates = suggestions("before:", NOW, &members, &channels);
+        let dates = suggestions("before:", Clock { now_ms: NOW, offset_secs: 0 }, &members, &channels);
         assert_eq!(dates.iter().map(|d| d.label.as_str()).collect::<Vec<_>>(), ["today", "yesterday"]);
         assert!(dates[0].insert.starts_with("before:20") && dates[0].detail.len() == 10);
         assert!(s("has:image").is_empty(), "a finished value needs no list");
