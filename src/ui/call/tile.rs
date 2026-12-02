@@ -111,7 +111,9 @@ pub(super) fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, t: &Tile, rect: Rect, (
     } else {
         crate::ui::sidebar::user_context_menu(&resp, cx, t.user, cx.state.selected_guild, at);
     }
-    if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+    // A zoomed stream keeps its focus state: a click (or the two of a double-click that resets) must not toggle it.
+    let zoomed = t.video.as_ref().is_some_and(|k| cx.view.call_ui.zoom.contains_key(k));
+    if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() && !zoomed {
         cx.view.call_ui.focus = if focused { None } else { Some(t.key.clone()) };
     }
     if let (Some(r), Some(key)) = (&zoom_resp, &t.video) {
