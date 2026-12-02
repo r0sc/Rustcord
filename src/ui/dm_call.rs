@@ -7,7 +7,7 @@
 //! call rings once, nothing accepts, declines or rings again on its own. The desktop
 //! notification comes from `AppState::apply_gateway` (CALL_* starting to ring me), so Do Not
 //! Disturb silences it like a message; the popup shows anyway.
-//! Test hook `RUSTCORD_OPEN=call:<dm id>` / `ring:<dm id>` / `outgoing:<dm id>` / `partial:<dm id>` (`demo`).
+//! Test hook `RUSTCORD_OPEN=call:<dm id>` / `ring:<dm id>` / `outgoing:<dm id>` / `partial:<dm id>` / `activity:<dm id>` (`demo`).
 //! OWNERSHIP: dm-calls engineer.
 
 use super::messages::Pal;
@@ -118,7 +118,32 @@ pub(super) fn banner(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
         .resizable(false)
         .show_separator_line(false)
         .frame(frame)
-        .show(ui, |ui| if mine { call::stage(ui, cx, ch) } else { waiting(ui, cx, ch) });
+        .show(ui, |ui| {
+            let area = ui.max_rect();
+            if mine { call::stage(ui, cx, ch) } else { waiting(ui, cx, ch) }
+            activity_chip(ui, cx, ch, area);
+        });
+}
+
+/// The running Activity of this call, top left of the call area: the app's name and how many are in
+/// it ("+n" for more apps), the people on hover. Read-only, as in a server's call (`call/activity.rs`);
+/// it comes from the gateway only and joining one needs the official app.
+fn activity_chip(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, area: Rect) {
+    let list = cx.state.voice_activities(ch);
+    let Some(first) = list.first() else { return };
+    let more = if list.len() > 1 { format!(" +{}", list.len() - 1) } else { String::new() };
+    let label = format!("{}{more}", call::activity::text(&call::activity::name(cx, first.app), first.users.len()));
+    let g = one_line(ui, label.as_str(), egui::FontId::proportional(cx.theme.font.size - 1.0), FG, (area.width() - 48.0).max(40.0));
+    let rect = Rect::from_min_size(area.min + vec2(12.0, 12.0), vec2(g.size().x + 24.0, 28.0));
+    let p = ui.painter();
+    p.rect_filled(rect, 8, STAGE.gamma_multiply(0.85));
+    p.rect_stroke(rect, 8, Stroke::new(1.0, BUTTON), egui::StrokeKind::Inside);
+    p.galley(pos2(rect.left() + 12.0, rect.center().y - g.size().y / 2.0), g, FG);
+    let people = call::activity::who(cx, None, first);
+    let resp = ui.interact(rect, ui.make_persistent_id(("dm_call_activity", ch)), Sense::hover());
+    resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("Running Activity: {label}")));
+    resp.on_hover_text(format!("In it: {people}
+Join it in the official Discord app."));
 }
 
 /// One avatar of the call area.
@@ -352,7 +377,7 @@ fn round_button(ui: &mut egui::Ui, rect: Rect, fill: Color32, tip: &str, icon: I
 /// second is rung, the rest are not in it. True when `flag` was one of them. No request.
 pub fn demo(state: &mut AppState, flag: &str) -> bool {
     let (kind, id) = match flag.split_once(':') {
-        Some((kind @ ("call" | "ring" | "outgoing" | "partial"), id)) => (kind, id),
+        Some((kind @ ("call" | "ring" | "outgoing" | "partial" | "activity"), id)) => (kind, id),
         _ => return false,
     };
     let Some(ch) = id.parse().ok().map(Id) else { return true };
@@ -386,6 +411,15 @@ pub fn demo(state: &mut AppState, flag: &str) -> bool {
     }
     let me = state.me.as_ref().map(|u| u.id).filter(|_| ring);
     state.calls.ringing.insert(ch, me.into_iter().collect());
+    // `activity:<dm id>`: the call, with its first three people in a running Activity.
+    if kind == "activity" {
+        let mut users: Vec<Id> = state.voice_states.get(&ch).map(|m| m.keys().copied().collect()).unwrap_or_default();
+        users.sort();
+        users.truncate(3);
+        let ev = crate::model::VoiceInfoEvent::Activity { channel_id: ch, app: Id(77), instance: "demo".into(), users };
+        state.apply_gateway(crate::model::GatewayEvent::VoiceInfo(ev), None);
+        state.rpc.apply(crate::rpc::RpcEvent::AppName(Id(77), Some("Sky Racers".into())));
+    }
     true
 }
 
@@ -414,6 +448,19 @@ mod tests {
         assert_eq!((s.voice.channel_id, s.selected_channel, s.incoming_call()), (Some(Id(10)), Some(Id(10)), None));
         assert_eq!(s.voice_states[&Id(10)].keys().collect::<Vec<_>>(), [&Id(1)]);
         assert_eq!(s.calls.ringing[&Id(10)], [Id(2), Id(3)]);
+    }
+
+    #[test]
+    fn a_dm_call_lists_its_running_activity_with_the_people_still_in_it() {
+        let mut s = AppState::default();
+        s.me = Some(User { id: Id(1), ..Default::default() });
+        let group = Channel { id: Id(10), kind: channel_type::GROUP_DM, recipient_ids: vec![Id(2), Id(3)], ..Default::default() };
+        s.apply_gateway(GatewayEvent::ChannelCreate(Box::new(group)), None);
+        assert!(s.voice_activities(Id(10)).is_empty());
+        assert!(demo(&mut s, "activity:10"));
+        assert_eq!(s.voice_activities(Id(10)).iter().map(|a| (a.app, a.users.len())).collect::<Vec<_>>(), [(Id(77), 2)]);
+        s.voice_states.clear();
+        assert!(s.voice_activities(Id(10)).is_empty(), "the call ended");
     }
 
     /// One pass of `esc_declines` with Esc pressed (or not), with a text field on the page that holds the focus when `field`.
