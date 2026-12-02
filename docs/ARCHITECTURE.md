@@ -64,7 +64,8 @@ directly as a **user** client. Not a port of the official client.
   symphonia-codec-vorbis =0.6.1 (Ogg Vorbis sound files, soundboard sounds and audio attachments: `sounds/file.rs`,
   `plugins/voice_messages/files.rs`). Emoji data (approved): emojis 0.9.1. Build-only: embed-resource 3 (Windows build-dependency, icon resource),
   resvg 0.49 (dev-dependency, `examples/export_icons.rs`). Linux / macOS (target-gated, approved):
-  libc 0.2 (`cfg(unix)`: font mmap, `malloc_trim`, `/proc`, libproc), Linux ksni =0.3.7
+  libc 0.2 (`cfg(unix)`: font mmap, `malloc_trim`, `/proc`, libproc), keyring-core 1.0 (`cfg(unix)`, the
+  version keyring 4.2 builds anyway: `--clear-login` lists the call device keys), Linux ksni =0.3.7
   (`async-io` + `blocking`, never its `tokio` default), zbus 5.19 (`async-io` + `blocking-api`,
   the one keyring builds), winit 0.30.13 (`x11`, to force X11); macOS tray-icon =0.26.1,
   objc2-user-notifications 0.3.2, objc2 0.6, block2 0.6, objc2-foundation / objc2-app-kit 0.3.2.
