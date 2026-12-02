@@ -626,6 +626,7 @@ impl Settings {
     }
 
     /// The overlay is turned off for this game (Game overlay > Games).
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only the Windows overlay reads it"))]
     pub fn overlay_off(&self, name: &str, application_id: Option<crate::model::Id>) -> bool {
         self.known_games.iter().any(|g| g.overlay_off && g.is(name, application_id))
     }

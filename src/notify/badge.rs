@@ -41,6 +41,7 @@ pub fn text(count: u32) -> String {
 }
 
 /// What a screen reader hears: the whole number.
+#[cfg_attr(not(windows), allow(dead_code, reason = "only the Windows overlay and tray tooltip read it"))]
 pub fn description(count: u32) -> String {
     match count {
         1 => "1 unread".into(),
@@ -128,7 +129,11 @@ fn bitmap_rgba(count: u32) -> Vec<u8> {
 
 #[cfg(windows)]
 fn apply(count: u32) -> bool {
-    super::imp::set_unread(count);
+    // The tray is told once per change; only the overlay is retried while the window is hidden.
+    static TRAY: AtomicU32 = AtomicU32::new(0);
+    if TRAY.swap(count, Relaxed) != count {
+        super::imp::set_unread(count);
+    }
     win::overlay(count)
 }
 
@@ -203,7 +208,7 @@ mod win {
         // SAFETY: `color` holds SIDE x SIDE x 4 bytes; the bitmaps are freed once the icon owns copies.
         unsafe {
             let hbm_color = CreateBitmap(SIDE as i32, SIDE as i32, 1, 32, color.as_ptr().cast());
-            let hbm_mask = CreateBitmap(SIDE as i32, SIDE as i32, 1, 1, std::ptr::null());
+            let hbm_mask = CreateBitmap(SIDE as i32, SIDE as i32, 1, 1, [0u8; SIDE / 8 * SIDE].as_ptr().cast());
             let info = ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: hbm_mask, hbmColor: hbm_color };
             let icon = CreateIconIndirect(&info);
             DeleteObject(hbm_color);
