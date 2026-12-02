@@ -564,6 +564,28 @@ impl Message {
         self.flags & message_flag::EPHEMERAL != 0
     }
 
+    /// The text to quote, notify with, find and copy: `content`, or, when a Components V2
+    /// message has none, its text displays in the order they are drawn (those inside sections
+    /// and containers too), one per line. Empty when there is no text at all.
+    pub fn fallback_text(&self) -> String {
+        if !self.content.trim().is_empty() || self.flags & message_flag::IS_COMPONENTS_V2 == 0 {
+            return self.content.clone();
+        }
+        fn walk<'a>(cs: &'a [Component], depth: usize, out: &mut Vec<&'a str>) {
+            for c in cs {
+                match c.kind {
+                    component_type::TEXT_DISPLAY => out.extend(c.content.as_deref().map(str::trim).filter(|t| !t.is_empty())),
+                    component_type::SECTION | component_type::CONTAINER if depth < 3 => walk(&c.components, depth + 1, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut lines = Vec::new();
+        walk(&self.components, 0, &mut lines);
+        lines.join("
+")
+    }
+
     /// The top-level pieces of a Components V2 message (`ui/messages/components/v2.rs`); none
     /// for a classic one.
     pub fn layout(&self) -> &[Component] {
@@ -875,5 +897,21 @@ mod tests {
         assert_eq!(v2.component_rows().count(), 0, "the newer layouts are not drawn as rows");
         let u: MessageUpdate = serde_json::from_str(r#"{"id":"5","channel_id":"2","components":[]}"#).unwrap();
         assert_eq!(u.components, Some(Vec::new()));
+    }
+
+    #[test]
+    fn a_layout_message_has_its_texts_as_the_fallback() {
+        let m = |json: &str, content: &str| -> Message { serde_json::from_str(&format!(r#"{{"id":"5","content":"{content}","flags":32768,"components":{json}}}"#)).unwrap() };
+        let v2 = m(
+            r#"[{"type":10,"content":"Title"},{"type":17,"components":[{"type":9,"components":[{"type":10,"content":"in a section"},{"type":10,"content":"  "}],"accessory":{"type":2,"label":"x","custom_id":"x"}},{"type":14},{"type":10,"content":"in a container"}]},{"type":1,"components":[{"type":2,"label":"Button","custom_id":"b"}]}]"#,
+            "",
+        );
+        assert_eq!(v2.fallback_text(), "Title
+in a section
+in a container", "in order, no blank lines, no buttons");
+        assert_eq!(m(r#"[{"type":10,"content":"ignored"}]"#, "own text").fallback_text(), "own text", "content wins");
+        let classic: Message = serde_json::from_str(r#"{"id":"5","content":"","flags":0,"components":[{"type":10,"content":"x"}]}"#).unwrap();
+        assert_eq!(classic.fallback_text(), "", "a classic message has no layout text");
+        assert_eq!(m("[]", "").fallback_text(), "");
     }
 }

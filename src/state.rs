@@ -1734,7 +1734,7 @@ pub(crate) fn reaction_scope(value: u64, dm: bool) -> bool {
 }
 
 pub(crate) fn notification_body(msg: &Message) -> String {
-    let mut text = msg.content.clone();
+    let mut text = msg.fallback_text();
     for u in &msg.mentions {
         let name = format!("@{}", u.display_name());
         text = text.replace(&format!("<@{}>", u.id), &name).replace(&format!("<@!{}>", u.id), &name);
@@ -2286,6 +2286,12 @@ mod tests {
         assert!(!s.mentions_me(&everyone) && !s.mentions_me(&my_role));
         assert!(create(&mut s, Message { id: Id(2100), ..everyone }, None).is_none());
         assert_eq!(s.mention_count(TEXT), 0);
+    }
+
+    #[test]
+    fn a_layout_messages_notification_shows_its_text() {
+        let m = Message { flags: message_flag::IS_COMPONENTS_V2, components: vec![Component { kind: component_type::TEXT_DISPLAY, content: Some("Build is green".into()), ..Default::default() }], ..Default::default() };
+        assert_eq!(notification_body(&m), "Build is green");
     }
 
     #[test]
