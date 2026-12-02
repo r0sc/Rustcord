@@ -102,7 +102,9 @@ pub(in crate::ui) fn favourites(state: &AppState) -> Vec<String> {
 /// Stars `key` (unicode emoji or `<:name:id>`) or takes the star off: one write to come. False
 /// when it is not a favourite now (also when the list is full and `key` could not join).
 pub(in crate::ui) fn toggle_favourite(state: &AppState, settings: &mut crate::config::Settings, key: &str) -> bool {
+    seed(settings);
     let mut list = favourites(state);
+    let was = list.iter().any(|k| k == key);
     let on = match list.iter().position(|k| k == key) {
         Some(i) => {
             list.remove(i);
@@ -114,12 +116,27 @@ pub(in crate::ui) fn toggle_favourite(state: &AppState, settings: &mut crate::co
         }
         None => false,
     };
+    // A star taken off stays off when the account's list (read, never written) still has it.
+    let removed = &mut settings.favorite_emoji_removed;
+    removed.retain(|k| k != key);
+    if was {
+        removed.push(key.to_owned());
+        removed.drain(..removed.len().saturating_sub(MAX_FAVOURITES * 2));
+    }
     settings.favorite_emoji = list.clone();
     *local_favs() = list.clone();
     if FAVORITE_EMOJIS_WRITABLE {
         queue().fav = Some(list);
     }
     on
+}
+
+/// Loads the saved list into this run's, once (before the first star, however early).
+fn seed(settings: &crate::config::Settings) {
+    if !SEEDED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        let mut mine = local_favs();
+        *mine = merge_favs(&mine, settings.favorite_emoji.clone());
+    }
 }
 
 /// `mine` first, then the account's favourites it lacks (at most `MAX_FAVOURITES`).
@@ -230,10 +247,7 @@ pub(super) fn merge_gifs(local: &[GifItem], account: Vec<GifItem>) -> Vec<GifIte
 
 /// Called every frame the composer is drawn: sends what is queued and takes the account's lists.
 pub(in crate::ui) fn tick(ctx: &egui::Context, cx: &mut UiCx<'_>) {
-    if !SEEDED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        let mut mine = local_favs();
-        *mine = merge_favs(&mine, cx.settings.favorite_emoji.clone());
-    }
+    seed(cx.settings);
     let mut q = queue();
     let field = |cx: &UiCx<'_>, top| cx.state.account.settings.proto.get(&top).cloned();
     if !q.gifs.is_empty() && !busy(cx, FAVORITE_GIFS) {
@@ -301,7 +315,7 @@ pub(in crate::ui) fn tick(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     // The account's favourites join this run's list: any type-2 update (also the echo of my own
     // write) brings field 5, so replacing the list would drop the stars made since.
     if let Some(bytes) = favs.filter(|_| seen.2 != q.seen.2) {
-        let account: Vec<String> = proto::read_favorite_emojis(&bytes).iter().filter_map(|s| local_key(s, custom_key(cx.state))).collect();
+        let account: Vec<String> = proto::read_favorite_emojis(&bytes).iter().filter_map(|s| local_key(s, custom_key(cx.state))).filter(|k| !cx.settings.favorite_emoji_removed.contains(k)).collect();
         let mut mine = local_favs();
         *mine = merge_favs(&mine, account);
         if cx.settings.favorite_emoji != *mine {
@@ -372,6 +386,9 @@ mod tests {
         assert_eq!(favourites(&s), ["🔥", "👍"]);
         assert!(!toggle_favourite(&s, &mut st, "🔥"), "a second star takes it off");
         assert_eq!(favourites(&s), ["👍"]);
+        assert_eq!(st.favorite_emoji_removed, ["🔥"], "the account's own 🔥 is not merged back in");
+        assert!(toggle_favourite(&s, &mut st, "🔥") && st.favorite_emoji_removed.is_empty(), "starred again: no longer held back");
+        toggle_favourite(&s, &mut st, "🔥");
         for i in 0..MAX_FAVOURITES {
             toggle_favourite(&s, &mut st, &format!("<:e{i}:{i}>"));
         }

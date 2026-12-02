@@ -172,6 +172,8 @@ pub struct Settings {
     /// Emoji picker favourites (unicode emoji or `<:name:id>`, in the order starred, at most 100).
     /// Kept here because the account's list (settings proto 2, field 5) is read, never written.
     pub favorite_emoji: Vec<String>,
+    /// Emoji starred on the account that I took the star off here (its list is read, never written).
+    pub favorite_emoji_removed: Vec<String>,
     /// DMs and group DMs pinned to the top of the DM list, oldest pin first. Local: the field
     /// Discord syncs pins in is not confirmed, so none is read or written.
     pub pinned_dms: Vec<crate::model::Id>,
@@ -514,6 +516,7 @@ impl Default for Settings {
             camera: None,
             frequent_emoji: Vec::new(),
             favorite_emoji: Vec::new(),
+            favorite_emoji_removed: Vec::new(),
             pinned_dms: Vec::new(),
             favorites: Vec::new(),
             command_uses: Vec::new(),
