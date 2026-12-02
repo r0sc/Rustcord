@@ -36,7 +36,7 @@ pub(super) fn section(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, me: &User
         return;
     }
     let pick_id = egui::Id::unique("rc_server_tag_pick");
-    let mut pick: Option<Id> = ui.data(|d| d.get_temp(pick_id));
+    let mut pick = ui.data(|d| d.get_temp::<Option<Id>>(pick_id)).flatten();
     field_label(ui, pal, "Server tag");
     crate::ui::hint(ui, cx.theme, "Show the tag and badge of one of your servers beside your name.");
     ui.add_space(6.0);
@@ -127,6 +127,14 @@ mod tests {
         assert!(worn(&me(pg(Some(true), Some("  ")))).is_none(), "blank");
         assert!(worn(&me(pg(Some(true), None))).is_none(), "re-affirm pending");
         assert!(worn(&User::default()).is_none());
+    }
+
+    #[test]
+    fn a_pick_survives_into_the_next_frame() {
+        let ctx = egui::Context::default();
+        let pid = egui::Id::unique("rc_server_tag_pick");
+        ctx.data_mut(|d| d.insert_temp(pid, Some(Id(7))));
+        assert_eq!(ctx.data(|d| d.get_temp::<Option<Id>>(pid)).flatten(), Some(Id(7)));
     }
 
     #[test]
