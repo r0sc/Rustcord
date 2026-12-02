@@ -8,6 +8,7 @@ use super::{section, Pal, UiCx};
 use crate::api::apps::{data_access, install_url, PublicApp};
 use crate::backend::{AppInfoSlot, Command};
 use crate::model::User;
+use crate::ui::markdown::link_guard;
 use crate::ui::messages::{button, Btn};
 use egui::{RichText, Ui};
 use std::sync::{Arc, PoisonError};
@@ -66,10 +67,19 @@ pub(super) fn show(ui: &mut Ui, cx: &mut UiCx<'_>, pal: &Pal, user: &User) {
     }
     if let Some(url) = install_url(app) {
         ui.add_space(8.0);
-        let add = button(ui, pal, Btn::Secondary, "Add app", true).on_hover_text("Opens Discord's page where you pick a server for this app");
+        // The app's own install page is another host: say so, and ask first like any other outside link.
+        let host = url.host_str().unwrap_or_default().to_owned();
+        let own = host == "discord.com";
+        let tip = if own { "Opens Discord's page where you pick a server for this app".to_owned() } else { format!("Opens {host}, the app's own page for adding it") };
+        let add = button(ui, pal, Btn::Secondary, "Add app", true).on_hover_text(tip);
         if add.clicked() {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(url.as_str()));
+            if own || link_guard::trusted(&cx.settings.trusted_domains, url.as_str()) {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url.as_str()));
+            } else {
+                link_guard::ask(ui.ctx(), url.as_str());
+            }
         }
+        link_guard::dialog(ui.ctx(), cx);
     }
     if let Some(access) = data_access(app) {
         section(ui, pal, "Data access");
