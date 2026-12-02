@@ -463,6 +463,8 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   sees. `RUSTCORD_BADGE_PNG=<file>` (notify/badge.rs): the unread badge icon is also written there whenever its count
   changes; `RUSTCORD_BADGE_OUT=<dir> cargo test badge_samples -- --ignored` writes sample badge icons.
 - `RUSTCORD_MOD_DEMO=1` with `RUSTCORD_OPEN=modal:kick` (ui/server_menu/mod_view.rs): the Mod View with a sample member, timeout and messages instead of its fetch. `RUSTCORD_VOICE_DEMO=reset` (offline only, with `RUSTCORD_OPEN=settings:voice`): the Reset voice settings question open. `RUSTCORD_VOICE_DEMO=mictest` (same page): the mic test shown running, no device opened. In `RUSTCORD_CALL_DEMO`: `camtest` (the Voice page's Test video with a synthetic picture), `campreview` (the Always preview video dialog, no camera opened), `videooff` (the fourth person's video disabled for me). `soundboard` / `soundboard-nitro` / `soundboard-search:<text>` (the soundboard picker open with fixture sounds, the roles allowed to use the soundboard; as a Nitro account; with a search typed), `soundboard-failed` (the picker open with an empty store: its lists fail with "Not connected"). `RUSTCORD_VOICE_DEMO=devices` (with `settings:voice`): the device combos with sample names.
+- `RUSTCORD_FAKE_BROADCASTER=1` (activity/scan.rs): the scan reports OBS or XSplit as running, so
+  Settings > Streamer mode > Turn on automatically switches the mode on. Nothing is sent.
 - `RUSTCORD_FAKE_GAME=<name>` (activity/scan.rs): game detection reports that game, started 47
   minutes ago (its icon from the saved games list `cache/detectable.tsv` when the name is in it):
   my user panel, my profile and Registered Games show it. Offline nothing is sent; online it would
