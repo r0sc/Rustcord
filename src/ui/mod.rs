@@ -1115,7 +1115,7 @@ impl eframe::App for RustcordApp {
         // macOS: the native traffic lights, centred in the title bar row (ui/chrome.rs).
         #[cfg(target_os = "macos")]
         frame.set_traffic_lights_position(&ctx, egui::Rangef::new(0.0, TITLE_BAR_H), 12.0);
-        if self.view.theme_dirty {
+        if crate::theme::sync_with_os(&ctx, &mut self.theme, &mut self.settings) | self.view.theme_dirty {
             self.view.theme_dirty = false;
             self.theme_applier.apply(&ctx, &self.theme);
             // The picture shows the old colours: the panel floats over the plain frame colour.

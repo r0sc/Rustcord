@@ -724,7 +724,19 @@ fn appearance(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     // Taken for the frame (put back below): `folder_button` needs `cx`.
     let themes = cx.view.settings_themes.take().unwrap_or_default();
     let mut picked: Option<Theme> = None;
+    let mut rails = false;
     section(ui, cx.theme, "Theme");
+    // Sync with computer: the pick below is for the mode the computer is in now.
+    let mut synced = cx.settings.sync_theme;
+    if switch_row(ui, cx.theme, "Sync with computer", Some("Switch between your light and dark theme when the computer does. A theme you pick is the one for the mode it is in now."), &mut synced) {
+        cx.settings.sync_theme = synced;
+        if let Some(dark) = crate::theme::os_dark(ui.ctx()) {
+            let name = cx.theme.name.clone();
+            if dark { cx.settings.theme_dark = name } else { cx.settings.theme_light = name }
+        }
+        cx.view.theme_dirty = true;
+        rails = true;
+    }
     ui.horizontal_wrapped(|ui| {
         picked = theme_editor::swatches(ui, &themes, cx.theme, false);
         folder_button(ui, cx, &crate::config::paths().themes_dir(), "Themes folder: add your own as .toml files");
@@ -738,7 +750,6 @@ fn appearance(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     picked = picked.or(gradient);
     hint(ui, cx.theme, "Free, only on this device.");
     // The built-in light theme can keep its rails dark (a theme file has its own switch in the editor).
-    let mut rails = false;
     if cx.theme.can_dark_sidebar() && cx.theme.is_builtin() {
         section(ui, cx.theme, "Sidebar");
         let mut on = cx.settings.dark_sidebar;
@@ -762,6 +773,12 @@ fn appearance(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         return rails;
     }
     cx.settings.theme = theme.name.clone();
+    if cx.settings.sync_theme
+        && let Some(dark) = crate::theme::os_dark(ui.ctx())
+    {
+        let name = theme.name.clone();
+        if dark { cx.settings.theme_dark = name } else { cx.settings.theme_light = name }
+    }
     *cx.theme = theme;
     cx.view.theme_dirty = true;
     ui.ctx().request_repaint();

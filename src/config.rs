@@ -255,6 +255,10 @@ pub struct Settings {
     pub dark_sidebar: bool,
     /// Accessibility > Contrast (Windows): wear the High Contrast theme while Windows' High Contrast mode is on.
     pub follow_os_contrast: bool,
+    /// Appearance > Sync with computer: wear `theme_light` or `theme_dark` as the OS goes light or dark (`theme/os.rs`).
+    pub sync_theme: bool,
+    pub theme_light: String,
+    pub theme_dark: String,
 }
 
 /// Notifications > Sounds (`src/sounds.rs`): Rustcord's own sounds.
@@ -493,6 +497,9 @@ impl Default for Settings {
             call_device_key: false,
             dark_sidebar: false,
             follow_os_contrast: true,
+            sync_theme: false,
+            theme_light: "Lilac".into(),
+            theme_dark: "Nightshade".into(),
         }
     }
 }

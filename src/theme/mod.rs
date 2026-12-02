@@ -11,10 +11,12 @@ use std::path::{Path, PathBuf};
 mod apply;
 pub(crate) mod fonts;
 mod gradient;
+mod os;
 mod tokens;
 pub(crate) use apply::{append_boxed, icon_family, is_high_contrast, medium_family, os_high_contrast, semibold_family, visuals};
 pub use fonts::{init_fonts, set_discord_font};
 pub use gradient::swatch_mesh;
+pub use os::{os_dark, sync as sync_with_os};
 pub use tokens::{Mode, Tokens, readable_on};
 
 /// Settings > Accessibility > Saturation (0–1, f32 bits): applied to every theme colour as it
