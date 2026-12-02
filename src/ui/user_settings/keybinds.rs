@@ -55,7 +55,7 @@ pub enum Bind {
 }
 
 impl Bind {
-    pub(super) const ALL: [Bind; 36] = [
+    pub(in crate::ui) const ALL: [Bind; 36] = [
         Bind::ToggleMute,
         Bind::ToggleDeafen,
         Bind::ToggleStreamerMode,
@@ -437,7 +437,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
 }
 
 /// A shortcut is being recorded (the global keybinds wait meanwhile).
-pub(super) fn recording(ctx: &egui::Context) -> bool {
+pub(in crate::ui) fn recording(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<usize>(recording_id()).is_some())
 }
 

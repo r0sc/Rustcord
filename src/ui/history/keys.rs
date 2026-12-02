@@ -18,11 +18,6 @@ pub(super) fn press(ctx: &egui::Context, k: &egui::KeyboardShortcut) -> bool {
     })
 }
 
-/// A shortcut is being recorded on the Keybinds page (`user_settings::keybinds`): it gets the key.
-pub(super) fn recording(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<usize>(egui::Id::unique("rc_keybind_recording"))).is_some()
-}
-
 use super::super::user_settings::{Bind, shortcut};
 use super::super::{Modal, UiCx, ViewState, dm_call, friends, server_menu, sidebar};
 use crate::model::{Id, channel_type as ct};
@@ -44,10 +39,19 @@ pub(super) fn run(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         return;
     }
     let hit = EXTRA.into_iter().find(|&b| shortcut(cx.settings, b).is_some_and(|k| press(ctx, &k)));
-    let hit = hit.or_else(|| press(ctx, &START_CALL_ALT).then_some(Bind::StartCall));
+    let hit = hit.or_else(|| (alt_free(cx.settings) && press(ctx, &START_CALL_ALT)).then_some(Bind::StartCall));
     if let Some(b) = hit {
         act(ctx, cx, b);
     }
+}
+
+/// Ctrl+' belongs to Start call only while that bind has its default key and no other bind took it.
+fn alt_free(s: &crate::config::Settings) -> bool {
+    shortcut(s, Bind::StartCall) == shortcut_default(Bind::StartCall) && Bind::ALL.into_iter().filter(|&b| b != Bind::StartCall).all(|b| shortcut(s, b) != Some(START_CALL_ALT))
+}
+
+fn shortcut_default(b: Bind) -> Option<KeyboardShortcut> {
+    shortcut(&crate::config::Settings::default(), b)
 }
 
 fn act(ctx: &egui::Context, cx: &mut UiCx<'_>, b: Bind) {
@@ -123,6 +127,17 @@ mod tests {
         assert_eq!(pick(&list, None, true, with), Some(Id(1)));
         assert_eq!(pick(&list, None, false, with), Some(Id(3)));
         assert_eq!(pick(&list, Some(Id(1)), true, |x| x == Id(1)), None, "only the open one has a mention");
+    }
+
+    #[test]
+    fn ctrl_quote_follows_start_call_and_yields_to_another_bind() {
+        let mut s = crate::config::Settings::default();
+        assert!(alt_free(&s));
+        s.keybinds.insert("start_call".into(), String::new());
+        assert!(!alt_free(&s), "cleared Start call key");
+        let mut t = crate::config::Settings::default();
+        t.keybinds.insert("help".into(), "Ctrl+Quote".into());
+        assert!(!alt_free(&t), "another bind has Ctrl+'");
     }
 
     #[test]
