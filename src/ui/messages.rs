@@ -2222,13 +2222,12 @@ fn compact_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, 
         ui.painter().text(r.left_center(), Align2::LEFT_CENTER, &t.short, FontId::proportional(pal.meta()), pal.muted);
         resp.on_hover_text(t.full.as_str());
         // Compact puts the tag before the name.
-        if let Some(chip) = rows::author_chip(msg) {
+        if let Some((chip, check)) = rows::author_chip(msg) {
             // The app tag: `chip` fill, `link` badge text, chip radius.
-            let g = ui.painter().layout_no_wrap(chip.into(), FontId::new(pal.badge(), bold_family()), pal.link);
-            let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 8.0, row_h), Sense::hover());
-            let chip = Rect::from_center_size(r.center(), vec2(r.width(), g.size().y + 2.0));
-            ui.painter().rect_filled(chip, pal.radius / 2, pal.tk.chip);
-            ui.painter().galley(chip.center() - g.size() / 2.0, g, pal.link);
+            let g = chip::galley(ui.painter(), &pal, chip);
+            let (r, resp) = ui.allocate_exact_size(vec2(chip::width(&g, check), row_h), Sense::hover());
+            chip::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(r.width(), g.size().y + 2.0)), g, check, pal.tk.chip, pal.link, pal.radius / 2);
+            check.then(|| resp.on_hover_text(chip::VERIFIED_TIP));
             ui.add_space(6.0);
         }
         if let Some(t) = crate::names::tag(msg.author.id) {
@@ -2261,7 +2260,7 @@ fn compact_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, 
 /// `profile`: a click on the name opens the profile (a webhook has none); `chip`: the tag after
 /// the name ("Bot", "Server"; `rows::author_chip`).
 #[allow(clippy::too_many_arguments)]
-fn author_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, user: &User, member: Option<&Member>, (time, time_tip): (&str, &str), bg: Color32, (profile, chip): (bool, Option<&str>)) {
+fn author_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, user: &User, member: Option<&Member>, (time, time_tip): (&str, &str), bg: Color32, (profile, chip): (bool, Option<(&str, bool)>)) {
     let pal = lc.pal;
     let name = cx.state.member_display_name(lc.guild_id, user, member);
     let color = name_color(cx, lc.guild_id, user.id, member, bg).or_else(|| crate::plugins::people::irc_color(lc.guild_id, user.id, pal.dark).map(|c| cx.theme.readable_on_pane(c, bg))).unwrap_or(pal.text);
@@ -2277,7 +2276,7 @@ fn author_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, user: &User, memb
     let my_tag = crate::names::tag(user.id);
     let tag = super::cosmetics::guild_tag(current, member).cloned();
     let time_g = p.layout_no_wrap(time.to_owned(), FontId::proportional(pal.meta()), pal.muted);
-    let bot_g = chip.map(|c| p.layout_no_wrap(c.into(), FontId::new(pal.badge(), bold_family()), pal.link));
+    let bot_g = chip.map(|(c, check)| (chip::galley(&p, &pal, c), check));
     let h = name_g.size().y;
     let base = baseline(&name_g);
     ui.horizontal(|ui| {
@@ -2313,11 +2312,11 @@ fn author_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, user: &User, memb
         if !linked.is_empty() {
             linked::tag(ui, &pal, h, &linked);
         }
-        if let Some(g) = bot_g {
-            let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 8.0, h), Sense::hover());
+        if let Some((g, check)) = bot_g {
+            let (r, resp) = ui.allocate_exact_size(vec2(chip::width(&g, check), h), Sense::hover());
             let top = r.top() + base - baseline(&g);
-            p.rect_filled(Rect::from_min_size(pos2(r.left(), top - 1.0), vec2(r.width(), g.size().y + 2.0)), pal.radius / 2, pal.tk.chip);
-            p.galley(pos2(r.left() + 4.0, top), g, pal.link);
+            chip::paint(&p, Rect::from_min_size(pos2(r.left(), top - 1.0), vec2(r.width(), g.size().y + 2.0)), g, check, pal.tk.chip, pal.link, pal.radius / 2);
+            check.then(|| resp.on_hover_text(chip::VERIFIED_TIP));
         }
         let (r, resp) = ui.allocate_exact_size(vec2(time_g.size().x, h), Sense::hover());
         p.galley(pos2(r.left(), r.top() + base - baseline(&time_g)), time_g, pal.muted);
@@ -2869,7 +2868,7 @@ fn pending_rows(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, last_author: Opt
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
                     if let Some(me) = header_user {
-                        author_line(ui, cx, lc, me, my_member.as_ref(), (if p.failed.is_some() { "" } else { "Sending…" }, ""), pal.bg, (true, me.bot.then_some("Bot")));
+                        author_line(ui, cx, lc, me, my_member.as_ref(), (if p.failed.is_some() { "" } else { "Sending…" }, ""), pal.bg, (true, chip::app_chip(me)));
                     }
                     // Muted in both states: the "Not sent" chip alone carries the error.
                     let opts = MdOpts { guild_id: lc.guild_id, mentions: &[], id_salt: Id(p.nonce.parse().unwrap_or_default()), color: Some(pal.muted), highlight: &[], bg: None };
@@ -3345,6 +3344,7 @@ fn local_format(iso: &str, fmt: &str) -> String {
 
 mod app_reply;
 mod automod;
+pub(super) mod chip;
 mod components;
 mod edit_mentions;
 mod follow;

@@ -9,7 +9,7 @@
 //! OWNERSHIP: friends/DMs/inbox/profile engineer (docs/SOCIAL_UI_DESIGN.md).
 
 use super::icons::Icon;
-use super::messages::{menu_item, menu_setup, sheen, tag, vector_button, Btn, MenuIcon, Pal};
+use super::messages::{menu_item, menu_setup, sheen, vector_button, Btn, MenuIcon, Pal};
 use super::profile_modal::{self, Tab};
 use super::sidebar::{paint_status_text, status_label, status_tooltip, user_dot, user_presence, user_presence_label, user_status_text};
 use super::{cosmetics, images, rgb, Modal, UiCx};
@@ -370,8 +370,8 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user: &User, member: Op
                 if let Some(p) = pronouns {
                     ui.label(RichText::new(p).color(pal.muted));
                 }
-                if user.bot {
-                    tag(ui, "Bot", pal.tk.chip, pal.link);
+                if let Some((text, check)) = super::messages::chip::app_chip(user) {
+                    super::messages::chip::show(ui, pal, text, check, pal.tk.chip);
                 }
             });
             cosmetics::badge_row(ui, cx.images, pal, &badges);

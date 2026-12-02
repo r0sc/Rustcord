@@ -276,6 +276,11 @@ fn member_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, user: 
     let mine_g = mine.map(|t| ui.painter().layout_no_wrap(t, FontId::new(super::messages::Pal::new(cx.theme).badge(), crate::theme::bold_family()), chip_color));
     let mine_w = mine_g.as_ref().map_or(0.0, |g| g.size().x + 12.0);
     let chip_w = mine_w + tag.map_or(0.0, |pg| cosmetics::tag_chip_width(ui, pg, size) + 4.0);
+    // An app wears APP after those (with a check when Discord verified it), on every row but offline ones kept muted.
+    let pal = super::messages::Pal::new(cx.theme);
+    let app = super::messages::chip::app_chip(user).map(|(t, check)| (super::messages::chip::galley(ui.painter(), &pal, t), check));
+    let app_w = app.as_ref().map_or(0.0, |(g, check)| super::messages::chip::width(g, *check) + 4.0);
+    let (app_at, chip_w) = (chip_w, chip_w + app_w);
     // Discord's role icon: after the name and tag, not on offline rows.
     let role_icon = (!offline).then(|| super::messages::role_icon_of(ui, cx, guild_id, member)).flatten();
     let icon_w = if role_icon.is_some() { 20.0 } else { 0.0 };
@@ -291,6 +296,7 @@ fn member_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, user: 
     let status = user_status_text(cx.state, user.id).filter(|_| !offline);
     let tip = art_tip.or_else(|| status.as_ref().and_then(|st| status_tooltip(ui, st)));
     let under = ui.painter().add(Shape::Noop);
+    let mut show_tip: Option<&str> = None;
     let (name_rect, text_end) = name_and_status(ui, cx, g.clone(), color, ring, status.as_ref(), pos2(text_left, row.center().y), max_w);
     ui.painter().set(under, cosmetics::name_underlay(name_rect.min, &g, style, ui.visuals().dark_mode));
     // Chips over a nameplate get the row's own colour under them (opaque on the art).
@@ -302,6 +308,15 @@ fn member_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, user: 
         let fill = cx.theme.tokens().selected;
         ui.painter().rect_filled(chip, radius, if offline { fill.gamma_multiply(0.6) } else { fill });
         ui.painter().galley(chip.center() - g.size() / 2.0, g, chip_color);
+    }
+    if let Some((g, check)) = app {
+        let w = super::messages::chip::width(&g, check);
+        let chip = Rect::from_center_size(pos2(name_rect.right() + 4.0 + app_at + w / 2.0, name_rect.center().y), vec2(w, g.size().y + 2.0));
+        let fill = cx.theme.tokens().chip;
+        super::messages::chip::paint(ui.painter(), chip, g, check, if offline { fill.gamma_multiply(0.6) } else { fill }, if offline { chip_color } else { pal.link }, cx.theme.layout.corner_radius.round() as u8 / 2);
+        if check && ui.rect_contains_pointer(chip) {
+            show_tip = Some(super::messages::chip::VERIFIED_TIP);
+        }
     }
     if let Some(pg) = tag {
         let at = pos2(name_rect.right() + 4.0 + mine_w, name_rect.center().y);
@@ -346,6 +361,7 @@ fn member_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, user: 
     let tip = (name != real && ui.rect_contains_pointer(name_rect)).then(|| format!("{real}
 @{}", user.username)).or(tip);
     let tip = owner_rect.filter(|r| ui.rect_contains_pointer(*r)).and(owner_label).map(str::to_owned).or(tip);
+    let tip = show_tip.map(str::to_owned).or(tip);
     let resp = match tip {
         Some(t) => resp.on_hover_text(t),
         None => resp,

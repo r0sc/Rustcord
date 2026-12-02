@@ -74,14 +74,10 @@ pub(super) fn call_length(start: &str, end: &str) -> Option<String> {
 const IS_CROSSPOST: u64 = 1 << 1;
 const SOURCE_MESSAGE_DELETED: u64 = 1 << 3;
 
-/// The tag after an author's name: "Server" for a crossposted announcement (its author is the
-/// source server's webhook), "Bot" for an app.
-pub(super) fn author_chip(msg: &Message) -> Option<&'static str> {
-    if msg.flags & IS_CROSSPOST != 0 {
-        Some("Server")
-    } else {
-        msg.author.bot.then_some("Bot")
-    }
+/// The tag after an author's name and whether it carries a check: "Server" for a crossposted
+/// announcement (its author is the source server's webhook), "APP" for an app (checked when verified).
+pub(super) fn author_chip(msg: &Message) -> Option<(&'static str, bool)> {
+    if msg.flags & IS_CROSSPOST != 0 { Some(("Server", false)) } else { super::chip::app_chip(&msg.author) }
 }
 
 /// A crosspost whose source message was deleted; it starts its own group, under that note.
@@ -347,8 +343,8 @@ mod tests {
     #[test]
     fn crossposts_say_server_and_original_deleted() {
         let m = |flags: u64, bot: bool| Message { flags, author: User { bot, ..Default::default() }, ..Default::default() };
-        assert_eq!(author_chip(&m(IS_CROSSPOST, true)), Some("Server"));
-        assert_eq!(author_chip(&m(0, true)), Some("Bot"));
+        assert_eq!(author_chip(&m(IS_CROSSPOST, true)), Some(("Server", false)));
+        assert_eq!(author_chip(&m(0, true)), Some(("APP", false)));
         assert_eq!(author_chip(&m(1, false)), None, "a published post of mine is no crosspost");
         assert!(source_gone(&m(IS_CROSSPOST | SOURCE_MESSAGE_DELETED, true)));
         assert!(!source_gone(&m(SOURCE_MESSAGE_DELETED, true)) && !source_gone(&m(IS_CROSSPOST, true)));
