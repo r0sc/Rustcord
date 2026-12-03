@@ -128,7 +128,7 @@ pub(super) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>, pal: &Pal, button: &e
         menu_setup(ui);
         ui.set_width(WIDTH);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
-        let list = listing(cx.state, ch, &uses(ctx, cx));
+        let list = listing(cx.state, ch, &commands::uses(ctx, cx));
         // Offline demo (`RUSTCORD_MSG_DEMO=slash-launcher-app`): the page of the app with id 20 stands open.
         let demo = (std::env::var_os("RUSTCORD_OFFLINE").is_some() && std::env::var("RUSTCORD_MSG_DEMO").is_ok_and(|v| v.split(',').any(|x| x == "slash-launcher-app"))).then_some(Id(20));
         let open = ctx.data(|d| d.get_temp::<Id>(page)).or(demo).and_then(|id| list.find(id));
@@ -263,55 +263,10 @@ fn app_page(ui: &mut egui::Ui, pal: &Pal, row: &AppRow) -> Option<Step> {
     step
 }
 
-/// `commands::uses`, with the account's counts decoded once: the settings proto is read again only when
-/// its bytes changed (compared by a hash of them, far cheaper than the decode), not decoded on every pass.
-fn uses(ctx: &egui::Context, cx: &UiCx<'_>) -> Vec<CommandUse> {
-    let bytes = cx.state.account.settings.proto.get(&crate::api::settings_proto::APP_COMMAND_FRECENCY);
-    let stamp = bytes.map_or((0, 0), |b| stamp_of(b));
-    let id = egui::Id::unique("rc_launcher_account_uses");
-    let counts = match ctx.data(|d| d.get_temp::<((usize, usize), std::sync::Arc<Vec<(u64, u32)>>)>(id)) {
-        Some((s, c)) if s == stamp => c,
-        _ => {
-            let c = std::sync::Arc::new(bytes.map(|b| crate::api::settings_proto::use_counts(b)).unwrap_or_default());
-            ctx.data_mut(|d| d.insert_temp(id, (stamp, c.clone())));
-            c
-        }
-    };
-    merge_uses(cx.settings.command_uses.clone(), &counts)
-}
-
-/// Length and hash of the bytes (the same bytes always give the same pair).
-fn stamp_of(bytes: &[u8]) -> (usize, usize) {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::hash::DefaultHasher::new();
-    bytes.hash(&mut h);
-    (bytes.len(), h.finish() as usize)
-}
-
-/// This device's counts, raised to the account's where those are higher.
-fn merge_uses(mut out: Vec<CommandUse>, account: &[(u64, u32)]) -> Vec<CommandUse> {
-    for &(id, runs) in account {
-        match out.iter_mut().find(|u| u.id.0 == id) {
-            Some(u) => u.runs = u.runs.max(runs),
-            None => out.push(CommandUse { id: Id(id), runs }),
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::backend::{CommandIndex, IndexScope, Slash};
-
-    #[test]
-    fn the_account_counts_raise_this_devices_and_add_what_it_never_ran() {
-        let local = vec![CommandUse { id: Id(1), runs: 5 }, CommandUse { id: Id(2), runs: 1 }];
-        let m = merge_uses(local, &[(1, 3), (2, 4), (9, 7)]);
-        assert_eq!(m.iter().map(|u| (u.id.0, u.runs)).collect::<Vec<_>>(), [(1, 5), (2, 4), (9, 7)]);
-        assert_eq!(stamp_of(b"abc"), stamp_of(b"abc"));
-        assert_ne!(stamp_of(b"abc"), stamp_of(b"abd"));
-    }
 
     fn slash(id: u64, app: u64, name: &str) -> Slash {
         Slash { id: Id(id), app: Id(app), path: vec![name.into()], shown: vec![name.into()], dm_permission: true, ..Default::default() }

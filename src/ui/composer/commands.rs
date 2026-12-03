@@ -655,10 +655,35 @@ fn target_commands(state: &AppState, ch: Id, of: fn(&crate::backend::CommandInde
 }
 
 /// What was run: this device's counts, raised to the account's frecency counts (settings-proto 2, field
-/// 7; live-only, see `APP_COMMAND_FRECENCY`) where those are higher.
-pub(in crate::ui) fn uses(cx: &UiCx<'_>) -> Vec<crate::config::CommandUse> {
-    let mut out = cx.settings.command_uses.clone();
-    for (id, runs) in cx.state.account.settings.proto.get(&crate::api::settings_proto::APP_COMMAND_FRECENCY).map(|b| crate::api::settings_proto::use_counts(b)).unwrap_or_default() {
+/// 7; live-only, see `APP_COMMAND_FRECENCY`) where those are higher. The account's counts are decoded
+/// once and again only when the settings proto's bytes change (a hash of them, far cheaper than the
+/// decode), not on every pass while a menu or the launcher is open.
+pub(in crate::ui) fn uses(ctx: &egui::Context, cx: &UiCx<'_>) -> Vec<crate::config::CommandUse> {
+    let bytes = cx.state.account.settings.proto.get(&crate::api::settings_proto::APP_COMMAND_FRECENCY);
+    let stamp = bytes.map_or((0, 0), |b| stamp_of(b));
+    let id = egui::Id::unique("rc_account_command_uses");
+    let counts = match ctx.data(|d| d.get_temp::<((usize, usize), std::sync::Arc<Vec<(u64, u32)>>)>(id)) {
+        Some((s, c)) if s == stamp => c,
+        _ => {
+            let c = std::sync::Arc::new(bytes.map(|b| crate::api::settings_proto::use_counts(b)).unwrap_or_default());
+            ctx.data_mut(|d| d.insert_temp(id, (stamp, c.clone())));
+            c
+        }
+    };
+    merge_uses(cx.settings.command_uses.clone(), &counts)
+}
+
+/// Length and hash of the bytes (the same bytes always give the same pair).
+fn stamp_of(bytes: &[u8]) -> (usize, usize) {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    bytes.hash(&mut h);
+    (bytes.len(), h.finish() as usize)
+}
+
+/// This device's counts, raised to the account's where those are higher.
+fn merge_uses(mut out: Vec<crate::config::CommandUse>, account: &[(u64, u32)]) -> Vec<crate::config::CommandUse> {
+    for &(id, runs) in account {
         match out.iter_mut().find(|u| u.id.0 == id) {
             Some(u) => u.runs = u.runs.max(runs),
             None => out.push(crate::config::CommandUse { id: Id(id), runs }),
@@ -802,6 +827,16 @@ pub(in crate::ui) fn demo_index(state: &mut AppState, ch: Id, hook: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_account_counts_raise_this_devices_and_add_what_it_never_ran() {
+        use crate::config::CommandUse;
+        let local = vec![CommandUse { id: Id(1), runs: 5 }, CommandUse { id: Id(2), runs: 1 }];
+        let m = merge_uses(local, &[(1, 3), (2, 4), (9, 7)]);
+        assert_eq!(m.iter().map(|u| (u.id.0, u.runs)).collect::<Vec<_>>(), [(1, 5), (2, 4), (9, 7)]);
+        assert_eq!(stamp_of(b"abc"), stamp_of(b"abc"));
+        assert_ne!(stamp_of(b"abc"), stamp_of(b"abd"));
+    }
 
     fn slash(id: u64, app: u64, path: &[&str]) -> Slash {
         let p: Vec<String> = path.iter().map(|s| (*s).to_owned()).collect();

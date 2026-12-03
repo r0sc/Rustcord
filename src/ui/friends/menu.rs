@@ -251,7 +251,7 @@ fn apps_submenu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id) {
     if hits.is_empty() && !index.ready.is_empty() && !index.loading {
         return;
     }
-    let groups = by_app(&hits, &cmds::uses(cx));
+    let groups = by_app(&hits, &cmds::uses(ui.ctx(), cx));
     let head = cx.theme.font.size - 2.0;
     let (text, muted) = (cx.theme.colors.text.to_color32(), cx.theme.colors.text_muted.to_color32());
     let (mut run, mut load) = (None, false);
