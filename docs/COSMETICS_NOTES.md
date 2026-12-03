@@ -368,38 +368,54 @@ re-checked against [UD]/[MOB] in `docs/GUILD_CARD_NOTES.md`, which wins over thi
 - Picker order [MOB]: 11, 12, 3, 4, 6, 7, 8, 10, 13, 14, 15, 16.
 - Retired ids 1 BANGERS, 2 BIO_RHYME, 5 COMPAGNON, 9 RIBES render with the default font.
 
-| id | UD enum | UI name | public font (licence) | weight [3P] |
-|---|---|---|---|---|
-| 11 | DEFAULT | – | gg sans → Rustcord UI font | – |
-| 3 | CHERRY_BOMB | Sakura | Cherry Bomb One (OFL) | 400 |
-| 4 | CHICLE | Jellybean | Chicle (OFL) | 400 |
-| 6 | MUSEO_MODERNO | Modern | MuseoModerno (OFL) | 500 |
-| 7 | NEO_CASTEL | Medieval | Néo-Castel (licence unknown) | 400 |
-| 8 | PIXELIFY | 8Bit | Pixelify Sans (OFL) | 500 |
-| 10 | SINISTRE | Vampyre | Sinistre (licence unknown) | 548 |
-| 12 | ZILLA_SLAB | Tempo | Zilla Slab (OFL) | 600 |
-| 13 | PLAYPEN_SANS | Monkey Bars | Playpen Sans (OFL) | 700 |
-| 14 | ORBITRON | Mainframe | Orbitron (OFL) | 700 |
-| 15 | NEW_ROCKER | Headbang | New Rocker (OFL) | 400 |
-| 16 | KALAM | Journal | Kalam (OFL) | 700 |
-| 17 | – | HEXAGON (campaign) | UNCONFIRMED (not in UD) | – |
+| id | UD enum | UI name = Discord family (css337) | public font (licence) | weight | letter spacing |
+|---|---|---|---|---|---|
+| 11 | DEFAULT | – | gg sans → Rustcord UI font | – | 0 |
+| 3 | CHERRY_BOMB | Sakura | Cherry Bomb One (OFL) | 400 | .04em |
+| 4 | CHICLE | Jellybean | Chicle (OFL) | 400 | 0 |
+| 6 | MUSEO_MODERNO | Modern | MuseoModerno (OFL) | 500 | .01em |
+| 7 | NEO_CASTEL | Medieval | Néo-Castel (licence unknown) | 400 | .02em |
+| 8 | PIXELIFY | 8Bit | Pixelify Sans (OFL) | 400 | .02em |
+| 10 | SINISTRE | Vampyre | Sinistre (licence unknown) | 400 | .01em |
+| 12 | ZILLA_SLAB | Tempo | Zilla Slab (OFL) | 600 | .03em |
+| 13 | PLAYPEN_SANS | Monkey Bars | Playpen Sans (OFL) | 700 | 0 |
+| 14 | ORBITRON | Mainframe | Orbitron (OFL) | 700 | .03em |
+| 15 | NEW_ROCKER | Headbang | New Rocker (OFL) | 400 | 0 |
+| 16 | KALAM | Journal | Kalam (OFL) | 700 | 0 |
+| 17 | HEXAGON | Pricedown | Pricedown ("vice city" quest campaign font) | 700 | 0 |
 
-Font loading (lazy): register the font `egui::FontFamily::Name("dn{id}")` only when a TTF exists under `assets/fonts/display_name/{id}.ttf` (bundled OFL files), otherwise fall back to the UI font. Skip 7 and 10 until their licences are clear.
+Id 17 is a quest campaign font: Discord's picker lists it only when it is unlocked (js 750656 `fY=[HEXAGON]`), so Rustcord's picker never offers it but shows it as the current font while the user has it. Its UI label is UNCONFIRMED (Rustcord shows the family name "Pricedown"). Discord also lowers the font opacity to .9 for CHERRY_BOMB and CHICLE in plain places (`boldFontOpacity`).
 
-**Effects** [UD ED: names, colour counts, fallbacks; drawing notes approximate; constants from MOB `DisplayNameStylesConstants.tsx`]:
+Font loading (runtime, nothing bundled or committed): `ui/cosmetics/name_fonts.rs` finds each face in the `@font-face` rules of discord.com's stylesheets by the Discord family name (exact after normalizing; the public name is only a fallback), fetches `/assets/<hash>.woff2` once, caches it, and registers `FontFamily::Name("dn{id}")`. Until a face is there a name draws in a stand-in (8Bit, Mainframe: monospace; the rest: the UI font, without Discord's letter spacing). A lookup that finds no face does not count as the weekly check.
 
-| id | name | colours | how to draw (egui) |
+**Effects** [css71/css72.css, keyframes, js 372.js; drawn in `ui/cosmetics/name_style.rs`]: the outline, shadow and glow copies, the gradient fills (each glyph cut into cells) and the moving parts all go into the name's own text mesh, so every place that draws the name gets the effect. Colours from a main colour c (chroma HSL, js 501803 `$0`): light1 = l·1.2, light2 = l·1.6 (max 1), dark2 = l·.2, toon stroke l → max(.12, .4·l), neon stroke s → min(1, 1.2·s), l → min(.6, l+.1). Without colours Discord's defaults apply (GRADIENT/GLOW 2AAEA6/FFC490, GUMMY and PRISM their first preset, TOON F42098, NEON 691CED, POP 0FCF86).
+
+| id | name | colours | how Discord draws it, and Rustcord |
 |---|---|---|---|
 | 1 | SOLID | 1 | Plain colour. |
-| 2 | GRADIENT | 1–5 | Horizontal gradient c0→c1 across the galley width. Paint the galley in white, then tint per vertex by x. |
-| 3 | NEON | 1 | Light core, plus 2–3 offset or blurred copies in the colour at low alpha underneath. |
-| 4 | TOON | 1 | Vertical light→dark gradient, plus a dark outline (8 offset copies at ±1 px). |
-| 5 | POP | 1 | Shadow copy in the colour at +1/+2 px, text on top. |
-| 6 | GLOW | 1–5 | [UD] "falls back to gradient". |
-| 7 | PRISM | 1–5 | Scrolling 5-colour gradient (animated). Gradient width at least 38 px. |
-| 8 | GUMMY | 1–5 | 4-colour per-letter cycle with squash and stretch. HSL S 0.78, L 0.72. |
-| 1001–1004 | TEST_1–4 | 1 | Same as solid. |
-| other | – | – | Same as solid. |
+| 2, 6 | GRADIENT, GLOW | 1–5 | `linear-gradient(to bottom right)`, stops evenly from 10 % to 90 % (one colour fills). |
+| 3 | NEON | 1 | White text, neon stroke (1 px + .04em), glow `0 0 (4px + .12em)` in c; flicker to a light tint of c at 16 %, 22 %, 28 % of 4 s. Light theme (white would vanish): darker core, half glow. |
+| 4 | TOON | 1 | Dark outline (1.6 px + .04em), a copy filled with the 10-stop light/main gradient at 400 % height; the gradient slides from 5 % to 55 % of 4 s (cubic-bezier .44,.29,.48,1). |
+| 5 | POP | 1 | White text, dark2 outline (1.2 px + .04em), a shadow copy .08em lower filled with a diagonal light1/main gradient; a small bounce and the gradient moving in the first 50 % of 4 s. |
+| 7 | PRISM | 1–5 | 90° gradient, repeating, cycle max(name length in ch, 38 px), scrolling one cycle per 2 s. |
+| 8 | GUMMY | 1–5 | Every letter in its own stop colour; squish scale 1.28/.72 → .82/1.18 → 1.1/.9 → .96/1.04 → 1 in the first 35 % of 4 s, letter i delayed i·50 ms. |
+| 1001–1004, other | – | – | Same as solid. |
+
+Readability: SOLID, GRADIENT, GLOW, PRISM, GUMMY and the main colour of NEON and POP are lightened / darkened until they read on the theme (below). TOON is checked against #333 in both modes (Discord's rule). TOON and POP keep Discord's dark outlines in both themes. NEON is the one that differs in a light theme.
+
+**Motion** (Discord's `.animated`, only for ANIMATED display types; `.loop` repeats, otherwise once): a moving name asks for frames only while the look changes. Windows of each cycle: TOON 0.2–2.2 s, POP 0–2 s, NEON 0.6–2 s, PRISM 0–2 s of 2, GUMMY 0–1.4 s + 50 ms per letter; the rest of the cycle holds, so no frames are asked for. Still and plain names ask for none (0 frames at rest). Settings > Accessibility reduced motion, Windows' animation switch and animations Never all draw the still look.
+
+**Places** (js 372.js; the place picks plain / still / moving):
+
+| place | display |
+|---|---|
+| profile popout, full profile, account preview, preview card | moving, looped, always |
+| user panel (my account row) | still; looped on hover |
+| DM list row | plain (font only); moving once when selected; looped on hover |
+| member list in a server | the role colour wins: only the font applies, no effect |
+| member list outside servers (group DM) | still; looped on hover |
+| chat message author | still; looped while the name is hovered (compact chat: always still) |
+| role gradient pill | still |
 
 **Presets** [MOB]:
 - Solid: 24E36D, 1C98EB, C32AFF, DA0149, F93722, C6A615.
