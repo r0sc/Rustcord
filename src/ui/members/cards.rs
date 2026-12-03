@@ -72,7 +72,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, moved: (f
     let ctx = ui.ctx().clone();
     let m = super::super::motion::BASE;
     // A changed number of cards slides; the fold eases like every fold: out when opening, back in over half the time.
-    let cards_h = ctx.animate_value_with_time(ui.make_persistent_id("activity_cards_h"), friends.len().min(MAX_CARDS) as f32 * (CARD_H + 6.0) + more, super::super::motion::secs(&ctx, m));
+    let cards_h = super::super::motion::value(&ctx, ui.make_persistent_id("activity_cards_h"), friends.len().min(MAX_CARDS) as f32 * (CARD_H + 6.0) + more, m);
     let fade = super::super::motion::anim(&ctx, ui.make_persistent_id("activity_cards_open"), !hidden, m, m * super::super::motion::OUT);
     let h = HEAD_H + fade * cards_h;
     let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
@@ -112,10 +112,11 @@ fn header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, count: usize, hidden: bool) {
     let n = one_line(ui, count.to_string(), egui::FontId::proportional(size - 3.0), c, head.width());
     let n_left = click.left() - 4.0 - n.size().x;
     let g = one_line(ui, "Activity", super::super::semibold(size - 2.0), c, (n_left - 2.0 * super::PAD).max(40.0));
-    let y = (head.center().y).round() + 0.5;
+    let base = head.bottom() - 6.0;
+    let y = (base - g.size().y / 2.0).round() + 0.5;
     super::hairline(ui, cx, head.left() + super::PAD + g.size().x + 8.0, n_left - 8.0, y);
-    ui.painter().galley(pos2(n_left, head.center().y - n.size().y / 2.0), n, c);
-    ui.painter().galley(pos2(head.left() + super::PAD, head.center().y - g.size().y / 2.0), g, c);
+    ui.painter().galley(pos2(n_left, base - n.size().y), n, c);
+    ui.painter().galley(pos2(head.left() + super::PAD, base - g.size().y), g, c);
     if r.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         set_hidden(!hidden);
     }
