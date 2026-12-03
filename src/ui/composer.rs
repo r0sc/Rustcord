@@ -779,9 +779,9 @@ fn paint_gif_badge(p: &egui::Painter, r: Rect, color: Color32, _: &Pal) {
 fn paint_sticker_badge(p: &egui::Painter, r: Rect, color: Color32, _: &Pal) {
     let b = Rect::from_center_size(r.center(), Vec2::splat(18.0));
     let s = Stroke::new(1.6, color);
-    let peel = b.right_bottom() - vec2(6.0, 6.0);
-    p.add(egui::Shape::closed_line(vec![b.left_top() + vec2(3.0, 0.0), b.right_top() - vec2(3.0, 0.0), b.right_top() + vec2(0.0, 3.0), b.right_bottom() - vec2(0.0, 6.0), peel, b.left_bottom() - vec2(-6.0, 0.0), b.left_bottom() - vec2(-3.0, 0.0), b.left_bottom() - vec2(0.0, 3.0), b.left_top() + vec2(0.0, 3.0)], s));
-    p.line_segment([b.right_bottom() - vec2(0.0, 6.0), b.right_bottom() - vec2(6.0, 0.0)], s);
+    let (lt, rt, lb, rb) = (b.left_top(), b.right_top(), b.left_bottom(), b.right_bottom());
+    p.add(egui::Shape::closed_line(vec![lt + vec2(3.0, 0.0), rt - vec2(3.0, 0.0), rt + vec2(0.0, 3.0), rb - vec2(0.0, 6.0), rb - vec2(6.0, 0.0), lb + vec2(3.0, 0.0), lb - vec2(0.0, 3.0), lt + vec2(0.0, 3.0)], s));
+    p.add(egui::Shape::line(vec![rb - vec2(0.0, 6.0), rb - vec2(6.0, 6.0), rb - vec2(6.0, 0.0)], s));
     p.circle_filled(b.center() + vec2(-2.5, -2.0), 1.1, color);
     p.circle_filled(b.center() + vec2(2.5, -2.0), 1.1, color);
     p.add(egui::Shape::line(vec![b.center() + vec2(-3.0, 1.5), b.center() + vec2(0.0, 3.5), b.center() + vec2(3.0, 1.5)], s));
