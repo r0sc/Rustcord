@@ -396,7 +396,6 @@ impl AppState {
                 // A new session: the CALL_CREATEs after READY list the calls again.
                 self.calls = calls::CallState::default();
                 if self.me.as_ref().is_some_and(|m| m.id != r.user.id) { self.reset(); } // another account's READY starts from nothing
-                crate::cache::accounts::on_ready(&r.user);
                 self.apply_ready(*r)
             }
             GatewayEvent::Resumed => return None,

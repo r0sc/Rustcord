@@ -84,12 +84,14 @@ pub fn get() -> Accounts {
     store().lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(read).clone()
 }
 
-/// Changes the saved accounts and writes the file.
+/// Changes the saved accounts and writes the file (only when the change altered something).
 pub fn update<R>(f: impl FnOnce(&mut Accounts) -> R) -> R {
     let mut guard = store().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let accounts = guard.get_or_insert_with(read);
+    let before = accounts.clone();
     let r = f(accounts);
-    if !cfg!(test) {
+    // The file is written only when something changed.
+    if *accounts != before && !cfg!(test) {
         match serde_json::to_vec(&*accounts) {
             Ok(bytes) => {
                 if let Err(e) = crate::config::write_atomic(&file(), &bytes) {
@@ -121,9 +123,6 @@ impl Accounts {
 /// is in the credential store (a login that was not remembered stays out of the list); the copy
 /// is made off the UI thread.
 pub fn on_ready(user: &User) {
-    if cfg!(test) {
-        return;
-    }
     let account = saved_of(user);
     if crate::config::offline_mode() {
         update(|a| a.note(account));
@@ -132,6 +131,10 @@ pub fn on_ready(user: &User) {
     if get().list.contains(&account) {
         // Nothing changed; only the active mark may.
         update(|a| a.active = Some(account.id));
+        return;
+    }
+    // A sixth account stays out of the list, so no entry of its own is made for it either.
+    if get().full() && !get().list.iter().any(|a| a.id == account.id) {
         return;
     }
     std::thread::spawn(move || {

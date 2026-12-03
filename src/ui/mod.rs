@@ -548,7 +548,9 @@ impl RustcordApp {
                 // Drops the session and the rejected account's own entries (login/accounts.rs).
                 BackendEvent::AuthFailed(msg) => login::accounts::end_session(&mut self.state, &mut self.images, &mut self.view, &self.backend.cmd, Some(msg)),
                 BackendEvent::Gateway(ev) => {
-                    if matches!(ev, GatewayEvent::Ready(_)) {
+                    if let GatewayEvent::Ready(r) = &ev {
+                        // Who is signed in goes to the account list here, not in AppState (no I/O there).
+                        crate::cache::accounts::on_ready(&r.user);
                         // New session: op 37 subscriptions only survive a RESUME.
                         self.view.member_list_sub = None;
                     }
