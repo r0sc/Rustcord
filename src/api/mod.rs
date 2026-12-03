@@ -211,13 +211,14 @@ fn auth_header(token: &Token) -> Option<HeaderValue> {
 }
 
 tokio::task_local! {
-    /// `X-Discord-MFA-Authorization` for the first request of an action retried after a 2FA
-    /// re-check (`with_mfa`); taken by that request.
+    /// `X-Discord-MFA-Authorization` for every request of an action retried after a 2FA
+    /// re-check (`with_mfa`).
     static MFA_AUTH: std::cell::RefCell<Option<HeaderValue>>;
 }
 
-/// Runs `fut` (one user action) with the `/mfa/finish` JWT on its first request
-/// (FEATURES_NOTES §0.2: `X-Discord-MFA-Authorization`).
+/// Runs `fut` (one user action) with the `/mfa/finish` JWT on every request it makes
+/// (FEATURES_NOTES §0.2: `X-Discord-MFA-Authorization`), so a save of two requests (a form, then
+/// a mode) is covered whole. The scope ends with the action: the next one asks again.
 pub async fn with_mfa<F: std::future::Future>(jwt: &crate::auth::Secret, fut: F) -> F::Output {
     let value = HeaderValue::from_str(jwt.expose()).ok().map(|mut v| {
         v.set_sensitive(true);
@@ -385,7 +386,7 @@ impl ApiClient {
             Some(a) if url.as_str().starts_with(API_BASE) && url.as_str()[API_BASE.len()..].starts_with('/') => a,
             _ => return Err(fail(ApiError::Http { status: 0, message: "Internal error: refused a non-API URL.".into() })),
         };
-        let mfa = MFA_AUTH.try_with(|m| m.borrow_mut().take()).ok().flatten();
+        let mfa = MFA_AUTH.try_with(|m| m.borrow().clone()).ok().flatten();
         let captcha = answer.map(auth::captcha_headers).unwrap_or_default();
         let key = ratelimit::route_key(method.as_str(), url.path());
         let resp = self
@@ -752,16 +753,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mfa_header_goes_to_the_first_request_only() {
+    async fn mfa_header_goes_to_every_request_of_the_action() {
         let jwt = crate::auth::Secret::new("JWT".into());
-        let taken = with_mfa(&jwt, async {
-            let first = MFA_AUTH.try_with(|m| m.borrow_mut().take()).ok().flatten();
-            let second = MFA_AUTH.try_with(|m| m.borrow_mut().take()).ok().flatten();
+        let seen = with_mfa(&jwt, async {
+            let first = MFA_AUTH.try_with(|m| m.borrow().clone()).ok().flatten();
+            let second = MFA_AUTH.try_with(|m| m.borrow().clone()).ok().flatten();
             (first, second)
         })
         .await;
-        assert!(matches!(taken, (Some(v), None) if v == "JWT" && v.is_sensitive()));
-        assert!(MFA_AUTH.try_with(|_| ()).is_err(), "outside a retry there is none");
+        assert!(matches!(&seen, (Some(a), Some(b)) if a == "JWT" && b == "JWT" && a.is_sensitive() && b.is_sensitive()), "the form and the mode both carry it");
+        assert!(MFA_AUTH.try_with(|_| ()).is_err(), "outside the action there is none");
+        // The next action starts without it again.
+        assert!(MFA_AUTH.try_with(|m| m.borrow().clone()).ok().flatten().is_none());
     }
 
     #[test]

@@ -150,8 +150,8 @@ impl ApiClient {
         Ok(parse_info(&v))
     }
 
-    /// One change, one PATCH. `now` is what the page read; no read goes first, because a 2FA code
-    /// covers only the first request of an action and the PATCH must be that one.
+    /// One change, one PATCH. `now` is what the page read: no read goes first, so the change is
+    /// a single request.
     pub async fn save_community(&self, guild_id: Id, now: &CommunityInfo, change: &CommunityChange) -> Result<(), ApiError> {
         if let Some(why) = problem(change) {
             return Err(text(why));
