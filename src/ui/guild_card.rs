@@ -351,7 +351,7 @@ pub(in crate::ui) fn hex(s: &str) -> Option<Color32> {
 }
 
 /// 1284 -> "1,284".
-fn thousands(n: u32) -> String {
+pub(super) fn thousands(n: u32) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
@@ -364,7 +364,7 @@ fn thousands(n: u32) -> String {
 }
 
 /// "1 member", "1,284 members".
-fn count(n: u32, one: &str, many: &str) -> String {
+pub(super) fn count(n: u32, one: &str, many: &str) -> String {
     format!("{} {}", thousands(n), if n == 1 { one } else { many })
 }
 

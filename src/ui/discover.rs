@@ -9,7 +9,7 @@
 //! one call (`show`). Test hook: `RUSTCORD_NAV_DEMO=discover[:search=<text>|category=<id>|
 //! more|card=<id>]` opens it offline (once).
 
-use super::guild_card;
+use super::guild_card::{self, count, thousands};
 use super::icons::Icon;
 use super::messages::{Btn, Pal, button, focus_ring, vector_icon};
 use super::{UiCx, dialog, one_line, semibold};
@@ -172,23 +172,6 @@ fn splash_url(l: &DiscoverListing) -> Option<String> {
     cdn::discovery_splash_url(l.id, l.splash.as_deref()?, 600)
 }
 
-/// 1284 -> "1,284".
-fn thousands(n: u32) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
-fn members(n: u32) -> String {
-    format!("{} {}", thousands(n), if n == 1 { "member" } else { "members" })
-}
-
 /// Cards per row for a window `width` wide.
 fn columns(width: f32) -> usize {
     (((width + GAP) / (CARD_MIN_W + GAP)).floor() as usize).clamp(1, 3)
@@ -267,7 +250,7 @@ fn browse(ui: &mut egui::Ui, cx: &mut UiCx<'_>, st: &mut Discover) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(heading).font(semibold(pal.heading())).color(pal.text));
         if st.total > 0 {
-            ui.label(RichText::new(format!("{} {}", thousands(st.total), if st.total == 1 { "server" } else { "servers" })).size(pal.meta()).color(pal.muted));
+            ui.label(RichText::new(count(st.total, "server", "servers")).size(pal.meta()).color(pal.muted));
         }
     });
     if let Some(e) = st.error.clone() {
@@ -347,7 +330,7 @@ fn mark(l: &DiscoverListing) -> Option<(Icon, &'static str)> {
 fn counts(ui: &mut egui::Ui, pal: &Pal, theme: &crate::theme::Theme, at: egui::Pos2, l: &DiscoverListing, max_w: f32) {
     let online = super::presence_color(crate::model::Presence::Online, &theme.colors);
     let mut x = at.x;
-    for (dot, text) in [(online, format!("{} online", thousands(l.online))), (pal.muted, members(l.members))] {
+    for (dot, text) in [(online, format!("{} online", thousands(l.online))), (pal.muted, count(l.members, "member", "members"))] {
         if text.starts_with("0 online") {
             continue;
         }
@@ -363,7 +346,7 @@ fn counts(ui: &mut egui::Ui, pal: &Pal, theme: &crate::theme::Theme, at: egui::P
 /// the counts. True when clicked.
 fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, l: &DiscoverListing, w: f32) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(w, CARD_H), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}, {}", l.name, members(l.members))));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}, {}", l.name, count(l.members, "member", "members"))));
     if !ui.is_rect_visible(rect) {
         return resp.clicked();
     }
@@ -613,14 +596,6 @@ mod tests {
         assert_eq!(columns(600.0), 2);
         assert_eq!(columns(200.0), 1);
         assert_eq!(columns(5000.0), 3);
-    }
-
-    #[test]
-    fn counts_read_with_thousands() {
-        assert_eq!(thousands(1_284), "1,284");
-        assert_eq!(thousands(7), "7");
-        assert_eq!(members(1), "1 member");
-        assert_eq!(members(12_000), "12,000 members");
     }
 
     #[test]
