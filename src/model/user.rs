@@ -21,6 +21,10 @@ pub struct User {
     /// 2FA on (only sent for me): needed for moderation in guilds with `mfa_level` 1.
     #[serde(deserialize_with = "null_default", skip_serializing_if = "std::ops::Not::not")]
     pub mfa_enabled: bool,
+    /// Email verified (only sent for me; None when the payload has no such field, then nothing
+    /// is gated on it). Personal data: never written to the cache.
+    #[serde(skip_serializing)]
+    pub verified: Option<bool>,
     /// Only sent for me (READY, USER_UPDATE): My Account's masked Email / Phone rows. Personal
     /// data: never written to the cache. Boxed: every cached user carries the slots.
     #[serde(skip_serializing)]
@@ -180,6 +184,9 @@ pub struct Member {
     pub avatar: Option<String>,
     #[serde(deserialize_with = "null_default")]
     pub roles: Vec<Id>,
+    /// ISO-8601 time the member joined the server (the verification gate's 10 minutes).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub joined_at: Option<String>,
     /// ISO-8601 end of a timeout; a past time means the timeout has expired.
     pub communication_disabled_until: Option<String>,
     /// ISO-8601 start of this member's boost of the server (the booster gem), when they boost it.

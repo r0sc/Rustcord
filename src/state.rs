@@ -1627,7 +1627,7 @@ fn merge_guild(old: &mut Guild, new: Guild) {
     (old.default_message_notifications, old.premium_tier) = (new.default_message_notifications, new.premium_tier);
     old.features = new.features;
     (old.premium_subscription_count, old.premium_progress_bar_enabled) = (new.premium_subscription_count, new.premium_progress_bar_enabled);
-    (old.mfa_level, old.nsfw_level, old.rules_channel_id) = (new.mfa_level, new.nsfw_level, new.rules_channel_id);
+    (old.mfa_level, old.nsfw_level, old.rules_channel_id, old.verification_level) = (new.mfa_level, new.nsfw_level, new.rules_channel_id, new.verification_level);
     crate::model::forget_banner(old.id);
     (old.banner, old.unavailable) = (new.banner, false);
 }

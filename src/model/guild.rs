@@ -132,6 +132,9 @@ pub struct Guild {
     /// 1 = moderation needs 2FA (`AppState::guild_permissions` drops the elevated bits).
     #[serde(deserialize_with = "null_default")]
     pub mfa_level: u8,
+    /// 0 none, 1 low (verified email) to 4 highest (verified phone): `model::gate`.
+    #[serde(deserialize_with = "null_default")]
+    pub verification_level: u8,
     /// The community's rules channel (its icon is `Icon::Rules`).
     pub rules_channel_id: Option<Id>,
     /// 0 default, 1 explicit, 2 safe, 3 age-restricted (`Guild::age_restricted`).

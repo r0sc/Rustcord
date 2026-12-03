@@ -10,6 +10,7 @@
 //! OWNERSHIP: settings engineer (docs/ACCOUNT_SERVER_DESIGN.md).
 
 mod contact;
+mod verify;
 pub use contact::{clean_phone, email_ok};
 
 use super::{ApiClient, ApiError, settings_proto};

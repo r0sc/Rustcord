@@ -13,6 +13,7 @@ use std::fmt;
 
 mod channel;
 mod event;
+mod gate;
 mod guild;
 mod message;
 mod modal;
@@ -24,6 +25,7 @@ mod user;
 
 pub use channel::*;
 pub use event::*;
+pub use gate::{Need, need as verification_need};
 pub use guild::*;
 pub use message::*;
 pub use modal::*;

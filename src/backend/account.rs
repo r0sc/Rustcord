@@ -70,6 +70,8 @@ pub enum AccountCommand {
     /// Email: the code to the current inbox, then the new address with that code (one request
     /// each; 2FA and password checks go through the settings prompt; sequence unverified).
     RequestEmailCode,
+    /// The composer banner's Resend email: the verification mail again (`POST /auth/verify/resend`).
+    ResendVerification,
     ChangeEmail { email: String, code: Secret },
     /// Phone: the SMS code, the number with its code, and removing it.
     RequestPhoneCode { phone: String },
@@ -342,6 +344,7 @@ pub enum OpKind {
     UpdateAccentColor,
     UpdateUsername,
     RequestEmailCode,
+    ResendVerification,
     ChangeEmail,
     RequestPhoneCode,
     SetPhone,
@@ -459,6 +462,7 @@ impl AccountCommand {
             C::UpdateAccentColor { .. } => (OpKind::UpdateAccentColor, None),
             C::UpdateUsername { .. } => (OpKind::UpdateUsername, None),
             C::RequestEmailCode => (OpKind::RequestEmailCode, None),
+            C::ResendVerification => (OpKind::ResendVerification, None),
             C::ChangeEmail { .. } => (OpKind::ChangeEmail, None),
             C::RequestPhoneCode { .. } => (OpKind::RequestPhoneCode, None),
             C::SetPhone { .. } => (OpKind::SetPhone, None),
@@ -562,6 +566,7 @@ impl AccountCommand {
             C::UpdateUsername { username, password } => C::UpdateUsername { username: username.clone(), password: password.clone() },
             C::ChangePassword { password, new_password } => C::ChangePassword { password: password.clone(), new_password: new_password.clone() },
             C::RequestEmailCode => C::RequestEmailCode,
+            C::ResendVerification => C::ResendVerification,
             C::ChangeEmail { email, code } => C::ChangeEmail { email: email.clone(), code: code.clone() },
             C::RequestPhoneCode { phone } => C::RequestPhoneCode { phone: phone.clone() },
             C::SetPhone { phone, code } => C::SetPhone { phone: phone.clone(), code: code.clone() },
@@ -843,6 +848,7 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
             rest(session, sink, move |api| async move { api.update_cosmetics(&patch).await }, done(op, "Could not update your profile"));
         }
         C::RequestEmailCode => rest(session, sink, move |api| async move { api.request_email_code().await }, done(op, "Could not send the code")),
+        C::ResendVerification => rest(session, sink, move |api| async move { api.resend_verification().await }, done(op, "Could not send the email")),
         C::ChangeEmail { email, code } => rest(session, sink, move |api| async move { api.change_email(&email, &code).await }, done(op, "Could not change your email")),
         C::RequestPhoneCode { phone } => rest(session, sink, move |api| async move { api.request_phone_code(&phone).await }, done(op, "Could not send the code")),
         C::SetPhone { phone, code } => rest(session, sink, move |api| async move { api.set_phone(&phone, &code).await }, done(op, "Could not save your phone number")),

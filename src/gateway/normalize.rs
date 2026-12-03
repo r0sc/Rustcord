@@ -54,6 +54,7 @@ struct MemberWire {
     avatar: Option<String>,
     #[serde(deserialize_with = "null_default")]
     roles: Vec<Id>,
+    joined_at: Option<String>,
     presence: Option<PresenceWire>,
     communication_disabled_until: Option<String>,
     premium_since: Option<String>,
@@ -76,6 +77,7 @@ impl MemberWire {
             nick: self.nick,
             avatar: self.avatar,
             roles: self.roles,
+            joined_at: self.joined_at,
             communication_disabled_until: self.communication_disabled_until,
             premium_since: self.premium_since,
             flags: self.flags,
@@ -300,6 +302,8 @@ struct GuildWire {
     #[serde(deserialize_with = "null_default")]
     mfa_level: u8,
     #[serde(deserialize_with = "null_default")]
+    verification_level: u8,
+    #[serde(deserialize_with = "null_default")]
     nsfw_level: u8,
     rules_channel_id: Option<Id>,
     #[serde(deserialize_with = "null_default")]
@@ -368,6 +372,7 @@ impl GuildWire {
             premium_subscription_count: self.premium_subscription_count,
             premium_progress_bar_enabled: self.premium_progress_bar_enabled,
             mfa_level: self.mfa_level,
+            verification_level: self.verification_level,
             nsfw_level: self.nsfw_level,
             rules_channel_id: self.rules_channel_id,
             voice_states: self.voice_states,
@@ -384,6 +389,7 @@ impl GuildWire {
             g.premium_tier = p.premium_tier;
             g.features = p.features;
             g.mfa_level = p.mfa_level;
+            g.verification_level = p.verification_level;
             g.nsfw_level = p.nsfw_level;
             g.rules_channel_id = p.rules_channel_id;
             g.premium_progress_bar_enabled = p.premium_progress_bar_enabled;
@@ -1051,7 +1057,7 @@ mod tests {
         let r = ready_of(
             r#"{"t":"READY","s":1,"op":0,"d":{"user":{"id":"1","username":"me"},"session_id":"s2",
             "guilds":[{"id":"10","data_mode":"full",
-              "properties":{"id":"10","name":"Nested","owner_id":"1","icon":"abc","default_message_notifications":1,"premium_tier":2,"mfa_level":1,"nsfw_level":3,"rules_channel_id":"100","premium_progress_bar_enabled":true},
+              "properties":{"id":"10","name":"Nested","owner_id":"1","icon":"abc","default_message_notifications":1,"premium_tier":2,"mfa_level":1,"verification_level":3,"nsfw_level":3,"rules_channel_id":"100","premium_progress_bar_enabled":true},
               "channels":[{"id":"100","type":0}],"roles":[],"emojis":[{"id":"9","name":"e"}],
               "members":[{"user":{"id":"3","username":"x"},"roles":[]},{"user":{"id":"1","username":"me"},"roles":["7"]}]}],
             "private_channels":[
@@ -1064,7 +1070,7 @@ mod tests {
         let d = r.data;
         let g = &d.guilds[0];
         assert_eq!((g.id, g.name.as_str(), g.owner_id, g.icon.as_deref()), (Id(10), "Nested", Id(1), Some("abc")));
-        assert_eq!((g.default_message_notifications, g.premium_tier, g.mfa_level), (1, 2, 1));
+        assert_eq!((g.default_message_notifications, g.premium_tier, g.mfa_level, g.verification_level), (1, 2, 1, 3));
         assert!(g.nsfw_level == 3 && g.age_restricted(), "nested properties carry nsfw_level too");
         assert_eq!(g.rules_channel_id, Some(Id(100)));
         assert!(g.premium_progress_bar_enabled, "the boost bar switch comes from properties");

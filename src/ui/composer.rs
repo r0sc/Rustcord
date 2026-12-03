@@ -46,6 +46,7 @@ pub(super) mod keys;
 pub(in crate::ui) use keys::chat_keys;
 pub(super) mod commands;
 mod builtin;
+mod gate;
 mod handoff;
 mod launcher;
 mod options;
@@ -166,6 +167,11 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
     let edge = if pal.tk.mode == crate::theme::Mode::HighContrast { Stroke::new(1.0, pal.tk.rule) } else { Stroke::NONE };
     let card = Frame::new().fill(pal.surface).stroke(edge).corner_radius(r);
     let input_margin = Margin { left: 16, right: 12, top: 17, bottom: 17 };
+    // A server's verification level (composer/gate.rs): what is still needed, and the email banner.
+    let gate = gate::blocker(cx, ch, unix_ms());
+    if !panel && cx.state.can_send(ch) {
+        gate::banner(ui, cx, &pal, gate);
+    }
     if !cx.state.can_send(ch) {
         if !panel {
             pickers::close_if_open(&ctx, cx);
@@ -179,6 +185,14 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
                     .on_hover_text("You don't have permission to send messages in this channel.");
             });
         }
+        typing_line(ui, cx, &pal, ch, 0);
+        return;
+    }
+    if let Some(need) = gate {
+        if !panel {
+            pickers::close_if_open(&ctx, cx);
+        }
+        gate::notice(ui, &pal, card.inner_margin(input_margin), need);
         typing_line(ui, cx, &pal, ch, 0);
         return;
     }
