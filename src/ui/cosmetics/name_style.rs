@@ -159,7 +159,9 @@ fn spread(cols: &[Color32]) -> ([(f32, Color32); 5], usize) {
     (out, cols.len())
 }
 
-/// The moving parts of an effect (0 / the resting value when it stands still).
+// ---- Motion (css72.css, keyframes.txt) ---------------------------------------------------------
+
+/// The moving parts of an effect (the resting values when it stands still).
 #[derive(Clone, Copy)]
 struct Phase {
     toon: f32,
@@ -170,8 +172,89 @@ struct Phase {
     scroll: f32,
 }
 
-const STILL: Phase = Phase { toon: 0.0, main_dy: 0.0, shadow_dy: 0.08, pop_bg: 0.0, neon_mix: 0.0, scroll: 0.0 };
+/// `(seconds since it started moving, looped)` of a name that moves; None: it stands still.
+type Clock = Option<(f32, bool)>;
 
+const EASE: [f32; 4] = [0.44, 0.29, 0.48, 1.0];
+const NEON_EASE: [f32; 4] = [0.24, 0.31, 0.36, 0.93];
+const PERIOD: f32 = 4.0;
+
+/// Where in a run (0..=1) a name is `delay` s after the start: looped it wraps, else it ends at 1.
+fn progress(clock: Clock, period: f32, delay: f32) -> f32 {
+    let Some((t, looped)) = clock else { return 0.0 };
+    let x = ((t - delay) / period).max(0.0);
+    if looped { x.fract() } else { x.min(1.0) }
+}
+
+/// CSS `cubic-bezier(x1, y1, x2, y2)` at time fraction `x`.
+fn bezier([x1, y1, x2, y2]: [f32; 4], x: f32) -> f32 {
+    let at = |t: f32, a: f32, b: f32| 3.0 * (1.0 - t) * (1.0 - t) * t * a + 3.0 * (1.0 - t) * t * t * b + t * t * t;
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..24 {
+        let mid = (lo + hi) / 2.0;
+        if at(mid, x1, x2) < x { lo = mid } else { hi = mid }
+    }
+    at((lo + hi) / 2.0, y1, y2)
+}
+
+/// CSS keyframes at `u`: the timing function eases each segment.
+fn keys(u: f32, frames: &[(f32, f32)], ease: [f32; 4]) -> f32 {
+    for w in frames.windows(2) {
+        if u <= w[1].0 {
+            let local = if w[1].0 > w[0].0 { ((u - w[0].0) / (w[1].0 - w[0].0)).clamp(0.0, 1.0) } else { 1.0 };
+            return w[0].1 + (w[1].1 - w[0].1) * bezier(ease, local);
+        }
+    }
+    frames.last().map_or(0.0, |f| f.1)
+}
+
+fn phase(clock: Clock) -> Phase {
+    let u = progress(clock, PERIOD, 0.0);
+    Phase {
+        toon: keys(u, &[(0.0, 0.0), (0.05, 0.0), (0.55, 1.0), (1.0, 1.0)], EASE),
+        main_dy: keys(u, &[(0.0, 0.0), (0.18, -0.05), (0.35, 0.08), (0.5, 0.0), (1.0, 0.0)], EASE),
+        shadow_dy: keys(u, &[(0.0, 0.08), (0.18, 0.13), (0.35, 0.0), (0.5, 0.08), (1.0, 0.08)], EASE),
+        pop_bg: keys(u, &[(0.0, 0.0), (0.5, 1.0), (1.0, 1.0)], EASE),
+        neon_mix: keys(u, &[(0.0, 0.0), (0.15, 0.0), (0.16, 1.0), (0.18, 0.0), (0.20, 0.0), (0.22, 1.0), (0.23, 0.0), (0.25, 0.0), (0.28, 1.0), (0.5, 0.0), (1.0, 0.0)], NEON_EASE),
+        scroll: progress(clock, 2.0, 0.0),
+    }
+}
+
+/// Gummy letter `i`'s squash and stretch (each letter 50 ms after the one before).
+fn squish(clock: Clock, i: usize) -> Vec2 {
+    let u = progress(clock, PERIOD, 0.05 * i as f32);
+    let x = [(0.0, 1.0), (0.07, 1.28), (0.14, 0.82), (0.21, 1.1), (0.28, 0.96), (0.35, 1.0), (1.0, 1.0)];
+    let y = [(0.0, 1.0), (0.07, 0.72), (0.14, 1.18), (0.21, 0.9), (0.28, 1.04), (0.35, 1.0), (1.0, 1.0)];
+    vec2(keys(u, &x, EASE), keys(u, &y, EASE))
+}
+
+/// Once / Loop only move when motion is allowed (not reduced, animations not Never).
+fn shown(fx: NameFx, moves: bool) -> NameFx {
+    if moves || matches!(fx, NameFx::Plain | NameFx::Still) { fx } else { NameFx::Still }
+}
+
+/// Seconds until the effect's look changes again: 0 while it moves, None when it never will.
+/// The effects move in a window of each run and hold the rest of it.
+fn wake(effect: u32, (t, looped): (f32, bool), letters: usize) -> Option<f32> {
+    let (period, from, to) = match effect {
+        4 => (PERIOD, 0.2, 2.2),
+        5 => (PERIOD, 0.0, 2.0),
+        3 => (PERIOD, 0.6, 2.0),
+        7 => (2.0, 0.0, 2.0),
+        8 => (PERIOD, 0.0, 1.4 + 0.05 * letters.saturating_sub(1) as f32),
+        _ => return None,
+    };
+    let c = if looped { t % period } else { t };
+    if c < from {
+        Some(from - c)
+    } else if c < to {
+        Some(0.0)
+    } else if looped {
+        Some(period - c + from)
+    } else {
+        None
+    }
+}
 // ---- Drawing -----------------------------------------------------------------------------------
 
 /// What a layer's glyph copies are filled with: one colour, or a function of the letter's
@@ -310,7 +393,26 @@ pub fn styled(ui: &egui::Ui, galley: Arc<Galley>, style: Option<&NameStyle>, fx:
     if n == 0 {
         return galley;
     }
-    let (cols, dark, ph) = (&cols[..n], ui.visuals().dark_mode, STILL);
+    let (cols, dark) = (&cols[..n], ui.visuals().dark_mode);
+    let moves = crate::ui::motion::secs(ui.ctx(), 1.0) > 0.0 && !crate::config::animations_never();
+    let fx = shown(fx, moves);
+    let letters = galley.job.text.chars().filter(|c| !c.is_whitespace()).count();
+    let clock: Clock = match fx {
+        NameFx::Once | NameFx::Loop if matches!(effect, 3 | 4 | 5 | 7 | 8) => {
+            // The run restarts whenever a pass did not draw the name moving: hover start, appearing, selecting.
+            // shortcut: two moving names with the same text, effect and layer share one clock; key it by place when that shows.
+            let t = super::shown_for(ui.ctx(), ("rc_name_fx", ui.layer_id(), galley.job.text.as_str(), effect)) as f32;
+            let clock = (t, fx == NameFx::Loop);
+            match wake(effect, clock, letters) {
+                Some(0.0) => ui.ctx().request_repaint(),
+                Some(secs) => ui.ctx().request_repaint_after(std::time::Duration::from_secs_f32(secs)),
+                None => {}
+            }
+            Some(clock)
+        }
+        _ => None,
+    };
+    let ph = phase(clock);
     let Shades { main, light1, light2, dark2, toon_stroke, neon_stroke } = shades(cols[0]);
     let s = galley.job.sections.first().map_or(14.0, |x| x.format.font_id.size);
     let (w, h) = (galley.rect.width().max(1.0), galley.rect.height().max(1.0));
@@ -335,7 +437,8 @@ pub fn styled(ui: &egui::Ui, galley: Arc<Galley>, style: Option<&NameStyle>, fx:
         }
         8 => {
             let fill = |i: usize, _: Pos2| cols[i % n];
-            restyle(&galley, &[layer(&own, Paint::At(&fill))])
+            let squash = |i: usize| squish(clock, i);
+            restyle(&galley, &[Layer { scale: clock.map(|_| &squash as &dyn Fn(usize) -> Vec2), ..layer(&own, Paint::At(&fill)) }])
         }
         4 => {
             let (o, k) = outline((1.6 + 0.04 * s) / 2.0, Vec2::ZERO);
@@ -371,6 +474,38 @@ pub fn styled(ui: &egui::Ui, galley: Arc<Galley>, style: Option<&NameStyle>, fx:
 #[cfg(test)]
 mod tests {
     use super::super::{contrast, luminance};
+
+    #[test]
+    fn easing_and_keyframes() {
+        assert!((bezier(EASE, 0.5) - 0.657).abs() < 0.01 && (bezier(NEON_EASE, 0.5) - 0.769).abs() < 0.01);
+        assert!(bezier(EASE, 0.0).abs() < 1e-3 && (bezier(EASE, 1.0) - 1.0).abs() < 1e-3);
+        let toon = |t: f32, looped| phase(Some((t, looped))).toon;
+        assert_eq!((toon(0.1, false), toon(0.2, false), toon(2.2, false), toon(4.1, true), toon(9.0, false)), (0.0, 0.0, 1.0, 0.0, 1.0));
+        assert!((toon(1.2, false) - 0.657).abs() < 0.01);
+        assert_eq!(phase(Some((0.64, false))).neon_mix, 1.0);
+        assert_eq!(phase(Some((2.0, false))).neon_mix, 0.0);
+        assert!((phase(Some((1.0, true))).scroll - 0.5).abs() < 1e-6);
+        let g = |t: f32| squish(Some((t, false)), 2);
+        assert!((g(0.38) - vec2(1.28, 0.72)).length() < 1e-3 && g(0.1) == vec2(1.0, 1.0));
+        let still = phase(None);
+        assert!([still.toon, still.main_dy, still.pop_bg, still.neon_mix, still.scroll].iter().all(|v| v.abs() < 1e-6) && (still.shadow_dy - 0.08).abs() < 1e-6);
+    }
+
+    #[test]
+    fn names_ask_for_frames_only_while_they_move() {
+        assert_eq!(wake(4, (1.0, true), 5), Some(0.0));
+        assert!((wake(4, (3.0, true), 5).unwrap() - 1.2).abs() < 1e-5);
+        assert_eq!(wake(4, (4.5, false), 5), None);
+        assert_eq!(wake(7, (13.7, true), 5), Some(0.0));
+        assert_eq!(wake(2, (1.0, true), 5), None);
+        assert!((wake(4, (0.1, false), 5).unwrap() - 0.1).abs() < 1e-5);
+    }
+
+    #[test]
+    fn reduced_motion_keeps_names_still() {
+        assert_eq!((shown(NameFx::Loop, false), shown(NameFx::Once, false), shown(NameFx::Plain, false), shown(NameFx::Loop, true)), (NameFx::Still, NameFx::Still, NameFx::Plain, NameFx::Loop));
+    }
+
     use super::*;
 
     /// Within one channel step: chroma.js rounds a little differently.

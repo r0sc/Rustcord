@@ -516,10 +516,16 @@ pub fn role_colors() -> bool {
     ROLE_COLORS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Accessibility switches read deep in renderers (`Settings::publish`): role colours as a dot (then `role_colors()` is false: names stay plain), other people's profile themes and display name styles.
+/// Accessibility switches read deep in renderers (`Settings::publish`): role colours as a dot (then `role_colors()` is false: names stay plain), other people's profile themes and display name styles, and animations Never.
 static ROLE_DOT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static OTHERS_THEMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 static OTHERS_STYLES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// Animations set to Never (`animate_others`): display-name effects stand still too.
+static ANIMATE_NEVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn animations_never() -> bool {
+    ANIMATE_NEVER.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 pub fn role_dot() -> bool {
     ROLE_DOT.load(std::sync::atomic::Ordering::Relaxed)
@@ -724,6 +730,7 @@ impl Settings {
         ROLE_DOT.store(self.role_colors && self.role_color_dot, std::sync::atomic::Ordering::Relaxed);
         OTHERS_THEMES.store(self.show_others_themes, std::sync::atomic::Ordering::Relaxed);
         OTHERS_STYLES.store(self.show_others_name_styles, std::sync::atomic::Ordering::Relaxed);
+        ANIMATE_NEVER.store(self.animate_others == AnimateMode::Never, std::sync::atomic::Ordering::Relaxed);
         crate::theme::set_saturation(self.saturation);
         crate::theme::set_dark_sidebar_default(self.dark_sidebar);
         crate::theme::set_density(self.density);
