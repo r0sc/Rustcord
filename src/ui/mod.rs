@@ -1114,7 +1114,7 @@ impl eframe::App for RustcordApp {
         }
         images::mem_hooks(ctx, &mut self.state, &mut self.images);
         // Videos shown in the last pass stay decoded, the rest are hidden (also while minimized).
-        call::sync(&mut self.view, &mut self.state, &self.backend.cmd, &self.backend.video);
+        call::sync(ctx, &mut self.view, &mut self.state, &self.backend.cmd, &self.backend.video);
         dm_call::logic(&mut self.state, &self.backend.cmd, &self.settings.camera);
         self.sound_cues();
         crate::notify::sync_badge(&self.state, &self.settings);
@@ -1474,7 +1474,7 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
         // The open channel is my call: the stage (call.rs), with its chat column (`right`). A DM
         // call stays above the DM's chat (dm_call.rs).
         cx.view.tabs_ui.split_focus = false; // a split is not on screen here
-        call::show(ui, cx, right);
+        call::main_view(ui, cx, right);
     } else {
         let thread = cx.view.thread_panel;
         let searching = search::is_open(cx.state);

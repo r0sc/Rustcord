@@ -96,7 +96,7 @@ fn clamp(pos: Pos2, window: Rect) -> Pos2 {
 pub(in crate::ui) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let Some(ch) = cx.state.voice.channel_id else { return };
     let ui_state = &cx.view.call_ui;
-    let Some(key) = ui_state.pip.key.clone().filter(|_| !ui_state.pip.closed && !super::is_open(cx.state) && ui_state.frames.is_some()) else { return };
+    let Some(key) = ui_state.pip.key.clone().filter(|_| !ui_state.pip.closed && !super::is_open(cx.state) && !ui_state.popout.on && ui_state.frames.is_some()) else { return };
     let window = ctx.content_rect();
     let pip = &mut cx.view.call_ui.pip;
     // While held, the picture follows the pointer this very pass.

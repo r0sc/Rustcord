@@ -288,6 +288,8 @@ pub struct Settings {
     pub verified_codes: Vec<crate::voice::dave::Verified>,
     /// Call view > More options > Show new message previews: a message in the call's channel pops up in the corner while its chat is closed.
     pub call_message_previews: bool,
+    /// Call view > Pop out: where the call's own window was and whether it stays on top (this device).
+    pub call_window: CallWindow,
     /// My Account > Call encryption: a long-term key for call verification codes (crate::voice::dave); its private half is only in the OS credential store. Off by default.
     pub call_device_key: bool,
     /// Appearance > Dark sidebar: the built-in light theme keeps the server bar, channel list and user panel dark (a theme file has its own `[dark_sidebar]`).
@@ -473,6 +475,15 @@ pub enum Show {
     Never,
 }
 
+/// The call's own window (Pop out): Stay on top, and its last outer position and inner size in points
+/// (x, y, width, height; None = Rustcord picks a spot). Full screen is never remembered.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CallWindow {
+    pub on_top: bool,
+    pub rect: Option<[f32; 4]>,
+}
+
 /// `Settings::role_colors` for renderers that get no `Settings` (`Settings::publish`).
 static ROLE_COLORS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
@@ -585,6 +596,7 @@ impl Default for Settings {
             user_audio: Vec::new(),
             verified_codes: Vec::new(),
             call_message_previews: true,
+            call_window: CallWindow::default(),
             call_device_key: false,
             dark_sidebar: false,
             follow_os_contrast: true,

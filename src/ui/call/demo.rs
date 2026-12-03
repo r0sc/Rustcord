@@ -27,6 +27,11 @@ pub(in crate::ui) fn demo_wants(flag: &str) -> bool {
     flags().split(',').any(|x| x.trim() == flag)
 }
 
+/// `popout-embedded`: the pop-out window is drawn inside the root window.
+pub(super) fn wants_embedded() -> bool {
+    demo_wants("popout-embedded")
+}
+
 /// `RUSTCORD_CALL_DEMO`, read once; empty unless `RUSTCORD_OFFLINE` is set too.
 fn flags() -> &'static str {
     static FLAGS: OnceLock<String> = OnceLock::new();
@@ -153,6 +158,8 @@ pub(in crate::ui) fn demo(cx: &mut UiCx<'_>) {
             // The small video: the third person's stream is kept, as if the call view had shown it (with `video`).
             "pip" => cx.view.call_ui.pip.demo(VideoKey::Stream(stream_key(guild_id, ch, others.get(2).copied().unwrap_or(me)))),
             "chat" => cx.view.call_ui.chat = true,
+            // The call in its own window (`popout.rs`); `popout-embedded` draws that window inside the root so a screenshot shows it.
+            "popout" | "popout-embedded" => cx.view.call_ui.popout.on = true,
             "verify" => crate::voice::dave::demo_peers(me, &others),
             // The "Always preview video" dialog with a synthetic picture (no camera is opened).
             "camtest" => demo_frame(&frames, VideoKey::User(me), (1280, 720), false),

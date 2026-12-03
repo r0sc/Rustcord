@@ -17,6 +17,7 @@
 pub(in crate::ui) mod menus;
 mod demo;
 mod pip;
+mod popout;
 mod preview;
 mod previews;
 pub(in crate::ui) mod activity;
@@ -28,7 +29,7 @@ use tile::{arrives, tile};
 pub(in crate::ui) mod stage_page;
 pub(in crate::ui) mod soundboard;
 pub(in crate::ui) use demo::{demo, demo_wants};
-pub(in crate::ui) use pip::show as pip_view;
+pub(in crate::ui) use popout::main_view;
 use demo::demo_speak;
 
 use super::dm_call::PULSE_S;
@@ -132,6 +133,8 @@ pub struct CallUi {
     silence: crate::state::voice::SilenceWatch,
     /// The small video kept when the call view is left (`pip.rs`).
     pip: pip::Pip,
+    /// The call in its own window (`popout.rs`).
+    popout: popout::PopOut,
 }
 
 /// The connected (or joining) voice channel is the open channel: `main_layout` shows the call.
@@ -166,11 +169,17 @@ fn video(cmd: VideoCommand) -> Command {
     Command::Video(cmd)
 }
 
+/// Drawn every pass from `main_layout`: the pop-out window while the call is popped out, and the small video.
+pub(in crate::ui) fn pip_view(ctx: &egui::Context, cx: &mut UiCx<'_>) {
+    popout::window(ctx, cx);
+    pip::show(ctx, cx);
+}
+
 /// Once per frame from `App::logic`, before anything is drawn: the videos painted in the last
 /// pass stay visible, every other one is hidden (`SetVideoVisible` on each change, the texture
 /// dropped). Nothing is painted while minimized, so everything is hidden then. Watched streams
 /// end when I leave the call view; their list is forgotten with the call.
-pub fn sync(view: &mut ViewState, state: &mut AppState, cmd: &CommandSender, frames: &Arc<VideoFrames>) {
+pub fn sync(ctx: &egui::Context, view: &mut ViewState, state: &mut AppState, cmd: &CommandSender, frames: &Arc<VideoFrames>) {
     // The mic test and the camera preview run only while the page or dialog that shows them does: the
     // microphone plays out loud and the camera light is on.
     let voice_page = view.settings_open && view.settings_page == super::user_settings::Page::VoiceVideo;
@@ -189,11 +198,13 @@ pub fn sync(view: &mut ViewState, state: &mut AppState, cmd: &CommandSender, fra
     crate::voice::video::set_camera_quality(quality);
     let here = state.voice.channel_id.filter(|_| state.voice.connected);
     crate::voice::audio::set_input_permissions(here.is_none_or(|c| state.can_use_vad(c)), here.is_none_or(|c| state.can_speak(c)) && !in_audience(state));
+    popout::keep_painting(ctx, view.call_ui.popout.on);
     let ui = &mut view.call_ui;
     ui.frames.get_or_insert_with(|| frames.clone());
     let mut want = std::mem::take(&mut ui.want);
     let remote = &state.voice.video.remote;
-    ui.pip.track(is_open(state), state.voice.channel_id.is_some(), &want, state.me.as_ref().map(|u| u.id), |k| remote.contains_key(k));
+    let open = is_open(state) || ui.popout.on;
+    ui.pip.track(open, state.voice.channel_id.is_some(), &want, state.me.as_ref().map(|u| u.id), |k| remote.contains_key(k));
     // The overlay only keeps decoded what the call view already shows: never a new subscription, never a camera I switched off.
     let off = |k: &VideoKey| matches!(k, VideoKey::User(u) if ui.video_off.contains(u));
     want.extend(OVERLAY_VIDEOS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|k| ui.visible.contains(k) && !off(k)).cloned());
@@ -225,7 +236,7 @@ pub fn sync(view: &mut ViewState, state: &mut AppState, cmd: &CommandSender, fra
             ui.stage = Default::default();
         }
         // The small video keeps its stream; every other watch ends.
-        Some(_) if !is_open(state) => {
+        Some(_) if !open => {
             let keep = ui.pip.stream().map(str::to_owned);
             for (stream_key, _) in ui.watching.extract_if(|k, _| keep.as_deref() != Some(k.as_str())) {
                 cmd.send(video(VideoCommand::StopWatching { stream_key }));
@@ -482,7 +493,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, chat_w: f32) {
         .show_separator_line(false)
         .frame(egui::Frame::new().fill(STAGE))
         .show(ui, |ui| header(ui, cx, ch));
-    let chat = cx.view.call_ui.chat;
+    let chat = cx.view.call_ui.chat && !cx.view.call_ui.popout.inside;
     let now = ui.ctx().input(|i| i.time);
     demo::demo_previews(ui.ctx(), cx, ch);
     previews::sync(cx, ch, now, cx.settings.call_message_previews && !chat);
@@ -510,6 +521,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, chat_w: f32) {
             }
         } else {
             stage(ui, cx, ch);
+            popout::self_preview(ui, cx, ui.max_rect());
             previews::show(ui, cx, ui.max_rect());
         }
     });
@@ -521,9 +533,13 @@ fn header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
     let (cy, size) = (rect.center().y, cx.theme.font.size);
     let icon = cx.state.channels.get(&ch).map_or((Icon::Voice, None), |c| icons::of(c, cx.state));
     icons::paint_channel(ui.painter(), icon, Rect::from_center_size(pos2(rect.left() + 26.0, cy), Vec2::splat(20.0)), FG_MUTED, STAGE);
+    let popped = cx.view.call_ui.popout.inside;
     let toggle = Rect::from_center_size(pos2(rect.right() - 32.0, cy), Vec2::splat(32.0));
+    // Right to left: the chat toggle (not in the call's own window, whose chat would be the open channel's), More options, the window buttons.
+    let more_at = if popped { toggle } else { toggle.translate(vec2(-36.0, 0.0)) };
+    let edge = more_at.left() - popout::buttons_w(popped);
     let left = rect.left() + 44.0;
-    let g = one_line(ui, cx.state.channel_name(ch), bold(size + 1.5), FG, (toggle.left() - 64.0 - left).max(80.0));
+    let g = one_line(ui, cx.state.channel_name(ch), bold(size + 1.5), FG, (edge - 28.0 - left).max(80.0));
     let x = left + g.size().x + 12.0;
     ui.painter().galley(pos2(left, cy - g.size().y / 2.0), g, FG);
     let mut x = x;
@@ -533,12 +549,13 @@ fn header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
         ui.interact(pill, ui.make_persistent_id("call_live"), Sense::hover()).on_hover_text("You are sharing your screen");
         x += w + 8.0;
     }
-    let x = status::chip(ui, cx, ch, x, cy, toggle.left() - 44.0);
-    activity::chip(ui, cx, ch, x, cy, toggle.left() - 44.0);
-    let more = stage_button(ui, toggle.translate(vec2(-36.0, 0.0)), "call_more", Icon::More, "More options", false);
+    let x = status::chip(ui, cx, ch, x, cy, edge - 8.0);
+    activity::chip(ui, cx, ch, x, cy, edge - 8.0);
+    let more = stage_button(ui, more_at, "call_more", Icon::More, "More options", false);
     view_menu(cx, &more);
+    popout::buttons(ui, cx, more_at);
     let chat = cx.view.call_ui.chat;
-    if stage_button(ui, toggle, "call_chat_toggle", Icon::Message, if chat { "Hide chat" } else { "Show chat" }, chat).clicked() {
+    if !popped && stage_button(ui, toggle, "call_chat_toggle", Icon::Message, if chat { "Hide chat" } else { "Show chat" }, chat).clicked() {
         cx.view.call_ui.chat = !chat;
     }
 }
@@ -1052,13 +1069,13 @@ mod tests {
         let p = egui::Painter::new(ctx, egui::LayerId::background(), Rect::EVERYTHING);
         let r = Rect::from_min_size(pos2(0.0, 0.0), vec2(16.0, 9.0));
         let key = VideoKey::User(Id(5));
-        sync(&mut view, &mut state, &cmd, &frames);
+        sync(&egui::Context::default(), &mut view, &mut state, &cmd, &frames);
         // Painted: asked for. Not painted the next pass (the tile shows the avatar): asked to stop.
         paint_video(&p, &mut view.call_ui, &key, r, false);
-        sync(&mut view, &mut state, &cmd, &frames);
+        sync(&egui::Context::default(), &mut view, &mut state, &cmd, &frames);
         assert!(matches!(rx.try_recv(), Ok(Command::Video(VideoCommand::SetVideoVisible { visible: true, .. }))));
         view.call_ui.video_off.insert(Id(5));
-        sync(&mut view, &mut state, &cmd, &frames);
+        sync(&egui::Context::default(), &mut view, &mut state, &cmd, &frames);
         assert!(matches!(rx.try_recv(), Ok(Command::Video(VideoCommand::SetVideoVisible { visible: false, .. }))));
         assert!(view.call_ui.video_off.is_empty(), "no call here: a finished call forgets it");
     }
@@ -1072,15 +1089,15 @@ mod tests {
         let (mut state, mut view) = (AppState::default(), ViewState::default());
         let key = VideoKey::User(Id(777));
         overlay_videos(vec![key.clone()]);
-        sync(&mut view, &mut state, &cmd, &frames);
+        sync(&egui::Context::default(), &mut view, &mut state, &cmd, &frames);
         assert!(rx.try_recv().is_err() && view.call_ui.visible.is_empty(), "announced but not shown: no request");
         // Shown by the call view: the overlay keeps it decoded after the view stops painting it...
         view.call_ui.visible.insert(key.clone());
-        sync(&mut view, &mut state, &cmd, &frames);
+        sync(&egui::Context::default(), &mut view, &mut state, &cmd, &frames);
         assert!(view.call_ui.visible.contains(&key));
         // ...but not one I switched off.
         view.call_ui.video_off.insert(Id(777));
-        sync(&mut view, &mut state, &cmd, &frames);
+        sync(&egui::Context::default(), &mut view, &mut state, &cmd, &frames);
         assert!(!view.call_ui.visible.contains(&key));
         overlay_videos(Vec::new());
     }
@@ -1096,7 +1113,7 @@ mod tests {
         let (t0, after) = (Instant::now(), SilenceWatch::AFTER);
         view.call_ui.silence.tick(t0, 0.5, Mic::Open, after);
         view.call_ui.silence.dismiss();
-        sync(&mut view, &mut state, &cmd, &frames);
+        sync(&egui::Context::default(), &mut view, &mut state, &cmd, &frames);
         assert!(view.call_ui.silence.tick(t0, 0.0, Mic::Open, after).is_some(), "a dead mic in the next call warns again");
     }
 
@@ -1204,7 +1221,7 @@ mod tests {
         let p = egui::Painter::new(ctx, egui::LayerId::background(), Rect::EVERYTHING);
         let r = Rect::from_min_size(pos2(0.0, 0.0), vec2(16.0, 9.0));
         assert!(!paint_video(&p, &mut view.call_ui, &VideoKey::User(Id(1)), r, false), "no registry before the first sync");
-        sync(&mut view, &mut state, &cmd, &frames);
+        sync(&egui::Context::default(), &mut view, &mut state, &cmd, &frames);
 
         let writer = frames.writer(VideoKey::User(Id(1))).unwrap();
         writer.write(4, 2, |px| px.fill(255));
@@ -1218,7 +1235,7 @@ mod tests {
         assert_eq!(view.call_ui.want.len(), 5, "4 remote + my preview");
         assert!(!view.call_ui.want.contains(&VideoKey::User(Id(5))));
 
-        sync(&mut view, &mut state, &cmd, &frames);
+        sync(&egui::Context::default(), &mut view, &mut state, &cmd, &frames);
         let shown = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Command>, on: bool| {
             std::iter::from_fn(|| rx.try_recv().ok()).filter(|c| matches!(c, Command::Video(VideoCommand::SetVideoVisible { visible, .. }) if *visible == on)).count()
         };
@@ -1228,9 +1245,9 @@ mod tests {
         writer.write(4, 2, |px| px.fill(128));
         paint_video(&p, &mut view.call_ui, &VideoKey::User(Id(1)), r, false);
         assert_eq!(generation(&view), 2);
-        sync(&mut view, &mut state, &cmd, &frames);
+        sync(&egui::Context::default(), &mut view, &mut state, &cmd, &frames);
         assert_eq!(shown(&mut rx, false), 4);
-        sync(&mut view, &mut state, &cmd, &frames);
+        sync(&egui::Context::default(), &mut view, &mut state, &cmd, &frames);
         assert_eq!(shown(&mut rx, false), 1);
         assert!(view.call_ui.visible.is_empty() && view.call_ui.textures.is_empty());
     }
@@ -1248,18 +1265,18 @@ mod tests {
         let asked = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Command>| {
             std::iter::from_fn(|| rx.try_recv().ok()).filter(|c| matches!(c, Command::Video(VideoCommand::SetVideoVisible { visible: true, .. }))).count()
         };
-        sync(&mut view, &mut state, &cmd, &frames);
+        sync(&egui::Context::default(), &mut view, &mut state, &cmd, &frames);
         paint_video(&p, &mut view.call_ui, &cam, r, false);
-        sync(&mut view, &mut state, &cmd, &frames);
+        sync(&egui::Context::default(), &mut view, &mut state, &cmd, &frames);
         assert_eq!(asked(&mut rx), 1);
         // Off and on again between two frames: still painted, so asked for once more.
         paint_video(&p, &mut view.call_ui, &cam, r, false);
         for ev in [VideoEvent::RemoteVideoEnded { key: cam.clone() }, VideoEvent::RemoteVideo { key: cam.clone(), width: 0, height: 0 }] {
             state.voice.video.apply(ev);
         }
-        sync(&mut view, &mut state, &cmd, &frames);
+        sync(&egui::Context::default(), &mut view, &mut state, &cmd, &frames);
         paint_video(&p, &mut view.call_ui, &cam, r, false);
-        sync(&mut view, &mut state, &cmd, &frames);
+        sync(&egui::Context::default(), &mut view, &mut state, &cmd, &frames);
         assert_eq!(asked(&mut rx), 1);
         assert!(state.voice.video.ended.is_empty());
 
@@ -1275,7 +1292,7 @@ mod tests {
         let old = Instant::now().checked_sub(CONNECT_TIMEOUT + std::time::Duration::from_secs(1));
         view.call_ui.watching = HashMap::from([(keys[0].clone(), old), (keys[1].clone(), old), (keys[2].clone(), Some(Instant::now()))]);
         state.voice.video.remote.insert(VideoKey::Stream(keys[1].clone()), (0, 0));
-        sync(&mut view, &mut state, &cmd, &frames);
+        sync(&egui::Context::default(), &mut view, &mut state, &cmd, &frames);
         assert_eq!(view.call_ui.watching.len(), 2);
         assert_eq!(view.call_ui.watching.get(&keys[1]), Some(&None), "connected");
         assert!(view.call_ui.watching.contains_key(&keys[2]));
@@ -1295,10 +1312,10 @@ mod tests {
         state.voice_states.entry(ch).or_default().insert(owner, vs);
         view.call_ui.watching.insert(key.clone(), Some(Instant::now()));
         let frames = Arc::new(VideoFrames::new(egui::Context::default()));
-        sync(&mut view, &mut state, &cmd, &frames);
+        sync(&egui::Context::default(), &mut view, &mut state, &cmd, &frames);
         assert!(view.call_ui.watching.contains_key(&key), "still streaming, still open");
         state.selected_channel = Some(Id(7));
-        sync(&mut view, &mut state, &cmd, &frames);
+        sync(&egui::Context::default(), &mut view, &mut state, &cmd, &frames);
         assert!(view.call_ui.watching.is_empty());
         assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|c| matches!(c, Command::Video(VideoCommand::StopWatching { stream_key }) if stream_key == key)));
     }
