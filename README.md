@@ -37,7 +37,7 @@ and macOS builds have had the least testing. Please report bugs as a
 > affiliated with Discord.
 
 <p align="center">
-  <img src="docs/screenshots/main.png" width="820" alt="Rustcord's main window in the Nightshade theme: the server bar, the Rust Workshop server's channels, the #general chat and the member list with rosc's custom status &quot;Rewriting it in Rust&quot;, a game and Spotify">
+  <img src="docs/screenshots/main.png" width="820" alt="Rustcord's main window in the Nightshade theme: the server bar, the Rust Workshop server's channels, the #general chat and the member list with activity cards for Alice, Bob and Cara and rosc's custom status &quot;Rewriting it in Rust&quot;">
 </p>
 
 <p align="center">
@@ -47,7 +47,7 @@ and macOS builds have had the least testing. Please report bugs as a
 <table>
   <tr>
     <td><img src="docs/screenshots/profile.png" alt="rosc's profile popout above the user panel, with a local-only banner, the custom status &quot;Rewriting it in Rust&quot;, a game activity and the status picker"></td>
-    <td><img src="docs/screenshots/plugins.png" alt="Settings → Plugins: the built-in Vencord-style plugins, 4 of 51 turned on"></td>
+    <td><img src="docs/screenshots/plugins.png" alt="Settings → Plugins: the built-in Vencord-style plugins, 4 of 53 turned on"></td>
   </tr>
   <tr>
     <td align="center">Profile popout with a local-only banner</td>
