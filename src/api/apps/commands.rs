@@ -125,7 +125,7 @@ impl CommandIndex {
     }
 }
 
-fn id_of(v: Option<&Value>) -> Option<Id> {
+pub(super) fn id_of(v: Option<&Value>) -> Option<Id> {
     match v? {
         Value::String(s) => s.parse().ok().map(Id),
         Value::Number(n) => n.as_u64().map(Id),

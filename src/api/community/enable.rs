@@ -70,19 +70,15 @@ impl CommunityEdit {
     }
 }
 
-fn id_of(v: &Value, key: &str) -> Option<Id> {
-    v.get(key).and_then(Value::as_str).and_then(|s| s.parse().ok()).map(Id).filter(|i| i.0 != 0)
-}
-
 /// Reads `GET /guilds/{g}`; every field is optional.
 pub fn parse_info(v: &Value) -> CommunityInfo {
     CommunityInfo {
         features: v.get("features").and_then(Value::as_array).map(|a| a.iter().filter_map(|f| f.as_str().map(str::to_owned)).collect()).unwrap_or_default(),
         verification_level: v.get("verification_level").and_then(Value::as_u64).and_then(|n| u8::try_from(n).ok()).unwrap_or(0),
         explicit_content_filter: v.get("explicit_content_filter").and_then(Value::as_u64).and_then(|n| u8::try_from(n).ok()).unwrap_or(0),
-        rules_channel_id: id_of(v, "rules_channel_id"),
-        updates_channel_id: id_of(v, "public_updates_channel_id"),
-        alerts_channel_id: id_of(v, "safety_alerts_channel_id"),
+        rules_channel_id: super::audit::id_of(v.get("rules_channel_id")),
+        updates_channel_id: super::audit::id_of(v.get("public_updates_channel_id")),
+        alerts_channel_id: super::audit::id_of(v.get("safety_alerts_channel_id")),
         default_notifications: v.get("default_message_notifications").and_then(Value::as_u64).and_then(|n| u8::try_from(n).ok()).unwrap_or(0),
         description: v.get("description").and_then(Value::as_str).unwrap_or_default().to_owned(),
         locale: v.get("preferred_locale").and_then(Value::as_str).unwrap_or_default().to_owned(),

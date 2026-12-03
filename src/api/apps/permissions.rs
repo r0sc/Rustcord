@@ -15,6 +15,7 @@
 //! OWNERSHIP: server engineer.
 
 use super::super::{ApiClient, ApiError, net_err};
+use super::commands::id_of;
 use crate::model::Id;
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -49,15 +50,6 @@ pub fn everyone(guild_id: Id) -> Id {
 /// "All channels": the server's id minus one.
 pub fn all_channels(guild_id: Id) -> Id {
     Id(guild_id.0.saturating_sub(1))
-}
-
-fn id_of(v: Option<&Value>) -> Option<Id> {
-    match v? {
-        Value::String(s) => s.parse().ok().map(Id),
-        Value::Number(n) => n.as_u64().map(Id),
-        _ => None,
-    }
-    .filter(|id| id.0 != 0)
 }
 
 /// Reads the answer leniently: an odd entry or override is dropped, never the rest; an entry for
