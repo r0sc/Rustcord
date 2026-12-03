@@ -163,7 +163,7 @@ cargo check
 ## Module ownership (one implementer per row; don't edit other rows' files)
 | Owner | Files |
 |---|---|
-| api | `src/api/*`, body of `backend::run` (+ private helpers in `backend/mod.rs`; the `handle_chat`, `handle_social`, `handle_account` and `handle_community` bodies in `backend/{chat,social,account,community}.rs`; `backend/account/ops.rs`: `AccountCommand::op` and `mfa_retry`) |
+| api | `src/api/*`, body of `backend::run` (+ private helpers in `backend/mod.rs`, its unit tests in `backend/tests.rs`; the `handle_chat`, `handle_social`, `handle_account` and `handle_community` bodies in `backend/{chat,social,account,community}.rs`; `backend/account/ops.rs`: `AccountCommand::op` and `mfa_retry`) |
 | gateway | `src/gateway/*` (add `payloads.rs`, `inflate.rs`, ... as needed; `presence.rs`: the op 3 payload, Spotify pacing, READY's connected accounts; `normalize/list.rs`: member list ops) |
 | state | `src/state.rs` (+ `state/perms.rs`: the permission maths) |
 | cache | `src/cache/*` (`cache/accounts.rs`: the accounts signed in on this device, `accounts.json`, never a token), `src/ui/images.rs` |
