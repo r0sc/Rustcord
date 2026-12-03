@@ -42,7 +42,7 @@ impl VoiceForm {
 
 /// Test hook (offline only): `RUSTCORD_VOICE_DEMO=reset` opens the reset question with the page,
 /// `devices` lists sample devices (a headset, speakers, a microphone) instead of the real ones, `video` scrolls to the
-/// Hardware acceleration row.
+/// Video hardware acceleration row.
 fn demo(what: &str) -> bool {
     std::env::var_os("RUSTCORD_OFFLINE").is_some() && std::env::var("RUSTCORD_VOICE_DEMO").is_ok_and(|v| v.split(',').any(|w| w == what))
 }
@@ -495,7 +495,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
         ui.add_space(12.0);
         let mut on = crate::voice::video::codec::hardware();
         let hint = hardware_hint(crate::voice::video::codec::hardware_names());
-        if switch_row(ui, cx.theme, "Hardware acceleration", Some(&hint), &mut on) {
+        if switch_row(ui, cx.theme, "Video hardware acceleration", Some(&hint), &mut on) {
             crate::voice::video::codec::set_hardware(on);
             crate::voice::video::codec::save_prefs();
         }
@@ -510,15 +510,16 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
     save
 }
 
-/// The Hardware acceleration row's description: what it does, and what this computer offers.
+/// The video hardware acceleration row's description: what it does, and what this computer offers.
 fn hardware_hint(found: Option<&(Option<String>, Option<String>)>) -> String {
-    let base = "Uses your graphics card to encode your camera and stream and to decode other people's video, so calls cost less processor time and more videos can be shown at once. Applies to the next video you start or watch; Rustcord switches to the processor by itself if the card fails.";
+    let base = "Uses your graphics card to encode your camera and stream and to decode other people's video, so calls cost less processor time. Applies to the next video you start or watch; Rustcord switches to the processor by itself if the card fails.";
     match found {
         None => format!("{base} Looking for your graphics card's video support…"),
         Some((None, None)) => format!("{base} No hardware video encoder or decoder was found: the processor does the work."),
         Some((enc, dec)) => {
             let name = |n: &Option<String>| n.clone().unwrap_or_else(|| "the processor".into());
-            format!("{base} Encoding: {}. Decoding: {}.", name(enc), name(dec))
+            let more = if dec.is_some() { " With it up to 12 videos can be shown at once." } else { "" };
+            format!("{base} Encoding: {}. Decoding: {}.{more}", name(enc), name(dec))
         }
     }
 }
@@ -737,6 +738,8 @@ mod tests {
         assert!(hardware_hint(Some(&(None, None))).contains("the processor does the work"));
         let both = hardware_hint(Some(&(Some("AMD encoder".into()), None)));
         assert!(both.ends_with("Encoding: AMD encoder. Decoding: the processor."), "{both}");
+        let dec = hardware_hint(Some(&(None, Some("GPU decoder".into()))));
+        assert!(dec.ends_with("Decoding: GPU decoder. With it up to 12 videos can be shown at once."), "{dec}");
     }
 
     #[test]
