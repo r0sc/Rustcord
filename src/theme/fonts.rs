@@ -11,7 +11,7 @@
 use super::ThemeFont;
 use egui::FontData;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 /// (weight, asset hash): regular, medium, semibold, bold. The seed of `manifest.json`, which a
@@ -20,6 +20,44 @@ const SEED: [(u16, &str); 4] = [(400, "66d715454104d24e"), (500, "b272b33815319b
 const ORIGIN: &str = "https://discord.com";
 /// A gg sans woff2 is ~40 KB.
 const MAX_WOFF2: usize = 512 * 1024;
+
+/// The Rustcord design's UI font: Archivo, one variable file (SIL OFL, `site/fonts/OFL.txt`).
+const ARCHIVO: &[u8] = include_bytes!("../../site/fonts/archivo-latin-wdth-normal.woff2");
+
+/// Archivo's faces: the file is `wght` 100..900 (default 600) x `wdth` 62..125, so every weight
+/// sets its coordinates, all sharing one blob.
+pub(super) struct Archivo {
+    /// 400, 500, 600, 700.
+    pub lead: Vec<(u16, FontData)>,
+    /// 650 at 112 % width, for place names.
+    pub place: FontData,
+}
+
+/// Decoded on first use, so the Discord design never pays for it; None if it does not decode.
+pub(super) fn archivo() -> Option<&'static Archivo> {
+    static ARCHIVO_FACES: OnceLock<Option<Archivo>> = OnceLock::new();
+    ARCHIVO_FACES
+        .get_or_init(|| {
+            let ttf = to_sfnt(ARCHIVO, false).filter(|t| super::apply::looks_like_font(t))?;
+            let base = FontData::from_owned(ttf);
+            let face = |wght: f32, wdth: f32| {
+                let mut data = base.clone();
+                data.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", wght), (b"wdth", wdth)]);
+                data
+            };
+            Some(Archivo { lead: [400, 500, 600, 700].map(|w| (w, face(f32::from(w), 100.0))).into(), place: face(650.0, 112.0) })
+        })
+        .as_ref()
+}
+
+/// The faces that lead the UI text: (faces by weight, name prefix, place face). Archivo in the
+/// Rustcord design, else gg sans (none while it is off or not downloaded yet).
+pub(super) fn lead(gg: &Gg) -> (&[(u16, FontData)], &'static str, Option<FontData>) {
+    match super::is_rustcord().then(archivo).flatten() {
+        Some(a) => (&a.lead, "archivo", Some(a.place.clone())),
+        None => (gg.faces(), "gg-sans", None),
+    }
+}
 
 pub(super) struct Gg {
     /// The setting.
@@ -155,7 +193,8 @@ pub fn set_discord_font(ctx: &egui::Context, on: bool) {
 /// Installs the fonts again with the current faces (no-op before the first apply).
 fn reapply(ctx: &egui::Context, gg: &Gg) {
     if let Some(font) = &gg.applied {
-        ctx.set_fonts(super::apply::build_fonts(font, gg.faces()));
+        let (lead, prefix, place) = lead(gg);
+        ctx.set_fonts(super::apply::build_fonts(font, lead, prefix, place));
     }
 }
 
@@ -406,6 +445,38 @@ mod tests {
             let hit = system_fallback(&req).unwrap_or_else(|| panic!("no font for {c}"));
             assert!(has_glyph(hit.data.bytes(), hit.data.index, c), "{c}: {}", hit.name);
         }
+    }
+
+    #[test]
+    fn archivo_decodes_and_has_both_axes() {
+        assert!(to_sfnt(ARCHIVO, false).is_some_and(|t| super::super::apply::looks_like_font(&t)));
+        let a = archivo().expect("decodes");
+        let axes = a.place.variation_axes();
+        let axis = |tag: &[u8; 4]| axes.iter().find(|x| x.tag.to_be_bytes() == *tag).unwrap_or_else(|| panic!("no axis {tag:?}"));
+        let (w, d) = (axis(b"wght"), axis(b"wdth"));
+        assert_eq!((w.range.min, w.range.max, w.default), (100.0, 900.0, 600.0));
+        assert_eq!((d.range.min, d.range.max), (62.0, 125.0));
+    }
+
+    #[test]
+    fn place_face_is_wider() {
+        use egui::epaint::text::{FontDefinitions, Fonts, LayoutJob, TextFormat, TextOptions};
+        let a = archivo().expect("decodes");
+        let mut defs = FontDefinitions::default();
+        for (name, data) in a.lead.iter().map(|(w, d)| (format!("a-{w}"), d)).chain([("a-place".to_owned(), &a.place)]) {
+            defs.font_data.insert(name.clone(), std::sync::Arc::new(data.clone()));
+            defs.families.insert(egui::FontFamily::Name(name.clone().into()), vec![name]);
+        }
+        let mut fonts = Fonts::new(TextOptions::default(), defs);
+        let mut measure = |face: &str| {
+            let mut job = LayoutJob::default();
+            job.append("Allgemein und Gespräche", 0.0, TextFormat::simple(egui::FontId::new(15.0, egui::FontFamily::Name(face.into())), egui::Color32::WHITE));
+            let g = fonts.with_pixels_per_point(1.0).layout_job(job);
+            (g.rect.width(), g.rect.height())
+        };
+        let ((w400, h400), (w600, h600), (place, hp)) = (measure("a-400"), measure("a-600"), measure("a-place"));
+        assert!(place > w600 && w600 > w400, "{w400} {w600} {place}");
+        assert!((h400 - h600).abs() < 0.5 && (h400 - hp).abs() < 0.5);
     }
 
     #[test]

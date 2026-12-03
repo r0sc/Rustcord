@@ -12,7 +12,8 @@ impl ThemeApplier {
         gg.applied = Some(theme.font.clone());
         let key = (theme.font.ui_font.clone(), theme.font.mono_font.clone(), gg.generation, super::is_rustcord());
         if self.fonts_key.as_ref() != Some(&key) {
-            ctx.set_fonts(build_fonts(&theme.font, gg.faces()));
+            let (lead, prefix, place) = super::fonts::lead(&gg);
+            ctx.set_fonts(build_fonts(&theme.font, lead, prefix, place));
             self.fonts_key = Some(key);
         }
         drop(gg);
@@ -211,27 +212,29 @@ pub(super) fn mix(a: Rgba, b: Rgba, t: f32) -> Color32 {
 }
 
 /// egui's default fonts (keeping the emoji/icon fallbacks) with nicer primary faces:
-/// the theme's own font files, else gg sans (`gg`: decoded faces by weight, fonts.rs) in front
-/// of Segoe UI / Consolas on Windows, else egui's built-ins. Medium / semibold text has its own
-/// families (`medium_family`, `semibold_family`), the regular / bold chains without gg sans.
-pub(super) fn build_fonts(font: &ThemeFont, gg: &[(u16, FontData)]) -> FontDefinitions {
+/// the theme's own font files, else the lead faces (`lead`: decoded faces by weight named
+/// `<prefix>-<weight>`, gg sans or Archivo, fonts.rs) in front of Segoe UI / Consolas on Windows,
+/// else egui's built-ins. Medium / semibold text has its own families (`medium_family`,
+/// `semibold_family`), the regular / bold chains without the lead faces. `place` (Archivo's
+/// wide 650) heads `place_family`.
+pub(super) fn build_fonts(font: &ThemeFont, lead: &[(u16, FontData)], prefix: &str, place: Option<FontData>) -> FontDefinitions {
     let mut defs = FontDefinitions::default();
     let custom = custom_font(&font.ui_font);
-    // A theme's own UI font wins over gg sans.
-    let gg = if custom.is_some() { &[][..] } else { gg };
+    // A theme's own UI font wins over the lead faces.
+    let (lead, place) = if custom.is_some() { (&[][..], None) } else { (lead, place) };
     let (ui, semibold_face, bold) = match custom {
         // shortcut: a custom UI font has no bold face; bold text uses the regular face.
         Some(data) => (Some(data), None, None),
         None => (system_font("segoeui.ttf"), system_font("seguisb.ttf"), system_font("segoeuib.ttf")),
     };
     let mono = custom_font(&font.mono_font).or_else(|| system_font("consola.ttf"));
-    let mut gg_face = |weight: u16| {
-        let (_, data) = gg.iter().find(|(w, _)| *w == weight)?;
-        let name = format!("gg-sans-{weight}");
+    let mut lead_face = |weight: u16| {
+        let (_, data) = lead.iter().find(|(w, _)| *w == weight)?;
+        let name = format!("{prefix}-{weight}");
         defs.font_data.insert(name.clone(), Arc::new(data.clone()));
         Some(name)
     };
-    let gg_faces = [400, 500, 600, 700].map(&mut gg_face);
+    let lead_faces = [400, 500, 600, 700].map(&mut lead_face);
 
     let mut prop = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     if let Some(data) = ui {
@@ -239,7 +242,7 @@ pub(super) fn build_fonts(font: &ThemeFont, gg: &[(u16, FontData)]) -> FontDefin
         prop.insert(0, "rc-ui".into());
     }
     // Segoe UI stays right behind it: gg sans has ~720 characters.
-    prop.splice(0..0, gg_faces[0].clone());
+    prop.splice(0..0, lead_faces[0].clone());
     // Emoji code points drawn as UI icons stay monochrome and take the icon color.
     defs.families.insert(icon_family(), prop.clone());
     if let Some(data) = emoji_font() {
@@ -259,7 +262,7 @@ pub(super) fn build_fonts(font: &ThemeFont, gg: &[(u16, FontData)]) -> FontDefin
         defs.font_data.insert("rc-mono".into(), Arc::new(data));
         defs.families.entry(FontFamily::Monospace).or_default().insert(0, "rc-mono".into());
     }
-    let [_, medium, semibold, gg_bold] = gg_faces;
+    let [_, medium, semibold, lead_bold] = lead_faces;
     let with = |face: Option<String>, chain: &[String]| face.into_iter().chain(chain.iter().cloned()).collect::<Vec<_>>();
     // 600 without gg sans: Segoe UI Semibold, not Bold.
     let mut semibold_chain = bold_chain.clone();
@@ -269,10 +272,12 @@ pub(super) fn build_fonts(font: &ThemeFont, gg: &[(u16, FontData)]) -> FontDefin
     }
     defs.families.insert(medium_family(), with(medium, &prop));
     defs.families.insert(semibold_family(), with(semibold, &semibold_chain));
-    defs.families.insert(super::place_family(), defs.families[&semibold_family()].clone());
-    defs.families.insert(FontFamily::Name(BOLD_FAMILY.into()), with(gg_bold, &bold_chain));
+    let place_name = format!("{prefix}-place");
+    let place_head = place.map(|data| defs.font_data.insert(place_name.clone(), Arc::new(data))).map(|_| place_name);
+    defs.families.insert(super::place_family(), with(place_head, &defs.families[&semibold_family()]));
+    defs.families.insert(FontFamily::Name(BOLD_FAMILY.into()), with(lead_bold, &bold_chain));
     // Box drawing without gg sans: its ━ ─ are short dashes; the provider finds Segoe UI Symbol's.
-    defs.families.insert(box_family(), prop.iter().filter(|n| !n.starts_with("gg-sans-")).cloned().collect());
+    defs.families.insert(box_family(), prop.iter().filter(|n| !n.starts_with(prefix)).cloned().collect());
     defs.families.insert(FontFamily::Proportional, prop);
     defs
 }
@@ -632,7 +637,7 @@ mod tests {
 
     #[test]
     fn bold_family_always_registered() {
-        let defs = build_fonts(&ThemeFont { ui_font: "Z:\\nope\\missing.ttf".into(), ..ThemeFont::default() }, &[]);
+        let defs = build_fonts(&ThemeFont { ui_font: "Z:\\nope\\missing.ttf".into(), ..ThemeFont::default() }, &[], "gg-sans", None);
         for family in [FontFamily::Name(BOLD_FAMILY.into()), medium_family(), semibold_family()] {
             let chain = &defs.families[&family];
             assert!(!chain.is_empty());
@@ -646,7 +651,7 @@ mod tests {
         // Any face stands in for the downloaded ones (fonts.rs decodes and checks them).
         let face = FontData::from_static(b"stand-in");
         let gg = [(400, face.clone()), (600, face.clone()), (700, face)];
-        let defs = build_fonts(&ThemeFont::default(), &gg);
+        let defs = build_fonts(&ThemeFont::default(), &gg, "gg-sans", None);
         let first = |f: FontFamily| defs.families[&f][0].clone();
         assert_eq!(first(FontFamily::Proportional), "gg-sans-400");
         assert_eq!(first(semibold_family()), "gg-sans-600");
@@ -655,10 +660,31 @@ mod tests {
         assert_eq!(defs.families[&medium_family()], defs.families[&FontFamily::Proportional]);
     }
 
+    #[test]
+    fn rustcord_design_leads_with_archivo() {
+        let a = super::super::fonts::archivo().expect("bundled Archivo decodes");
+        let defs = build_fonts(&ThemeFont::default(), &a.lead, "archivo", Some(a.place.clone()));
+        let first = |f: FontFamily| defs.families[&f][0].clone();
+        assert_eq!(first(FontFamily::Proportional), "archivo-400");
+        assert_eq!(first(medium_family()), "archivo-500");
+        assert_eq!(first(semibold_family()), "archivo-600");
+        assert_eq!(first(FontFamily::Name(BOLD_FAMILY.into())), "archivo-700");
+        assert_eq!(first(super::super::place_family()), "archivo-place");
+        assert_eq!(defs.families[&super::super::place_family()][1], "archivo-600");
+        for chain in defs.families.values() {
+            assert!(chain.iter().all(|name| defs.font_data.contains_key(name)));
+        }
+        // The box rules never come from Archivo (it has none), the emoji tail stays.
+        assert!(defs.families[&box_family()].iter().all(|n| !n.starts_with("archivo")));
+        assert!(defs.families[&FontFamily::Proportional].contains(&"NotoEmoji-Regular".to_string()));
+        #[cfg(windows)]
+        assert!(defs.families[&FontFamily::Proportional].contains(&"rc-ui".to_string()));
+    }
+
     #[cfg(windows)]
     #[test]
     fn os_emoji_font_sits_between_text_and_monochrome_faces() {
-        let defs = build_fonts(&ThemeFont::default(), &[]);
+        let defs = build_fonts(&ThemeFont::default(), &[], "gg-sans", None);
         for family in [FontFamily::Proportional, FontFamily::Monospace, FontFamily::Name(BOLD_FAMILY.into())] {
             let chain = &defs.families[&family];
             let at = |name: &str| chain.iter().position(|n| n == name).unwrap_or_else(|| panic!("{name} in {family:?}"));

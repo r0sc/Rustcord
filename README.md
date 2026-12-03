@@ -720,6 +720,7 @@ Creating, rotating and replacing the signing key is described in
 
 - The plugins do what [Vencord](https://github.com/Vendicated/Vencord)'s plugins (GPL-3.0) do.
   They are re-implemented in Rust, and no Vencord code, keys or assets are included.
+- UI font of the Rustcord design: Archivo by Omnibus-Type, SIL Open Font License 1.1 (`site/fonts/OFL.txt`).
 - The README screenshots use the files in `docs/screenshot-assets/` (read by
   `scripts/readme-shots.py`). These files keep their own licenses; the MIT license covers
   Rustcord itself.
