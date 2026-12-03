@@ -6,8 +6,7 @@
 //! Connections flow: Rustcord never sees a credential); Get role / Remove role is one request per
 //! click (`ClaimLinkedRole`) and the gateway's member update shows the result.
 //! The routes are unconfirmed (`api/community/linked.rs`): the dialog says so when a read fails.
-//! The dialog rides on `Modal::PrivacySettings` (`privacy_modal` hands over while `active`), as
-//! `ui/mod.rs` has no variant of its own for it.
+//! The dialog is `Modal::LinkedRoles` (`server_menu::linked_roles_modal`).
 //! Test hook `RUSTCORD_ROLE_DEMO=linked-roles` (offline only): the dialog opens once with sample
 //! roles; `linked-roles:role` opens the first role, `linked-roles:done` as one I may remove.
 
@@ -54,13 +53,8 @@ pub(super) fn menu_entry(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, tex
 }
 
 pub(in crate::ui) fn open(cx: &mut UiCx<'_>, guild_id: Id) {
-    open_dialog(cx, Modal::PrivacySettings { guild_id });
+    open_dialog(cx, Modal::LinkedRoles { guild_id });
     cx.view.server_menu_ui.linked = Some(LinkedUi::default());
-}
-
-/// Whether the open `Modal::PrivacySettings` is this dialog.
-pub(super) fn active(cx: &UiCx<'_>) -> bool {
-    cx.view.server_menu_ui.linked.is_some()
 }
 
 /// One requirement's standing: platform checks are known from my connections, an app's checks only
@@ -189,8 +183,8 @@ fn poll(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     }
 }
 
-/// `Modal::PrivacySettings` while `active`.
-pub(super) fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
+/// `Modal::LinkedRoles`.
+pub(in crate::ui) fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
     poll(ctx, cx);
     let name = cx.state.guild(guild_id).map(|g| g.name.clone()).unwrap_or_default();
     let list = roles(cx.state, guild_id);

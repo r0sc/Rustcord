@@ -272,6 +272,8 @@ pub enum Modal {
     CustomStatus,
     /// server_menu.rs: a server's Privacy Settings (DMs, message requests, activity).
     PrivacySettings { guild_id: Id },
+    /// server_menu/linked_roles.rs: a server's Linked roles dialog.
+    LinkedRoles { guild_id: Id },
     /// screen_share.rs: the screen share picker (Go Live).
     ScreenShare,
     /// server_menu.rs: apply to join a server (its questions), or accept its rules after a join.
@@ -1658,6 +1660,7 @@ pub fn show_modals(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         Some(Modal::Moderate { guild_id, user_id, ban }) => server_menu::moderate_modal(ctx, cx, guild_id, user_id, ban),
         Some(Modal::CustomStatus) => user_settings::custom_status_modal(ctx, cx),
         Some(Modal::PrivacySettings { guild_id }) => server_menu::privacy_modal(ctx, cx, guild_id),
+        Some(Modal::LinkedRoles { guild_id }) => server_menu::linked_roles_modal(ctx, cx, guild_id),
         Some(Modal::ScreenShare) => screen_share::modal(ctx, cx),
         Some(Modal::QuestVideo { quest_id }) => quests::video_modal(ctx, cx, quest_id),
         Some(Modal::QuestClaim { quest_id }) => quests::claim_modal(ctx, cx, quest_id),
