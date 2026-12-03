@@ -5,7 +5,7 @@
 //! the rate limiter, the 401 rule and the 2FA header of a retried action.
 
 use super::super::auth::{CaptchaAnswer, captcha_headers};
-use super::super::{API_BASE, ApiClient, ApiError, MFA_AUTH, error_from, extra_headers, ratelimit};
+use super::super::{API_BASE, ApiClient, ApiError, error_from, extra_headers, ratelimit};
 use reqwest::header;
 use reqwest::{Method, Url};
 use serde_json::Value;
@@ -73,7 +73,7 @@ impl ApiClient {
             Some(a) if url.as_str().starts_with(API_BASE) && url.as_str()[API_BASE.len()..].starts_with('/') => a,
             _ => return Err(Failed::plain(ApiError::Http { status: 0, message: "Internal error: refused a non-API URL.".into() })),
         };
-        let mfa = MFA_AUTH.try_with(|m| m.borrow_mut().take()).ok().flatten();
+        let mfa = super::super::mfa_header();
         let answer = captcha.map(captcha_headers).unwrap_or_default();
         let key = ratelimit::route_key(method.as_str(), url.path());
         let resp = self
