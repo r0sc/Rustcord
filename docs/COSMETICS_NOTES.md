@@ -396,7 +396,7 @@ Font loading (runtime, nothing bundled or committed): `ui/cosmetics/name_fonts.r
 | 2, 6 | GRADIENT, GLOW | 1–5 | `linear-gradient(to bottom right)`, stops evenly from 10 % to 90 % (one colour fills). |
 | 3 | NEON | 1 | White text, neon stroke (1 px + .04em), glow `0 0 (4px + .12em)` in c; flicker to a light tint of c at 16 %, 22 %, 28 % of 4 s. Light theme (white would vanish): darker core, half glow. |
 | 4 | TOON | 1 | Dark outline (1.6 px + .04em), a copy filled with the 10-stop light/main gradient at 400 % height; the gradient slides from 5 % to 55 % of 4 s (cubic-bezier .44,.29,.48,1). |
-| 5 | POP | 1 | White text, dark2 outline (1.2 px + .04em), a shadow copy .08em lower filled with a diagonal light1/main gradient; a small bounce and the gradient moving in the first 50 % of 4 s. |
+| 5 | POP | 1 | White text, dark2 outline (1.2 px + .04em), a shadow copy .08em lower, as fat as the outlined text (Discord's clip keeps the stroke width), filled with a diagonal light1/main gradient; a small bounce and the gradient moving in the first 50 % of 4 s. |
 | 7 | PRISM | 1–5 | 90° gradient, repeating, cycle max(name length in ch, 38 px), scrolling one cycle per 2 s. |
 | 8 | GUMMY | 1–5 | Every letter in its own stop colour; squish scale 1.28/.72 → .82/1.18 → 1.1/.9 → .96/1.04 → 1 in the first 35 % of 4 s, letter i delayed i·50 ms. |
 | 1001–1004, other | – | – | Same as solid. |

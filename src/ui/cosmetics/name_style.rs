@@ -54,7 +54,7 @@ pub fn name_galley(ui: &egui::Ui, name: &str, font: FontId, style: Option<&NameS
     let family = name_family(ui.ctx(), style, font.family);
     // Discord's letter spacing belongs to its own faces, not to the stand-ins.
     let spacing = match (&family, style.and_then(|s| s.font_id)) {
-        (FontFamily::Name(_), Some(id)) => name_fonts::spacing_em(id) * font.size,
+        (FontFamily::Name(n), Some(id)) if n.starts_with("dn") => name_fonts::spacing_em(id) * font.size,
         _ => 0.0,
     };
     let mut job = LayoutJob { wrap: TextWrapping::truncate_at_width(max_w.max(0.0)), break_on_newline: false, ..Default::default() };
@@ -126,7 +126,7 @@ fn palette(effect: u32, colors: &[u32], dark: bool) -> ([Color32; 5], usize) {
     let src = if colors.is_empty() { default } else { colors };
     let n = src.len().min(5);
     for (o, &c) in out.iter_mut().zip(src) {
-        *o = if effect == 4 { reach(rgb(c), &[rgb(0x333333)], Color32::WHITE, 3.0) } else { readable(rgb(c), dark) };
+        *o = if dark && matches!(effect, 3 | 5) { rgb(c) } else if effect == 4 { reach(rgb(c), &[rgb(0x333333)], Color32::WHITE, 3.0) } else { readable(rgb(c), dark) };
     }
     (out, n)
 }
@@ -400,8 +400,8 @@ pub fn styled(ui: &egui::Ui, galley: Arc<Galley>, style: Option<&NameStyle>, fx:
     let clock: Clock = match fx {
         NameFx::Once | NameFx::Loop if matches!(effect, 3 | 4 | 5 | 7 | 8) => {
             // The run restarts whenever a pass did not draw the name moving: hover start, appearing, selecting.
-            // shortcut: two moving names with the same text, effect and layer share one clock; key it by place when that shows.
-            let t = super::shown_for(ui.ctx(), ("rc_name_fx", ui.layer_id(), galley.job.text.as_str(), effect)) as f32;
+            // shortcut: two moving names with the same text and effect in one ui share one clock.
+            let t = super::shown_for(ui.ctx(), ("rc_name_fx", ui.scope_id(), galley.job.text.as_str(), effect)) as f32;
             let clock = (t, fx == NameFx::Loop);
             match wake(effect, clock, letters) {
                 Some(0.0) => ui.ctx().request_repaint(),
@@ -425,8 +425,9 @@ pub fn styled(ui: &egui::Ui, galley: Arc<Galley>, style: Option<&NameStyle>, fx:
             restyle(&galley, &[layer(&own, Paint::At(&fill))])
         }
         7 => {
+            let Some(sec) = galley.job.sections.first() else { return galley };
             let chars = galley.job.text.chars().count() as f32;
-            let zero = ui.fonts_mut(|f| f.glyph_width(&galley.job.sections[0].format.font_id, '0'));
+            let zero = ui.fonts_mut(|f| f.glyph_width(&sec.format.font_id, '0'));
             let cycle = (chars * zero).max(38.0);
             let fill = |_: usize, p: Pos2| {
                 let t = ((p.x + ph.scroll * cycle) / cycle).rem_euclid(1.0) * n as f32;
@@ -449,9 +450,13 @@ pub fn styled(ui: &egui::Ui, galley: Arc<Galley>, style: Option<&NameStyle>, fx:
         5 => {
             let stops = [(0.0, light1), (0.06, light1), (0.2, main), (0.5, main), (0.56, light1), (0.7, main), (1.0, main)];
             let shadow = |_: usize, p: Pos2| ramp(&stops, (1.0 - u(p) + v(p) + 2.0 * ph.pop_bg) / 4.0);
-            let (o, k) = outline((1.2 + 0.04 * s) / 2.0, vec2(0.0, ph.main_dy * s));
-            let (sh, text) = ([vec2(0.0, ph.shadow_dy * s)], [vec2(0.0, ph.main_dy * s)]);
-            restyle(&galley, &[Layer { grid: (2, 4), ..layer(&sh, Paint::At(&shadow)) }, layer(&o[..k], Paint::Flat(dark2)), layer(&text, Paint::Flat(Color32::WHITE))])
+            let r = (1.2 + 0.04 * s) / 2.0;
+            // Discord's shadow keeps the stroke width in its text clip: as fat as the outlined text.
+            let (sh, ks) = outline(r, vec2(0.0, ph.shadow_dy * s));
+            let centre = [vec2(0.0, ph.shadow_dy * s)];
+            let (o, k) = outline(r, vec2(0.0, ph.main_dy * s));
+            let text = [vec2(0.0, ph.main_dy * s)];
+            restyle(&galley, &[Layer { grid: (2, 4), ..layer(&centre, Paint::At(&shadow)) }, Layer { grid: (2, 4), ..layer(&sh[..ks], Paint::At(&shadow)) }, layer(&o[..k], Paint::Flat(dark2)), layer(&text, Paint::Flat(Color32::WHITE))])
         }
         3 => {
             let r = 4.0 + 0.12 * s;
@@ -459,7 +464,7 @@ pub fn styled(ui: &egui::Ui, galley: Arc<Galley>, style: Option<&NameStyle>, fx:
             let glow = |strength: f32| main.gamma_multiply(strength);
             let (o, k) = outline((1.0 + 0.04 * s) / 2.0, Vec2::ZERO);
             let (hh, ss, _) = to_hsl(main);
-            let fill = if dark { Color32::WHITE.lerp_to_gamma(hsl(hh, (1.1 * ss + 0.1).min(1.0), 0.85), ph.neon_mix) } else { main.lerp_to_gamma(Color32::BLACK, 0.35) };
+            let fill = if dark { Color32::WHITE.lerp_to_gamma(hsl(hh, if ss > 0.0 { (1.1 * ss + 0.1).min(1.0) } else { 0.0 }, 0.85), ph.neon_mix) } else { main.lerp_to_gamma(Color32::BLACK, 0.35) };
             let (stroke, text) = (layer(&o[..k], Paint::Flat(neon_stroke)), layer(&own, Paint::Flat(fill)));
             if dark {
                 restyle(&galley, &[layer(&inner[..8], Paint::Flat(glow(0.08))), layer(&outer[..12], Paint::Flat(glow(0.08))), stroke, text])
@@ -562,6 +567,41 @@ mod tests {
             assert!(luminance(top.color) > luminance(bottom.color), "light at the top");
             assert!(g.mesh_bounds.contains_rect(plain.mesh_bounds.expand(1.0)), "{:?} vs {:?}", g.mesh_bounds, plain.mesh_bounds);
             assert_eq!(g.num_vertices, row.visuals.mesh.vertices.len());
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn pop_galley() {
+        let ctx = egui::Context::default();
+        let style = NameStyle { effect_id: Some(5), colors: vec![0x0FCF86], ..Default::default() };
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let plain = name_galley(ui, "Ab", FontId::proportional(16.0), Some(&style), Color32::WHITE, f32::INFINITY);
+            let g = styled(ui, plain.clone(), Some(&style), NameFx::Still);
+            assert_eq!(g.rect, plain.rect);
+            let low = |r: std::ops::Range<usize>| g.rows[0].row.visuals.mesh.vertices[r].iter().map(|v| v.pos.y).fold(f32::MIN, f32::max);
+            // layers: 9 shadow copies (2 glyphs x 15 vertices each), 8 outline copies (2 x 4), text.
+            let (shadow, outline) = (low(0..270), low(270..334));
+            assert!(shadow > outline + 1.0, "{shadow} vs {outline}");
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn stand_ins_have_no_letter_spacing() {
+        let ctx = egui::Context::default();
+        let style = NameStyle { font_id: Some(12), ..Default::default() };
+        let mut fonts = egui::FontDefinitions::default();
+        let base = fonts.families[&FontFamily::Proportional].clone();
+        fonts.families.insert(FontFamily::Name("rc-test".into()), base);
+        ctx.set_fonts(fonts);
+        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let family = FontFamily::Name("rc-test".into());
+            let font = FontId::new(16.0, family);
+            let a = name_galley(ui, "Ab", font.clone(), Some(&style), Color32::WHITE, f32::INFINITY);
+            let b = name_galley(ui, "Ab", font, None, Color32::WHITE, f32::INFINITY);
+            assert_eq!(a.rect.width(), b.rect.width());
         });
         out.textures_delta.clear();
     }
