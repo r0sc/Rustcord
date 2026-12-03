@@ -1,9 +1,12 @@
 //! The channel status in the call view's header: the line under the channel's name in the list.
-//! Whoever has Set Voice Channel Status sees a chip ("Set a status", or the status itself) that
+//! Whoever has Set Voice Channel Status sees a chip ("Set a channel status", or the status itself) that
 //! opens a small editor; Save sends one request, Clear sends none-text. Others see the text only.
 
 use super::*;
 use crate::model::perm;
+
+/// What the chip and the channel list's status row say when nothing is set (the same words in both).
+pub(crate) const SET_PROMPT: &str = "Set a channel status";
 
 /// Discord's longest status.
 pub(super) const MAX_CHARS: usize = 500;
@@ -32,7 +35,7 @@ pub(super) fn chip(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, x: f32, cy: f32
     if status.is_none() && !can || max_right - x < 80.0 {
         return x;
     }
-    let text = status.clone().unwrap_or_else(|| "Set a status".to_owned());
+    let text = status.clone().unwrap_or_else(|| SET_PROMPT.to_owned());
     let color = if status.is_some() { FG } else { FG_MUTED };
     let g = one_line(ui, text.as_str(), FontId::proportional(cx.theme.font.size - 1.0), color, max_right - x - 24.0);
     let rect = Rect::from_min_size(pos2(x, cy - 14.0), vec2(g.size().x + 24.0, 28.0));
@@ -44,7 +47,7 @@ pub(super) fn chip(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, x: f32, cy: f32
     ui.painter().galley(pos2(rect.left() + 12.0, cy - g.size().y / 2.0), g, color);
     let label = match &status {
         Some(s) => format!("Channel status: {s}"),
-        None => "Set a channel status".to_owned(),
+        None => SET_PROMPT.to_owned(),
     };
     resp.widget_info(|| WidgetInfo::labeled(if can { Role::Button } else { Role::Label }, true, &label));
     if resp.clicked() {

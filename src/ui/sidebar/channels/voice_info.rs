@@ -36,9 +36,9 @@ pub(super) fn rows(ui: &mut egui::Ui, cx: &mut UiCx<'_>, channel_id: Id) {
             let id = ui.make_persistent_id(("voice_status", channel_id));
             let resp = ui.interact(row, id, if can { Sense::click() } else { Sense::hover() });
             let color = if can && (resp.hovered() || resp.has_focus()) { cx.theme.colors.text.to_color32() } else { muted };
-            let g = one_line(ui, status.as_deref().unwrap_or("Set a channel status"), font.clone(), color, row.width() - 36.0 - ROW_INSET - 8.0);
+            let g = one_line(ui, status.as_deref().unwrap_or(crate::ui::call::status::SET_PROMPT), font.clone(), color, row.width() - 36.0 - ROW_INSET - 8.0);
             ui.painter().galley(pos2(row.left() + 36.0, row.center().y - g.size().y / 2.0), g, color);
-            let label = status.as_ref().map_or_else(|| "Set a channel status".to_owned(), |s| format!("Channel status: {s}"));
+            let label = status.as_ref().map_or_else(|| crate::ui::call::status::SET_PROMPT.to_owned(), |s| format!("Channel status: {s}"));
             resp.widget_info(|| WidgetInfo::labeled(if can { Role::Button } else { Role::Label }, true, &label));
             if can && resp.clicked() {
                 let draft = status.clone().unwrap_or_default();
