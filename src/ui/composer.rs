@@ -472,10 +472,12 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
                                     if let Some(autocomplete::Trigger::Member(m)) = autocomplete::trigger(&word) {
                                         member_query = Some(m.to_owned());
                                     }
-                                    crate::plugins::chat::sort_emoji_rows(autocomplete::suggest(state, ch, &word, &glyph), &cx.settings.frequent_emoji)
+                                    let mut rows = crate::plugins::chat::sort_emoji_rows(autocomplete::suggest(state, ch, &word, &glyph), &cx.settings.frequent_emoji);
+                                    rows.extend(autocomplete::games(state, &word, autocomplete::MAX_ROWS.saturating_sub(rows.len())));
+                                    rows
                                 });
                                 if !rows.is_empty() {
-                                    let title = autocomplete::title(&word);
+                                    let title = if rows.iter().all(|r| r.detail == "Game") { "Games".to_owned() } else { autocomplete::title(&word) };
                                     ac_view = Some(AcView { rows, range: start..cursor, title, accepted, moved: keys.down != keys.up, focused: resp.has_focus() });
                                 }
                                 resp
@@ -1199,10 +1201,15 @@ fn demo_setup(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id) {
             cx.view.drafts.insert(ch, draft.into());
             remember_mention(ctx, ch, "@Ferris", "<@1>");
         }
-        for (flag, draft) in [("ac", "@"), ("ac-channel", "see #"), ("ac-emoji", "nice :sm")] {
+        for (flag, draft) in [("ac", "@"), ("ac-channel", "see #"), ("ac-emoji", "nice :sm"), ("ac-game", "anyone up for @fa")] {
             if demo(flag) {
                 cx.view.drafts.insert(ch, draft.into());
             }
+        }
+        if demo("ac-game") && cx.state.activity.table.is_none() {
+            let games = r#"[{"id":"427520","name":"Factorio","executables":[{"name":"factorio.exe","os":"win32"},{"name":"factorio","os":"linux"},{"name":"factorio.app","os":"darwin"}]},
+                {"id":"1","name":"Fall Guys","executables":[{"name":"fallguys_client.exe","os":"win32"},{"name":"fallguys","os":"linux"},{"name":"fall guys.app","os":"darwin"}]}]"#;
+            cx.state.activity.table = crate::activity::Table::from_json(games.as_bytes()).ok().map(Arc::new);
         }
         for (flag, draft) in [("slash", "/"), ("slash-chosen", "/role add "), ("slash-fuzzy", "/r a"), ("slash-none", "/zzz"), ("slash-loading", "/"), ("slash-failed", "/he"), ("slash-run", ""), ("slash-options", "/poll "), ("slash-pick", "/warn "), ("slash-file", "/describe "), ("slash-launcher", ""), ("slash-launcher-app", ""), ("slash-builtin", "/"), ("slash-builtin-chosen", "/timeout "), ("slash-mention", ""), ("slash-restored", "/poll")] {
             if demo(flag) {

@@ -335,7 +335,7 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   pictures, a picture with a video, one post of three embeds), `spoilerlink` (a link inside a spoiler keeps its preview covered), `kbd` (keyboard mode on the second newest
   message; with `RUSTCORD_NAV_DEMO=press:<key>`), `reactions` (messages/menu/reactions.rs: the View reactions dialog on the first message with reactions, the channel's authors as the people). Composer (ui/composer.rs): `attach` (tray with sample files and an error),
   `upload` (an upload in flight), `typing` (two people typing), `gif` (GIF tab with placeholder
-  category tiles; its Trending tile lists placeholder results), `ac` / `ac-channel` / `ac-emoji` (`@` / `#` / `:` autocomplete open), `cooldown`
+  category tiles; its Trending tile lists placeholder results), `ac` / `ac-channel` / `ac-emoji` (`@` / `#` / `:` autocomplete open), `ac-game` (`@fa` with two made-up games in the games list: the `@` game rows), `cooldown`
   (send cooldown), `drop` (drag-and-drop overlay). Media (ui/viewer.rs `demo`, files seeded into
   the fixture's disk cache by `python tests/fixtures/make_fixture.py media`): `media` adds the
   fixture media to the open channel (demo.png and demo.gif at the top of the loaded history, a

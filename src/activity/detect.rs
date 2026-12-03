@@ -71,6 +71,16 @@ impl Table {
         self.apps.iter().find(|a| &*a.name == name)
     }
 
+    /// Apps whose name starts with `q` (any case), shortest names first, at most `max`: the
+    /// composer's `@` game rows.
+    pub fn search(&self, q: &str, max: usize) -> Vec<&App> {
+        let q = q.to_lowercase();
+        let mut hits: Vec<&App> = self.apps.iter().filter(|a| a.name.to_lowercase().starts_with(&q)).collect();
+        hits.sort_by(|a, b| a.name.len().cmp(&b.name.len()).then_with(|| a.name.cmp(&b.name)));
+        hits.truncate(max);
+        hits
+    }
+
     /// Executables named `file` (lowercase file name).
     fn named<'a>(&'a self, file: &'a str) -> impl Iterator<Item = &'a Exe> + 'a {
         let start = self.exes.partition_point(|e| e.file() < file);
@@ -298,6 +308,10 @@ mod tests {
         assert!(t.has_file("game.exe") && !t.has_file("explorer.exe"));
         assert_eq!(t.by_name("Overwatch").map(|a| a.id), Some(Id(356875221078245376)));
         assert!(Table::from_json(b"{}").is_err());
+        let names = |q: &str, max| t.search(q, max).iter().map(|a| a.name.to_string()).collect::<Vec<_>>();
+        assert_eq!(names("over", 5), ["Overwatch"], "any case, from the start");
+        assert_eq!(names("", 2), ["Web game", "Overwatch"], "shortest first, at most max");
+        assert!(names("watch", 5).is_empty());
     }
 
     #[test]

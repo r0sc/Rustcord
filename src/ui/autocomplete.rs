@@ -100,6 +100,16 @@ pub fn suggest(state: &AppState, ch: Id, word: &str, glyph: &dyn Fn(&str) -> boo
     }
 }
 
+/// The composer's `@` game rows (social-035), after the people: games of the detectable list whose
+/// name starts with the query (two characters at least). Not in `suggest`, whose `@` rows also fill
+/// command options and search filters. LIVE-ONLY: the wire form `<@$id>` is unconfirmed
+/// (`markdown/parse.rs` reads it back as @Game).
+pub fn games(state: &AppState, word: &str, max: usize) -> Vec<Row> {
+    let Some(Trigger::Member(q)) = trigger(word) else { return Vec::new() };
+    let Some(table) = state.activity.table.as_ref().filter(|_| q.chars().count() >= 2) else { return Vec::new() };
+    table.search(q, max).into_iter().map(|a| Row::new(format!("@{} ", a.name), Some(format!("<@${}>", a.id.0)), Icon::Vector((Vector::Playing, None)), format!("@{}", a.name)).detail("Game")).collect()
+}
+
 /// Prefix match on any of the names (`q` lowercased; empty matches all).
 fn name_match(q: &str, names: &[&str]) -> bool {
     names.iter().any(|n| n.to_lowercase().starts_with(q))
@@ -400,6 +410,19 @@ mod tests {
         s.guilds[0].roles.push(Role { id: Id(12), name: "Movie night".into(), mentionable: true, ..Default::default() });
         assert_eq!(rows(&s, ch, "@mo"), [pair("@Movie night ", Some("<@&12>"))]);
         assert!(rows(&s, ch, "@ev").is_empty());
+    }
+
+    #[test]
+    fn games_are_offered_from_two_letters() {
+        let (mut s, ch) = state();
+        let games = |s: &AppState, w: &str| games(s, w, MAX_ROWS).into_iter().map(|r| (r.insert, r.wire, r.detail)).collect::<Vec<_>>();
+        assert!(games(&s, "@fa").is_empty(), "no games list yet");
+        let json = r#"[{"id":"427520","name":"Factorio","executables":[{"name":"factorio.exe","os":"win32"},{"name":"factorio","os":"linux"},{"name":"factorio.app","os":"darwin"}]}]"#;
+        s.activity.table = Some(std::sync::Arc::new(crate::activity::Table::from_json(json.as_bytes()).unwrap()));
+        assert_eq!(games(&s, "@fa"), [("@Factorio ".to_owned(), Some("<@$427520>".to_owned()), "Game".to_owned())]);
+        assert!(games(&s, "@f").is_empty() && games(&s, "#fa").is_empty());
+        assert!(rows(&s, ch, "@fa").is_empty(), "command options and search filters never list games");
+        assert_eq!(expand("gg @Factorio", &[("@Factorio".into(), "<@$427520>".into())]), "gg <@$427520>");
     }
 
     #[test]
