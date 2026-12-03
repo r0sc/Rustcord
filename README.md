@@ -77,17 +77,22 @@ retakes the screenshots.</sub>
   headings, lists, timestamps), mentions, custom and Unicode emoji, image and GIF attachments,
   stickers, basic embeds and forwarded messages. A Stickers tab beside GIFs and Emoji in the picker lists your
   servers' stickers and Discord's standard packs and sends one per click (another server's needs Nitro).
-- Send, edit and delete your messages, reply with or without a ping, react, and forward a
+- Send, edit and delete your messages, reply with or without a ping, react (Super Reactions with Nitro), and forward a
   message to one channel.
 - Polls: vote, remove your vote, see who voted and create one.
 - File uploads by button, drag and drop or paste. Emoji and GIF pickers and `@ # :`
   autocomplete.
-- Slash commands with their option fields, app buttons and select menus, and an app's popup forms:
-  each runs only on your click.
+- Slash commands with option fields and autocomplete, buttons, select menus and an app's popup forms:
+  each runs only on your click. The App directory in the server name menu lists apps by category and
+  search, and Add app adds one to your account or a server.
+- Invite links show the server with Join. Audio files play inline, text and code files show their
+  first lines, and code blocks are coloured.
+- Text to speech: `/tts`, Speak message in the message menu, and received TTS messages read aloud
+  when allowed.
 - Role icons next to names in chat and the member list, like Discord.
 - Hidden words: messages with your words fold into one line and their pictures stay covered,
   only on your screen.
-- Typing indicator, pins, search and mark unread.
+- Typing indicator, pins, search with filters (`from:`, `in:`, `has:`, `before:`, …) and mark unread.
 - Threads: sidebar rows, the thread panel and creating threads.
 - Forum and media channels with posts, tags and creating a post.
 - Video uploads, video embeds and GIFV play inline. The player supports MP4 with H.264 and AAC.
@@ -103,6 +108,9 @@ retakes the screenshots.</sub>
 - Focus mode (Ctrl+Shift+F) folds the server and channel lists away and centres the chat.
 - Discord's navigation keys: Alt+↑/↓, Alt+Shift+↑/↓, Ctrl+Alt+↑/↓, Esc and Shift+Esc to mark
   read, and Ctrl+/. All keys can be changed under Settings → Keybinds.
+- Back and Forward (Alt+Left, Alt+Right, mouse buttons 4 and 5). Arrow keys pick a message, then R
+  replies, E edits, Q quotes and P pins.
+- Unsent drafts are kept across restarts, per account.
 - A disk cache of servers, channels, DMs, recent messages and images. Later starts show the
   cached UI at once and refresh it in the background.
 
@@ -111,8 +119,18 @@ retakes the screenshots.</sub>
 - Friends (online, all, pending, blocked, add by username), DMs and group DMs.
 - Edit name: set a friend's nickname (saved on Discord) or give anyone a name, tag or colour that only you see; their own name shows on hover.
 - Message requests (accept, ignore, spam) and the inbox with mentions and unreads.
-- Server administration: channels, categories, roles, permission overwrites, members, kick and
-  ban, bans, invites, emoji and notification settings.
+- Server administration: channels, categories, roles, permission overwrites, members, kick, ban and
+  time out, invites, emoji, stickers, soundboard sounds, webhooks, integrations and command
+  permissions, AutoMod, the audit log, safety settings, onboarding and the welcome screen, templates,
+  Community and the Discovery listing.
+- Moderation from a member's menu: Mod View, server mute, server deafen, disconnect and move.
+- Events at the top of the channel list: details and Interested, and creating, editing, starting
+  and ending events.
+- Rules screening, captchas, onboarding questions, the server guide and the welcome screen show
+  inside Rustcord when you join.
+- Discover, the tile at the bottom of the server list, finds public servers by category or search.
+- Pinned DMs, a Favorites list of channels and DMs, and channels pinned to the top that only you see.
+- New servers from a template or a template link.
 - Verified and partnered marks and the boost level show before the server name in the server
   bar tooltip and the server header ("Boost level 2, 9 boosts").
 
@@ -123,11 +141,31 @@ retakes the screenshots.</sub>
 - Camera and screen are only captured after an explicit click. Camera and screen share are
   Windows only for now. On Linux and macOS you can still watch others.
 - A call island in the title bar shows the current voice call with mute and disconnect.
+- Stage channels: speakers and audience, the topic, raise hand and invite to speak.
+- Soundboard: hear the sounds others play, and play default and server sounds (Ctrl+Shift+B).
+- Noise suppression, automatic gain control, input profiles and a mic test (Let's check).
+- User volume from 0 to 200 % and Mute for you only, also for a stream. Kept on this device.
+- Go Live picker with a live thumbnail per window and screen. Switch the window or quality without
+  ending the stream. Go Live with Sound shares the window's audio, or for a screen everything
+  except Rustcord's own sound.
+- Hardware video encode and decode on Windows (Media Foundation), with openh264 as the fallback.
+- Pop out the call into its own window with Stay on top and Full screen. Leaving the call view keeps
+  a small movable video. Scroll zooms and drag pans a watched stream.
+- Voice channel status, how long a channel has been active, and a hang status of your own that
+  others see in the voice channel list. Voice connected shows ping, packet loss, the E2EE lock and
+  verification codes.
+- Mute and deafen keys that work while Rustcord is in the background (Windows).
 
 ### Profiles and activity
 
 - User profiles with notes.
 - Online status and custom status, with presets you set again in one click.
+- Idle, Do not disturb and Invisible for a set time.
+- Server profiles with Nitro: avatar, banner, About me and pronouns per server. Pick which server
+  tag you wear.
+- Spotify shows as your activity while your Spotify connection is set to show it. Listen along on
+  a friend's song needs Spotify Premium.
+- Activity cards above the member list for friends who are playing or listening right now.
 - Profile cosmetics from Discord: avatar decorations, nameplates, profile effects and frames,
   display-name styles, profile themes, clan tags, badges, connections and games. An uploaded
   banner fades into the profile's background color.
@@ -162,6 +200,12 @@ retakes the screenshots.</sub>
 
 ### Account and settings
 
+- Up to five accounts, switched from the account popout. Each saved token is kept in the OS
+  credential store, and the uninstaller removes them.
+- Change your email with a code, add, change or remove your phone number, and request a copy of
+  your data.
+- Compact, default or spacious lists, accessibility options (role colour as a dot, always underlined
+  links) and Sync with computer for light and dark themes.
 - Log in by QR code, with an email or phone number and password (with 2FA), or with a pasted
   token. The session token is kept in the OS credential store, and logging out clears it (see
   [Logging in](#logging-in)).
@@ -196,6 +240,9 @@ retakes the screenshots.</sub>
 
 ### Desktop
 
+- An unread count on the taskbar button (Windows), the Dock (macOS) or the launcher (Linux), and in
+  the tray tooltip.
+- Streamer mode can turn on while OBS or XSplit runs, if you allow it.
 - A tray icon (notification area on Windows, system tray on Linux, menu bar on macOS), close to
   tray and open at login.
 - An installer for each system, and automatic updates (see [Install](#install) and
@@ -246,8 +293,9 @@ TextReplace, Translate (in the chat: Google, or DeepL with your key), TypingIndi
 
 </details>
 
-Not included: other Nitro features, account creation, animated (Lottie) stickers, and completing quests
-automatically.
+Not included: buying anything (Nitro, boosts, gifts, the Shop), joining Activities, clips, video
+backgrounds, spell check, reporting messages, entrance sounds, animated (Lottie) stickers, account
+creation, and completing quests automatically.
 
 ## Download
 
