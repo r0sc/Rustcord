@@ -283,6 +283,7 @@ fn effective_at(local: Option<LocalCosmetics>, user: &User, member: Option<&Memb
         // Accessibility > Show other people's display name styles: off draws their names plain (mine stays).
         None => member.and_then(|m| m.display_name_styles.as_deref()).or(user.display_name_styles.as_deref()).filter(|_| crate::config::others_name_styles() || is_me(user.id)).cloned(),
     };
+    let name_style = crate::ui::cosmetics::name_fonts::demo_style(user.id).or(name_style);
     Effective { decoration, nameplate, name_style }
 }
 

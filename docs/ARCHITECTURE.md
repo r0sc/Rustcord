@@ -411,7 +411,8 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   `connect:waiting` with `RUSTCORD_OPEN=settings:connections` (the "Finish linking GitHub" line),
   `games` with `profile` and `RUSTCORD_OPEN=modal:profile` (the full profile with Recently played, no
   connections or widgets above it), `namefonts` (ui/cosmetics/name_fonts.rs: stock Windows fonts
-  stand in for five name-style faces; nothing is fetched or cached). The `friends` demo's first
+  stand in for six name-style faces (17: Arial Black) and the fixture's people wear styles: me font
+  17 toon C32AFF, Alice neon, Bob pop, Cara gummy, dan_ops prism; nothing is fetched or cached). The `friends` demo's first
   incoming request carries a 110-character note (Pending wraps it to two lines).
 - Wave 4 hooks (offline only; nothing is sent). `RUSTCORD_MSG_DEMO`: `sensitive` / `sensitive-blur` /
   `sensitive-teen` (ui/messages/media/filter.rs: flagged and plain pictures in a DM from a stranger,

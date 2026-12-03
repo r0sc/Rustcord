@@ -158,11 +158,28 @@ fn demo_faces(faces: &mut HashMap<u32, FontData>) {
         return;
     }
     let Some(root) = std::env::var_os("WINDIR") else { return };
-    for (id, file) in [(12, "georgia.ttf"), (3, "comic.ttf"), (4, "impact.ttf"), (14, "consola.ttf"), (16, "segoesc.ttf")] {
+    for (id, file) in [(12, "georgia.ttf"), (3, "comic.ttf"), (4, "impact.ttf"), (14, "consola.ttf"), (16, "segoesc.ttf"), (17, "ariblk.ttf")] {
         if let Some(data) = std::fs::read(Path::new(&root).join("Fonts").join(file)).ok().and_then(|b| decode(&b)) {
             faces.insert(id, data);
         }
     }
+}
+
+/// Test hook (same switch as `demo_faces`): the fixture's people wear display-name styles, so
+/// every effect shows offline: me font 17 toon C32AFF, Alice neon, Bob pop, Cara gummy, dan_ops prism.
+pub fn demo_style(user: crate::model::Id) -> Option<crate::model::NameStyle> {
+    if !crate::config::offline_mode() || !super::super::sidebar::nav_demo("namefonts") {
+        return None;
+    }
+    let (font, effect, colors): (u32, u32, &[u32]) = match user.0.checked_sub(1_565_443_437_363_200_000)? {
+        1 => (17, 4, &[0xC32AFF]),
+        2 => (14, 3, &[]),
+        3 => (3, 5, &[0x0FCF86]),
+        4 => (12, 8, &[0xE9A9D5, 0xA9DDF0, 0xB9A7EE, 0xB9EACB]),
+        5 => (16, 7, &[0xFE9242, 0x35ED7E, 0xFFE047, 0xFF4CD2, 0x5865F2]),
+        _ => return None,
+    };
+    Some(crate::model::NameStyle { font_id: Some(font), effect_id: Some(effect), colors: colors.to_vec() })
 }
 
 fn dir() -> PathBuf {
