@@ -46,7 +46,7 @@ pub(super) mod keys;
 pub(in crate::ui) use keys::chat_keys;
 pub(super) mod commands;
 mod builtin;
-mod gate;
+pub(super) mod gate;
 mod handoff;
 mod launcher;
 mod options;

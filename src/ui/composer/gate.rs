@@ -15,7 +15,7 @@ use std::time::Duration;
 
 /// What still blocks me from sending in `ch` (None for a DM, a server without a level, or when I
 /// am exempt).
-pub(super) fn blocker(cx: &UiCx<'_>, ch: crate::model::Id, now_ms: u64) -> Option<Need> {
+pub(in crate::ui) fn blocker(cx: &UiCx<'_>, ch: crate::model::Id, now_ms: u64) -> Option<Need> {
     if let Some(n) = demo_need() {
         return Some(n);
     }

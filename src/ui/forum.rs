@@ -126,10 +126,13 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, forum: Id) {
 /// gallery layout.
 fn top_bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, forum: Id, defaults: (ThreadSort, bool), available: &[ForumTag]) {
     let (default_sort, default_gallery) = defaults;
-    let can_post = cx.state.can_create_post(forum);
+    // The server's verification level gates a post like a message (composer/gate.rs).
+    let need = super::composer::gate::blocker(cx, forum, super::threads::unix_ms());
+    let can_post = cx.state.can_create_post(forum) && need.is_none();
+    let tip = need.map_or_else(|| "You can't post in this forum.".to_owned(), |n| n.line());
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let resp = super::messages::button(ui, pal, super::messages::Btn::Primary, "New post", can_post).on_disabled_hover_text("You can't post in this forum.");
+            let resp = super::messages::button(ui, pal, super::messages::Btn::Primary, "New post", can_post).on_disabled_hover_text(tip);
             if resp.clicked() {
                 open_new_post(cx, forum);
             }
