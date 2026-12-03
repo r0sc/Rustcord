@@ -101,8 +101,8 @@ pub(super) fn title_button(ui: &mut egui::Ui, cx: &UiCx<'_>, up: &Status, inbox:
     p.multiply_opacity(t);
     let g = p.layout_no_wrap(b.label.to_owned(), semibold(pal.label()), ink);
     let row = ui.max_rect();
-    // The inbox button: 28 px, 8 px from the end (sidebar::title_bar).
-    let right = row.right() - if inbox { 8.0 + 28.0 + 8.0 } else { 8.0 };
+    // The inbox button: 28 px, 8 px from the end (sidebar::title_bar), and the Rustcord design's jump pill left of it.
+    let right = row.right() - if inbox { 8.0 + 28.0 + 8.0 + super::sidebar::jump_w(ui.ctx()) } else { 8.0 };
     let w = 8.0 + 16.0 + 6.0 + g.size().x + 8.0;
     let rect = Rect::from_min_max(pos2(right - w, row.center().y - 12.0), pos2(right, row.center().y + 12.0));
     let sense = if b.enabled { Sense::click() } else { Sense::hover() };

@@ -12,10 +12,10 @@
 use super::images::{ImageCache, initial, initial_colors, paint_initial};
 use super::icons::{self, Icon};
 use super::messages::{MenuIcon, Pal, icon_button, menu_item, menu_setup};
-use super::{UiCx, ViewState, bold, one_line, presence_color, rgb, server_menu, threads};
+use super::{UiCx, ViewState, bold, glass, one_line, presence_color, rgb, server_menu, threads};
 use crate::api::cdn;
 use crate::backend::{AccountCommand, Command, ConnState};
-use crate::config::AnimateMode;
+use crate::config::{AnimateMode, ServerList};
 use crate::model::{Activity, CustomStatus, GuildFolder, Id, Presence, UserStatus, channel_type as ct};
 use crate::state::account::{GuildDrop, ServerBarItem};
 use crate::state::{AppState, SidebarItem};
@@ -68,46 +68,58 @@ fn guild_bar_in(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     demo_boost(cx.state);
     demo_ping(ui.ctx(), cx.state);
     save_folders(ui.ctx(), cx);
-    egui::ScrollArea::vertical()
-        .id_salt("guild_bar")
-        .auto_shrink(false)
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .show(ui, |ui| {
-            // 40 px icons + 8 = the 48 px pitch.
-            ui.spacing_mut().item_spacing.y = 8.0;
-            // The pill's content-space origin, and the slot for its light under the tiles.
-            let top = ui.max_rect().top();
-            // Its clip reaches into the title bar's band (same colour), so the light fades there
-            // instead of being cut by the rail's edge.
-            let halo = ui.painter().with_clip_rect(ui.clip_rect().expand2(vec2(0.0, 40.0)));
-            let light = halo.add(Shape::Noop);
-            ui.add_space(4.0);
-            home_button(ui, cx);
-            rail::demo_dm_unread(cx.state);
-            rail::demo_voice_busy(cx.state);
-            rail::unread_dm_tiles(ui, cx);
-            crate::plugins::sidebar::read_all_button(ui, cx);
+    // The Rustcord design: a capsule (or Names pane) only as tall as its items, in a slot under them.
+    let rustcord = crate::theme::is_rustcord();
+    let names = rustcord && cx.settings.server_list == ServerList::Names;
+    capsule::set_names(names);
+    let avail = ui.available_height();
+    let capsule_slot = rustcord.then(|| ui.painter().add(Shape::Noop));
+    let area = egui::ScrollArea::vertical().id_salt("guild_bar").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
+    let area = if rustcord { area.auto_shrink([false, true]).max_height(avail) } else { area.auto_shrink(false) };
+    let out = area.show(ui, |ui| {
+        // 40 px icons + 8 = the 48 px pitch (Names rows: 40 + 4).
+        ui.spacing_mut().item_spacing.y = if names { 4.0 } else { 8.0 };
+        // The pill's content-space origin, and the slot for its light under the tiles.
+        let top = ui.max_rect().top();
+        // Its clip reaches into the title bar's band (same colour), so the light fades there
+        // instead of being cut by the rail's edge; the capsule's light stays inside it.
+        let halo = if rustcord { ui.painter().clone() } else { ui.painter().with_clip_rect(ui.clip_rect().expand2(vec2(0.0, 40.0))) };
+        let light = halo.add(Shape::Noop);
+        ui.add_space(if rustcord { capsule::PAD - ui.spacing().item_spacing.y } else { 4.0 });
+        home_button(ui, cx);
+        rail::demo_dm_unread(cx.state);
+        rail::demo_voice_busy(cx.state);
+        rail::unread_dm_tiles(ui, cx);
+        crate::plugins::sidebar::read_all_button(ui, cx);
 
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-            ui.painter().rect_filled(Rect::from_center_size(r.center(), vec2(32.0, 1.0)), 1, line(&cx.theme.colors).color);
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+        let rule_w = if names { r.width() - 32.0 } else { 32.0 };
+        ui.painter().rect_filled(Rect::from_center_size(r.center(), vec2(rule_w, 1.0)), 1, line(&cx.theme.colors).color);
 
-            let badges = cx.state.guild_unreads();
-            let mut target = None;
-            let mut fold = super::motion::Fold::default();
-            for (i, item) in cx.state.server_bar().into_iter().enumerate() {
-                match item {
-                    ServerBarItem::Guild(id) => {
-                        fold.row(ui, None, |ui| guild_button(ui, cx, id, &badges, Slot::Top(i), &mut target));
-                    }
-                    ServerBarItem::Folder(f) => folder(ui, cx, &f, i, &badges, &mut target, &mut fold),
+        let badges = cx.state.guild_unreads();
+        let mut target = None;
+        let mut fold = super::motion::Fold::default();
+        for (i, item) in cx.state.server_bar().into_iter().enumerate() {
+            match item {
+                ServerBarItem::Guild(id) => {
+                    fold.row(ui, None, |ui| guild_button(ui, cx, id, &badges, Slot::Top(i), &mut target));
                 }
+                ServerBarItem::Folder(f) => folder(ui, cx, &f, i, &badges, &mut target, &mut fold),
             }
-            fold.row(ui, None, |ui| add_server_button(ui, cx));
-            fold.row(ui, None, |ui| rail::discover_button(ui, cx));
-            travelling_pill(ui, &halo, light, top, cx.theme);
-            ui.add_space(16.0);
-            finish_drag(ui, cx, target);
-        });
+        }
+        fold.row(ui, None, |ui| add_server_button(ui, cx));
+        fold.row(ui, None, |ui| rail::discover_button(ui, cx));
+        travelling_pill(ui, &halo, light, top, cx.theme);
+        ui.add_space(if rustcord { capsule::PAD - ui.spacing().item_spacing.y } else { 16.0 });
+        finish_drag(ui, cx, target);
+        fold.shift()
+    });
+    if let Some(slot) = capsule_slot {
+        // What a closing folder still holds in layout is not there to look at (`Fold`).
+        let items = out.content_size.y - 2.0 * capsule::PAD - out.inner;
+        let pane = Rect::from_min_size(out.inner_rect.min, vec2(out.inner_rect.width(), capsule::capsule_h(items, avail)));
+        ui.painter().set(slot, glass::pane_shape(ui.ctx(), pane, capsule::radius(names), glass::Level::Float));
+    }
 }
 
 /// The guild being dragged in the server bar (drag-and-drop payload).
@@ -138,7 +150,7 @@ fn dragged(ctx: &egui::Context) -> Option<Id> {
 /// with it; a closed folder: into it). In a folder the halves insert before / after.
 fn zone(pointer: Option<egui::Pos2>, icon: Rect, slot: Slot, merge: Option<GuildDrop>) -> Option<Target> {
     let y = pointer?.y;
-    let (top, bottom) = (icon.top() - 4.0, icon.bottom() + 4.0);
+    let (top, bottom) = (icon.top() - capsule::half_gap(), icon.bottom() + capsule::half_gap());
     if !(top..bottom).contains(&y) {
         return None;
     }
@@ -163,14 +175,15 @@ fn finish_drag(ui: &mut egui::Ui, cx: &mut UiCx<'_>, target: Option<Target>) {
             ui.painter().hline(ui.max_rect().x_range().shrink(12.0), y, Stroke::new(2.0, mark));
         }
         if let Some(r) = t.ring {
-            ui.painter().rect_stroke(r.expand(2.0), ICON_R + 2.0, Stroke::new(2.0, mark), egui::StrokeKind::Outside);
+            ui.painter().rect_stroke(r.expand(2.0), capsule::tile_r() + 2.0, Stroke::new(2.0, mark), egui::StrokeKind::Outside);
         }
     }
     if let (Some(p), Some(index)) = (ctx.pointer_latest_pos(), cx.state.guilds.iter().position(|g| g.id == id)) {
         let ghost = egui::Area::new(egui::Id::unique("rc_guild_drag")).order(egui::Order::Tooltip).interactable(false).fade_in(false);
-        ghost.fixed_pos(p - Vec2::splat(ICON / 2.0)).show(&ctx, |ui| {
+        let side = capsule::tile_px();
+        ghost.fixed_pos(p - Vec2::splat(side / 2.0)).show(&ctx, |ui| {
             super::motion::own(&ctx, ui.layer_id());
-            let (r, _) = ui.allocate_exact_size(Vec2::splat(ICON), Sense::hover());
+            let (r, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
             ui.multiply_opacity(0.8);
             paint_guild_icon(ui, cx, index, r, tile_corners(1.0), 1.0, false);
         });
@@ -231,6 +244,7 @@ fn folder(ui: &mut egui::Ui, cx: &mut UiCx<'_>, f: &GuildFolder, index: usize, b
     let icon = fold.row(ui, None, |ui| {
         let (row, icon, resp, morph, h, corner) = icon_slot(ui, ("rc_folder", fid), (selected && !open, unread && !open));
         let corners = tile_corners(corner);
+        let mini = icon.width() / ICON;
         if open {
             // The folder glyph on a plain tile; the background spans it and its servers.
             let tab = Rect::from_min_size(icon.center() + vec2(-11.0, -9.0), vec2(9.0, 5.0));
@@ -239,9 +253,9 @@ fn folder(ui: &mut egui::Ui, cx: &mut UiCx<'_>, f: &GuildFolder, index: usize, b
         } else {
             ui.painter().rect_filled(icon, corners, color.gamma_multiply(0.25 + 0.15 * morph));
             for (k, g) in f.guild_ids.iter().take(4).enumerate() {
-                let at = icon.min + vec2(3.0 + 18.0 * (k % 2) as f32, 3.0 + 18.0 * (k / 2) as f32);
+                let at = icon.min + vec2(3.0 + 18.0 * (k % 2) as f32, 3.0 + 18.0 * (k / 2) as f32) * mini;
                 if let Some(i) = cx.state.guilds.iter().position(|x| x.id == *g) {
-                    paint_guild_icon(ui, cx, i, Rect::from_min_size(at, Vec2::splat(16.0)), 5.0, 0.0, false);
+                    paint_guild_icon(ui, cx, i, Rect::from_min_size(at, Vec2::splat(16.0 * mini)), 5.0 * mini, 0.0, false);
                 }
             }
         }
@@ -249,6 +263,7 @@ fn folder(ui: &mut egui::Ui, cx: &mut UiCx<'_>, f: &GuildFolder, index: usize, b
         let muted = f.guild_ids.iter().all(|g| cx.state.is_guild_muted(*g));
         let pop = ping(ui.ctx(), resp.id, mentions, muted, &cx.state.conn);
         decorate(ui, &c, (row, icon, &resp), (h, corners), (if open { 0 } else { mentions }, pop));
+        capsule::label(ui, cx.theme, (row, icon), &name, selected || unread, if open { 0 } else { mentions });
         resp.widget_info(|| WidgetInfo::selected(Role::Button, true, open, format!("Folder {name}")));
         let dragging = dragged(ui.ctx()).is_some();
         if !dragging {
@@ -261,14 +276,15 @@ fn folder(ui: &mut egui::Ui, cx: &mut UiCx<'_>, f: &GuildFolder, index: usize, b
         resp.context_menu(|ui| dark::menu(ui, cx, |ui, cx| server_menu::folder_menu(ui, cx, fid)));
         if dragging {
             let into = GuildDrop::Folder { id: fid, index: if open { 0 } else { usize::MAX } };
-            let t = zone(ui.ctx().pointer_latest_pos(), icon, Slot::Top(index), Some(into));
+            let at = capsule::hit(row, icon);
+            let t = zone(ui.ctx().pointer_latest_pos(), at, Slot::Top(index), Some(into));
             // Open: below the glyph's top edge everything goes in, first.
-            let t = t.map(|t| if open && !matches!(t.to, GuildDrop::Top(i) if i == index) { Target { to: into, line: Some(icon.bottom() + 4.0), ring: None } } else { t });
+            let t = t.map(|t| if open && !matches!(t.to, GuildDrop::Top(i) if i == index) { Target { to: into, line: Some(at.bottom() + capsule::half_gap()), ring: None } } else { t });
             if t.is_some() {
                 *target = t;
             }
         }
-        icon
+        capsule::hit(row, icon)
     });
     if !open && k <= 0.0 {
         return;
@@ -276,12 +292,12 @@ fn folder(ui: &mut egui::Ui, cx: &mut UiCx<'_>, f: &GuildFolder, index: usize, b
     let mut last = icon;
     let run = egui::Id::unique(("rc_fold", fid));
     for (j, g) in f.guild_ids.iter().enumerate() {
-        last = fold.row(ui, Some((run, k)), |ui| guild_button(ui, cx, *g, badges, Slot::Child(fid, j), target));
+        last = fold.row(ui, Some((run, k)), |ui| capsule::indented(ui, |ui| guild_button(ui, cx, *g, badges, Slot::Child(fid, j), target)));
     }
     fold.end(ui.ctx());
     // The background slot is outside every shifted range: placed in screen terms.
     let back = Rect::from_min_max(icon.min - Vec2::splat(4.0) - vec2(0.0, base), last.max + Vec2::splat(4.0) - vec2(0.0, fold.shift()));
-    ui.painter().set(bg, Shape::rect_filled(back, ICON_R + 4.0, color.gamma_multiply(0.15)));
+    ui.painter().set(bg, Shape::rect_filled(back, capsule::tile_r() + 4.0, color.gamma_multiply(0.15)));
 }
 
 /// Memory key of a folder's open state (local, this session).
@@ -382,11 +398,15 @@ fn rail_sel_id() -> egui::Id {
 /// pill); corner eases 0 -> 1 as the tile's speech corner tightens (`tile_corners`).
 fn icon_slot(ui: &mut egui::Ui, salt: impl egui::AsIdSalt, (selected, unread): (bool, bool)) -> (Rect, Rect, egui::Response, f32, f32, f32) {
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ICON), Sense::hover());
-    let icon = Rect::from_center_size(row.center(), Vec2::splat(ICON));
-    let resp = ui.interact(icon, ui.make_persistent_id(salt), Sense::click());
+    let (row, icon) = capsule::slot_rects(row);
+    let resp = ui.interact(capsule::hit(row, icon), ui.make_persistent_id(salt), Sense::click());
     let target = if selected || resp.hovered() { 1.0 } else { 0.0 };
     let morph = super::motion::value(ui.ctx(), resp.id.with("morph"), target, super::motion::FAST);
-    let pill = if selected {
+    capsule::row_back(ui, row, morph, selected);
+    // The Rustcord design has no hover pill: only the unread dot, whose alpha is this tween.
+    let pill = if crate::theme::is_rustcord() {
+        f32::from(unread && !selected)
+    } else if selected {
         0.0
     } else if resp.hovered() {
         20.0
@@ -464,16 +484,21 @@ fn rolls(before: Option<u32>, now: u32) -> bool {
 /// the focus ring (it follows the tile's `corners`).
 fn decorate(ui: &egui::Ui, c: &ThemeColors, (row, icon, resp): (Rect, Rect, &egui::Response), (h, corners): (f32, CornerRadius), (mentions, (pop, roll)): (u32, (f32, Option<(u32, f32)>))) {
     let tk = crate::theme::applied_tokens(ui.ctx());
-    if h >= 1.0 {
+    if crate::theme::is_rustcord() {
+        capsule::unread_dot(ui.painter(), row, h, c.text.to_color32());
+    } else if h >= 1.0 {
         let pill = Rect::from_min_size(pos2(row.left(), row.center().y - h / 2.0), vec2(4.0, h));
         rail_pill(ui.painter(), pill, c.text.to_color32(), tk.accent);
     }
     if mentions > 0 {
-        let at = pos2(icon.right() + 4.0, icon.bottom() - 4.0);
+        // Names: at the row's right end, no ring; else on the tile's corner with the cut-out.
+        let (at, ring) = if capsule::names() { (pos2(row.right() - 8.0, row.center().y), None) } else { (pos2(icon.right() + 4.0, icon.bottom() - 4.0), Some(c.guild_bar.to_color32())) };
         // Pops about the badge's centre (about its right edge less half the 16 px minimum width).
-        super::motion::painted_scaled(ui, at - vec2(8.0, 0.0), pop, || _ = badge_with(ui, c, at, mentions, Some(c.guild_bar.to_color32()), roll));
+        super::motion::painted_scaled(ui, at - vec2(8.0, 0.0), pop, || _ = badge_with(ui, c, at, mentions, ring, roll));
     }
-    if resp.has_focus() {
+    if resp.has_focus() && capsule::names() {
+        ui.painter().rect_stroke(row, capsule::tile_r(), Stroke::new(2.0, tk.focus), egui::StrokeKind::Inside);
+    } else if resp.has_focus() {
         let grow = |r: u8| r.saturating_add(2);
         let ring = CornerRadius { nw: grow(corners.nw), ne: grow(corners.ne), se: grow(corners.se), sw: grow(corners.sw) };
         ui.painter().rect_stroke(icon.expand(2.0), ring, Stroke::new(2.0, tk.focus), egui::StrokeKind::Outside);
@@ -493,6 +518,9 @@ fn rail_pill(p: &egui::Painter, pill: Rect, text: Color32, accent: Color32) {
 /// selected server folds, the pill follows the layout and catches up within BASE after the fold.
 fn travelling_pill(ui: &mut egui::Ui, halo: &egui::Painter, light: egui::layers::ShapeIdx, top: f32, theme: &Theme) {
     use super::motion::{BASE, FAST, forget, set_value, value};
+    if crate::theme::is_rustcord() {
+        return capsule::lens(ui, halo, light, top, theme);
+    }
     let ctx = ui.ctx().clone();
     let pass = ctx.cumulative_pass_nr();
     let sel = ctx.data(|d| d.get_temp::<(f32, u64)>(rail_sel_id())).filter(|(_, p)| *p == pass).map(|(y, _)| y - top);
@@ -541,6 +569,9 @@ fn pill_t(h: f32) -> f32 {
 /// A rail tile's corners: `ICON_R` everywhere, the bottom-left tightening to 2 as the pill turns
 /// selected (the speech corner, §10).
 fn tile_corners(t: f32) -> CornerRadius {
+    if crate::theme::is_rustcord() {
+        return CornerRadius::same(capsule::tile_r() as u8);
+    }
     let r = ICON_R as u8;
     CornerRadius { nw: r, ne: r, se: r, sw: egui::lerp(ICON_R..=2.0, t).round() as u8 }
 }
@@ -548,7 +579,10 @@ fn tile_corners(t: f32) -> CornerRadius {
 /// Server-bar tooltip: the name in bold, right of the icon; a server's `mark` (verified,
 /// partnered, boost level: `icons::guild_mark`) 16 px before it.
 fn side_tooltip(resp: &egui::Response, text: &str, mark: Option<Icon>) {
-    side_tooltip_with(resp, text, mark, |_| {});
+    // Names rows carry their name; only a server's voice list is a tooltip there (`guild_button`).
+    if !capsule::names() {
+        side_tooltip_with(resp, text, mark, |_| {});
+    }
 }
 
 /// `side_tooltip` with more under the name (the server tooltip's voice list).
@@ -556,13 +590,15 @@ fn side_tooltip_with(resp: &egui::Response, text: &str, mark: Option<Icon>, more
     let mut tip = egui::Tooltip::for_enabled(resp);
     tip.popup = tip.popup.align(egui::RectAlign::RIGHT).align_alternatives(&[]).gap(12.0);
     tip.show(|ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            if let Some(icon) = mark {
-                super::messages::vector_icon(ui, icon, 16.0, ui.visuals().text_color(), ui.visuals().window_fill());
-            }
-            ui.label(egui::RichText::new(text).family(crate::theme::bold_family()));
-        });
+        if !text.is_empty() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if let Some(icon) = mark {
+                    super::messages::vector_icon(ui, icon, 16.0, ui.visuals().text_color(), ui.visuals().window_fill());
+                }
+                ui.label(egui::RichText::new(text).family(crate::theme::bold_family()));
+            });
+        }
         more(ui);
     });
 }
@@ -581,6 +617,7 @@ fn home_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     let dms = cx.state.pending_count() as u32;
     let pop = ping(ui.ctx(), resp.id, dms, false, &cx.state.conn);
     decorate(ui, &c, (row, icon, &resp), (h, corners), (dms, pop));
+    capsule::label(ui, cx.theme, (row, icon), "Direct messages", selected, dms);
 
     resp.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, "Direct messages"));
     side_tooltip(&resp, "Direct messages", None);
@@ -620,28 +657,32 @@ fn guild_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, badges: &HashMap<I
     }
     let pop = ping(ui.ctx(), resp.id, mentions, cx.state.is_guild_muted(id), &cx.state.conn);
     decorate(ui, &c, (row, icon, &resp), (h, corners), (mentions, pop));
+    let title = if unavailable { format!("{name} (unavailable)") } else { name.clone() };
+    capsule::label(ui, cx.theme, (row, icon), &title, selected || unread, mentions);
+    let at = capsule::hit(row, icon);
 
     // "Rust Workshop, boost level 2".
     let label = mark.map_or_else(|| name.clone(), |(_, what)| format!("{name}, {}", what.to_lowercase()));
     let label = format!("{label}{}", lift::lifted_hint(ui.ctx(), id));
     let was_lifted = lift::is_lifted(ui.ctx(), id);
-    lift::server_keys(ui, cx, &resp, icon, id);
+    lift::server_keys(ui, cx, &resp, at, id);
     resp.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &label));
     if let Some(d) = drag {
         let merge = (d != id && matches!(slot, Slot::Top(_))).then_some(GuildDrop::NewFolder { with: id });
-        if let Some(t) = zone(ui.ctx().pointer_latest_pos(), icon, slot, merge) {
+        if let Some(t) = zone(ui.ctx().pointer_latest_pos(), at, slot, merge) {
             *target = Some(t);
         }
-    } else {
-        let title = if unavailable { format!("{name} (unavailable)") } else { name.clone() };
+    } else if !capsule::names() {
         side_tooltip_with(&resp, &title, mark.map(|m| m.0), |ui| rail::voice_list(ui, cx, id));
+    } else if !rail::voice_activity(cx.state, id).is_empty() {
+        side_tooltip_with(&resp, "", None, |ui| rail::voice_list(ui, cx, id));
     }
     if resp.clicked() && !was_lifted {
         cx.state.select_guild(Some(id));
         cx.view.settings_open = false;
     }
     resp.context_menu(|ui| dark::menu(ui, cx, |ui, cx| server_menu::guild_menu(ui, cx, id)));
-    icon
+    at
 }
 
 /// "Add a server" (+) under the servers: opens the join / create dialog (server_menu.rs).
@@ -655,13 +696,19 @@ fn add_server_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
 /// the icon in muted text, a focus ring, a tooltip. True when clicked.
 fn utility_tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, salt: &str, glyph: Icon, label: &str) -> bool {
     let c = cx.theme.colors.clone();
-    let (_, icon, resp, morph, ..) = icon_slot(ui, salt, (false, false));
+    let (row, icon, resp, morph, ..) = icon_slot(ui, salt, (false, false));
     let fill = tile_fill(ui, &c, morph);
-    ui.painter().rect_filled(icon, ICON_R, fill);
+    ui.painter().rect_filled(icon, capsule::tile_r(), fill);
+    capsule::label(ui, cx.theme, (row, icon), label, false, 0);
     let fg = c.text_muted.to_color32().lerp_to_gamma(crate::theme::applied_tokens(ui.ctx()).positive, morph);
     icons::paint(ui.painter(), glyph, Rect::from_center_size(icon.center(), Vec2::splat(20.0)), fg, fill);
     if resp.has_focus() {
-        ui.painter().rect_stroke(icon.expand(2.0), ICON_R + 2.0, Stroke::new(2.0, crate::theme::applied_tokens(ui.ctx()).focus), egui::StrokeKind::Outside);
+        let focus = Stroke::new(2.0, crate::theme::applied_tokens(ui.ctx()).focus);
+        if capsule::names() {
+            ui.painter().rect_stroke(row, capsule::tile_r(), focus, egui::StrokeKind::Inside);
+        } else {
+            ui.painter().rect_stroke(icon.expand(2.0), capsule::tile_r() + 2.0, focus, egui::StrokeKind::Outside);
+        }
     }
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
     side_tooltip(&resp, label, None);
@@ -748,6 +795,10 @@ fn user_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id, guild_id: Option<Id
 /// selection, docs/DESIGN.md §10.1). The tint goes on twice: once over an already raised tile it
 /// hardly shows, and on light themes it only sinks the tile to the rail's own colour.
 fn tile_fill(ui: &egui::Ui, c: &ThemeColors, morph: f32) -> Color32 {
+    if crate::theme::is_rustcord() {
+        // Glass, not a plate: the lens shows through the selected tile.
+        return Color32::from_white_alpha(egui::lerp(15.0..=26.0, morph) as u8);
+    }
     let (surface, selected) = (c.surface.to_color32(), crate::theme::applied_tokens(ui.ctx()).selected);
     surface.lerp_to_gamma(surface.blend(selected).blend(selected), morph)
 }
@@ -819,6 +870,7 @@ pub fn title_bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         let pal = super::messages::Pal::new(cx.theme);
         let slot = Rect::from_center_size(pos2(rect.right() - 8.0 - 14.0, rect.center().y), Vec2::splat(28.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(slot), |ui| super::inbox::button(ui, cx, &pal));
+        jump::pill(ui, cx, rect, &pal);
     }
     // The island takes the place of the label while I am in a call (cross-fade, §8).
     let island = call_island(ui, cx, rect);
@@ -846,7 +898,8 @@ fn location(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
         (None, None) => "Direct messages".to_owned(),
     };
     // The ui role, 600 (docs/DESIGN.md §10.6).
-    let g = one_line(ui, name, super::semibold(cx.theme.font.size - 1.0), muted, rect.width() - 2.0 * 76.0);
+    let font = if crate::theme::is_rustcord() { FontId::new(cx.theme.font.size - 1.0, crate::theme::place_family()) } else { super::semibold(cx.theme.font.size - 1.0) };
+    let g = one_line(ui, name, font, muted, rect.width() - 2.0 * 76.0);
     let icon = Rect::from_min_size(pos2(rect.center().x - (24.0 + g.size().x) / 2.0, rect.center().y - 8.0), Vec2::splat(16.0));
     match (guild, dm) {
         (Some(i), _) => paint_guild_icon(ui, cx, i, icon, 4.0, 0.0, false),
@@ -1168,9 +1221,11 @@ pub(super) fn paint_status_text(
 // ---------------------------------------------------------------------------
 
 pub(in crate::ui) mod channels;
+mod capsule;
 mod dark;
 mod dms;
 mod island;
+mod jump;
 pub(in crate::ui) mod levels;
 mod verify;
 mod lift;
@@ -1193,6 +1248,7 @@ pub(super) use channels::events::create as create_event;
 pub(super) use channels::{folding, listed_channels, open_channel, reveal, row_fills};
 pub(super) use dms::{dm_avatar_at, listed_dms, name_and_status};
 pub(super) use dark::menu as dark_menu;
+pub(in crate::ui) use jump::jump_w;
 pub(super) use panel::{demo_status, my_presence, toggle_voice, user_panel_height, user_panel_reserve};
 use channels::{Plate, row_chrome, row_text_color};
 use dms::dm_list;

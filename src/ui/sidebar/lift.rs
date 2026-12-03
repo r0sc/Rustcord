@@ -142,7 +142,7 @@ pub(super) fn server_keys(ui: &mut egui::Ui, cx: &mut UiCx<'_>, resp: &egui::Res
     }
     let Some(Lifted::Server { orig, .. }) = current(&ctx) else { return };
     let tk = crate::theme::applied_tokens(&ctx);
-    ui.painter().rect_stroke(icon.expand(4.0), ICON_R + 4.0, Stroke::new(2.0, tk.accent_ink), egui::StrokeKind::Outside);
+    ui.painter().rect_stroke(icon.expand(4.0), capsule::tile_r() + 4.0, Stroke::new(2.0, tk.accent_ink), egui::StrokeKind::Outside);
     resp.scroll_to_me(None);
     let key = if resp.has_focus() { press(ui, resp) } else { Some(Press::Cancel) };
     match key {
