@@ -4,6 +4,7 @@ use super::*;
 
 /// The Discover tile under "Add a server": opens the Discover window (discover.rs).
 pub(super) fn discover_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    crate::ui::discover::close_on_escape(ui.ctx(), cx);
     if super::utility_tile(ui, cx, "discover", Icon::Globe, "Discover") {
         crate::ui::discover::open(ui.ctx(), cx);
     }

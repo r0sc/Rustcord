@@ -58,6 +58,19 @@ pub fn is_open(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<Discover>(id()).is_some())
 }
 
+/// Esc closes the window. The server bar draws before the chat, whose own Esc (mark read) would
+/// take the key first, so the bar's tile asks here each frame.
+pub fn close_on_escape(ctx: &egui::Context, cx: &mut UiCx<'_>) {
+    if is_open(ctx)
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
+        && let Some(st) = ctx.data_mut(|d| d.remove_temp::<Discover>(id()))
+    {
+        for url in st.urls() {
+            cx.images.remove(&url);
+        }
+    }
+}
+
 /// The Discover tile: opens the window and asks for its categories and the first page.
 pub fn open(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     if is_open(ctx) {
@@ -188,7 +201,10 @@ pub fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     st.poll();
     let theme = cx.theme.clone();
     let title = if st.detail.is_some() { "Server preview" } else { "Discover servers" };
+    // A fixed height (the dialog's own cap less its margins and title), so a search or a card does not resize it.
+    let height = (ctx.content_rect().height() - 232.0).max(120.0);
     let resp = dialog(ctx, &theme, "rc_discover_dialog", WIDTH, title, |ui| {
+        ui.set_min_height(height);
         if st.detail.is_some() {
             detail(ui, cx, &mut st);
         } else {
@@ -227,7 +243,7 @@ fn browse(ui: &mut egui::Ui, cx: &mut UiCx<'_>, st: &mut Discover) {
         }
         match &st.cats {
             Fetch::Ready(list) => {
-                for c in list.clone() {
+                for c in list.iter().filter(|c| c.primary).cloned() {
                     let on = st.category == Some(c.id);
                     if button(ui, &pal, if on { Btn::Primary } else { Btn::Secondary }, &c.name, true).clicked() && !on {
                         st.category = Some(c.id);
@@ -352,8 +368,12 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, l: &DiscoverListing, w:
         return resp.clicked();
     }
     let r = pal.card_radius();
-    let fill = if resp.hovered() || resp.has_focus() { pal.tk.hover } else { pal.bg };
+    // Opaque: the icon's cut-out and the Verified check sit on this colour.
+    let fill = if resp.hovered() || resp.has_focus() { pal.bg.blend(pal.tk.hover) } else { pal.bg };
     ui.painter().rect_filled(rect, r, fill);
+    if pal.tk.mode == crate::theme::Mode::HighContrast {
+        ui.painter().rect_stroke(rect, r, egui::Stroke::new(1.0, pal.tk.rule), egui::StrokeKind::Inside);
+    }
     let pic = Rect::from_min_size(rect.min, vec2(w, PIC_H));
     cover(ui, cx, pic, (r, false), splash_url(l), fallback(l, pal.dark));
     let icon_rect = Rect::from_min_size(pos2(rect.left() + 12.0, pic.bottom() - ICON / 2.0), Vec2::splat(ICON));
@@ -524,7 +544,7 @@ mod fixture {
     use super::*;
 
     pub fn categories() -> Vec<DiscoverCategory> {
-        ["Gaming", "Music", "Education", "Science & Tech", "Entertainment", "Student hubs"].iter().zip(1..).map(|(n, id)| DiscoverCategory { id, name: (*n).to_owned() }).collect()
+        ["Gaming", "Music", "Education", "Science & Tech", "Entertainment", "Student hubs"].iter().zip(1..).map(|(n, id)| DiscoverCategory { id, name: (*n).to_owned(), primary: true }).collect()
     }
 
     fn listing(id: u64, name: &str, about: &str, (category, members, online): (u32, u32, u32), features: &[&str], keywords: &[&str]) -> DiscoverListing {

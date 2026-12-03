@@ -21,6 +21,8 @@ const MAX_QUERY: usize = 100;
 pub struct Category {
     pub id: u32,
     pub name: String,
+    /// Discord's `is_primary`: only these are offered as a main category or a Discover chip.
+    pub primary: bool,
 }
 
 /// One discoverable server as a card shows it.
@@ -79,7 +81,7 @@ pub fn parse_categories(v: &Value) -> Vec<Category> {
                 Value::String(s) => s.clone(),
                 o => o.get("default")?.as_str()?.to_owned(),
             };
-            (!name.trim().is_empty()).then_some(Category { id, name })
+            (!name.trim().is_empty()).then_some(Category { id, name, primary: c.get("is_primary").and_then(Value::as_bool).unwrap_or(true) })
         })
         .collect()
 }
@@ -169,9 +171,9 @@ mod tests {
 
     #[test]
     fn categories_take_a_plain_or_a_localised_name() {
-        let v = json!([{"id":1,"name":{"default":"Gaming","localizations":{}}}, {"id":3,"name":"Music"}, {"id":5,"name":" "}, {"name":"x"}, {"id":7,"name":null}]);
+        let v = json!([{"id":1,"name":{"default":"Gaming","localizations":{}}}, {"id":3,"name":"Music","is_primary":false}, {"id":5,"name":" "}, {"name":"x"}, {"id":7,"name":null}]);
         let c = parse_categories(&v);
-        assert_eq!(c, vec![Category { id: 1, name: "Gaming".into() }, Category { id: 3, name: "Music".into() }]);
+        assert_eq!(c, vec![Category { id: 1, name: "Gaming".into(), primary: true }, Category { id: 3, name: "Music".into(), primary: false }]);
         assert!(parse_categories(&json!({"a":1})).is_empty());
     }
 
