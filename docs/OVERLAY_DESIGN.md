@@ -133,6 +133,7 @@ pub struct OverlaySettings {
     pub show_names: Show,                 // Always
     pub show_users: Show,                 // Always (Never is not offered; treated as Always)
     pub large_avatars: bool,              // true
+    pub video: bool,                      // true: the video pane under the voice widget
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -507,6 +508,7 @@ the pattern of `synced::pick_row`.
      - "Avatar size": Small / Large (`large_avatars`)
      - "Show names": Always / While speaking / Never
      - "Show users": Always / While speaking
+     - "Show video" (switch, `video`): the cameras and streams the call already receives, under the people
    - `section` "Notifications":
      - "Position", same options, description "New direct messages and mentions, as your
        notification settings allow. Each one hides after 5 seconds."

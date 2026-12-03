@@ -28,6 +28,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         o.large_avatars = !small;
         changed |= choice_row(ui, theme, "show_names", "Show names", None, &mut o.show_names, &[(Show::Always, "Always"), (Show::Speaking, "While speaking"), (Show::Never, "Never")]);
         changed |= choice_row(ui, theme, "show_users", "Show users", None, &mut o.show_users, &[(Show::Always, "Always"), (Show::Speaking, "While speaking")]);
+        changed |= switch_row(ui, theme, "Show video", Some("Cameras and streams your call already shows, under the people."), &mut o.video);
         section(ui, theme, "Notifications");
         let text = "New direct messages and mentions, as your notification settings allow. Each one hides after 5 seconds.";
         changed |= choice_row(ui, theme, "notification_corner", "Position", Some(text), &mut o.notification_corner, &CORNERS);

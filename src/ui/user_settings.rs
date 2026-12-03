@@ -171,7 +171,7 @@ impl Page {
             Page::Advanced => ("Advanced", "advanced", "developer mode copy id hardware acceleration"),
             Page::ActivityPrivacy => ("Activity privacy", "activity", "activity status game join rustcord presence rich"),
             Page::RegisteredGames => ("Registered games", "games", "games detection"),
-            Page::GameOverlay => ("Game overlay", "overlay", "overlay in-game voice widget notifications corner position avatar names"),
+            Page::GameOverlay => ("Game overlay", "overlay", "overlay in-game voice widget notifications corner position avatar names video camera stream"),
             Page::Plugins => ("Plugins", "plugins", "vencord"),
             Page::LocalProfile => ("Local profile", "local-profile", "local banner avatar this device"),
             Page::ThemeEditor => ("Theme editor", "theme-editor", "customize theme colours colors import export accent primary"),
@@ -235,7 +235,7 @@ impl Page {
             Page::Advanced => &["Hardware acceleration"],
             Page::ActivityPrivacy => &["Let games show their activity"],
             Page::RegisteredGames => &["Detected games", "Added games"],
-            Page::GameOverlay => &["Enable in-game overlay", "Position", "Avatar size", "Show names", "Show users", "Games"],
+            Page::GameOverlay => &["Enable in-game overlay", "Position", "Avatar size", "Show names", "Show users", "Show video", "Games"],
             Page::ThemeEditor => &[
                 "Base", "Dark", "Light", "Gradient", "Background", "Sidebar", "Server bar", "Surface", "Text", "Muted text", "Primary", "Text on primary", "Message hover",
                 "Mention highlight", "Links", "Danger", "Code background", "UI font", "Monospace font", "Font size", "Corner radius", "Gradient angle", "Panel opacity",

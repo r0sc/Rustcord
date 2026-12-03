@@ -444,11 +444,13 @@ pub struct OverlaySettings {
     /// `Never` is not offered; it is treated as `Always`.
     pub show_users: Show,
     pub large_avatars: bool,
+    /// Under the voice widget: the cameras and streams the call already receives.
+    pub video: bool,
 }
 
 impl Default for OverlaySettings {
     fn default() -> Self {
-        Self { enabled: true, voice_corner: Corner::TopLeft, notification_corner: Corner::BottomRight, show_names: Show::Always, show_users: Show::Always, large_avatars: true }
+        Self { enabled: true, voice_corner: Corner::TopLeft, notification_corner: Corner::BottomRight, show_names: Show::Always, show_users: Show::Always, large_avatars: true, video: true }
     }
 }
 
@@ -1000,7 +1002,7 @@ volume = 30
     fn overlay_settings_default_and_use_snake_case() {
         let s: Settings = toml::from_str("theme = \"Ember Dark\"\n").unwrap();
         let o = &s.overlay;
-        assert!(o.enabled && o.large_avatars);
+        assert!(o.enabled && o.large_avatars && o.video, "an older file shows the overlay's video");
         assert_eq!((o.voice_corner, o.notification_corner, o.show_names, o.show_users), (Corner::TopLeft, Corner::BottomRight, Show::Always, Show::Always));
         let t: Settings = toml::from_str("[overlay]\nvoice_corner = \"top_right\"\nnotification_corner = \"off\"\nshow_names = \"speaking\"\n").unwrap();
         assert_eq!((t.overlay.voice_corner, t.overlay.notification_corner, t.overlay.show_names), (Corner::TopRight, Corner::Off, Show::Speaking));

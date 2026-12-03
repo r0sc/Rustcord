@@ -286,7 +286,7 @@ impl Overlay {
             Some(Want { scene, colors, area, size, corner: o.voice_corner, offset: 0.0, hide_from_capture })
         });
         // Under the voice widget, in its corner: only video the call already receives (no watch is started for it).
-        let video_want = voice_want.as_ref().and_then(|v| {
+        let video_want = voice_want.as_ref().filter(|_| o.video).and_then(|v| {
             let tiles = match demo {
                 Some(_) => demo_tiles(ctx, &mut self.video_tex),
                 None => received_tiles(ctx, state, view, &mut self.video_tex),
@@ -294,7 +294,7 @@ impl Overlay {
             let n = tiles.len() as f32;
             (n > 0.0).then(|| Want { scene: Scene::Video(tiles), size: Vec2::new(VIDEO_W, n * VIDEO_H + (n - 1.0) * GAP), offset: v.size.y + GAP, ..v.clone() })
         });
-        if voice_want.is_none() {
+        if voice_want.is_none() || !o.video {
             crate::ui::call::overlay_videos(Vec::new());
         }
         if video_want.is_none() {
