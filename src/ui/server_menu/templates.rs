@@ -44,8 +44,9 @@ pub(super) fn template_screen(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let m = &mut cx.view.server_menu_ui;
     let mut starter = None;
     let resp = dialog(ctx, theme, "rc_template_server", 442.0, "Start from a template", |ui| {
-        dialog_text(ui, theme, "Pick a starter, or paste a template link to see what it sets up before you create the server.");
         let list = starters();
+        let intro = if list.is_empty() { "Paste a template link to see what it sets up before you create the server." } else { "Pick a starter, or paste a template link to see what it sets up before you create the server." };
+        dialog_text(ui, theme, intro);
         if !list.is_empty() {
             ui.add_space(8.0);
             for (name, about, code) in list {
@@ -145,7 +146,7 @@ fn channel_line(ui: &mut egui::Ui, pal: &Pal, c: &TemplateChannel) {
 }
 
 /// `RUSTCORD_OFFLINE=1 RUSTCORD_OPEN=modal:join-server RUSTCORD_ADD_SERVER_DEMO=<step>`: once, the
-/// dialog opens at `template` (with two made-up starters), `preview` (a made-up template shown) or
+/// dialog opens at `template` (the link field; starters show only once their codes are known), `preview` (a made-up template shown) or
 /// `create` (the form of that template). Local state only; nothing is asked or sent.
 pub(super) fn demo(cx: &mut UiCx<'_>) {
     static ONCE: std::sync::Once = std::sync::Once::new();
