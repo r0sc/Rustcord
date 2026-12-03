@@ -191,34 +191,47 @@ const MAX_SEEN: usize = 5000;
 /// the voice rows and the call. A side table, not a field of `UserPresence`: the other places that
 /// show a presence's activity ("Playing …") would show it as a game.
 // shortcut: process-wide, emptied at READY; a field of UserPresence (model/user.rs) would make it per-account state.
-static SEEN: Mutex<Option<HashMap<Id, String>>> = Mutex::new(None);
+fn with_seen<R>(f: impl FnOnce(&mut Option<HashMap<Id, String>>) -> R) -> R {
+    // Tests get one table per thread: another test's READY (which empties it) must not race theirs.
+    #[cfg(test)]
+    {
+        thread_local!(static SEEN: std::cell::RefCell<Option<HashMap<Id, String>>> = const { std::cell::RefCell::new(None) });
+        SEEN.with(|s| f(&mut s.borrow_mut()))
+    }
+    #[cfg(not(test))]
+    {
+        static SEEN: Mutex<Option<HashMap<Id, String>>> = Mutex::new(None);
+        f(&mut SEEN.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
 
 /// A presence of `user` was read: its hang status text, or None for none.
 pub fn note(user: Id, text: Option<String>) {
     if user.is_zero() {
         return;
     }
-    let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
-    let map = seen.get_or_insert_with(HashMap::new);
-    match text {
-        Some(t) if map.len() < MAX_SEEN || map.contains_key(&user) => {
-            map.insert(user, t);
+    with_seen(|seen| {
+        let map = seen.get_or_insert_with(HashMap::new);
+        match text {
+            Some(t) if map.len() < MAX_SEEN || map.contains_key(&user) => {
+                map.insert(user, t);
+            }
+            Some(_) => {}
+            None => {
+                map.remove(&user);
+            }
         }
-        Some(_) => {}
-        None => {
-            map.remove(&user);
-        }
-    }
+    });
 }
 
 /// A new session: nobody's status is known.
 pub fn forget_all() {
-    *SEEN.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    with_seen(|seen| *seen = None);
 }
 
 /// Someone's hang status text, if they have one.
 pub fn of_user(user: Id) -> Option<String> {
-    SEEN.lock().unwrap_or_else(PoisonError::into_inner).as_ref()?.get(&user).cloned()
+    with_seen(|seen| seen.as_ref()?.get(&user).cloned())
 }
 
 #[cfg(test)]
