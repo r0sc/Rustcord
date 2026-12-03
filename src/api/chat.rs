@@ -6,8 +6,8 @@
 //! OWNERSHIP: REST engineer (docs/CHAT_ESSENTIALS_DESIGN.md). The signatures are the contract.
 
 use super::{ApiClient, ApiError, net_err, reaction_path_emoji, send_body};
-use crate::backend::{ComponentClick, PollDraft, SearchOutcome, SearchQuery, SearchScope, SearchSort};
-use crate::model::{Channel, Emoji, GifItem, Id, Message, PinsPage, SearchPage, User, null_default};
+use crate::backend::{ReplyTo, ComponentClick, PollDraft, SearchOutcome, SearchQuery, SearchScope, SearchSort};
+use crate::model::{Channel, Emoji, GifItem, Id, Message, PinsPage, SearchPage, StickerPack, StickerPacks, User, null_default};
 use reqwest::{Method, Url};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -86,6 +86,19 @@ impl ApiClient {
     pub async fn gifs(&self, query: Option<&str>, locale: &str) -> Result<Vec<GifItem>, ApiError> {
         let resp = self.send(Method::GET, gifs_url(query, locale), None).await?;
         gif_list(&resp.bytes().await.map_err(net_err)?)
+    }
+
+    /// `GET /sticker-packs` (standard packs; the picker asks once, when its Stickers tab first opens).
+    pub async fn sticker_packs(&self) -> Result<Vec<StickerPack>, ApiError> {
+        let packs: StickerPacks = self.send_json(Method::GET, Self::url(&["sticker-packs"]), None).await?;
+        Ok(packs.sticker_packs)
+    }
+
+    /// `POST /channels/{c}/messages` with `sticker_ids: [id]` and no text: one sticker. The
+    /// MESSAGE_CREATE brings the message.
+    pub async fn send_sticker(&self, channel_id: Id, sticker_id: Id, nonce: &str, reply: Option<&ReplyTo>) -> Result<(), ApiError> {
+        let url = Self::url(&["channels", &channel_id.to_string(), "messages"]);
+        self.send(Method::POST, url, Some(sticker_body(channel_id, sticker_id, nonce, reply))).await.map(drop)
     }
 
     /// `POST /channels/{c}/messages/{m}/ack {"manual":true,"mention_count":n}` (Mark unread).
@@ -439,6 +452,13 @@ fn gif_list(body: &[u8]) -> Result<Vec<GifItem>, ApiError> {
         }
         Err(e) => Err(ApiError::Decode(e.to_string())),
     }
+}
+
+/// A message of one sticker: the usual send body (nonce, reply) with `sticker_ids`.
+fn sticker_body(channel_id: Id, sticker_id: Id, nonce: &str, reply: Option<&ReplyTo>) -> Value {
+    let mut body = send_body(channel_id, "", nonce, reply);
+    body["sticker_ids"] = json!([sticker_id]);
+    body
 }
 
 fn mark_unread_body(mention_count: u32) -> Value {

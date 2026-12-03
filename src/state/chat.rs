@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 mod commands;
 mod components;
+mod stickers;
+pub use stickers::StickerPacksState;
 pub use components::{Click, ComponentState, FieldValue, FollowDraft, ModalDraft, PickedFile};
 pub use commands::{ChosenCommand, CommandRun, CommandState, RunStatus, RESPOND_AFTER};
 
@@ -45,6 +47,8 @@ pub struct ChatState {
     pub pins: Option<PinsView>,
     pub search: Option<SearchView>,
     pub gifs: Option<GifView>,
+    /// The standard sticker packs (`stickers.rs`).
+    pub sticker_packs: StickerPacksState,
     /// Jump-to-message window (`FetchAround`), separate from the channel history.
     pub around: Option<AroundView>,
     pub reaction_users: Option<ReactionUsersView>,
@@ -223,6 +227,7 @@ impl AppState {
                     cache.pop_front();
                 }
             }
+            E::StickerPacks { result } => c.sticker_packs.answer(result),
             E::GifResults { query, result } => {
                 if let Some(v) = c.gifs.as_mut().filter(|v| v.query == query) {
                     v.result = Some(result);

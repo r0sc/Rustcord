@@ -18,6 +18,7 @@ mod message;
 mod modal;
 mod notice;
 pub mod perm;
+mod sticker;
 mod user;
 
 pub use channel::*;
@@ -27,6 +28,7 @@ pub use message::*;
 pub use modal::*;
 pub use notice::{Notice, NoticeKind};
 pub use perm::Perms;
+pub use sticker::*;
 pub use user::*;
 
 // ---------------------------------------------------------------------------
@@ -202,6 +204,7 @@ pub enum GatewayEvent {
     GuildRoleUpsert { guild_id: Id, role: Role },
     GuildRoleDelete { guild_id: Id, role_id: Id },
     GuildEmojisUpdate { guild_id: Id, emojis: Vec<CustomEmoji> },
+    GuildStickersUpdate { guild_id: Id, stickers: Vec<Sticker> },
     /// Only forwarded for the current user.
     MyMemberUpdate { guild_id: Id, member: Member },
     UserUpdate(User),

@@ -1,6 +1,7 @@
 //! Chat requests, answers and the handler behind `Command::Chat`.
 
 use super::*;
+use crate::model::StickerPack;
 pub use crate::api::apps::{CommandIndex, IndexApp, IndexScope, OptionValue, RunCommand, Slash, check_all, option_kind, values, Entry, CommandOption};
 
 #[derive(Debug, Clone)]
@@ -42,6 +43,13 @@ pub enum ChatCommand {
     /// 1..=100. Send when `AppState::need_member_search` says so; the gateway debounces per
     /// guild (newest query wins) -> `MembersFound`.
     SearchMembers { guild_id: Id, query: String, limit: u8 },
+    /// `GET /sticker-packs` -> `StickerPacks`. The picker sends it once, when the Stickers tab first
+    /// opens (a retry after a failure is the user's click).
+    StickerPacks,
+    /// One sticker as a message: `POST /channels/{c}/messages {"sticker_ids":[id]}`; the
+    /// MESSAGE_CREATE brings it. The UI has checked Nitro, Use External Stickers and slowmode.
+    /// Failures: `ActionFailed`.
+    SendSticker { channel_id: Id, sticker_id: Id, nonce: String, reply: Option<ReplyTo> },
     /// GIF picker (§1.8): `None` = trending, `Some(q)` = search (debounce ≥ 500 ms in the UI)
     /// -> `GifResults`.
     Gifs { query: Option<String> },
@@ -233,6 +241,8 @@ pub enum ChatEvent {
     /// Op 8 answer (GUILD_MEMBERS_CHUNK matched by nonce); members carry `user`.
     MembersFound { guild_id: Id, query: String, members: Vec<Member> },
     GifResults { query: Option<String>, result: Result<Vec<GifItem>, String> },
+    /// Answer of `StickerPacks`.
+    StickerPacks { result: Result<Vec<StickerPack>, String> },
     /// `?around=` page, as received (state sorts).
     AroundLoaded { channel_id: Id, message_id: Id, result: Result<Vec<Message>, String> },
     ReactionUsers { channel_id: Id, message_id: Id, emoji: Emoji, after: Option<Id>, result: Result<Vec<User>, String> },
@@ -359,6 +369,18 @@ pub(super) fn handle_chat(cmd: ChatCommand, session: &mut Option<Session>, sink:
             if let Some(s) = session {
                 s.gateway.send(GatewayCommand::RequestMembers { guild_id, query, limit });
             }
+        }
+        C::StickerPacks => rest(session, sink, move |api| async move { api.sticker_packs().await }, move |result| {
+            Some(chat_ev(ChatEvent::StickerPacks { result }))
+        }),
+        C::SendSticker { channel_id, sticker_id, nonce, reply } => {
+            chat.typing.reset(channel_id);
+            rest(
+                session,
+                sink,
+                move |api| async move { api.send_sticker(channel_id, sticker_id, &nonce, reply.as_ref()).await },
+                failed("Could not send the sticker"),
+            );
         }
         C::Gifs { query } => {
             let (q, locale) = (query.clone(), props.system_locale.clone());

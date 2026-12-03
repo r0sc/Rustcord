@@ -477,7 +477,8 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   now also gives the Orange option a custom emoji), `image-apps` (ui/messages/media/apps.rs: a picture and a command index
   with three message commands from two apps; `RUSTCORD_POINTER` on the picture shows its apps button, a click lists them),
   `play` (ui/composer.rs: a made-up game with a joinable party, so "+" offers Invite to play; add `online`), `emoji-fav`
-  (with `emoji`: three favourites starred), `emoji-add` / `emoji-add-failed` (with `emoji` and
+  (with `emoji`: three favourites starred), `stickers` (ui/pickers/stickers.rs: the picker opens on Stickers with fixture
+  stickers of this server, of another one (greyed without Nitro) and two standard packs, one of them Lottie), `emoji-add` / `emoji-add-failed` (with `emoji` and
   `RUSTCORD_NAV_DEMO=channel-drag-owner`, ui/pickers/add.rs: Add emoji's form with a picked file / its error).
   `RUSTCORD_NAV_DEMO`: `safety` / `safety-tier` (with `RUSTCORD_OPEN=channel:<DM id>`, ui/messages/header/safety.rs: the
   DM safety banner for a stranger / an inappropriate conversation), `note:<user id>` (ui/profile.rs: as if Add note were

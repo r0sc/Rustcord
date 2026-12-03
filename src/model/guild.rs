@@ -105,6 +105,9 @@ pub struct Guild {
     pub roles: Vec<Role>,
     #[serde(deserialize_with = "null_default")]
     pub emojis: Vec<CustomEmoji>,
+    /// The server's custom stickers (GUILD_CREATE, GUILD_STICKERS_UPDATE).
+    #[serde(deserialize_with = "null_default")]
+    pub stickers: Vec<Sticker>,
     /// Present in READY/GUILD_CREATE and in the disk cache. The state keeps channels in
     /// `AppState::channels` and leaves this empty at runtime.
     #[serde(deserialize_with = "null_default")]

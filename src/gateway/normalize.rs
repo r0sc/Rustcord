@@ -309,6 +309,8 @@ struct GuildWire {
     #[serde(deserialize_with = "null_default")]
     emojis: Vec<CustomEmoji>,
     #[serde(deserialize_with = "null_default")]
+    stickers: Vec<Sticker>,
+    #[serde(deserialize_with = "null_default")]
     channels: Vec<Channel>,
     /// My joined active threads (each with `member`); appended to `channels`.
     #[serde(deserialize_with = "null_default")]
@@ -351,6 +353,7 @@ impl GuildWire {
             owner_id: self.owner_id,
             roles: self.roles,
             emojis: self.emojis,
+            stickers: self.stickers,
             channels: self.channels.into_iter().chain(self.threads).collect(),
             default_message_notifications: self.default_message_notifications,
             unavailable: self.unavailable,
@@ -506,6 +509,8 @@ struct Fields {
     role: Role,
     #[serde(deserialize_with = "null_default")]
     emojis: Vec<CustomEmoji>,
+    #[serde(deserialize_with = "null_default")]
+    stickers: Vec<Sticker>,
 }
 
 /// READY_SUPPLEMENTAL: the per-guild voice states and `merged_presences` are used.
@@ -876,6 +881,10 @@ pub(super) fn dispatch(t: &str, b: &[u8], me: Id) -> serde_json::Result<Vec<Gate
         "GUILD_EMOJIS_UPDATE" => {
             let f: Fields = data(b)?;
             E::GuildEmojisUpdate { guild_id: f.guild_id, emojis: f.emojis }
+        }
+        "GUILD_STICKERS_UPDATE" => {
+            let f: Fields = data(b)?;
+            E::GuildStickersUpdate { guild_id: f.guild_id, stickers: f.stickers }
         }
         // For user accounts GUILD_MEMBER_ADD only fires for ourselves (joining a guild).
         "GUILD_MEMBER_UPDATE" | "GUILD_MEMBER_ADD" => {

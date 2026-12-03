@@ -508,6 +508,7 @@ impl AppState {
                     g.emojis = emojis;
                 }
             }
+            GatewayEvent::GuildStickersUpdate { guild_id, stickers } => self.set_guild_stickers(guild_id, stickers),
             GatewayEvent::MyMemberUpdate { guild_id, member } => {
                 self.my_members.insert(guild_id, member);
                 self.fix_selection();
@@ -1621,9 +1622,8 @@ fn merge_guild(old: &mut Guild, new: Guild) {
     if !new.roles.is_empty() {
         old.roles = new.roles;
     }
-    if !new.emojis.is_empty() {
-        old.emojis = new.emojis;
-    }
+    if !new.emojis.is_empty() { old.emojis = new.emojis; }
+    if !new.stickers.is_empty() { old.stickers = new.stickers; }
     (old.default_message_notifications, old.premium_tier) = (new.default_message_notifications, new.premium_tier);
     old.features = new.features;
     (old.premium_subscription_count, old.premium_progress_bar_enabled) = (new.premium_subscription_count, new.premium_progress_bar_enabled);

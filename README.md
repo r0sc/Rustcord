@@ -75,7 +75,8 @@ retakes the screenshots.</sub>
 - Message history that loads more while you scroll up.
 - Markdown (bold, italic, underline, strike, code, code blocks, links, spoilers, quotes,
   headings, lists, timestamps), mentions, custom and Unicode emoji, image and GIF attachments,
-  stickers, basic embeds and forwarded messages.
+  stickers, basic embeds and forwarded messages. A Stickers tab beside GIFs and Emoji in the picker lists your
+  servers' stickers and Discord's standard packs and sends one per click (another server's needs Nitro).
 - Send, edit and delete your messages, reply with or without a ping, react, and forward a
   message to one channel.
 - Polls: vote, remove your vote, see who voted and create one.
@@ -243,7 +244,7 @@ TextReplace, Translate (in the chat: Google, or DeepL with your key), TypingIndi
 
 </details>
 
-Not included: other Nitro features, account creation, a sticker picker, slash commands and bot
+Not included: other Nitro features, account creation, animated (Lottie) stickers, slash commands and bot
 components, and completing quests automatically.
 
 ## Download

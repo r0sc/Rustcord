@@ -28,6 +28,7 @@ fields! {
     Member { user, nick, avatar, roles, communication_disabled_until, premium_since }
     Role { name }
     CustomEmoji { name }
+    Sticker { name, tags, description }
     Emoji { name }
     MuteConfig { end_time }
     ThreadMetadata { archive_timestamp, create_timestamp }
@@ -37,7 +38,7 @@ fields! {
     Channel { name, topic, permission_overwrites, recipient_ids, recipients, icon, last_pin_timestamp,
               thread_metadata, member, applied_tags, available_tags, default_reaction_emoji }
     VoiceState { member, session_id }
-    Guild { name, icon, roles, emojis, channels, voice_states }
+    Guild { name, icon, roles, emojis, stickers, channels, voice_states }
     Attachment { filename, url, proxy_url, content_type }
     EmbedMedia { url, proxy_url }
     EmbedAuthor { name, url, icon_url, proxy_icon_url }

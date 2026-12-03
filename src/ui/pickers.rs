@@ -1,5 +1,5 @@
 //! Expression picker above the composer's right edge (FEATURES_NOTES §1.6, §1.8, §4.9), tabs
-//! GIFs | Emoji. Emoji: search (focused on open), skin tone, rail (frequently used, saved in the
+//! GIFs | Stickers (`pickers/stickers.rs`) | Emoji. Emoji: search (focused on open), skin tone, rail (frequently used, saved in the
 //! settings; servers with custom emoji; the 8 unicode categories), 40 px grid, preview footer
 //! (the hovered emoji, else the first of the section in view); custom emoji I can't use here are
 //! greyed. Shift-click keeps it open. GIFs: category tiles in two columns (Favorites, Trending,
@@ -29,7 +29,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 mod add;
-
+mod stickers;
 mod sync;
 pub(super) use sync::{queue_gif, tick};
 
@@ -62,6 +62,7 @@ const CATEGORY_ICONS: [Vector; 8] = [Vector::Smile, Vector::Leaf, Vector::Food, 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Tab {
     Gif,
+    Sticker,
     #[default]
     Emoji,
 }
@@ -72,6 +73,8 @@ pub enum Pick {
     Insert(String),
     /// Send this GIF page URL as a message.
     SendGif(String),
+    /// Send this sticker as a message (the tab has checked Nitro and permissions).
+    SendSticker(Id),
 }
 
 #[derive(Clone)]
@@ -127,6 +130,8 @@ struct Mem {
     super_react: bool,
     /// An emoji being added to this server (the footer holds its form).
     add: Option<add::Draft>,
+    /// The Stickers tab's search and groups.
+    stickers: stickers::Mem,
 }
 
 /// Temp-memory key of the open marker: `u64` = the pass it opened in (also set by the
@@ -196,6 +201,7 @@ pub(super) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, an
                 match mem.tab {
                     Tab::Emoji => emoji_tab(ui, cx, pal, &mut mem, ch),
                     Tab::Gif => gif_tab(ui, cx, pal, &mut mem),
+                    Tab::Sticker => stickers::tab(ui, cx, pal, &mut mem, ch),
                 }
             })
         });
@@ -253,7 +259,7 @@ pub(super) fn reaction_contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal,
     match pick? {
         Pick::Insert(t) if t.starts_with('<') => parse_emoji(&t),
         Pick::Insert(t) => Some(Emoji { id: None, name: Some(t), animated: false }),
-        Pick::SendGif(_) => None,
+        Pick::SendGif(_) | Pick::SendSticker(_) => None,
     }
 }
 
@@ -314,6 +320,7 @@ fn close(ctx: &egui::Context, cx: &mut UiCx<'_>, mem: &mut Mem) {
     mem.gif_query.clear();
     mem.gif_edit = None;
     mem.gif_section = None;
+    mem.stickers.reset();
     mem.preview = None;
     mem.tone_open = false;
     mem.scroll_to = Some(0.0);
@@ -369,7 +376,7 @@ fn tabs(ui: &mut egui::Ui, pal: &Pal, mem: &mut Mem) {
     Frame::new().inner_margin(Margin { left: 12, right: 12, top: 12, bottom: 8 }).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            for (tab, text) in [(Tab::Gif, "GIFs"), (Tab::Emoji, "Emoji")] {
+            for (tab, text) in [(Tab::Gif, "GIFs"), (Tab::Sticker, "Stickers"), (Tab::Emoji, "Emoji")] {
                 let on = mem.tab == tab;
                 let font = FontId::new(pal.size - 0.5, bold_family());
                 let g = ui.painter().layout_no_wrap(text.to_owned(), font, pal.text);

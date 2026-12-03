@@ -49,6 +49,7 @@ mod builtin;
 mod handoff;
 mod launcher;
 mod options;
+mod sticker;
 mod style;
 mod text_menu;
 mod tools;
@@ -347,12 +348,15 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
                         send_click = send.clicked();
                     }
                     let emoji = slot_button(ui, row_h, |ui| icon_button(ui, &pal, "☺", "Emoji", 24.0, picker_tab == Some(Tab::Emoji), pal.text));
+                    let sticker = slot_button(ui, row_h, |ui| painted_button(ui, &pal, "Stickers", picker_tab == Some(Tab::Sticker), paint_sticker_badge));
                     let gif = slot_button(ui, row_h, |ui| painted_button(ui, &pal, "GIF", picker_tab == Some(Tab::Gif), paint_gif_badge));
                     let apps = slot_button(ui, row_h, |ui| painted_button(ui, &pal, "Apps", launcher::is_open(&ctx), launcher::paint_apps));
                     launcher::show(&ctx, cx, &pal, &apps, ch, edit_id, apps.rect.top() - card_top + 8.0);
                     crate::plugins::chat::silent_button(ui, row_h, (pal.text, pal.muted, pal.tint()));
                     if emoji.clicked() {
                         toggle = Some(Tab::Emoji);
+                    } else if sticker.clicked() {
+                        toggle = Some(Tab::Sticker);
                     } else if gif.clicked() {
                         toggle = Some(Tab::Gif);
                     }
@@ -672,7 +676,8 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
             insert_at_cursor(&ctx, edit_id, draft, readable.as_deref().unwrap_or(&text));
         }
         Some(Pick::SendGif(url)) if wait_ms == 0 => send(cx, ch, guild_id, url, Vec::new(), false, false),
-        Some(Pick::SendGif(_)) => cx.view.toast("Slowmode is on: try again in a moment", true),
+        Some(Pick::SendSticker(id)) if wait_ms == 0 => sticker::send(cx, ch, guild_id, id),
+        Some(Pick::SendGif(_) | Pick::SendSticker(_)) => cx.view.toast("Slowmode is on: try again in a moment", true),
         None => {}
     }
     if new_thread {
@@ -768,6 +773,18 @@ fn paint_gif_badge(p: &egui::Painter, r: Rect, color: Color32, _: &Pal) {
     let b = Rect::from_center_size(r.center(), vec2(20.0, 14.0));
     p.rect_stroke(b, 3, Stroke::new(1.6, color), egui::StrokeKind::Inside);
     p.text(b.center() + vec2(0.0, 0.5), Align2::CENTER_CENTER, "GIF", FontId::new(8.5, bold_family()), color);
+}
+
+/// The Stickers button: a rounded square with a peeled corner and a smile.
+fn paint_sticker_badge(p: &egui::Painter, r: Rect, color: Color32, _: &Pal) {
+    let b = Rect::from_center_size(r.center(), Vec2::splat(18.0));
+    let s = Stroke::new(1.6, color);
+    let peel = b.right_bottom() - vec2(6.0, 6.0);
+    p.add(egui::Shape::closed_line(vec![b.left_top() + vec2(3.0, 0.0), b.right_top() - vec2(3.0, 0.0), b.right_top() + vec2(0.0, 3.0), b.right_bottom() - vec2(0.0, 6.0), peel, b.left_bottom() - vec2(-6.0, 0.0), b.left_bottom() - vec2(-3.0, 0.0), b.left_bottom() - vec2(0.0, 3.0), b.left_top() + vec2(0.0, 3.0)], s));
+    p.line_segment([b.right_bottom() - vec2(0.0, 6.0), b.right_bottom() - vec2(6.0, 0.0)], s);
+    p.circle_filled(b.center() + vec2(-2.5, -2.0), 1.1, color);
+    p.circle_filled(b.center() + vec2(2.5, -2.0), 1.1, color);
+    p.add(egui::Shape::line(vec![b.center() + vec2(-3.0, 1.5), b.center() + vec2(0.0, 3.5), b.center() + vec2(3.0, 1.5)], s));
 }
 
 fn mention_queue_id() -> egui::Id {
@@ -1147,6 +1164,9 @@ fn demo_setup(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id) {
             for u in users.into_iter().take(2) {
                 typing.insert(u, Typist { until, nick: None });
             }
+        }
+        if demo("stickers") {
+            pickers::open(ctx, Tab::Sticker);
         }
         if demo("gif") {
             pickers::open(ctx, Tab::Gif);
