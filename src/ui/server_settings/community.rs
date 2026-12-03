@@ -19,7 +19,7 @@ use crate::backend::{CommunityCommand, CommunitySlot, Fetch, Reply};
 
 /// Discord's languages with their own names.
 const LOCALES: &[(&str, &str)] = &[
-    ("da", "Dansk"), ("de", "Deutsch"), ("en-GB", "English, UK"), ("en-US", "English, US"), ("es-ES", "Español"), ("es-419", "Español, LATAM"),
+    ("id", "Bahasa Indonesia"), ("da", "Dansk"), ("de", "Deutsch"), ("en-GB", "English, UK"), ("en-US", "English, US"), ("es-ES", "Español"), ("es-419", "Español, LATAM"),
     ("fr", "Français"), ("hr", "Hrvatski"), ("it", "Italiano"), ("lt", "Lietuviškai"), ("hu", "Magyar"), ("nl", "Nederlands"), ("no", "Norsk"),
     ("pl", "Polski"), ("pt-BR", "Português do Brasil"), ("ro", "Română"), ("fi", "Suomi"), ("sv-SE", "Svenska"), ("vi", "Tiếng Việt"),
     ("tr", "Türkçe"), ("cs", "Čeština"), ("el", "Ελληνικά"), ("bg", "български"), ("ru", "Русский"), ("uk", "Українська"), ("hi", "हिन्दी"),
@@ -536,6 +536,16 @@ mod tests {
         assert_eq!(met(0, 0), [false, false]);
         assert_eq!(met(1, 2), [true, true]);
         assert_eq!(met(4, 1), [true, false]);
+    }
+
+    #[test]
+    fn the_list_has_every_language_discord_offers() {
+        // Discord's 32 locales (docs.discord.com, Locales).
+        let discord = ["id", "da", "de", "en-GB", "en-US", "es-ES", "es-419", "fr", "hr", "it", "lt", "hu", "nl", "no", "pl", "pt-BR", "ro", "fi", "sv-SE", "vi", "tr", "cs", "el", "bg", "ru", "uk", "hi", "th", "zh-CN", "ja", "zh-TW", "ko"];
+        for code in discord {
+            assert!(LOCALES.iter().any(|l| l.0 == code), "{code} is missing");
+        }
+        assert_eq!(LOCALES.len(), discord.len());
     }
 
     #[test]
