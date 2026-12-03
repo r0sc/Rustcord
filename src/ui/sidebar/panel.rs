@@ -509,12 +509,12 @@ fn account_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, panel: egui::Po
     };
     // Name 14/600 over the meta line (docs/DESIGN.md §10.5).
     let name_g = super::super::cosmetics::name_galley(ui, &name, super::super::semibold(size - 1.0), fx.name_style.as_ref(), c.text.to_color32(), max_w);
+    let name_g = super::super::cosmetics::styled(ui, name_g, fx.name_style.as_ref(), if hot { super::super::cosmetics::NameFx::Loop } else { super::super::cosmetics::NameFx::Still });
     let sub_font = FontId::proportional(size - 3.0);
     let sub_h = ui.fonts_mut(|f| f.row_height(&sub_font));
     // 2 px up: the ink (cap height to the status baseline) centres on the buttons' icons.
     let top = cy - (name_g.size().y + sub_h) / 2.0 - 2.0;
     let name_at = pos2(text_left, top);
-    ui.painter().add(super::super::cosmetics::name_underlay(name_at, &name_g, fx.name_style.as_ref(), ui.visuals().dark_mode));
     let sub_y = top + name_g.size().y;
     ui.painter().galley(name_at, name_g, c.text.to_color32());
     let muted = c.text_muted.to_color32();

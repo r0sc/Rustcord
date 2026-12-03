@@ -36,6 +36,8 @@ pub(super) fn compact_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: 
         let color = name_color(cx, lc.guild_id, msg.author.id, member.as_ref(), row_bg(cx, &pal, msg)).unwrap_or(pal.text);
         let style = crate::overrides::effective_for(current_user(cx.state, &msg.author), member.as_ref()).name_style;
         let name_g = crate::ui::cosmetics::name_galley(ui, &format!("{name}:"), FontId::new(pal.size, crate::theme::semibold_family()), style.as_ref(), color, f32::INFINITY);
+        // shortcut: the hover is not known before the Label, so compact names stay still on hover.
+        let name_g = crate::ui::cosmetics::styled(ui, name_g, style.as_ref(), crate::ui::cosmetics::NameFx::Still);
         let linked = msg.webhook_id.is_none();
         rows::role_dot(ui, cx, lc.guild_id, member.as_ref(), row_h);
         let r = ui.add(Label::new(name_g).selectable(false).sense(Sense::click())).on_hover_cursor(if linked { CursorIcon::PointingHand } else { CursorIcon::Default });

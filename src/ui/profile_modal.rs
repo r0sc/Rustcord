@@ -167,7 +167,7 @@ pub fn show(ctx: &egui::Context, cx: &mut UiCx<'_>, user_id: Id, guild_id: Optio
                     let style = fx.name_style.as_ref();
                     let name_g = cosmetics::name_galley(ui, &name, bold(pal.display()), style, pal.text, width - 48.0);
                     let (r, _) = ui.allocate_exact_size(name_g.size(), Sense::hover());
-                    cosmetics::paint_name(ui.painter(), r.min, name_g, style, pal.text, pal.dark);
+                    cosmetics::paint_name(ui, r.min, name_g, style, cosmetics::NameFx::Loop);
                     let profile = loaded(cx, user_id, guild_id);
                     let pronouns = profile.and_then(|p| p.pronouns()).map(str::to_owned);
                     let badges = cosmetics::badges(&user, profile);

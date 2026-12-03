@@ -14,7 +14,7 @@
 
 pub mod name_fonts;
 mod name_style;
-pub use name_style::{font_face, name_galley, name_underlay, paint_name};
+pub use name_style::{NameFx, font_face, name_galley, paint_name, styled};
 
 use super::images::ImageCache;
 use super::messages::Pal;
@@ -308,7 +308,7 @@ pub fn nameplate_cover(ui: &egui::Ui, images: &mut ImageCache, rect: Rect, np: &
 // Display-name styles (§7)
 // ---------------------------------------------------------------------------
 
-fn luminance(c: Color32) -> f32 {
+pub(super) fn luminance(c: Color32) -> f32 {
     let f = |v: u8| {
         let s = v as f32 / 255.0;
         if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }

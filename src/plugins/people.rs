@@ -323,7 +323,7 @@ pub fn irc_color(guild_id: Option<Id>, user_id: Id, dark: bool) -> Option<Color3
     Some(hsl((hash % 360) as f32, 1.0, if dark { 0.7 } else { 0.38 }))
 }
 
-fn hsl(h: f32, s: f32, l: f32) -> Color32 {
+pub(crate) fn hsl(h: f32, s: f32, l: f32) -> Color32 {
     let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
     let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
     let (r, g, b) = match (h / 60.0) as u32 {

@@ -612,7 +612,7 @@ fn gradient_pill(ui: &mut Ui, text: &str, fg: Color32, fill: Color32, size: f32,
     let galley = super::cosmetics::name_galley(ui, &format!("\u{202F}{text}\u{202F}"), FontId::proportional(size), Some(style), fg, f32::INFINITY);
     let (rect, r) = ui.allocate_exact_size(galley.size(), Sense::click());
     ui.painter().rect_filled(rect, 4, fill);
-    super::cosmetics::paint_name(ui.painter(), rect.min, galley, Some(style), fg, ui.visuals().dark_mode);
+    super::cosmetics::paint_name(ui, rect.min, galley, Some(style), super::cosmetics::NameFx::Still);
     if r.hovered() {
         ui.painter().hline(rect.left() + 2.0..=rect.right() - 2.0, rect.bottom() - 1.5, egui::Stroke::new(1.0, fg));
     }

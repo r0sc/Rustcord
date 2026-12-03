@@ -356,7 +356,7 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user: &User, member: Op
         let badges = cosmetics::badges(user, profile_modal::loaded(cx, user.id, guild_id));
         part(ui, secs, 1, |ui| {
             let (r, _) = ui.allocate_exact_size(name_g.size(), Sense::hover());
-            cosmetics::paint_name(ui.painter(), r.min, name_g, style, pal.text, pal.dark);
+            cosmetics::paint_name(ui, r.min, name_g, style, cosmetics::NameFx::Loop);
             ui.horizontal_wrapped(|ui| {
                 // "alice", 8 px, "they/them": no bullet between them.
                 ui.spacing_mut().item_spacing.x = 8.0;

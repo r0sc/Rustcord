@@ -2246,7 +2246,7 @@ fn author_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, user: &User, memb
         if resp.hovered() && profile {
             p.hline(r.x_range(), r.top() + base + 2.0, Stroke::new(1.0, color));
         }
-        super::cosmetics::paint_name(&p, r.min, name_g, style.as_ref(), color, ui.visuals().dark_mode);
+        super::cosmetics::paint_name(ui, r.min, name_g, style.as_ref(), if resp.hovered() { super::cosmetics::NameFx::Loop } else { super::cosmetics::NameFx::Still });
         if resp.clicked() && profile {
             cx.view.open_profile(user.id, lc.guild_id, r.right_top() + vec2(8.0, 0.0));
         }

@@ -324,12 +324,14 @@ fn dm_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, list: &mut Plate) {
     let font = if unread { bold(size) } else { FontId::proportional(size) };
     let chip_w = tag.as_ref().map_or(0.0, |pg| super::super::cosmetics::tag_chip_width(ui, pg, size) + 4.0);
     let style = fx.name_style.as_ref().filter(|_| !muted);
-    let title = super::super::cosmetics::name_galley(ui, name.as_str(), font, style, color, right - text_left - chip_w);
+    // Plain names in Sakura / Jellybean are a little fainter (Discord's boldFontOpacity); an effect replaces that.
+    let nfx = if hot { super::super::cosmetics::NameFx::Loop } else if selected { super::super::cosmetics::NameFx::Once } else { super::super::cosmetics::NameFx::Plain };
+    let faint = nfx == super::super::cosmetics::NameFx::Plain && matches!(style.and_then(|s| s.font_id), Some(3 | 4));
+    let title = super::super::cosmetics::name_galley(ui, name.as_str(), font, style, if faint { color.gamma_multiply(0.9) } else { color }, right - text_left - chip_w);
+    let title = super::super::cosmetics::styled(ui, title, style, nfx);
     // Group: its size; 1:1: the other user's custom status or activity.
     let sub = if group { Some((None, format!("{members} members"))) } else { other.and_then(|u| user_status_text(cx.state, u)) };
-    let under = ui.painter().add(Shape::Noop);
-    let (name_rect, text_end) = name_and_status(ui, cx, title.clone(), color, ring, sub.as_ref(), pos2(text_left, row.center().y), right - text_left);
-    ui.painter().set(under, super::super::cosmetics::name_underlay(name_rect.min, &title, style, ui.visuals().dark_mode));
+    let (name_rect, text_end) = name_and_status(ui, cx, title, color, ring, sub.as_ref(), pos2(text_left, row.center().y), right - text_left);
     if let Some(np) = &fx.nameplate {
         let (radius, plate_rect, end) = (cx.theme.layout.corner_radius.round() as u8, row.shrink2(vec2(ROW_INSET, 0.0)), text_end.max(name_rect.right() + chip_w));
         let shape = super::super::cosmetics::nameplate(ui, cx.images, plate_rect, np, fx_anim, muted, radius, end);

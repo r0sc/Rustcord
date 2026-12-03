@@ -18,7 +18,7 @@ mod thread;
 /// The name style a member's gradient or holographic role gives their name (the same gradient the
 /// display-name styles draw), for the member list and the chat's author lines. None: a solid
 /// role, no role colour, a server without ENHANCED_ROLE_COLORS, role colours off in Accessibility,
-/// or a colour given with Edit name (which wins). A display-name style of their own wins over it.
+/// or a colour given with Edit name (which wins). In a server it wins over a display-name style of their own, which keeps only its font.
 pub(in crate::ui) fn role_name_style(cx: &UiCx<'_>, guild_id: Option<Id>, user: Id, member: Option<&Member>, bg: Color32) -> Option<crate::model::NameStyle> {
     if crate::names::color(user).is_some() {
         return None;
@@ -301,15 +301,22 @@ fn member_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, user: 
     // Plugin tags after the name get their room first: the name is cut with "…" instead.
     let plug_w = crate::plugins::people::member_row_width(ui, cx, guild_id, user, member);
     let role_style = role_name_style(cx, guild_id, user.id, member, ring);
-    let style = fx.name_style.as_ref().or(role_style.as_ref()).filter(|_| !offline);
+    // In a server the role colour wins and my style lends its font only; outside one (group DMs) the style draws whole.
+    let own = fx.name_style.as_ref().filter(|_| !offline);
+    let (style, nfx) = match (own, guild_id.is_some(), role_style) {
+        (Some(o), true, Some(r)) => (Some(crate::model::NameStyle { font_id: o.font_id, ..r }), cosmetics::NameFx::Still),
+        (Some(o), true, None) => (Some(o.clone()), cosmetics::NameFx::Plain),
+        (Some(o), false, _) => (Some(o.clone()), if hot { cosmetics::NameFx::Loop } else { cosmetics::NameFx::Still }),
+        (None, _, r) => (r.filter(|_| !offline), cosmetics::NameFx::Still),
+    };
+    let style = style.as_ref();
     // Body 15/500 (docs/DESIGN.md §10.4).
     let g = cosmetics::name_galley(ui, &name, FontId::new(size, crate::theme::medium_family()), style, color, (max_w - chip_w - icon_w - owner_w - boost_w - plug_w).max(24.0));
+    let g = cosmetics::styled(ui, g, style, nfx);
     let status = user_status_text(cx.state, user.id).filter(|_| !offline);
     let tip = art_tip.or_else(|| status.as_ref().and_then(|st| status_tooltip(ui, st)));
-    let under = ui.painter().add(Shape::Noop);
     let mut show_tip: Option<&str> = None;
-    let (name_rect, text_end) = name_and_status(ui, cx, g.clone(), color, ring, status.as_ref(), pos2(text_left, row.center().y), max_w);
-    ui.painter().set(under, cosmetics::name_underlay(name_rect.min, &g, style, ui.visuals().dark_mode));
+    let (name_rect, text_end) = name_and_status(ui, cx, g, color, ring, status.as_ref(), pos2(text_left, row.center().y), max_w);
     // Chips over a nameplate get the row's own colour under them (opaque on the art).
     let surface = fx.nameplate.as_ref().map(|_| ring);
     if let Some(g) = mine_g {

@@ -639,7 +639,7 @@ fn preview(ui: &mut egui::Ui, images_cache: &mut images::ImageCache, pal: &Pal, 
             let style = real.name_style.as_ref();
             let name = cosmetics::name_galley(ui, me.display_name(), bold(pal.title()), style, pal.text, CARD_W - 32.0);
             let (r, _) = ui.allocate_exact_size(name.size(), Sense::hover());
-            cosmetics::paint_name(ui.painter(), r.min, name, style, pal.text, pal.dark);
+            cosmetics::paint_name(ui, r.min, name, style, cosmetics::NameFx::Loop);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 ui.label(RichText::new(&me.username).color(pal.muted));

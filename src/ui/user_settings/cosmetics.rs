@@ -869,7 +869,7 @@ fn preview_card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, me: &User, l: &
     let mut y = av.bottom() + 8.0;
     let g = display::name_galley(ui, me.display_name(), FontId::new(20.0, crate::theme::bold_family()), l.style.as_ref(), pal.text, w - 32.0);
     let gh = g.size().y;
-    display::paint_name(ui.painter(), pos2(left, y), g, l.style.as_ref(), pal.text, pal.dark);
+    display::paint_name(ui, pos2(left, y), g, l.style.as_ref(), display::NameFx::Loop);
     y += gh + 2.0;
     let handle = one_line(ui, me.username.as_str(), FontId::proportional(pal.meta()), pal.muted, w - 32.0);
     ui.painter().galley(pos2(left, y), handle, pal.muted);
@@ -886,7 +886,7 @@ fn preview_card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, me: &User, l: &
     user_avatar_at(ui, cx.images, &small_url, small, false, 1.0, (me.id, me.display_name()));
     images::decoration_at(ui, cx.images, small, l.deco.as_ref(), false, 1.0);
     let ry = row.center().y - rg.size().y / 2.0;
-    display::paint_name(ui.painter(), pos2(small.right() + 10.0, ry), rg, l.style.as_ref(), pal.text, pal.dark);
+    display::paint_name(ui, pos2(small.right() + 10.0, ry), rg, l.style.as_ref(), if hovered { display::NameFx::Loop } else { display::NameFx::Still });
     if let Some(c) = l.theme {
         ui.painter().add(display::theme_outline(card, radius, c));
     }
