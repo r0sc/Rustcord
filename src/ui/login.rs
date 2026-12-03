@@ -179,16 +179,31 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
                 // A new error shakes the card: 3 swings of 6 px, decaying over LARGE (principle 9).
                 let t = super::motion::anim(ui.ctx(), ui.make_persistent_id("rc_login_shake"), cx.view.login_error.is_some(), super::motion::LARGE, 0.0);
                 let dx = 6.0 * (t * 6.0 * std::f32::consts::PI).sin() * (1.0 - t);
-                let card = ui
-                    .with_visual_transform(egui::emath::TSTransform::from_translation(vec2(dx, 0.0)), |ui| {
-                        card_frame(ui.ctx(), cx.theme, pad).show(ui, |ui| {
-                            ui.set_width(w - 2.0 * f32::from(pad));
-                            ui.vertical(|ui| card(ui, cx, compact));
-                        })
+                // Wide windows: the saved accounts beside the card (all rows show); narrow ones: under it.
+                let beside = accounts::beside(ui.available_width(), w);
+                // A frame's width is its content plus both strokes: the row is as wide as the card (and the list) really are.
+                let stroke = 2.0 * edge(&super::messages::Pal::new(cx.theme)).width;
+                let row_w = if beside { w + accounts::SIDE_GAP + accounts::SIDE_W + 2.0 * stroke } else { w + stroke };
+                let row_h = ui
+                    .allocate_ui_with_layout(vec2(row_w, 0.0), Layout::left_to_right(Align::Min), |ui| {
+                        let card = ui
+                            .with_visual_transform(egui::emath::TSTransform::from_translation(vec2(dx, 0.0)), |ui| {
+                                card_frame(ui.ctx(), cx.theme, pad).show(ui, |ui| {
+                                    ui.set_width(w - 2.0 * f32::from(pad));
+                                    ui.vertical(|ui| card(ui, cx, compact));
+                                })
+                            })
+                            .inner;
+                        if beside {
+                            ui.add_space(accounts::SIDE_GAP);
+                            card.response.rect.height().max(accounts::saved_block(ui, cx, accounts::SIDE_W, false))
+                        } else {
+                            card.response.rect.height()
+                        }
                     })
                     .inner;
-                let extra = accounts::saved_block(ui, cx, w);
-                let tallest = (card.response.rect.height() + extra).max(seen.map_or(0.0, |(_, h)| h));
+                let extra = if beside { 0.0 } else { accounts::saved_block(ui, cx, w, true) };
+                let tallest = (row_h + extra).max(seen.map_or(0.0, |(_, h)| h));
                 ui.ctx().data_mut(|d| d.insert_temp(height_id, (avail_h, tallest)));
                 if tallest != card_h {
                     ui.ctx().request_discard("login card height"); // no frame at the old position
@@ -199,15 +214,18 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     });
 }
 
+/// The edge of the card and of the list of saved accounts (high contrast: 1.5 px muted, no shadow).
+fn edge(pal: &super::messages::Pal) -> egui::Stroke {
+    if pal.tk.mode == crate::theme::Mode::HighContrast { egui::Stroke::new(1.5, pal.muted) } else { egui::Stroke::new(1.0, pal.tk.rule) }
+}
+
 /// The panel (E3, §6): `raised`, a `rule` edge (high contrast: 1.5 px muted, no shadow), the
 /// modal shadow and radius (2r).
 fn card_frame(ctx: &egui::Context, theme: &Theme, pad: i8) -> Frame {
     let pal = super::messages::Pal::new(theme);
-    let hc = pal.tk.mode == crate::theme::Mode::HighContrast;
-    let edge = if hc { egui::Stroke::new(1.5, pal.muted) } else { egui::Stroke::new(1.0, pal.tk.rule) };
     Frame::new()
         .fill(pal.tk.raised)
-        .stroke(edge)
+        .stroke(edge(&pal))
         .corner_radius(pal.modal_radius())
         .shadow(ctx.global_style().visuals.window_shadow)
         .inner_margin(Margin::same(pad))

@@ -221,20 +221,34 @@ pub(in crate::ui) fn paint_name(ui: &mut egui::Ui, pal: &crate::ui::messages::Pa
     ui.painter().galley(pos2(left, below), note, pal.muted);
 }
 
-/// Under the login card: the accounts saved on this device, to sign in as one with a click.
-/// Returns the height it took (the card above is centred with it).
-pub(super) fn saved_block(ui: &mut egui::Ui, cx: &mut UiCx<'_>, width: f32) -> f32 {
+/// The list beside the card takes this much width and gap (windows of at least `beside`'s width).
+pub(super) const SIDE_W: f32 = 300.0;
+pub(super) const SIDE_GAP: f32 = 24.0;
+
+/// Whether the saved accounts fit beside the card (`avail`: the panel's width, `card_w` the card's).
+pub(super) fn beside(avail: f32, card_w: f32) -> bool {
+    !accounts::get().list.is_empty() && avail >= card_w + SIDE_GAP + SIDE_W + 32.0
+}
+
+/// The accounts saved on this device, to sign in as one with a click: beside the login card on wide windows
+/// (`below` false), else under it (`width` is the card's then). Returns the height it took (the card is
+/// centred with it).
+pub(super) fn saved_block(ui: &mut egui::Ui, cx: &mut UiCx<'_>, width: f32, below: bool) -> f32 {
     let list = accounts::get().list;
     if list.is_empty() {
         return 0.0;
     }
     let top = ui.cursor().top();
     let pal = crate::ui::messages::Pal::new(cx.theme);
-    ui.add_space(16.0);
+    // The card's own edge: the box lines up with it (its width is the card's inner width plus both strokes).
+    let edge = super::edge(&pal);
+    if below {
+        ui.add_space(16.0);
+    }
     let mut chosen = None;
     let mut removed = None;
-    ui.allocate_ui_with_layout(vec2(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-        Frame::new().fill(pal.tk.raised).stroke(egui::Stroke::new(1.0, pal.tk.rule)).corner_radius(pal.radius).inner_margin(Margin::same(8)).show(ui, |ui| {
+    ui.allocate_ui_with_layout(vec2(width + 2.0 * edge.width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+        Frame::new().fill(pal.tk.raised).stroke(edge).corner_radius(pal.radius).inner_margin(Margin::same(8)).show(ui, |ui| {
             ui.set_width(width - 16.0);
             ui.spacing_mut().item_spacing.y = 0.0;
             let title = if cx.view.login_form.adding { "Or go back to one of your accounts" } else { "Your accounts on this device" };
