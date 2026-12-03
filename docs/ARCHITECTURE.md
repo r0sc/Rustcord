@@ -109,7 +109,7 @@ cargo check
 - `cache/` persists `cache::Snapshot` (JSON, one file per account: `snapshot-<user id>.json`; the single
   `snapshot.json` of before several accounts is read for the account it belongs to) and image bytes;
   `AppState::{from,to}_snapshot`. `cache/drafts.rs`: unsent composer text per channel, one file per account,
-  `<cache>/drafts-<user id>.json` (the old `drafts.json` becomes the active account's at the start; text only,
+  `<cache>/drafts-<user id>.json` (the old `drafts.json` becomes the stored token's account's at the start, else the next READY's; text only,
   at most 100 drafts, written at most once a second and on exit). A switch saves the old account's drafts under
   its id and loads the other's, so one account's drafts never overwrite another's; a logout or removing the
   account deletes its file.
@@ -117,7 +117,8 @@ cargo check
   the OS credential store (service `Rustcord`): `user-token` is the signed-in account's (what an older Rustcord
   signs in from), `account-token-<user id>` is every saved account's own. `<config>/accounts.json` lists who is
   saved (id, name, avatar hash, the active mark, `signed_out`; never a token). A switch files the open account's
-  token under its own entry only when it is in the list, and puts the other's under `user-token`. A logout or a
+  token under its own entry when it is in the list or the list has room (it is then added; a login that was not
+  remembered files nothing), and puts the other's under `user-token`. A logout or a
   rejected token deletes only the signed-in account's entries (`user-token` only when its token is that
   account's: a login that was not remembered leaves another account's there); a logout also takes the account
   off the list, a rejected token keeps it listed as signed out (a click opens "Sign in to <name>"). Add account
