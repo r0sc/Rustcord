@@ -231,7 +231,7 @@ impl Page {
                 "Stream start",
                 "Stream end",
             ],
-            Page::VoiceVideo => &["Input volume", "Output volume", "Input mode", "Voice activity", "Push to talk", "Input sensitivity", "Microphone and sound", "Mute", "Deafen", "Video", "Camera", "Automatically determine input sensitivity", "Push to talk release delay", "Advanced", "Automatic gain control", "High packet priority", "Attenuation", "When I speak", "When others speak", "Reset voice settings", "Noise suppression", "Input profile", "Voice isolation", "Studio", "Warn when my microphone is silent"],
+            Page::VoiceVideo => &["Input volume", "Output volume", "Input mode", "Voice activity", "Push to talk", "Input sensitivity", "Microphone and sound", "Mute", "Deafen", "Video", "Camera", "Automatically determine input sensitivity", "Push to talk release delay", "Advanced", "Automatic gain control", "High packet priority", "Attenuation", "When I speak", "When others speak", "Reset voice settings", "Noise suppression", "Input profile", "Voice isolation", "Studio", "Warn when my microphone is silent", "Video hardware acceleration"],
             Page::Advanced => &["Hardware acceleration"],
             Page::ActivityPrivacy => &["Let games show their activity"],
             Page::RegisteredGames => &["Detected games", "Added games"],
@@ -1085,6 +1085,7 @@ mod tests {
         assert_eq!(hits("unread message badge"), [Page::Notifications]);
         assert_eq!(hits("microphone is silent"), [Page::VoiceVideo]);
         assert_eq!(hits("detected games"), [Page::RegisteredGames]);
+        assert_eq!(hits("video hardware acceleration"), [Page::VoiceVideo]);
         assert_eq!(hits("attenuation"), [Page::VoiceVideo]);
         assert_eq!(hits("high packet priority"), [Page::VoiceVideo]);
         assert_eq!(hits("reset voice"), [Page::VoiceVideo]);
