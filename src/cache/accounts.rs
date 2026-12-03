@@ -107,6 +107,16 @@ pub fn delete_file() {
     let _ = std::fs::remove_file(file());
 }
 
+impl Accounts {
+    /// A login that was not remembered: the saved active mark belongs to someone else's token, so
+    /// the logout or rejected token of this session must not forget that account.
+    fn not_remembered(&mut self, id: u64) {
+        if self.active != Some(id) {
+            self.active = None;
+        }
+    }
+}
+
 /// A READY arrived: this account is the signed-in one. A new one is saved only when its own token
 /// is in the credential store (a login that was not remembered stays out of the list); the copy
 /// is made off the UI thread.
@@ -127,6 +137,8 @@ pub fn on_ready(user: &User) {
     std::thread::spawn(move || {
         if crate::auth::remember_active(account.id) {
             update(|a| a.note(account));
+        } else {
+            update(|a| a.not_remembered(account.id));
         }
     });
 }
@@ -137,6 +149,17 @@ mod tests {
 
     fn acct(id: u64, name: &str) -> SavedAccount {
         SavedAccount { id, name: name.into(), avatar: None }
+    }
+
+    #[test]
+    fn an_unremembered_login_clears_the_other_accounts_active_mark() {
+        let mut a = Accounts::default();
+        a.note(acct(1, "one"));
+        a.not_remembered(2);
+        assert_eq!((a.active, a.list.len()), (None, 1));
+        a.note(acct(2, "two"));
+        a.not_remembered(2);
+        assert_eq!(a.active, Some(2));
     }
 
     #[test]
