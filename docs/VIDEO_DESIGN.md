@@ -82,10 +82,10 @@ No video on = no video thread, no capture handle, no per-packet allocation.
 | UDP task → rx thread | `receive::RTP_QUEUE` = 512 packets per connection; full = drop (NACK later) |
 | reorder per SSRC | `rtp_h264::REORDER_PACKETS` = 256 packets + one frame being assembled |
 | sender RTX history | `rtp_h264::RTX_HISTORY` = 1 s (≤ 0.5 MB at 4 Mbit/s) |
-| frame slots | `MAX_FRAME_SLOTS` = 6 (4 remote + my camera preview + my share preview), each one RGBA frame ≤ `MAX_FRAME_SIZE` 1920×1080 (8.3 MB); decoders downscale bigger pictures |
-| decoders | one per wanted video (openh264 keeps its reference frames) |
+| frame slots | `MAX_FRAME_SLOTS` = `MAX_REMOTE_HARDWARE` + 2 = 14 (up to 12 remote + my camera preview + my share preview; only 4 + 2 slots are ever used without a hardware decoder), each one RGBA frame ≤ `MAX_FRAME_SIZE` 1920×1080 (8.3 MB); decoders downscale bigger pictures |
+| decoders | one per wanted video (openh264 or a Media Foundation transform keeps its reference frames) |
 | encoder scratch | one `YUVBuffer` of the send size |
-Worst case ~50 MB of frames (4 remote 1080p videos + both previews; the second preview adds 8.3 MB)
+Worst case ~50 MB of frames in software (4 remote 1080p videos + both previews; the second preview adds 8.3 MB); a tile is decoded at its own size (a camera tile is 720p at most, 3.7 MB), so 12 remote videos cost about 45 MB
 + decoders; typical 720p calls ~15 MB.
 
 ## Send limits
@@ -189,7 +189,7 @@ hand like `voice/mod.rs` does.
   ours). Show the camera/screen buttons only while `state.voice.connected`.
 - **Visibility**: send `SetVideoVisible { key, visible: true }` when a tile becomes visible and
   `false` when it scrolls away, is collapsed, the window is minimized, or the panel closes. At
-  most 4 remote videos visible at once (more tiles show the avatar). My own preview:
+  most `max_remote_videos()` remote videos visible at once: 4, or 12 while a hardware decoder is found (more tiles show the avatar). My own preview:
   `User(me)` for the camera, `Stream(my key)` for the share; without it no preview frame is
   made. Nothing is decoded (and no video thread runs) for a key that is not visible, so a
   `remote` entry without `SetVideoVisible` costs nothing. A watched stream appears in `remote`
@@ -212,6 +212,35 @@ hand like `voice/mod.rs` does.
   `RemoteVideoEnded`, on hide, and when `state.voice.channel_id` becomes None.
 - **Indicators**: camera/LIVE icons in the voice list already come from `VoiceState::self_video`
   / `self_stream`.
+
+## Hardware path (Windows)
+`voice/video/codec/mf.rs` runs H.264 through Media Foundation transforms (MFTs) behind the same
+`codec::Encoder` / `codec::Decoder` signatures; Settings > Voice & video > Video hardware
+acceleration (default on, `codec::hardware()`) switches it. Anything that goes wrong (no
+transform, a refused type, an error mid-call, a transform that stops answering for `STALL`) is an
+`Err` and that encoder or decoder carries on with openh264; a call never loses its video to it.
+- **Encode**: the hardware MFTs first (`MFT_ENUM_FLAG_HARDWARE`: NVENC, Quick Sync, AMF). NV12 in
+  from system memory, low latency, CBR at the send limit, GOP of `KEYFRAME_SECS`, no B-frames; the
+  `ICodecAPI` settings go in before the types. A picture that misses the `ENCODE_WAIT` (40 ms) is
+  collected by the next call, and the queue holds one frame at most: a late frame is returned
+  without feeding the new picture, so a stall never adds delay that stays.
+- **Decode**: the hardware decoder MFTs when the card lists one; otherwise Windows' own H.264
+  decoder on a Direct3D 11 device (`mf/dxva.rs`: DXVA, device manager, NV12 textures read back
+  through a staging texture). A decode never waits for its output: what is not out yet comes with
+  the next access unit, because one thread decodes every video in turn.
+- **Shutdown**: an `Mft` keeps its `IMFActivate` and ends the stream and calls `ShutdownObject`
+  when dropped, so a camera restart or a resize does not leave a GPU encoder session behind.
+- **Probe**: `codec::probe` lists the transforms once (off the UI thread; the call runs it when it
+  connects and Voice & video when it opens). `hardware_decoding()` is true only when a decoder was
+  found, and only then `max_remote_videos()` is `MAX_REMOTE_HARDWARE` (12) instead of
+  `MAX_REMOTE_SOFTWARE` (4); the hint under the switch promises more videos only with a decoder.
+- **Frame slots**: `MAX_FRAME_SLOTS` = `MAX_REMOTE_HARDWARE` + 2; a slot holds one picture at its
+  decoded size and a slot is written only when its tile is visible; at rest nothing is decoded and
+  no frame is drawn.
+- **Test**: `RUSTCORD_VOICE_DEMO=video` (offline) scrolls Voice & video to the switch; the codec round-trip
+  unit tests encode and decode synthetic pictures through the hardware path where there is one and
+  skip cleanly where there is none. Live-only: NVIDIA and Intel encoders, a decoder MFT's latency
+  with 5 or more cameras, GPU encoder sessions after repeated restarts.
 
 ## Rules
 - Capture only between a user's Start* and the matching Stop, the call's end or a capture error;
