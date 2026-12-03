@@ -5,6 +5,7 @@
 use super::*;
 use crate::activity::hang::{self, Hang, Preset};
 use crate::backend::ChatCommand;
+use crate::model::UserStatus;
 
 /// The header's chips (channel status, Activity, hang status), left to right.
 pub(super) fn chips(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, x: f32, cy: f32, max_right: f32) {
@@ -15,19 +16,13 @@ pub(super) fn chips(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, x: f32, cy: f3
 
 fn chip(ui: &mut egui::Ui, cx: &mut UiCx<'_>, x: f32, cy: f32, max_right: f32) {
     let Some(my_status) = cx.state.chat.my_status else { return };
-    if !cx.state.voice.connected || max_right - x < 80.0 {
+    if !cx.state.voice.connected || max_right - x < 56.0 {
         return;
     }
     let mine = hang::current();
-    let text = match &mine {
-        Some(h) => match h.preset {
-            Some(p) => format!("{} {}", p.emoji(), h.text),
-            None => h.text.clone(),
-        },
-        None => "Set a hang status".to_owned(),
-    };
+    let text = mine.as_ref().map_or("Set a hang status", |h| h.text.as_str());
     let color = if mine.is_some() { FG } else { FG_MUTED };
-    let g = one_line(ui, text.as_str(), FontId::proportional(cx.theme.font.size - 1.0), color, max_right - x - 24.0);
+    let g = one_line(ui, text, FontId::proportional(cx.theme.font.size - 1.0), color, max_right - x - 24.0);
     let rect = Rect::from_min_size(pos2(x, cy - 14.0), vec2(g.size().x + 24.0, 28.0));
     let resp = ui.interact(rect, ui.make_persistent_id("call_hang"), Sense::click());
     if resp.hovered() || resp.has_focus() {
@@ -46,14 +41,19 @@ fn chip(ui: &mut egui::Ui, cx: &mut UiCx<'_>, x: f32, cy: f32, max_right: f32) {
     }
     let resp = resp.on_hover_text("Tell others in the call what you are up to").on_hover_cursor(CursorIcon::PointingHand);
     if let Some(pick) = picker(&resp, id, mine.as_ref()) {
-        match pick {
-            Some(h) => hang::set(h),
-            None => {
-                hang::clear();
-            }
-        }
-        cx.cmd.send(Command::Chat(ChatCommand::SetStatus { status: my_status, afk: false }));
+        apply(cx, my_status, pick);
     }
+}
+
+/// A pick of the picker goes out (my own click is what sends it).
+pub(super) fn apply(cx: &mut UiCx<'_>, my_status: UserStatus, pick: Option<Hang>) {
+    match pick {
+        Some(h) => hang::set(h),
+        None => {
+            hang::clear();
+        }
+    }
+    cx.cmd.send(Command::Chat(ChatCommand::SetStatus { status: my_status, afk: false }));
 }
 
 /// The popup: Some(Some(h)) a pick, Some(None) Clear, None nothing yet.
@@ -61,11 +61,20 @@ fn picker(anchor: &egui::Response, draft_id: egui::Id, mine: Option<&Hang>) -> O
     let mut sent = None;
     egui::Popup::menu(anchor).align(egui::RectAlign::BOTTOM_START).gap(4.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         messages::menu_setup(ui);
+        sent = picker_body(ui, draft_id, mine);
+    });
+    sent
+}
+
+/// The picker's content: also the ⋯ menu's "Hang status" submenu (the chip hides in a crowded header).
+pub(super) fn picker_body(ui: &mut egui::Ui, draft_id: egui::Id, mine: Option<&Hang>) -> Option<Option<Hang>> {
+    let mut sent = None;
+    {
         ui.set_width(260.0);
         ui.label(egui::RichText::new("Hang status").strong());
         for p in Preset::ALL {
             let on = mine.is_some_and(|h| h.preset == Some(p));
-            if ui.selectable_label(on, format!("{} {}", p.emoji(), p.label())).clicked() {
+            if ui.selectable_label(on, p.label()).clicked() {
                 sent = Some(Some(Hang::preset(p)));
                 ui.close();
             }
@@ -86,6 +95,6 @@ fn picker(anchor: &egui::Response, draft_id: egui::Id, mine: Option<&Hang>) -> O
             }
         });
         ui.data_mut(|d| d.insert_temp(draft_id, draft));
-    });
+    }
     sent
 }

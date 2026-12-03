@@ -45,6 +45,9 @@ pub(super) fn view_menu(cx: &mut UiCx<'_>, more: &egui::Response) {
     );
     let previews = &mut cx.settings.call_message_previews;
     let mut toggled = false;
+    let mut hang_pick = None;
+    let my_status = cx.state.chat.my_status.filter(|_| cx.state.voice.connected);
+    let mine = crate::activity::hang::current();
     egui::Popup::menu(more).align(egui::RectAlign::BOTTOM_END).gap(4.0).show(|ui| {
         messages::menu_setup(ui);
         if messages::menu_item(ui, &label, messages::MenuIcon::Check(!ui_state.hide_voice_only), text) {
@@ -58,7 +61,13 @@ pub(super) fn view_menu(cx: &mut UiCx<'_>, more: &egui::Response) {
             *previews = !*previews;
             toggled = true;
         }
+        if my_status.is_some() {
+            ui.menu_button("Set a hang status", |ui| hang_pick = hang::picker_body(ui, ui.make_persistent_id("call_hang_draft"), mine.as_ref()));
+        }
     });
+    if let (Some(pick), Some(status)) = (hang_pick, my_status) {
+        hang::apply(cx, status, pick);
+    }
     if toggled && let Err(e) = cx.settings.save() {
         cx.view.toast(format!("Could not save settings: {e}"), true);
     }
