@@ -153,7 +153,9 @@ pub(super) fn frame(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let mouse = ctx.input(|i| (i.pointer.button_pressed(egui::PointerButton::Extra1), i.pointer.button_pressed(egui::PointerButton::Extra2)));
     // The push-to-talk recorder takes these buttons as the key.
     let recording = cx.view.settings_open && cx.view.settings_page == Page::VoiceVideo;
-    let pressed = |b| shortcut(cx.settings, b).is_some_and(|k| keys::press(ctx, &k));
+    // macOS: Option+Left / Right move the caret a word in a text field; Back and Forward leave it alone there.
+    let typing = cfg!(target_os = "macos") && ctx.memory(|m| m.focused()).is_some_and(|id| egui::text_edit::TextEditState::load(ctx, id).is_some());
+    let pressed = |b| shortcut(cx.settings, b).is_some_and(|k| !text_owns(&k, typing) && keys::press(ctx, &k));
     let (m4, m5) = mouse_free(cx.settings);
     let (back, forward) = (pressed(Bind::Back) || (mouse.0 && !recording && m4), pressed(Bind::Forward) || (mouse.1 && !recording && m5));
     if back {
@@ -201,6 +203,11 @@ pub(super) fn buttons(ui: &mut egui::Ui, cx: &mut UiCx<'_>, row: Rect) {
 }
 
 mod keys;
+
+/// Option (Alt) with Left or Right alone is a word move while a text field has the keyboard.
+fn text_owns(k: &egui::KeyboardShortcut, typing: bool) -> bool {
+    typing && k.modifiers == egui::Modifiers::ALT && matches!(k.logical_key, egui::Key::ArrowLeft | egui::Key::ArrowRight)
+}
 
 #[cfg(test)]
 mod tests {
@@ -283,6 +290,14 @@ mod tests {
         assert!(exists(&s, Place::Chat { guild: None, channel: None }), "the Friends page is always there");
         assert!(!exists(&s, chat(7)), "an unknown channel");
         assert!(!exists(&s, Place::Chat { guild: Some(Id(9)), channel: None }), "a server I left");
+    }
+
+    #[test]
+    fn option_arrows_belong_to_a_text_field_that_has_focus() {
+        let left = egui::KeyboardShortcut::new(egui::Modifiers::ALT, egui::Key::ArrowLeft);
+        assert!(text_owns(&left, true));
+        assert!(!text_owns(&left, false), "no text field: Back works");
+        assert!(!text_owns(&egui::KeyboardShortcut::new(egui::Modifiers::CTRL, egui::Key::ArrowLeft), true), "other keys are not word moves");
     }
 
     #[test]
