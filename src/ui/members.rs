@@ -172,6 +172,23 @@ fn skeleton(ui: &mut egui::Ui, cx: &UiCx<'_>) {
     }
 }
 
+/// The rule between a group header's label and its count: full strength at `x0`, fading towards `x1`.
+pub(super) fn hairline(ui: &egui::Ui, cx: &UiCx<'_>, x0: f32, x1: f32, y: f32) {
+    if x1 - x0 < 16.0 {
+        return;
+    }
+    let rule = cx.theme.tokens().rule;
+    let mut mesh = egui::Mesh::default();
+    let (a, b) = (rule, rule.gamma_multiply(0.3));
+    for (x, c) in [(x0, a), (x1, b)] {
+        mesh.colored_vertex(pos2(x, y - 0.5), c);
+        mesh.colored_vertex(pos2(x, y + 0.5), c);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(1, 2, 3);
+    ui.painter().add(Shape::mesh(mesh));
+}
+
 /// Group header: the label role on the left, the count in meta right-aligned, so the counts
 /// of all groups form one column (docs/DESIGN.md §10.4).
 fn group_row(ui: &mut egui::Ui, cx: &UiCx<'_>, label: &str, count: usize) {
@@ -184,18 +201,7 @@ fn group_row(ui: &mut egui::Ui, cx: &UiCx<'_>, label: &str, count: usize) {
     ui.painter().galley(pos2(row.right() - PAD - n.size().x, base - n.size().y), n.clone(), color);
     // A hairline between label and count, fading out towards the count (docs/DESIGN.md §6.3).
     let (x0, x1, y) = (row.left() + PAD + g.size().x + 8.0, row.right() - PAD - n.size().x - 8.0, (base - g.size().y / 2.0).round() + 0.5);
-    if x1 - x0 >= 16.0 {
-        let rule = cx.theme.tokens().rule;
-        let mut mesh = egui::Mesh::default();
-        let (a, b) = (rule, rule.gamma_multiply(0.3));
-        for (x, c) in [(x0, a), (x1, b)] {
-            mesh.colored_vertex(pos2(x, y - 0.5), c);
-            mesh.colored_vertex(pos2(x, y + 0.5), c);
-        }
-        mesh.add_triangle(0, 1, 2);
-        mesh.add_triangle(1, 2, 3);
-        ui.painter().add(Shape::mesh(mesh));
-    }
+    hairline(ui, cx, x0, x1, y);
     ui.painter().galley(pos2(row.left() + PAD, base - g.size().y), g, color);
 }
 

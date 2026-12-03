@@ -65,19 +65,20 @@ fn card_line(a: &crate::model::Activity) -> String {
 pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, moved: (f32, f32)) {
     let friends = cx.state.member_lists.get(&guild_id).map(|l| friends_in_activity(cx.state, &l.items)).unwrap_or_default();
     let hidden = hidden_flag().load(Ordering::Relaxed);
-    let more = if friends.len() > MAX_CARDS { MORE_H } else { 0.0 };
-    let cards_h = friends.len().min(MAX_CARDS) as f32 * (CARD_H + 6.0) + more;
-    let target = if friends.is_empty() { 0.0 } else { HEAD_H + if hidden { 0.0 } else { cards_h } };
-    let ctx = ui.ctx().clone();
-    let h = ctx.animate_value_with_time(ui.make_persistent_id("activity_cards_h"), target, super::super::motion::secs(&ctx, super::super::motion::BASE));
-    if h < 0.5 || friends.is_empty() {
+    if friends.is_empty() {
         return;
     }
+    let more = if friends.len() > MAX_CARDS { MORE_H } else { 0.0 };
+    let ctx = ui.ctx().clone();
+    let m = super::super::motion::BASE;
+    // A changed number of cards slides; the fold eases like every fold: out when opening, back in over half the time.
+    let cards_h = ctx.animate_value_with_time(ui.make_persistent_id("activity_cards_h"), friends.len().min(MAX_CARDS) as f32 * (CARD_H + 6.0) + more, super::super::motion::secs(&ctx, m));
+    let fade = super::super::motion::anim(&ctx, ui.make_persistent_id("activity_cards_open"), !hidden, m, m * super::super::motion::OUT);
+    let h = HEAD_H + fade * cards_h;
     let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
     inner.set_clip_rect(area.intersect(ui.clip_rect()));
     inner.spacing_mut().item_spacing.y = 0.0;
-    let fade = if cards_h > 0.0 { ((h - HEAD_H) / cards_h).clamp(0.0, 1.0) } else { 0.0 };
     super::super::motion::arriving(&mut inner, moved, |ui| {
         header(ui, cx, friends.len(), hidden);
         if !hidden || fade > 0.0 {
@@ -107,7 +108,13 @@ fn header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, count: usize, hidden: bool) {
     }
     let link = if r.hovered() || r.has_focus() { cx.theme.colors.text.to_color32() } else { c };
     ui.painter().galley(pos2(click.left() + 6.0, head.center().y - act.size().y / 2.0), act, link);
-    let g = one_line(ui, label, super::super::semibold(size - 2.0), c, head.width() - 2.0 * super::PAD - click.width());
+    // Like the Online header: the label, a hairline fading out, the count before the Show / Hide link.
+    let n = one_line(ui, count.to_string(), egui::FontId::proportional(size - 3.0), c, head.width());
+    let n_left = click.left() - 4.0 - n.size().x;
+    let g = one_line(ui, "Activity", super::super::semibold(size - 2.0), c, (n_left - 2.0 * super::PAD).max(40.0));
+    let y = (head.center().y).round() + 0.5;
+    super::hairline(ui, cx, head.left() + super::PAD + g.size().x + 8.0, n_left - 8.0, y);
+    ui.painter().galley(pos2(n_left, head.center().y - n.size().y / 2.0), n, c);
     ui.painter().galley(pos2(head.left() + super::PAD, head.center().y - g.size().y / 2.0), g, c);
     if r.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         set_hidden(!hidden);
