@@ -1,6 +1,6 @@
 //! The Community page: turning Community on or off and the settings of a Community server.
 //! One `GET /guilds/{g}` reads them; every change is one `PATCH /guilds/{g}`. Enabling sends the
-//! `COMMUNITY` feature (added to the server's current list, read right before the write) with
+//! `COMMUNITY` feature (added to the list the page read) with
 //! the verification level (at least Low), the explicit media filter for all members, the rules
 //! channel and the Community updates channel; disabling sends the list without it. Only an
 //! Administrator may do either; the settings need Manage Server.
@@ -154,14 +154,14 @@ impl ApiClient {
         Ok(parse_info(&v))
     }
 
-    /// One change: the server is read first so the feature list is the current one, then one PATCH.
-    pub async fn save_community(&self, guild_id: Id, change: &CommunityChange) -> Result<(), ApiError> {
+    /// One change, one PATCH. `now` is what the page read; no read goes first, because a 2FA code
+    /// covers only the first request of an action and the PATCH must be that one.
+    pub async fn save_community(&self, guild_id: Id, now: &CommunityInfo, change: &CommunityChange) -> Result<(), ApiError> {
         if let Some(why) = problem(change) {
             return Err(text(why));
         }
-        let now = self.community_info(guild_id).await?;
         let url = Self::url(&["guilds", &guild_id.to_string()]);
-        self.admin(Method::PATCH, url, Some(body(&now, change)), &[]).await.map(drop)
+        self.admin(Method::PATCH, url, Some(body(now, change)), &[]).await.map(drop)
     }
 }
 

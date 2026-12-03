@@ -92,7 +92,7 @@ pub enum CommunityCommand {
     /// A copy of a channel (settings, permission overwrites) under `name`.
     CloneChannel { guild_id: Id, channel_id: Id, name: String },
     /// Create Channel for the kinds the account commands refuse (Media), `private` in one request.
-    CreateChannel { guild_id: Id, name: String, kind: u8, parent_id: Option<Id>, private: bool },
+    CreateChannel { guild_id: Id, name: String, kind: u8, parent_id: Option<Id>, private: bool, reply: Option<Reply> },
     /// Send the invite `link` to a friend: their DM (`dm`, or opened first), one message.
     InviteFriend { user_id: Id, dm: Option<Id>, link: String, reply: Reply },
     /// Load a member and their messages for the Mod View.
@@ -172,7 +172,7 @@ pub enum CommunityCommand {
     CommunityGet { guild_id: Id, slot: CommunitySlot },
     /// One change from the Community page (a click on Finish, Save changes or Disable Community);
     /// `reply` says how it ended.
-    CommunitySave { guild_id: Id, change: Box<crate::api::community::CommunityChange>, reply: Reply },
+    CommunitySave { guild_id: Id, now: Box<crate::api::community::CommunityInfo>, change: Box<crate::api::community::CommunityChange>, reply: Reply },
     /// One stage action in a stage channel (a click on the stage page or a member's menu).
     Stage { guild_id: Id, channel_id: Id, action: StageAction },
 }
@@ -189,15 +189,15 @@ impl CommunityCommand {
         match self {
             C::Timeout { guild_id, user_id, secs, reason } => Some(C::Timeout { guild_id: *guild_id, user_id: *user_id, secs: *secs, reason: reason.clone() }),
             C::CloneChannel { guild_id, channel_id, name } => Some(C::CloneChannel { guild_id: *guild_id, channel_id: *channel_id, name: name.clone() }),
-            C::CreateChannel { guild_id, name, kind, parent_id, private } => {
-                Some(C::CreateChannel { guild_id: *guild_id, name: name.clone(), kind: *kind, parent_id: *parent_id, private: *private })
+            C::CreateChannel { guild_id, name, kind, parent_id, private, reply } => {
+                Some(C::CreateChannel { guild_id: *guild_id, name: name.clone(), kind: *kind, parent_id: *parent_id, private: *private, reply: reply.clone() })
             }
             C::Incident { guild_id, invites, dms, reply } => Some(C::Incident { guild_id: *guild_id, invites: invites.clone(), dms: dms.clone(), reply: reply.clone() }),
             C::RaidAlerts { guild_id, on, reply } => Some(C::RaidAlerts { guild_id: *guild_id, on: *on, reply: reply.clone() }),
             C::AlertsChannel { guild_id, channel_id, reply } => Some(C::AlertsChannel { guild_id: *guild_id, channel_id: *channel_id, reply: reply.clone() }),
             C::VerificationSave { guild_id, form, apply, visibility, undo, reply } => Some(C::VerificationSave { guild_id: *guild_id, form: form.clone(), apply: *apply, visibility: *visibility, undo: undo.clone(), reply: reply.clone() }),
             C::WebSave { guild_id, presence, reply } => Some(C::WebSave { guild_id: *guild_id, presence: *presence, reply: reply.clone() }),
-            C::CommunitySave { guild_id, change, reply } => Some(C::CommunitySave { guild_id: *guild_id, change: change.clone(), reply: reply.clone() }),
+            C::CommunitySave { guild_id, now, change, reply } => Some(C::CommunitySave { guild_id: *guild_id, now: now.clone(), change: change.clone(), reply: reply.clone() }),
             C::ProfileSave { guild_id, patch, reply } => Some(C::ProfileSave { guild_id: *guild_id, patch: patch.clone(), reply: reply.clone() }),
             C::OnboardingSave { guild_id, onboarding, reply } => Some(C::OnboardingSave { guild_id: *guild_id, onboarding: onboarding.clone(), reply: reply.clone() }),
             C::WelcomeSave { guild_id, screen, reply } => Some(C::WelcomeSave { guild_id: *guild_id, screen: screen.clone(), reply: reply.clone() }),
@@ -240,9 +240,15 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
                 r.err().map(|e| BackendEvent::ActionFailed(format!("Could not clone the channel: {e}")))
             });
         }
-        C::CreateChannel { guild_id, name, kind, parent_id, private } => {
-            rest(session, sink, move |api| async move { api.create_channel_with(guild_id, &name, kind, parent_id, private).await }, |r| {
-                r.err().map(|e| BackendEvent::ActionFailed(format!("Could not create the channel: {e}")))
+        C::CreateChannel { guild_id, name, kind, parent_id, private, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.create_channel_with(guild_id, &name, kind, parent_id, private).await }, move |r| {
+                let failed = r.as_ref().err().map(|e| BackendEvent::ActionFailed(format!("Could not create the channel: {e}")));
+                if let Some(reply) = &reply {
+                    put(reply, |slot| *slot = Some(r.map(drop).map_err(|e| e.to_string())));
+                    wake.wake();
+                }
+                failed
             });
         }
         C::InviteFriend { user_id, dm, link, reply } => {
@@ -363,9 +369,9 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
                 None
             });
         }
-        C::CommunitySave { guild_id, change, reply } => {
+        C::CommunitySave { guild_id, now, change, reply } => {
             let wake = sink.clone();
-            rest(session, sink, move |api| async move { api.save_community(guild_id, &change).await }, move |r| {
+            rest(session, sink, move |api| async move { api.save_community(guild_id, &now, &change).await }, move |r| {
                 put(&reply, |slot| *slot = Some(r));
                 wake.wake();
                 None
@@ -750,7 +756,7 @@ mod tests {
 
     #[test]
     fn creating_needs_manage_channels() {
-        let create = CommunityCommand::CreateChannel { guild_id: G, name: "x".into(), kind: 16, parent_id: None, private: false };
+        let create = CommunityCommand::CreateChannel { guild_id: G, name: "x".into(), kind: 16, parent_id: None, private: false, reply: None };
         assert_eq!(create.check(&state(perm::ADMINISTRATOR)), Ok(()));
         assert!(create.check(&state(0)).is_err());
     }
@@ -778,7 +784,7 @@ mod tests {
     #[test]
     fn only_the_three_2fa_gated_requests_keep_a_retry() {
         let clone = CommunityCommand::CloneChannel { guild_id: G, channel_id: VC1, name: "x".into() };
-        let create = CommunityCommand::CreateChannel { guild_id: G, name: "x".into(), kind: 16, parent_id: None, private: true };
+        let create = CommunityCommand::CreateChannel { guild_id: G, name: "x".into(), kind: 16, parent_id: None, private: true, reply: None };
         assert!(timeout(7).mfa_retry().is_some() && clone.mfa_retry().is_some() && create.mfa_retry().is_some());
         let reply: Reply = Default::default();
         let alerts = CommunityCommand::AlertsChannel { guild_id: G, channel_id: None, reply: reply.clone() };
@@ -838,6 +844,34 @@ mod tests {
             assert_eq!(c.check(&state(perm::MANAGE_GUILD)), Err(ADMIN_ONLY), "managing the server is not enough");
         }
         assert!(save.mfa_retry().is_some() && get.mfa_retry().is_none());
+    }
+
+    #[test]
+    fn community_is_read_with_manage_server_and_turned_on_or_off_by_administrators() {
+        use crate::api::community::{CommunityChange as Ch, CommunityEdit};
+        let get = CommunityCommand::CommunityGet { guild_id: G, slot: CommunitySlot::default() };
+        let save = |change| CommunityCommand::CommunitySave { guild_id: G, now: Box::default(), change: Box::new(change), reply: Reply::default() };
+        assert_eq!(get.check(&state(perm::MANAGE_GUILD)), Ok(()));
+        assert_eq!(get.check(&state(perm::KICK_MEMBERS)), Err(MANAGE_SERVER));
+        let edit = save(Ch::Edit(CommunityEdit::default()));
+        assert_eq!(edit.check(&state(perm::MANAGE_GUILD)), Ok(()));
+        assert!(edit.check(&state(0)).is_err());
+        for c in [save(Ch::Disable), save(Ch::Enable { rules: Id(1), updates: Id(2), mentions_only: false })] {
+            assert_eq!(c.check(&state(perm::ADMINISTRATOR)), Ok(()));
+            assert!(c.check(&state(perm::MANAGE_GUILD)).is_err(), "managing the server is not enough");
+        }
+        assert!(edit.mfa_retry().is_some() && get.mfa_retry().is_none());
+    }
+
+    #[test]
+    fn command_permissions_are_read_with_manage_server_and_saved_with_manage_roles_too() {
+        let get = CommunityCommand::CommandPermsGet { guild_id: G, app: Id(5), slot: CommandPermsSlot::default() };
+        let save = CommunityCommand::CommandPermsSave { guild_id: G, app: Id(5), entry: Id(6), overrides: vec![], reply: Reply::default() };
+        assert_eq!(get.check(&state(perm::MANAGE_GUILD)), Ok(()));
+        assert!(get.check(&state(perm::MANAGE_ROLES)).is_err());
+        assert_eq!(save.check(&state(perm::MANAGE_GUILD | perm::MANAGE_ROLES)), Ok(()));
+        assert!(save.check(&state(perm::MANAGE_GUILD)).is_err());
+        assert!(save.check(&state(perm::MANAGE_ROLES)).is_err());
     }
 
     #[test]

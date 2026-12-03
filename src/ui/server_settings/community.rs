@@ -26,6 +26,9 @@ const LOCALES: &[(&str, &str)] = &[
     ("th", "ไทย"), ("zh-CN", "中文"), ("ja", "日本語"), ("zh-TW", "繁體中文"), ("ko", "한국어"),
 ];
 
+/// Discord's Community Guidelines (a link only; the tick is the user's).
+const GUIDELINES: &str = "https://discord.com/guidelines";
+
 /// The enable walk-through: which step, the picks.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct Walk {
@@ -33,6 +36,8 @@ struct Walk {
     rules: Option<Id>,
     updates: Option<Id>,
     mentions_only: bool,
+    /// The "I agree and understand" tick of Discord's Community Guidelines; Finish needs it.
+    agreed: bool,
 }
 
 /// A channel being made for a pick: the channels known when it was asked for.
@@ -40,6 +45,8 @@ struct Walk {
 struct Creating {
     rules: bool,
     known: Vec<Id>,
+    /// The request's answer: a failure frees the pick again.
+    reply: Reply,
 }
 
 #[derive(Debug, Default)]
@@ -66,7 +73,7 @@ pub(super) fn allowed(state: &AppState, guild_id: Id) -> Result<(), &'static str
 
 /// May I turn Community on or off (Administrator)?
 fn may_toggle(state: &AppState, guild_id: Id) -> Result<(), &'static str> {
-    CommunityCommand::CommunitySave { guild_id, change: Box::new(CommunityChange::Disable), reply: Reply::default() }.check(state)
+    CommunityCommand::CommunitySave { guild_id, now: Box::default(), change: Box::new(CommunityChange::Disable), reply: Reply::default() }.check(state)
 }
 
 /// Offline sample: what the cached server says, with `RUSTCORD_COMMUNITY_DEMO=off|walk` taking Community off.
@@ -104,7 +111,7 @@ pub(super) fn fetch(cx: &mut UiCx<'_>, guild_id: Id) {
             let step = step.parse::<u8>().map_or(0, |n| n - 1);
             let ch = text_channels(cx.state, guild_id);
             let (rules, updates) = (ch.first().map(|c| c.0), ch.get(1).map(|c| c.0));
-            cx.view.server_settings_ui.community.walk = Some(Walk { step, rules: rules.filter(|_| step > 0), updates: updates.filter(|_| step > 0), mentions_only: true });
+            cx.view.server_settings_ui.community.walk = Some(Walk { step, rules: rules.filter(|_| step > 0), updates: updates.filter(|_| step > 0), mentions_only: true, agreed: false });
         }
     } else {
         cx.cmd.send(Command::Community(CommunityCommand::CommunityGet { guild_id, slot: slot.clone() }));
@@ -197,8 +204,12 @@ fn send(cx: &mut UiCx<'_>, guild_id: Id, change: CommunityChange) {
             cx.state.account.ops.insert(op, OpState::Done(None));
         } else {
             let reply = Reply::default();
+            let now = cx.view.server_settings_ui.community.slot.as_ref().and_then(|s| match &*s.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
+                Fetch::Ready(i) => Some(i.clone()),
+                _ => None,
+            });
             cx.view.server_settings_ui.community.save = Some(reply.clone());
-            cx.cmd.send(Command::Community(CommunityCommand::CommunitySave { guild_id, change: Box::new(change), reply }));
+            cx.cmd.send(Command::Community(CommunityCommand::CommunitySave { guild_id, now: Box::new(now.unwrap_or_default()), change: Box::new(change), reply }));
         }
     }
 }
@@ -233,7 +244,10 @@ pub(super) fn community(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         (s.edit, s.walk) = (CommunityEdit::default(), None);
         fetch(cx, guild_id);
     }
-    // A channel made for a pick shows up through the gateway: pick it once it is there.
+    // A channel made for a pick shows up through the gateway: pick it once it is there. A refused one frees the pick.
+    if cx.view.server_settings_ui.community.creating.as_ref().is_some_and(|c| matches!(*c.reply.lock().unwrap_or_else(std::sync::PoisonError::into_inner), Some(Err(_)))) {
+        cx.view.server_settings_ui.community.creating = None;
+    }
     if let Some(c) = cx.view.server_settings_ui.community.creating.clone() {
         let name = if c.rules { "rules" } else { "moderator-only" };
         let new = text_channels(cx.state, guild_id).into_iter().find(|(id, n)| n == name && !c.known.contains(id));
@@ -326,7 +340,10 @@ pub(super) fn community(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                         _ => {
                             hint(ui, theme, "This is what turning on Community does:");
                             let list = [
-                                format!("Verification level is at least Low (now {}).", ["None", "Low", "Medium", "High", "Highest"][usize::from(info.verification_level.min(4))]),
+                                {
+                                    let now = ["None", "Low", "Medium", "High", "Highest"][usize::from(info.verification_level.min(4))];
+                                    if info.verification_level >= VERIFICATION_LOW { format!("Verification level stays at {now}.") } else { format!("Verification level is raised from {now} to Low.") }
+                                },
                                 "The explicit media content filter scans all members.".to_owned(),
                                 format!("Rules: {}", channel_label(state, w.rules, "no channel")),
                                 format!("Community updates: {}", channel_label(state, w.updates, "no channel")),
@@ -335,12 +352,15 @@ pub(super) fn community(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                             for line in list {
                                 ui.label(RichText::new(format!("•  {line}")).color(pal.text));
                             }
+                            ui.add_space(8.0);
+                            crate::ui::server_menu::check_row(ui, &pal, "I agree and understand Discord's Community Guidelines", &mut w.agreed, toggle.is_ok());
+                            ui.add(egui::Hyperlink::from_label_and_url(RichText::new("Read the Community Guidelines").size(pal.meta()), GUIDELINES).open_in_new_tab(true)).on_hover_text("Opens Discord's own page");
                         }
                     }
                     ui.add_space(12.0);
                     let change = w.rules.zip(w.updates).map(|(rules, updates)| CommunityChange::Enable { rules, updates, mentions_only: w.mentions_only });
                     let problem = match &change {
-                        Some(c) => community_problem(c).map(str::to_owned),
+                        Some(c) => community_problem(c).map(str::to_owned).or_else(|| (w.step >= 2 && !w.agreed).then(|| "Agree to the Community Guidelines to finish.".to_owned())),
                         None => (w.step >= 1).then(|| "Pick a rules channel and a Community updates channel.".to_owned()),
                     };
                     let status = op_state(state, cx.view.server_settings_ui.op).cloned();
@@ -374,6 +394,9 @@ pub(super) fn community(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                         w.step += 1;
                     }
                     s.walk = if cancel { None } else { Some(w) };
+                    if cancel {
+                        s.creating = None;
+                    }
                     if finish && let Some(c) = change {
                         sends.push(c);
                     }
@@ -401,7 +424,12 @@ pub(super) fn community(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
             let mut updates = e.updates;
             channel_row(ui, "Community updates channel", "Where Discord sends news about Community features.", info.updates_channel_id, &mut updates, None);
             e.updates = updates;
-field_label(ui, theme, "Safety notifications channel");            hint(ui, theme, "Where raid and DM spam alerts go.");            let alerts = e.alerts.unwrap_or(info.alerts_channel_id);            if let Some(Pick::Channel(c)) = channel_pick(ui, &pal, state, guild_id, alerts, (None, Some("No channel")), can) {                e.alerts = (c != info.alerts_channel_id).then_some(c);            }
+            field_label(ui, theme, "Safety notifications channel");
+            hint(ui, theme, "Where raid and DM spam alerts go.");
+            let alerts = e.alerts.unwrap_or(info.alerts_channel_id);
+            if let Some(Pick::Channel(c)) = channel_pick(ui, &pal, state, guild_id, alerts, (None, Some("No channel")), can) {
+                e.alerts = (c != info.alerts_channel_id).then_some(c);
+            }
             field_label(ui, theme, "Default notification settings");
             hint(ui, theme, "What new members get until they choose for themselves.");
             let cur = e.notifications.unwrap_or(info.default_notifications);
@@ -434,20 +462,21 @@ field_label(ui, theme, "Safety notifications channel");            hint(ui, them
             if b.clicked() {
                 let reply = Reply::default();
                 s.disable = Some(reply.clone());
-                cx.view.confirm("Disable Community?", "This server stops being a Community server. Discovery, onboarding, the welcome screen and the other Community tools stop working until you turn Community on again.", "Disable Community", Command::Community(CommunityCommand::CommunitySave { guild_id, change: Box::new(CommunityChange::Disable), reply }));
+                cx.view.confirm("Disable Community?", "This server stops being a Community server. Discovery, onboarding, the welcome screen and the other Community tools stop working until you turn Community on again.", "Disable Community", Command::Community(CommunityCommand::CommunitySave { guild_id, now: Box::new(info.clone()), change: Box::new(CommunityChange::Disable), reply }));
             }
             ui.add_space(24.0);
         }
     }
     if let Some(rules) = create {
         let known: Vec<Id> = text_channels(cx.state, guild_id).into_iter().map(|(id, _)| id).collect();
-        cx.view.server_settings_ui.community.creating = Some(Creating { rules, known });
+        let reply = Reply::default();
+        cx.view.server_settings_ui.community.creating = Some(Creating { rules, known, reply: reply.clone() });
         let name = if rules { "rules" } else { "moderator-only" };
         if crate::config::offline_mode() {
             let id = Id(guild_id.0 + 900 + u64::from(rules));
             cx.state.channels.insert(id, crate::model::Channel { id, kind: ct::GUILD_TEXT, guild_id: Some(guild_id), name: Some(name.into()), ..Default::default() });
         } else {
-            cx.cmd.send(Command::Community(CommunityCommand::CreateChannel { guild_id, name: name.into(), kind: ct::GUILD_TEXT, parent_id: None, private: !rules }));
+            cx.cmd.send(Command::Community(CommunityCommand::CreateChannel { guild_id, name: name.into(), kind: ct::GUILD_TEXT, parent_id: None, private: !rules, reply: Some(reply) }));
         }
     }
     for change in sends {
@@ -455,7 +484,15 @@ field_label(ui, theme, "Safety notifications channel");            hint(ui, them
     }
     // The overview's bar: one PATCH with the changed fields.
     let edit = cx.view.server_settings_ui.community.edit.clone();
-    let why = community_problem(&CommunityChange::Edit(edit.clone()));
+    // Rules and updates must differ after the save, not only among the changed fields.
+    let same = match &loaded {
+        Some(Fetch::Ready(i)) if edit.rules.is_some() || edit.updates.is_some() => {
+            let (r, u) = (edit.rules.or(i.rules_channel_id), edit.updates.or(i.updates_channel_id));
+            r.is_some() && r == u
+        }
+        _ => false,
+    };
+    let why = community_problem(&CommunityChange::Edit(edit.clone())).or(same.then_some("The rules and the Community updates need two different channels."));
     let bar = if cx.view.server_settings_ui.community.walk.is_none() { save_bar(ui, cx, dirty, why) } else { None };
     match bar {
         Some(true) => send(cx, guild_id, CommunityChange::Edit(edit)),

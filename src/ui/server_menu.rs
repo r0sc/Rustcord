@@ -1059,7 +1059,7 @@ pub fn create_channel_modal(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id
         // Media is not a kind the account command takes: its own request, private in one go.
         Some(true) if kind == ct::GUILD_MEDIA => {
             let m = &cx.view.server_menu_ui;
-            let media = CommunityCommand::CreateChannel { guild_id, name: m.text.trim().to_owned(), kind, parent_id, private: m.private };
+            let media = CommunityCommand::CreateChannel { guild_id, name: m.text.trim().to_owned(), kind, parent_id, private: m.private, reply: None };
             moderation::send(cx, media);
             close(cx);
         }
