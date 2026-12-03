@@ -353,7 +353,9 @@ pub(super) fn role_dot(ui: &mut egui::Ui, cx: &UiCx<'_>, guild_id: Option<Id>, m
     }
     let Some(role) = guild_id.and_then(|g| cx.state.guild(g)).zip(member).and_then(|(g, m)| top_color(&g.roles, &m.roles)) else { return };
     let (r, resp) = ui.allocate_exact_size(vec2(8.0, row_h), Sense::hover());
-    ui.painter().circle_filled(r.center(), 4.0, super::rgb(role.color));
+    // Readable on the chat like a coloured name is (a dark role on a dark chat would vanish).
+    let dot = cx.theme.readable_on_pane(super::rgb(role.color), cx.theme.colors.background.to_color32());
+    ui.painter().circle_filled(r.center(), 4.0, dot);
     resp.on_hover_text(role.name);
 }
 
