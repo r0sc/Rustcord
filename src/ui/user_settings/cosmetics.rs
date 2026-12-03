@@ -586,6 +586,7 @@ fn to_style(s: &LocalNameStyle) -> Option<NameStyle> {
 /// otherwise my local style: shown at once, saved when the mouse is released).
 fn name_style(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, f: &mut Form, nitro: bool) {
     let real = cx.state.me.as_ref().and_then(|m| m.display_name_styles.as_deref()).map(from_style);
+    let real_font = real.as_ref().map(|r| r.font_id);
     let current = if nitro { f.style.clone().or(real) } else { cx.overrides.cosmetics.name_style.clone() };
     let mut s = current.unwrap_or_default();
     let effect_colors = |e: u32| EFFECTS.iter().find(|x| x.0 == e).map_or(1, |x| x.2);
@@ -613,14 +614,14 @@ fn name_style(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, f: &mut Form, nit
             };
             changed |= resp.changed();
         }
-        // Pricedown is a Discord campaign font: it shows while it is mine, but cannot be picked.
-        if s.font_id == 17 {
-            let tip = "A Discord campaign font: it stays while it is yours, it cannot be picked here";
-            let resp = match display::font_face(ui.ctx(), 17) {
-                Some(face) => ui.selectable_label(true, on_ui_baseline(ui, "Pricedown", FontId::new(button.size, face), &button)),
-                None => ui.selectable_label(true, "Pricedown"),
+        // Pricedown is a Discord campaign font: it shows (and can be gone back to) while it is my account's, but cannot be picked otherwise.
+        if s.font_id == 17 || real_font == Some(17) {
+            let tip = "A Discord campaign font: it stays available while it is yours, it cannot be picked otherwise";
+            let name: egui::WidgetText = match display::font_face(ui.ctx(), 17) {
+                Some(face) => on_ui_baseline(ui, "Pricedown", FontId::new(button.size, face), &button).into(),
+                None => "Pricedown".into(),
             };
-            resp.on_hover_text(tip);
+            changed |= ui.selectable_value(&mut s.font_id, 17, name).on_hover_text(tip).changed();
         }
     });
     label(ui, pal, "Effect");
