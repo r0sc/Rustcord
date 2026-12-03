@@ -196,6 +196,7 @@ fn close(cx: &mut UiCx<'_>) {
         cx.state.account.ops.remove(&op);
     }
     cx.state.account.created_invite = None;
+    cx.view.server_menu_ui.linked = None;
     cx.view.modal = None;
 }
 
