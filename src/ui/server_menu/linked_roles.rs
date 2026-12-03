@@ -117,6 +117,17 @@ fn missing(links: &crate::api::guild_admin::RoleLinks, connected: &[String]) -> 
     out
 }
 
+/// The apps whose checks the rules use, each once: a member proves those on the app's own page.
+fn verify_apps(links: &crate::api::guild_admin::RoleLinks, connected: &[String]) -> Vec<Id> {
+    let mut out: Vec<Id> = Vec::new();
+    for app in links.requirements.iter().filter(|r| standing(r, connected) == Standing::App).filter_map(|r| r.application_id) {
+        if !out.contains(&app) {
+            out.push(app);
+        }
+    }
+    out
+}
+
 /// The one line above the rules.
 fn verdict(held: bool, eligible: Option<bool>) -> &'static str {
     match (held, eligible) {
@@ -198,7 +209,7 @@ pub(super) fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
     let loading = cx.view.server_menu_ui.linked.as_ref().is_some_and(|l| l.slot.is_some());
     let role = opened.and_then(|id| list.iter().find(|r| r.id == id));
     // What a click did: (open a role, back to the list, connect a platform, claim, reload, settings).
-    let (mut pick, mut back, mut connect, mut claim, mut reload, mut settings) = (None, false, None, None, false, false);
+    let (mut pick, mut back, mut connect, mut claim, mut reload, mut settings, mut verify) = (None, false, None, None, false, false, None);
     let title = match role {
         Some(r) => r.name.clone(),
         None => format!("Linked roles in {name}"),
@@ -276,7 +287,13 @@ pub(super) fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
                         connect = Some(kind);
                     }
                 }
-                if d.links.requirements.iter().any(|r| standing(r, &connected) == Standing::App) && button(ui, &pal, Btn::Ghost, "Open Connections", true).on_hover_text("Your accounts and the apps you linked, in settings").clicked() {
+                let apps = verify_apps(&d.links, &connected);
+                for &app in &apps {
+                    if button(ui, &pal, Btn::Secondary, "Verify with the app", !connecting).on_hover_text("Opens the app's page in your browser to prove what it checks").clicked() {
+                        verify = Some(app);
+                    }
+                }
+                if apps.is_empty() && d.links.requirements.iter().any(|r| standing(r, &connected) == Standing::App) && button(ui, &pal, Btn::Ghost, "Open Connections", true).on_hover_text("Your accounts and the apps you linked, in settings").clicked() {
                     settings = true;
                 }
                 if let Some(service) = &awaiting {
@@ -329,6 +346,11 @@ pub(super) fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
         let reply = LinkReply::default();
         l.connect = Some((kind.clone(), reply.clone()));
         cx.cmd.send(Command::Social(SocialCommand::AuthorizeConnection { kind, reply }));
+    }
+    if let (Some(app), Some(l)) = (verify, cx.view.server_menu_ui.linked.as_mut()) {
+        let reply = LinkReply::default();
+        l.connect = Some(("the app".to_owned(), reply.clone()));
+        cx.cmd.send(Command::Community(CommunityCommand::AppVerifyUrl { app, reply }));
     }
     if let (Some(give), Some(id), Some(l)) = (claim, opened, cx.view.server_menu_ui.linked.as_mut()) {
         let reply = Reply::default();
@@ -410,6 +432,13 @@ mod tests {
         let links = crate::api::guild_admin::RoleLinks { requirements: vec![rule("steam", 7, ""), rule("steam", 7, ""), rule("github", 7, ""), rule("application", 2, "1")], offered: Vec::new() };
         assert_eq!(missing(&links, &["github".to_owned()]), ["steam"]);
         assert!(missing(&links, &["github".to_owned(), "steam".to_owned()]).is_empty());
+    }
+
+    #[test]
+    fn each_app_gets_one_verify_button() {
+        let app = |id| Requirement { application_id: Some(Id(id)), ..rule("application", 2, "1") };
+        let links = crate::api::guild_admin::RoleLinks { requirements: vec![app(7), app(7), app(9), rule("steam", 7, "")], offered: Vec::new() };
+        assert_eq!(verify_apps(&links, &[]), [Id(7), Id(9)]);
     }
 
     #[test]

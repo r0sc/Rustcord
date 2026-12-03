@@ -41,6 +41,8 @@ pub struct PublicApp {
     /// True for an app with paid SKUs (live-only: Discord's field name is unconfirmed); only then has it a store.
     pub is_monetized: Option<bool>,
     pub custom_install_url: Option<String>,
+    /// Where a member proves what a linked role asks of this app (live-only field name).
+    pub role_connections_verification_url: Option<String>,
     pub install_params: Option<InstallParams>,
 }
 

@@ -149,6 +149,8 @@ pub enum CommunityCommand {
     LinkedRole { guild_id: Id, role_id: Id, slot: LinkedSlot },
     /// Get the linked role (`give`) or give it up (a click on Get role / Remove role).
     ClaimLinkedRole { guild_id: Id, role_id: Id, give: bool, reply: Reply },
+    /// One read of an app's verification page for a linked role (a click on Verify); the reply is its https URL.
+    AppVerifyUrl { app: Id, reply: crate::backend::LinkReply },
     /// Load a group DM's invite links (the Add friends to DM dialog opening).
     GroupInvites { channel_id: Id, slot: GroupInvitesSlot },
     /// Make a 48 hour link for a group DM (a click on Create link).
@@ -383,6 +385,14 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
                 None
             });
         }
+        C::AppVerifyUrl { app, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.app_verification_url(app).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r));
+                wake.wake();
+                None
+            });
+        }
         C::ClaimLinkedRole { guild_id, role_id, give, reply } => {
             let wake = sink.clone();
             rest(session, sink, move |api| async move { api.claim_linked_role(guild_id, role_id, give).await }, move |r| {
@@ -585,7 +595,7 @@ impl CommunityCommand {
             C::GroupInvites { channel_id, .. } => group_invite::check(s, *channel_id, false),
             C::GroupInviteCreate { channel_id, .. } => group_invite::check(s, *channel_id, true),
             C::GroupInviteRevoke { channel_id, .. } => group_invite::check_revoke(s, *channel_id),
-            C::InviteFriend { .. } | C::Events { .. } | C::Interested { .. } | C::Onboarding { .. } | C::OnboardingLoad { .. } | C::WelcomeGet { .. } | C::SaveOnboarding { .. } | C::Guide { .. } | C::JoinStatus { .. } | C::WithdrawJoin { .. } | C::LinkedRole { .. } | C::ClaimLinkedRole { .. } => Ok(()),
+            C::InviteFriend { .. } | C::Events { .. } | C::Interested { .. } | C::Onboarding { .. } | C::OnboardingLoad { .. } | C::WelcomeGet { .. } | C::SaveOnboarding { .. } | C::Guide { .. } | C::JoinStatus { .. } | C::WithdrawJoin { .. } | C::LinkedRole { .. } | C::AppVerifyUrl { .. } | C::ClaimLinkedRole { .. } => Ok(()),
         }
     }
 }
