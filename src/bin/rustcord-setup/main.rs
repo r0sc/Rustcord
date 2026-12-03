@@ -577,7 +577,8 @@ mod setup {
             let (service, account) = (TEST.id, "call-device-key-424242");
             let entry = keyring::Entry::new(service, account).unwrap();
             entry.set_password("test").expect("the Windows credential store");
-            let found = keyed_accounts(&credential_targets(DEVICE_KEY_PREFIX), service, DEVICE_KEY_PREFIX);
+            // The filter names only the test credential, so the real call device keys are never listed.
+            let found = keyed_accounts(&credential_targets(&format!("{account}.{service}")), service, DEVICE_KEY_PREFIX);
             assert!(found.iter().any(|a| a == account), "{found:?}");
             for a in &found {
                 keyring::Entry::new(service, a).unwrap().delete_credential().unwrap();
