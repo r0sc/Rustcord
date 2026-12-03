@@ -44,12 +44,12 @@ impl Pip {
 
     /// Once per frame from `sync`. `want`: the videos painted in the last pass; with the call view open
     /// the one to keep is chosen from them, with it closed the choice stays while its source lives.
-    pub(super) fn track(&mut self, open: bool, in_call: bool, want: &HashSet<VideoKey>, me: Option<Id>, alive: impl Fn(&VideoKey) -> bool) {
+    pub(super) fn track(&mut self, open: bool, in_call: bool, want: &HashSet<VideoKey>, focus: Option<&VideoKey>, me: Option<Id>, alive: impl Fn(&VideoKey) -> bool) {
         if !in_call {
             *self = Pip { pos: self.pos, ..Pip::default() };
         } else if open {
             self.closed = false;
-            self.key = pick(self.key.as_ref(), want, |k| mine(k, me));
+            self.key = pick(focus, self.key.as_ref(), want, |k| mine(k, me));
         } else if self.key.as_ref().is_some_and(|k| !alive(k)) {
             self.key = None;
         }
@@ -75,9 +75,10 @@ fn mine(key: &VideoKey, me: Option<Id>) -> bool {
     }
 }
 
-/// The current choice while it is still painted, else a stream, else a camera (the same one every pass).
-fn pick(current: Option<&VideoKey>, want: &HashSet<VideoKey>, mine: impl Fn(&VideoKey) -> bool) -> Option<VideoKey> {
-    if let Some(k) = current.filter(|k| want.contains(k) && !mine(k)) {
+/// The expanded tile's video, else the current choice while it is still painted, else a stream, else a camera (the same one every pass).
+fn pick(focus: Option<&VideoKey>, current: Option<&VideoKey>, want: &HashSet<VideoKey>, mine: impl Fn(&VideoKey) -> bool) -> Option<VideoKey> {
+    let ok = |k: &&VideoKey| want.contains(*k) && !mine(k);
+    if let Some(k) = focus.filter(ok).or(current.filter(ok)) {
         return Some(k.clone());
     }
     let mut keys: Vec<&VideoKey> = want.iter().filter(|k| !mine(k)).collect();
@@ -91,6 +92,13 @@ fn clamp(pos: Pos2, window: Rect) -> Pos2 {
     pos2(pos.x.clamp(window.left() + MARGIN, max.x), pos.y.clamp(window.top() + TOP, max.y))
 }
 
+/// How far a drag past the edge shows: it gives less and less, never more than `GIVE` px.
+fn rubber(past: Vec2) -> Vec2 {
+    const GIVE: f32 = 32.0;
+    let f = |d: f32| d.signum() * GIVE * (1.0 - (-d.abs() / GIVE).exp());
+    vec2(f(past.x), f(past.y))
+}
+
 /// Drawn every pass from `main_layout`; nothing unless I am in a call, the call view is not open and a
 /// video was kept.
 pub(in crate::ui) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
@@ -99,11 +107,23 @@ pub(in crate::ui) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let Some(key) = ui_state.pip.key.clone().filter(|_| !ui_state.pip.closed && !super::is_open(cx.state) && !ui_state.popout.on && ui_state.frames.is_some()) else { return };
     let window = ctx.content_rect();
     let pip = &mut cx.view.call_ui.pip;
-    // While held, the picture follows the pointer this very pass.
-    if let (Some(grab), Some(p)) = (pip.grab, ctx.pointer_latest_pos()) {
-        pip.pos = Some(p - grab);
+    // While held, the picture follows the pointer this very pass; past the window's edge it resists
+    // (a rubber band) and springs back on release.
+    let id = egui::Id::unique("rc_call_pip");
+    let home = pip.pos.unwrap_or(window.right_bottom() - SIZE - HOME);
+    let held_at = pip.grab.zip(ctx.pointer_latest_pos()).map(|(grab, p)| p - grab);
+    let target = held_at.unwrap_or(home);
+    let base = clamp(target, window);
+    let over = rubber(target - base);
+    if held_at.is_some() {
+        motion::set_value(ctx, id.with("ox"), over.x);
+        motion::set_value(ctx, id.with("oy"), over.y);
     }
-    let pos = clamp(pip.pos.unwrap_or(window.right_bottom() - SIZE - HOME), window);
+    if held_at.is_some() || pip.pos.is_some() {
+        pip.pos = Some(base);
+    }
+    let slack = if held_at.is_some() { over } else { vec2(motion::value(ctx, id.with("ox"), 0.0, motion::BASE), motion::value(ctx, id.with("oy"), 0.0, motion::BASE)) };
+    let pos = base + slack;
     let owner = match &key {
         VideoKey::Stream(k) => parse_stream_key(k).map(|(_, _, o)| o),
         VideoKey::User(u) => Some(*u),
@@ -112,7 +132,6 @@ pub(in crate::ui) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let name = owner.and_then(|o| cx.state.users.get(&o)).map_or_else(|| "Call".to_owned(), |u| u.display_name().to_owned());
     let stream = matches!(key, VideoKey::Stream(_));
     let pal = messages::Pal::new(cx.theme);
-    let id = egui::Id::unique("rc_call_pip");
     let fade = motion::opened(ctx, LayerId::new(Order::Middle, id), motion::FAST);
     let (mut back, mut close) = (false, false);
     let mut held = None;
@@ -124,6 +143,8 @@ pub(in crate::ui) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         let xr = ui.interact(x, id.with("close"), Sense::click());
         xr.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Close the small video"));
         let hot = resp.hovered() || xr.hovered() || resp.has_focus() || xr.has_focus() || resp.dragged();
+        // The dim and its controls fade in and out (FAST, eased; none with reduced motion).
+        let k = motion::value(ctx, id.with("hot"), if hot { 1.0 } else { 0.0 }, motion::FAST);
         let p = ui.painter();
         p.rect_filled(rect, 8, Color32::BLACK);
         paint_video_plain(p, &mut cx.view.call_ui, &key, rect);
@@ -139,17 +160,17 @@ pub(in crate::ui) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             p.rect_filled(tag, 4, crate::theme::Tokens::new(&cx.theme.colors).danger_fill);
             p.galley(tag.min + vec2(6.0, 3.0), live, FG);
         }
-        if hot {
+        if k > 0.0 {
             // Hover: the picture dims and says what a click does; the x appears.
-            p.rect_filled(rect, 8, Color32::from_black_alpha(90));
-            let say = p.layout_no_wrap("Back to call".into(), FontId::proportional(pal.ui()), FG);
+            p.rect_filled(rect, 8, Color32::from_black_alpha(90).gamma_multiply(k));
+            let say = p.layout_no_wrap("Back to call".into(), FontId::proportional(pal.ui()), FG.gamma_multiply(k));
             // On the same dark pill as the name, so the text reads over a light frame.
             let at = rect.center() - say.size() / 2.0 + vec2(10.0, 0.0);
-            p.rect_filled(Rect::from_min_max(pos2(at.x - 34.0, at.y - 6.0), pos2(at.x + say.size().x + 10.0, at.y + say.size().y + 6.0)), 6, Color32::from_black_alpha(160));
-            p.galley(at, say.clone(), FG);
-            icons::paint(p, icons::Icon::Expand, Rect::from_center_size(rect.center() - vec2(say.size().x / 2.0 + 2.0, 0.0), Vec2::splat(18.0)), FG, Color32::TRANSPARENT);
-            p.circle_filled(x.center(), CLOSE / 2.0, if xr.hovered() { Color32::from_black_alpha(220) } else { Color32::from_black_alpha(150) });
-            icons::paint(p, icons::Icon::Close, Rect::from_center_size(x.center(), Vec2::splat(14.0)), FG, Color32::TRANSPARENT);
+            p.rect_filled(Rect::from_min_max(pos2(at.x - 34.0, at.y - 6.0), pos2(at.x + say.size().x + 10.0, at.y + say.size().y + 6.0)), 6, Color32::from_black_alpha(160).gamma_multiply(k));
+            p.galley(at, say.clone(), FG.gamma_multiply(k));
+            icons::paint(p, icons::Icon::Expand, Rect::from_center_size(rect.center() - vec2(say.size().x / 2.0 + 2.0, 0.0), Vec2::splat(18.0)), FG.gamma_multiply(k), Color32::TRANSPARENT);
+            p.circle_filled(x.center(), CLOSE / 2.0, if xr.hovered() { Color32::from_black_alpha(220).gamma_multiply(k) } else { Color32::from_black_alpha(150).gamma_multiply(k) });
+            icons::paint(p, icons::Icon::Close, Rect::from_center_size(x.center(), Vec2::splat(14.0)), FG.gamma_multiply(k), Color32::TRANSPARENT);
         }
         if resp.has_focus() {
             messages::focus_ring(ui, &pal, rect, 8.0);
@@ -190,22 +211,22 @@ mod tests {
         let stream = VideoKey::Stream("guild:5:6:7".into());
         let mine_share = VideoKey::Stream("guild:5:6:1".into());
         let want = set(&[VideoKey::User(Id(1)), VideoKey::User(Id(2)), mine_share, stream.clone()]);
-        assert_eq!(pick(None, &want, |k| mine(k, me)), Some(stream.clone()));
-        assert_eq!(pick(None, &set(&[VideoKey::User(Id(1)), VideoKey::User(Id(3)), VideoKey::User(Id(2))]), |k| mine(k, me)), Some(VideoKey::User(Id(2))));
-        assert_eq!(pick(None, &set(&[VideoKey::User(Id(1))]), |k| mine(k, me)), None);
+        assert_eq!(pick(None, None, &want, |k| mine(k, me)), Some(stream.clone()));
+        assert_eq!(pick(None, None, &set(&[VideoKey::User(Id(1)), VideoKey::User(Id(3)), VideoKey::User(Id(2))]), |k| mine(k, me)), Some(VideoKey::User(Id(2))));
+        assert_eq!(pick(None, None, &set(&[VideoKey::User(Id(1))]), |k| mine(k, me)), None);
         // The choice stays while it is painted.
-        assert_eq!(pick(Some(&VideoKey::User(Id(2))), &want, |k| mine(k, me)), Some(VideoKey::User(Id(2))));
-        assert_eq!(pick(Some(&VideoKey::User(Id(9))), &want, |k| mine(k, me)), Some(stream));
+        assert_eq!(pick(None, Some(&VideoKey::User(Id(2))), &want, |k| mine(k, me)), Some(VideoKey::User(Id(2))));
+        assert_eq!(pick(None, Some(&VideoKey::User(Id(9))), &want, |k| mine(k, me)), Some(stream));
     }
 
     #[test]
     fn the_choice_lives_with_the_call_and_its_source() {
         let mut p = Pip::default();
         let cam = VideoKey::User(Id(2));
-        p.track(true, true, &set(std::slice::from_ref(&cam)), Some(Id(1)), |_| true);
+        p.track(true, true, &set(std::slice::from_ref(&cam)), None, Some(Id(1)), |_| true);
         assert_eq!(p.key(), Some(&cam));
         p.closed = true;
-        p.track(false, true, &set(&[]), Some(Id(1)), |_| true);
+        p.track(false, true, &set(&[]), None, Some(Id(1)), |_| true);
         assert_eq!(p.key(), Some(&cam), "kept while the call view is closed");
         assert!(p.closed);
         let st = VideoKey::Stream("guild:5:6:7".into());
@@ -215,16 +236,30 @@ mod tests {
         assert_eq!(p.stream(), Some("guild:5:6:7"));
         p.demo(cam.clone());
         p.closed = true;
-        p.track(true, true, &set(std::slice::from_ref(&cam)), Some(Id(1)), |_| true);
+        p.track(true, true, &set(std::slice::from_ref(&cam)), None, Some(Id(1)), |_| true);
         assert!(!p.closed, "the call view opening brings it back");
-        p.track(false, true, &set(&[]), Some(Id(1)), |_| false);
+        p.track(false, true, &set(&[]), None, Some(Id(1)), |_| false);
         assert_eq!(p.key(), None, "the camera went off");
         p.demo(cam);
         p.pos = Some(pos2(5.0, 5.0));
-        p.track(false, false, &set(&[]), None, |_| true);
+        p.track(false, false, &set(&[]), None, None, |_| true);
         assert_eq!((p.key(), p.pos), (None, Some(pos2(5.0, 5.0))), "the call ended; the spot is remembered");
     }
 
+
+    #[test]
+    fn the_expanded_tile_wins_and_a_drag_past_the_edge_resists() {
+        let me = Some(Id(1));
+        let stream = VideoKey::Stream("guild:5:6:7".into());
+        let cam = VideoKey::User(Id(2));
+        let want = set(&[cam.clone(), stream]);
+        assert_eq!(pick(Some(&cam), None, &want, |k| mine(k, me)), Some(cam.clone()), "the focused camera over a stream");
+        assert_eq!(pick(Some(&VideoKey::User(Id(1))), Some(&cam), &want, |k| mine(k, me)), Some(cam), "my own tile is never kept");
+        assert_eq!(rubber(Vec2::ZERO), Vec2::ZERO);
+        let (a, b) = (rubber(vec2(10.0, 0.0)).x, rubber(vec2(500.0, 0.0)).x);
+        assert!(a > 0.0 && a < 10.0 && b > a && b <= 32.0, "{a} {b}");
+        assert!(rubber(vec2(-500.0, 0.0)).x < 0.0);
+    }
     #[test]
     fn it_stays_inside_the_window() {
         let w = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 800.0));

@@ -86,6 +86,8 @@ pub struct CallUi {
     pub(super) chat: bool,
     /// Expanded tile.
     focus: Option<TileKey>,
+    /// The video of the expanded tile, as the last pass painted it: the small video follows it.
+    focus_video: Option<VideoKey>,
     /// Streams I clicked "Watch stream" on (stream keys) and when; None once connected (in
     /// `remote`). A click that got nowhere within the backend's CONNECT_TIMEOUT is forgotten.
     watching: HashMap<String, Option<Instant>>,
@@ -204,7 +206,7 @@ pub fn sync(ctx: &egui::Context, view: &mut ViewState, state: &mut AppState, cmd
     let mut want = std::mem::take(&mut ui.want);
     let remote = &state.voice.video.remote;
     let open = is_open(state) || ui.popout.on;
-    ui.pip.track(open, state.voice.channel_id.is_some(), &want, state.me.as_ref().map(|u| u.id), |k| remote.contains_key(k));
+    ui.pip.track(open, state.voice.channel_id.is_some(), &want, ui.focus_video.as_ref(), state.me.as_ref().map(|u| u.id), |k| remote.contains_key(k));
     // The overlay only keeps decoded what the call view already shows: never a new subscription, never a camera I switched off.
     let off = |k: &VideoKey| matches!(k, VideoKey::User(u) if ui.video_off.contains(u));
     want.extend(OVERLAY_VIDEOS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|k| ui.visible.contains(k) && !off(k)).cloned());
@@ -633,6 +635,7 @@ pub(super) fn stage(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
     let mut keep = mask.into_iter();
     tiles.retain(|_| keep.next().unwrap_or(true));
     let focus = cx.view.call_ui.focus.clone().and_then(|f| tiles.iter().position(|t| t.key == f));
+    cx.view.call_ui.focus_video = focus.and_then(|i| tiles[i].video.clone());
     if focus.is_none() {
         cx.view.call_ui.focus = None;
     }
