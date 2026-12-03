@@ -419,7 +419,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         ("Zoom in / out / reset", "Ctrl + / Ctrl − / Ctrl 0"),
         ("New line in a message", "Shift+Enter"),
         ("Bold / italic / underline the selected text", "Ctrl+B / Ctrl+I / Ctrl+U"),
-        ("Emoji picker / GIF picker", "Ctrl+E / Ctrl+G"),
+        ("Emoji / GIF / sticker picker", "Ctrl+E / Ctrl+G / Ctrl+S"),
         ("Upload a file", "Ctrl+Shift+U"),
         ("Insert a GIF's link instead of sending it", "Shift+click"),
     ];
