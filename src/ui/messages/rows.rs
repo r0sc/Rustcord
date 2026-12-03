@@ -329,6 +329,18 @@ fn push_demo(cx: &mut UiCx<'_>, ch: Id, rows: Vec<serde_json::Value>) {
     }
 }
 
+
+/// Right-click on a message author's name or avatar (`resp`, a clickable widget): the same user
+/// menu as the member list's, instead of the message menu. A webhook's author has no menu.
+pub(super) fn person_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, resp: &egui::Response, user: Id, webhook: bool) {
+    if webhook {
+        return;
+    }
+    targets::note(ui.ctx(), resp.rect, || Some(targets::Target::User));
+    let at = (resp.rect.right_top() + vec2(8.0, 0.0), Align2::LEFT_TOP);
+    crate::ui::sidebar::user_context_menu(resp, cx, user, lc.guild_id, at);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,15 +479,4 @@ mod tests {
         assert_eq!(call_text(&msg(vec![2], None, 2), me), (format!("{AUTHOR_MARK} started a call."), false));
         assert!(!call_text(&Message { kind: 3, ..Default::default() }, me).1);
     }
-}
-
-/// Right-click on a message author's name or avatar (`resp`, a clickable widget): the same user
-/// menu as the member list's, instead of the message menu. A webhook's author has no menu.
-pub(super) fn person_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, resp: &egui::Response, user: Id, webhook: bool) {
-    if webhook {
-        return;
-    }
-    targets::note(ui.ctx(), resp.rect, || Some(targets::Target::User));
-    let at = (resp.rect.right_top() + vec2(8.0, 0.0), Align2::LEFT_TOP);
-    crate::ui::sidebar::user_context_menu(resp, cx, user, lc.guild_id, at);
 }
