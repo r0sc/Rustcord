@@ -82,6 +82,8 @@ retakes the screenshots.</sub>
 - Polls: vote, remove your vote, see who voted and create one.
 - File uploads by button, drag and drop or paste. Emoji and GIF pickers and `@ # :`
   autocomplete.
+- Slash commands with their option fields, app buttons and select menus, and an app's popup forms:
+  each runs only on your click.
 - Role icons next to names in chat and the member list, like Discord.
 - Hidden words: messages with your words fold into one line and their pictures stay covered,
   only on your screen.
@@ -244,8 +246,8 @@ TextReplace, Translate (in the chat: Google, or DeepL with your key), TypingIndi
 
 </details>
 
-Not included: other Nitro features, account creation, animated (Lottie) stickers, slash commands and bot
-components, and completing quests automatically.
+Not included: other Nitro features, account creation, animated (Lottie) stickers, and completing quests
+automatically.
 
 ## Download
 
