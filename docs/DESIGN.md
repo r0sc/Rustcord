@@ -97,7 +97,7 @@ the pane in brackets.
 | `raised` | `#1C1A24` | `#FFFFFF` | `#161616` | unchanged rule: light = white, else `surface` |
 | `hover` | text @ 6 % (`#1F1E25` on chat) | text @ 6 % | text @ 12 % | unchanged |
 | `selected` | text @ 10 % (`#25242A` on sidebar) | text @ 8 % (`#DFDDE4` on sidebar) | text @ 18 % | unchanged |
-| `rule` | text @ 10 % (`#28272E` on chat) | text @ 12 % (`#E0DFE2`) | muted @ 45 % | unchanged |
+| `rule` | text @ 10 % (`#28272E` on chat) | text @ 12 % (`#E0DFE2`) | muted @ 80 % | unchanged |
 | `edge` | `#83808F` | `#83818E` | `#ADADAD` | unchanged: `mix(background, text_muted, 0.75)`, HC 0.8 |
 | **`accent`** | `#A42BEA` | `#8E15D5` | `#DDA3FF` | `c.accent.to_color32()`: on-state fills for helpers that only have `Tokens` (menus) |
 | **`on_accent`** | `#FFFFFF` | `#FFFFFF` | `#000000` | `c.accent_text.to_color32()`: knob and check on `accent` |
