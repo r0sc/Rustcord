@@ -285,7 +285,7 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
         },
         C::ProfileGet { guild_id, slot } => {
             let wake = sink.clone();
-            rest(session, sink, move |api| async move { api.guild_profile(guild_id).await.map(Option::unwrap_or_default) }, move |r| {
+            rest(session, sink, move |api| async move { api.editor_profile(guild_id).await }, move |r| {
                 put(&slot, |v| *v = r.into());
                 wake.wake();
                 None

@@ -2,11 +2,11 @@
 //! `guild_profile` (`GET /guilds/{g}/profile`, `GuildProfile`) and saves what changed (`PATCH /guilds/{g}/profile`, Manage Server).
 //! One request per click; only the fields that changed go out.
 // UNCONFIRMED: the PATCH route and its body come from the shape of the GET answer and the web
-// client's field names; no request was captured. A 403 or 404 on the GET (`guild_profile`
-// answers None) is taken as "no profile yet" and opens an empty editor.
+// client's field names; no request was captured. A 404 on the GET is taken as "no profile yet"
+// and opens an empty editor; a 403 says the account needs Manage Server (`editor_profile`).
 
 use super::*;
-use crate::model::GuildTrait;
+use crate::model::{GuildProfile, GuildTrait};
 
 /// The longest description and trait label Discord's editor takes.
 pub const MAX_DESCRIPTION: usize = 300;
@@ -133,7 +133,29 @@ pub fn valid_hex(s: &str) -> bool {
     s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// What the editor says when the server refuses the read.
+pub const NEEDS_MANAGE: &str = "You need Manage Server to edit the server profile.";
+
+/// The editor's read of a failed `GET /guilds/{g}/profile`: 404 = no profile yet, 403 = no right
+/// to it (a coded error: Discord's own words stay out, the page says what is needed).
+fn editor_error((e, _code): (ApiError, Option<u64>)) -> Result<GuildProfile, ApiError> {
+    match e {
+        ApiError::NotFound => Ok(GuildProfile::default()),
+        ApiError::Forbidden(_) => Err(text(NEEDS_MANAGE)),
+        other => Err(other),
+    }
+}
+
 impl ApiClient {
+    /// `GET /guilds/{g}/profile` for the editor.
+    pub async fn editor_profile(&self, guild_id: Id) -> Result<GuildProfile, ApiError> {
+        let url = Self::url(&["guilds", &guild_id.to_string(), "profile"]);
+        match self.send_coded(Method::GET, url, None, &[]).await {
+            Ok(resp) => serde_json::from_slice(&resp.bytes().await.map_err(net_err)?).map_err(|e| ApiError::Decode(e.to_string())),
+            Err(e) => editor_error(e),
+        }
+    }
+
     /// `PATCH /guilds/{g}/profile` with the changed fields.
     pub async fn save_profile(&self, guild_id: Id, patch: &ProfilePatch) -> Result<(), ApiError> {
         if let Some(why) = patch.problem() {
@@ -147,6 +169,7 @@ impl ApiClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+#[test]    fn a_refused_read_names_the_permission_and_a_missing_profile_opens_empty() {        let refused = editor_error((ApiError::Forbidden("Missing Access".into()), Some(50001))).unwrap_err().to_string();        assert_eq!(refused, NEEDS_MANAGE, "Discord's own words stay out");        assert_eq!(editor_error((ApiError::NotFound, None)).unwrap(), GuildProfile::default());        assert!(matches!(editor_error((ApiError::Network("x".into()), None)), Err(ApiError::Network(_))));    }
     use crate::model::GuildProfile;
 
     #[test]
