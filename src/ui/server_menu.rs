@@ -54,6 +54,7 @@ pub use join::{Answer, join_application_modal, join_server_modal};
 pub(super) use join::{check_row, open_application};
 pub use rail_menu::folder_menu;
 pub(in crate::ui) use favorites::favorite_item;
+pub(in crate::ui) use linked_roles::{open as open_linked_roles, roles as linked_role_list};
 pub(in crate::ui) use rail_menu::whole_list;
 
 pub(super) use moderation::{VoiceDrag, can_drag_voice, can_drop_voice, drop_voice, voice_drag_ghost};

@@ -353,10 +353,13 @@ impl Md<'_, '_> {
         let feature = match nav {
             GuildNav::Customize | GuildNav::Browse => "GUILD_ONBOARDING",
             GuildNav::Guide => "GUILD_SERVER_GUIDE",
-            // The member-side Linked roles view is not built: the chip only names it.
+            // Linked roles: open when the server has a linked role (as its menu entry).
             GuildNav::LinkedRoles => "",
         };
-        let guild = self.opts.guild_id.filter(|g| !feature.is_empty() && self.cx.state.guild(*g).is_some_and(|g| g.features.iter().any(|x| x == feature)));
+        let guild = self.opts.guild_id.filter(|g| match nav {
+            GuildNav::LinkedRoles => !crate::ui::server_menu::linked_role_list(self.cx.state, *g).is_empty(),
+            _ => self.cx.state.guild(*g).is_some_and(|g| g.features.iter().any(|x| x == feature)),
+        });
         let r = pill(ui, nav_label(nav), self.pal.ink, self.pal.chip, look.size);
         let Some(g) = guild else {
             r.on_hover_text("Not available here");
@@ -367,7 +370,7 @@ impl Md<'_, '_> {
                 GuildNav::Customize => crate::ui::onboarding::open(ui.ctx(), self.cx, g),
                 GuildNav::Browse => crate::ui::onboarding::open_browse(ui.ctx(), self.cx, g),
                 GuildNav::Guide => crate::ui::onboarding::open_guide(ui.ctx(), self.cx, g),
-                GuildNav::LinkedRoles => {}
+                GuildNav::LinkedRoles => crate::ui::server_menu::open_linked_roles(self.cx, g),
             }
         }
     }

@@ -40,7 +40,7 @@ pub(super) struct LinkedUi {
 }
 
 /// The server's linked roles, highest first.
-pub(super) fn roles(state: &crate::state::AppState, guild_id: Id) -> Vec<Role> {
+pub(in crate::ui) fn roles(state: &crate::state::AppState, guild_id: Id) -> Vec<Role> {
     let mut list: Vec<Role> = state.guild(guild_id).map(|g| g.roles.iter().filter(|r| r.linked()).cloned().collect()).unwrap_or_default();
     list.sort_by_key(|r| std::cmp::Reverse(r.position));
     list
@@ -53,7 +53,7 @@ pub(super) fn menu_entry(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, tex
     }
 }
 
-pub(super) fn open(cx: &mut UiCx<'_>, guild_id: Id) {
+pub(in crate::ui) fn open(cx: &mut UiCx<'_>, guild_id: Id) {
     open_dialog(cx, Modal::PrivacySettings { guild_id });
     cx.view.server_menu_ui.linked = Some(LinkedUi::default());
 }
