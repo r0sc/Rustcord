@@ -75,9 +75,9 @@ fn guild_members(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         return;
     }
     crate::plugins::people::member_count(ui, cx, guild_id);
-    cards::show(ui, cx, guild_id);
-    let flat = flat_fades(ui, cx);
     let moved = super::arrival(ui.ctx(), cx.state, cx.view).guild;
+    cards::show(ui, cx, guild_id, moved);
+    let flat = flat_fades(ui, cx);
     let out = super::motion::arriving(ui, moved, |ui| {
         egui::ScrollArea::vertical().id_salt(("members", guild_id)).auto_shrink(false).show_rows(ui, crate::theme::row_h(ROW_H), total, |ui, range| {
             for i in range {
