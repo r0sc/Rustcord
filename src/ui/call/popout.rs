@@ -200,10 +200,10 @@ pub(in crate::ui) fn dm_card(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     }
 }
 
-/// Pop out in the corner of a DM's call area (the header of a server call has its own).
+/// Pop out at the right of the strip above a DM's call stage (the header of a server call has its own).
 pub(in crate::ui) fn dm_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     let r = ui.max_rect();
-    let at = Rect::from_center_size(pos2(r.right() - 28.0, r.top() + 24.0), vec2(32.0, 32.0));
+    let at = Rect::from_center_size(pos2(r.right() - 28.0, r.center().y), vec2(32.0, 32.0));
     if stage_button(ui, at, "dm_call_popout", Icon::External, "Pop out", false).clicked() {
         cx.view.call_ui.popout.on = true;
     }

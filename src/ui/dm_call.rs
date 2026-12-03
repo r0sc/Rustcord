@@ -120,19 +120,25 @@ pub(super) fn banner(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
         .show_separator_line(false)
         .frame(frame)
         .show(ui, |ui| {
-            // A running Activity (gateway only, read-only as in a server's call) gets its own strip above
-            // the people, so the chip never covers a tile.
-            if !cx.state.voice_activities(ch).is_empty() {
+            // A strip above the people holds a running Activity (gateway only, read-only as in a server's
+            // call) and, in my call, Pop out: neither covers a tile.
+            let live = mine && !popped;
+            let activity = !cx.state.voice_activities(ch).is_empty();
+            if live || activity {
                 egui::Panel::top("rc_dm_call_activity").exact_size(40.0).resizable(false).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| {
                     let r = ui.max_rect();
-                    call::activity::chip(ui, cx, ch, r.left() + 12.0, r.center().y, r.right() - 12.0);
+                    if activity {
+                        call::activity::chip(ui, cx, ch, r.left() + 12.0, r.center().y, r.right() - if live { 52.0 } else { 12.0 });
+                    }
+                    if live {
+                        call::dm_button(ui, cx);
+                    }
                 });
             }
             if popped {
                 call::dm_card(ui, cx);
             } else if mine {
                 call::stage(ui, cx, ch);
-                call::dm_button(ui, cx);
             } else {
                 waiting(ui, cx, ch);
             }
