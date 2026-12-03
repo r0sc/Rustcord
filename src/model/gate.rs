@@ -3,7 +3,7 @@
 //! minutes, 3 and a member of the server for 10 minutes, 4 and a verified phone number.
 //! Members with a role, and those who run the server, are exempt (the caller says so).
 
-use super::{Member, User};
+use super::{Member, User, perm};
 
 const ACCOUNT_AGE_MS: u64 = 5 * 60_000;
 const MEMBER_FOR_MS: u64 = 10 * 60_000;
@@ -27,6 +27,15 @@ impl Need {
             Need::Email | Need::Phone => None,
         }
     }
+}
+
+/// Rights that run a server: the verification level does not apply to them.
+const RUNS_SERVER: u64 = perm::ADMINISTRATOR | perm::MANAGE_GUILD | perm::MANAGE_CHANNELS | perm::MANAGE_ROLES | perm::MANAGE_MESSAGES | perm::KICK_MEMBERS | perm::BAN_MEMBERS;
+
+/// Whether the level does not apply to me: I own the server, hold a role, or my rights (`perms`)
+/// run it.
+pub fn exempt(owner: bool, member: &Member, perms: u64) -> bool {
+    owner || !member.roles.is_empty() || perms & RUNS_SERVER != 0
 }
 
 /// `level` is the server's; `exempt` = I own it, hold a role or manage it. Nothing is gated while
@@ -116,6 +125,18 @@ mod tests {
         assert_eq!(need(4, true, &me(Some(false), 0, false), None, NOW), None);
         assert_eq!(need(4, false, &me(None, 0, false), None, NOW), None, "own data not in yet");
         assert_eq!(need(3, false, &me(Some(true), 3_600_000, false), None, NOW), None, "no join time known");
+    }
+
+    #[test]
+    fn owners_roles_and_rights_are_exempt() {
+        let bare = Member::default();
+        let with_role = Member { roles: vec![Id(5)], ..Default::default() };
+        assert!(!exempt(false, &bare, 0));
+        assert!(!exempt(false, &bare, perm::SEND_MESSAGES));
+        assert!(exempt(true, &bare, 0));
+        assert!(exempt(false, &with_role, 0));
+        assert!(exempt(false, &bare, perm::MANAGE_MESSAGES));
+        assert!(exempt(false, &bare, perm::ADMINISTRATOR));
     }
 
     #[test]

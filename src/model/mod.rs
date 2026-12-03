@@ -25,7 +25,7 @@ mod user;
 
 pub use channel::*;
 pub use event::*;
-pub use gate::{Need, need as verification_need};
+pub use gate::{Need, exempt as verification_exempt, need as verification_need};
 pub use guild::*;
 pub use message::*;
 pub use modal::*;

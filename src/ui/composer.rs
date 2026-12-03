@@ -170,7 +170,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
     // A server's verification level (composer/gate.rs): what is still needed, and the email banner.
     let gate = gate::blocker(cx, ch, unix_ms());
     if !panel && cx.state.can_send(ch) {
-        gate::banner(ui, cx, &pal, gate);
+        gate::banner(ui, cx, &pal, card, gate);
     }
     if !cx.state.can_send(ch) {
         if !panel {

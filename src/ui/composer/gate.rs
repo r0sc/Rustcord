@@ -7,14 +7,11 @@
 
 use super::{Pal, UiCx};
 use crate::backend::{AccountCommand, Command};
-use crate::model::{Need, perm, verification_need};
+use crate::model::{Need, verification_exempt, verification_need};
 use crate::state::account::OpState;
 use crate::ui::messages::{Btn, button, demo};
 use egui::{Frame, Label, Layout, Margin, RichText, Align, FontId, vec2};
 use std::time::Duration;
-
-/// Rights that run a server: the verification level does not apply to them.
-const RUNS_SERVER: u64 = perm::ADMINISTRATOR | perm::MANAGE_GUILD | perm::MANAGE_CHANNELS | perm::MANAGE_ROLES | perm::MANAGE_MESSAGES | perm::KICK_MEMBERS | perm::BAN_MEMBERS;
 
 /// What still blocks me from sending in `ch` (None for a DM, a server without a level, or when I
 /// am exempt).
@@ -24,9 +21,10 @@ pub(super) fn blocker(cx: &UiCx<'_>, ch: crate::model::Id, now_ms: u64) -> Optio
     }
     let guild = cx.state.channels.get(&ch)?.guild_id.and_then(|g| cx.state.guild(g))?;
     let me = cx.state.me.as_ref()?;
-    let member = cx.state.my_members.get(&guild.id);
-    let exempt = guild.owner_id == me.id || member.is_some_and(|m| !m.roles.is_empty()) || cx.state.channel_permissions(ch) & RUNS_SERVER != 0;
-    verification_need(guild.verification_level, exempt, me, member, now_ms)
+    // My member entry not in yet: unknown, so nothing is gated.
+    let member = cx.state.my_members.get(&guild.id)?;
+    let exempt = verification_exempt(guild.owner_id == me.id, member, cx.state.channel_permissions(ch));
+    verification_need(guild.verification_level, exempt, me, Some(member), now_ms)
 }
 
 fn demo_need() -> Option<Need> {
@@ -51,8 +49,8 @@ fn dismissed_id() -> egui::Id {
 
 /// "Verify your email" above the box while my email is unverified, with Resend email. A click on
 /// Not now hides it for this run, unless the server blocks me on it.
-pub(super) fn banner(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, need: Option<Need>) {
-    let unverified = cx.state.me.as_ref().is_some_and(|u| u.verified == Some(false)) || demo_need() == Some(Need::Email);
+pub(super) fn banner(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, card: Frame, need: Option<Need>) {
+    let unverified = cx.state.me.as_ref().is_some_and(|u| u.verified == Some(false) && u.email.is_some()) || demo_need() == Some(Need::Email);
     let hidden = ui.ctx().data(|d| d.get_temp::<bool>(dismissed_id())).unwrap_or(false);
     if !unverified || (hidden && need != Some(Need::Email)) {
         return;
@@ -65,7 +63,7 @@ pub(super) fn banner(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, need: Opti
         Some(OpState::Failed(e)) => (e.clone(), pal.danger),
         _ => ("Verify your email address. Discord sent a link to your inbox.".to_owned(), pal.text),
     };
-    let frame = Frame::new().fill(pal.surface).corner_radius(pal.card_radius()).inner_margin(Margin { left: 16, right: 12, top: 10, bottom: 10 });
+    let frame = card.inner_margin(Margin { left: 16, right: 12, top: 10, bottom: 10 });
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
