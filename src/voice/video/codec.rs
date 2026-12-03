@@ -10,6 +10,8 @@ use super::{EncodedFrame, FrameWriter, MAX_FRAME_SIZE, PixelFormat, RawFrame, Se
 use openh264::encoder::{BitRate, EncoderConfig, FrameRate, FrameType, IntraFramePeriod, Profile, RateControlMode, UsageType};
 use openh264::formats::YUVSource;
 use openh264::{OpenH264API, Timestamp};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::time::Instant;
 
 /// Seconds between periodic IDRs (a receiver whose keyframe request got lost recovers by then).
@@ -65,23 +67,29 @@ impl YUVSource for I420 {
     }
 }
 
-/// openh264 encoder of one send pipeline.
-pub struct Encoder {
+/// Sizes both encoders take: even, at least 2×2, within openh264's limit.
+fn check_size(width: u32, height: u32) -> Result<(), String> {
+    let (max_w, max_h) = MAX_ENCODE_SIZE;
+    if width < 2 || height < 2 || !width.is_multiple_of(2) || !height.is_multiple_of(2) || width.max(height) > max_w || width.min(height) > max_h {
+        return Err(format!("Cannot encode video of {width}×{height}."));
+    }
+    Ok(())
+}
+
+/// The software (openh264) encoder.
+struct SoftEncoder {
     inner: openh264::encoder::Encoder,
     /// Capture time of the first frame: openh264's rate control wants millisecond timestamps.
     start: Option<Instant>,
 }
 
-impl Encoder {
+impl SoftEncoder {
     /// Encoder for `width × height` (even, from `fit_within`) at `limits.fps` and at most
     /// `limits.max_bitrate`: Constrained Baseline (every receiver decodes it), no B-frames,
     /// SPS/PPS before every IDR, an IDR every few seconds and on `keyframe`. Screen content
     /// uses the screen usage type.
-    pub fn new(width: u32, height: u32, limits: SendLimits, screen: bool) -> Result<Encoder, String> {
-        let (max_w, max_h) = MAX_ENCODE_SIZE;
-        if width < 2 || height < 2 || !width.is_multiple_of(2) || !height.is_multiple_of(2) || width.max(height) > max_w || width.min(height) > max_h {
-            return Err(format!("Cannot encode video of {width}×{height}."));
-        }
+    fn new(width: u32, height: u32, limits: SendLimits, screen: bool) -> Result<SoftEncoder, String> {
+        check_size(width, height)?;
         let fps = limits.fps.clamp(1, 60);
         // Baseline + openh264's constraint_set0/1 flags = Constrained Baseline (profile-level-id 42c0..).
         let config = EncoderConfig::new()
@@ -94,13 +102,13 @@ impl Encoder {
             .skip_frames(true);
         let inner = openh264::encoder::Encoder::with_api_config(OpenH264API::from_source(), config)
             .map_err(|e| format!("Could not start the video encoder: {e}"))?;
-        Ok(Encoder { inner, start: None })
+        Ok(SoftEncoder { inner, start: None })
     }
 
     /// Encode one picture (normally of the encoder's size; another size re-initializes the
     /// encoder and starts with an IDR). `keyframe` forces an IDR. Ok(None) = the rate control
     /// skipped the frame (a forced IDR then comes with the next one).
-    pub fn encode(&mut self, picture: &impl YUVSource, keyframe: bool, captured: Instant) -> Result<Option<EncodedFrame>, String> {
+    fn encode(&mut self, picture: &impl YUVSource, keyframe: bool, captured: Instant) -> Result<Option<EncodedFrame>, String> {
         let start = *self.start.get_or_insert(captured);
         if keyframe {
             // Before the first frame this is a no-op (openh264 checks); the first frame is an IDR anyway.
@@ -117,22 +125,22 @@ impl Encoder {
     }
 }
 
-/// openh264 decoder of one received video.
-pub struct Decoder {
+/// The software (openh264) decoder.
+struct SoftDecoder {
     inner: openh264::decoder::Decoder,
 }
 
-impl Decoder {
-    pub fn new() -> Result<Decoder, String> {
+impl SoftDecoder {
+    fn new() -> Result<SoftDecoder, String> {
         let inner = openh264::decoder::Decoder::new().map_err(|e| format!("Could not start the video decoder: {e}"))?;
-        Ok(Decoder { inner })
+        Ok(SoftDecoder { inner })
     }
 
     /// Decode one access unit (Annex-B, 4-byte start codes, already E2EE-decrypted) and write
     /// the picture as RGBA, downscaled into `MAX_FRAME_SIZE`, to `out`. Ok(Some(size)) = a
     /// picture of that size was written; Ok(None) = none yet; Err = broken stream (the caller
     /// sends a PLI and waits for the next keyframe).
-    pub fn decode(&mut self, annexb: &[u8], out: &FrameWriter) -> Result<Option<(u32, u32)>, String> {
+    fn decode(&mut self, annexb: &[u8], out: &FrameWriter) -> Result<Option<(u32, u32)>, String> {
         let Some(yuv) = self.inner.decode(annexb).map_err(|e| format!("H.264 decoding failed: {e}"))? else {
             return Ok(None);
         };
@@ -150,6 +158,222 @@ impl Decoder {
             out.write(fw, fh, |rgba| i420_to_rgba(&yuv, (fw, fh), rgba)).then_some((fw, fh))
         };
         Ok(written)
+    }
+}
+
+// --- Hardware acceleration (Windows Media Foundation) ------------------------------------
+
+#[cfg(windows)]
+mod mf;
+
+/// Voice & Video > Hardware acceleration. On by default, like Discord; only Windows has hardware
+/// transforms here (everything else stays on openh264 whatever this says).
+static HARDWARE: AtomicBool = AtomicBool::new(true);
+/// A hardware encoder / decoder failed during this run: new ones start in software until the
+/// switch is turned off and on again (a driver that fails once tends to fail again).
+static ENCODER_FAILED: AtomicBool = AtomicBool::new(false);
+static DECODER_FAILED: AtomicBool = AtomicBool::new(false);
+
+pub fn hardware() -> bool {
+    HARDWARE.load(Ordering::Relaxed)
+}
+
+/// The switch; turning it on again forgives an earlier failure.
+pub fn set_hardware(on: bool) {
+    HARDWARE.store(on, Ordering::Relaxed);
+    ENCODER_FAILED.store(false, Ordering::Relaxed);
+    DECODER_FAILED.store(false, Ordering::Relaxed);
+}
+
+/// The hardware encoder and decoder Windows offers (friendly names; None = no such transform).
+type Names = (Option<String>, Option<String>);
+static NAMES: OnceLock<Names> = OnceLock::new();
+static PROBING: AtomicBool = AtomicBool::new(false);
+
+/// Look for the machine's hardware H.264 transforms once per run, on a thread of its own (the first
+/// enumeration loads GPU drivers); `ctx` is woken when the answer is in.
+pub fn probe(ctx: &egui::Context) {
+    if NAMES.get().is_some() || PROBING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let ctx = ctx.clone();
+    let spawned = std::thread::Builder::new().name("video-probe".into()).spawn(move || {
+        #[cfg(windows)]
+        let names = mf::hardware_names();
+        #[cfg(not(windows))]
+        let names = (None, None);
+        let _ = NAMES.set(names);
+        ctx.request_repaint();
+    });
+    if spawned.is_err() {
+        let _ = NAMES.set((None, None));
+    }
+}
+
+/// What `probe` found; None while it is still looking (or was never asked).
+pub fn hardware_names() -> Option<&'static Names> {
+    NAMES.get()
+}
+
+/// Whether hardware decoding is on and the machine has a decoder for it: what lets the call show
+/// more than a few remote videos at once.
+pub fn hardware_decoding() -> bool {
+    hardware() && !DECODER_FAILED.load(Ordering::Relaxed) && hardware_names().is_some_and(|n| n.1.is_some())
+}
+
+/// The one switch that lives outside settings.toml (`config::Settings` belongs to other lanes):
+/// `video.toml` next to it.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Prefs {
+    hardware_acceleration: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Prefs {
+        Prefs { hardware_acceleration: true }
+    }
+}
+
+fn prefs_file() -> std::path::PathBuf {
+    crate::config::paths().config_dir.join("video.toml")
+}
+
+/// At startup: the saved switch.
+pub fn load_prefs() {
+    if let Some(p) = crate::config::read_toml::<Prefs>(&prefs_file()) {
+        set_hardware(p.hardware_acceleration);
+    }
+}
+
+/// Save the switch (after the user's click).
+pub fn save_prefs() {
+    if let Err(e) = crate::config::write_toml(&prefs_file(), &Prefs { hardware_acceleration: hardware() }) {
+        eprintln!("video: could not save the hardware acceleration switch: {e}");
+    }
+}
+
+enum EncoderImp {
+    Soft(Box<SoftEncoder>),
+    #[cfg(windows)]
+    Hardware(mf::MfEncoder),
+}
+
+/// The H.264 encoder of one send pipeline: a hardware one when `hardware()` is on and the machine
+/// has one, openh264 otherwise, and openh264 from the moment the hardware one fails.
+pub struct Encoder {
+    imp: EncoderImp,
+    size: (u32, u32),
+    limits: SendLimits,
+    screen: bool,
+}
+
+impl Encoder {
+    /// Encoder for `width × height` (even, from `fit_within`) at `limits.fps` and at most
+    /// `limits.max_bitrate`: Constrained Baseline (every receiver decodes it), no B-frames,
+    /// SPS/PPS before every IDR, an IDR every few seconds and on `keyframe`. Screen content
+    /// uses the screen usage type (software encoder).
+    pub fn new(width: u32, height: u32, limits: SendLimits, screen: bool) -> Result<Encoder, String> {
+        #[cfg(windows)]
+        check_size(width, height)?;
+        if hardware() && !ENCODER_FAILED.load(Ordering::Relaxed) {
+            match mf::MfEncoder::new(width, height, limits, mf::Kind::Hardware) {
+                Ok(e) => return Ok(Encoder { imp: EncoderImp::Hardware(e), size: (width, height), limits, screen }),
+                Err(e) => eprintln!("video: no hardware encoder ({e}); using openh264"),
+            }
+        }
+        Encoder::software(width, height, limits, screen)
+    }
+
+    /// The openh264 encoder whatever the switch says.
+    pub fn software(width: u32, height: u32, limits: SendLimits, screen: bool) -> Result<Encoder, String> {
+        Ok(Encoder { imp: EncoderImp::Soft(Box::new(SoftEncoder::new(width, height, limits, screen)?)), size: (width, height), limits, screen })
+    }
+
+    /// Whether this encoder runs on the GPU.
+    #[cfg_attr(not(test), allow(dead_code, reason = "the tests ask"))]
+    pub fn is_hardware(&self) -> bool {
+        !matches!(self.imp, EncoderImp::Soft(_))
+    }
+
+    /// Encode one picture (normally of the encoder's size; another size re-initializes the
+    /// encoder and starts with an IDR). `keyframe` forces an IDR. Ok(None) = the rate control
+    /// skipped the frame (a forced IDR then comes with the next one).
+    pub fn encode(&mut self, picture: &impl YUVSource, keyframe: bool, captured: Instant) -> Result<Option<EncodedFrame>, String> {
+        #[cfg(windows)]
+        if let EncoderImp::Hardware(hw) = &mut self.imp {
+            match hw.encode(picture, keyframe, captured) {
+                Ok(frame) => return Ok(frame),
+                Err(e) => {
+                    // Never drop the call's video: the same picture goes out through openh264, as a keyframe.
+                    eprintln!("video: hardware encoder failed ({e}); using openh264");
+                    ENCODER_FAILED.store(true, Ordering::Relaxed);
+                    self.imp = EncoderImp::Soft(Box::new(SoftEncoder::new(self.size.0, self.size.1, self.limits, self.screen)?));
+                    return self.encode(picture, true, captured);
+                }
+            }
+        }
+        match &mut self.imp {
+            EncoderImp::Soft(s) => s.encode(picture, keyframe, captured),
+            #[cfg(windows)]
+            EncoderImp::Hardware(_) => Ok(None),
+        }
+    }
+}
+
+enum DecoderImp {
+    Soft(SoftDecoder),
+    #[cfg(windows)]
+    Hardware(mf::MfDecoder),
+}
+
+/// The H.264 decoder of one received video: hardware first like the encoder, and openh264 from
+/// the moment the hardware one fails.
+pub struct Decoder {
+    imp: DecoderImp,
+}
+
+impl Decoder {
+    pub fn new() -> Result<Decoder, String> {
+        #[cfg(windows)]
+        if hardware() && !DECODER_FAILED.load(Ordering::Relaxed) {
+            match mf::MfDecoder::new(mf::Kind::Hardware) {
+                Ok(d) => return Ok(Decoder { imp: DecoderImp::Hardware(d) }),
+                Err(e) => eprintln!("video: no hardware decoder ({e}); using openh264"),
+            }
+        }
+        Ok(Decoder { imp: DecoderImp::Soft(SoftDecoder::new()?) })
+    }
+
+    /// Decode one access unit (Annex-B, 4-byte start codes, already E2EE-decrypted) and write
+    /// the picture as RGBA, downscaled into `MAX_FRAME_SIZE`, to `out`. Ok(Some(size)) = a
+    /// picture of that size was written; Ok(None) = none yet; Err = broken stream (the caller
+    /// sends a PLI and waits for the next keyframe).
+    pub fn decode(&mut self, annexb: &[u8], out: &FrameWriter) -> Result<Option<(u32, u32)>, String> {
+        #[cfg(windows)]
+        if let DecoderImp::Hardware(hw) = &mut self.imp {
+            return match hw.decode(annexb) {
+                Ok(None) => Ok(None),
+                Ok(Some(yuv)) => {
+                    let (w, h) = yuv.dimensions();
+                    let (w, h) = (w as u32, h as u32);
+                    let (fw, fh) = if w <= MAX_FRAME_SIZE.0 && h <= MAX_FRAME_SIZE.1 { (w, h) } else { fit_within(w, h, MAX_FRAME_SIZE.0, MAX_FRAME_SIZE.1) };
+                    Ok(out.write(fw, fh, |rgba| i420_to_rgba(yuv, (fw, fh), rgba)).then_some((fw, fh)))
+                }
+                Err(e) => {
+                    // The stream goes on in openh264: it needs the next keyframe, which the caller's PLI asks for.
+                    eprintln!("video: hardware decoder failed ({e}); using openh264");
+                    DECODER_FAILED.store(true, Ordering::Relaxed);
+                    self.imp = DecoderImp::Soft(SoftDecoder::new()?);
+                    Err(e)
+                }
+            };
+        }
+        match &mut self.imp {
+            DecoderImp::Soft(s) => s.decode(annexb, out),
+            #[cfg(windows)]
+            DecoderImp::Hardware(_) => Ok(None),
+        }
     }
 }
 
@@ -596,6 +820,16 @@ mod tests {
 
     #[test]
     fn encode_decode_round_trip() {
+        // Hardware where the machine has it (the switch is on by default), openh264 otherwise.
+        round_trip(Encoder::new);
+    }
+
+    #[test]
+    fn encode_decode_round_trip_in_software() {
+        round_trip(Encoder::software);
+    }
+
+    fn round_trip(make: fn(u32, u32, SendLimits, bool) -> Result<Encoder, String>) {
         let (w, h) = (320, 180);
         let src = test_picture(w, h);
         let frame = RawFrame { width: w as u32, height: h as u32, stride: w * 4, format: PixelFormat::Bgra, data: &src };
@@ -603,7 +837,7 @@ mod tests {
         to_i420(&frame, &mut pic);
 
         let limits = SendLimits { max_width: 640, max_height: 360, fps: 30, max_bitrate: 2_500_000 };
-        let mut enc = Encoder::new(w as u32, h as u32, limits, false).unwrap();
+        let mut enc = make(w as u32, h as u32, limits, false).unwrap();
         let t0 = Instant::now();
         let at = |n: u64| t0 + std::time::Duration::from_millis(33 * n);
         let first = enc.encode(&pic, false, t0).unwrap().expect("the first frame is encoded");
@@ -617,7 +851,11 @@ mod tests {
         assert_eq!(&types[..2], &[7, 8]);
         assert!(types.contains(&5));
         let sps = &first.annexb[4..];
-        assert_eq!((sps[1], sps[2] & 0x40), (66, 0x40), "Constrained Baseline");
+        if enc.is_hardware() {
+            assert_eq!(sps[1], 66, "a hardware encoder asked for Baseline makes Baseline");
+        } else {
+            assert_eq!((sps[1], sps[2] & 0x40), (66, 0x40), "Constrained Baseline");
+        }
 
         let frames = VideoFrames::default();
         let key = VideoKey::User(Id(1));
@@ -657,8 +895,8 @@ mod tests {
         // A slice without its SPS/PPS (joined mid-stream) is an error: the caller asks for a keyframe.
         let idr_at = first.annexb.windows(5).position(|w| w == [0, 0, 0, 1, 0x65]).unwrap();
         assert!(Decoder::new().unwrap().decode(&first.annexb[idr_at..], &writer).is_err());
-        assert!(Encoder::new(321, 180, limits, false).is_err());
-        assert!(Encoder::new(4096, 2160, limits, false).is_err());
+        assert!(make(321, 180, limits, false).is_err());
+        assert!(make(4096, 2160, limits, false).is_err());
     }
 
     #[test]

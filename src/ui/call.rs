@@ -9,7 +9,7 @@
 //! beside the stage (in its place in narrow windows).
 //! Visibility (docs/VIDEO_DESIGN.md "UI hook-up"): videos painted in a pass are visible, all
 //! others hidden; `sync` (App::logic, which also runs while minimized) turns that into
-//! `SetVideoVisible` and drops hidden textures. At most 4 remote videos at once; more tiles show
+//! `SetVideoVisible` and drops hidden textures. At most 4 remote videos at once (12 with a hardware decoder); more tiles show
 //! the avatar. Nothing starts by itself: every command is a click.
 //! Test hook `RUSTCORD_CALL_DEMO` (`demo`).
 //! OWNERSHIP: video-ui engineer.
@@ -55,8 +55,6 @@ const NO_SPEAK: &str = "You don't have permission to speak in this channel.";
 /// How long a clicked Ring button waits for the gateway's CALL_UPDATE before it can be clicked again.
 const RING_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Remote videos decoded at once (the backend refuses more).
-const MAX_REMOTE_VIDEOS: usize = 4;
 /// Same height as the chat header.
 const HEADER_H: f32 = 49.0;
 /// Control bar under the tiles: 48 px buttons, 16 px above and below (`stage`: 40 px buttons
@@ -277,7 +275,7 @@ fn streaming(state: &AppState, ch: Id, key: &str) -> bool {
 }
 
 /// Paints `key`'s latest frame letterboxed into `rect` and marks it visible for this pass.
-/// False (nothing painted) before its first frame, or when 4 remote videos are already shown
+/// False (nothing painted) before its first frame, or when the most remote videos are already shown (4, 12 with a hardware decoder)
 /// (`mine` = my camera / share preview, which does not count).
 pub(super) fn paint_video(p: &egui::Painter, call: &mut CallUi, key: &VideoKey, rect: Rect, mine: bool) -> bool {
     paint_video_as(p, call, key, rect, mine, !mine)
@@ -291,7 +289,7 @@ pub(super) fn paint_video_plain(p: &egui::Painter, call: &mut CallUi, key: &Vide
 fn paint_video_as(p: &egui::Painter, call: &mut CallUi, key: &VideoKey, rect: Rect, mine: bool, zoomable: bool) -> bool {
     let Some(frames) = call.frames.clone() else { return false };
     if !call.want.contains(key) {
-        if !mine && call.remote >= MAX_REMOTE_VIDEOS {
+        if !mine && call.remote >= crate::voice::video::max_remote_videos() {
             return false;
         }
         call.remote += usize::from(!mine);
@@ -750,7 +748,7 @@ fn focused(ui: &mut egui::Ui, cx: &mut UiCx<'_>, tiles: &[Tile], i: usize, area:
     let others = if area.height() < 200.0 || cx.view.call_ui.hide_strip { 0 } else { tiles.len() - 1 };
     let strip_h = if others == 0 { 0.0 } else { (area.height() * 0.2).clamp(72.0, 132.0) };
     let main = area.with_max_y(area.bottom() - if others == 0 { 0.0 } else { strip_h + GAP });
-    // First, so it gets one of the 4 remote videos.
+    // First, so it gets one of the remote videos.
     arrives(ui, 0, main, |ui, a| tile(ui, cx, &tiles[i], main, (glow, a)));
     if others == 0 {
         return;

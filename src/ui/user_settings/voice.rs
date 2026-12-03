@@ -41,7 +41,8 @@ impl VoiceForm {
 }
 
 /// Test hook (offline only): `RUSTCORD_VOICE_DEMO=reset` opens the reset question with the page,
-/// `devices` lists sample devices (a headset, speakers, a microphone) instead of the real ones.
+/// `devices` lists sample devices (a headset, speakers, a microphone) instead of the real ones, `video` scrolls to the
+/// Hardware acceleration row.
 fn demo(what: &str) -> bool {
     std::env::var_os("RUSTCORD_OFFLINE").is_some() && std::env::var("RUSTCORD_VOICE_DEMO").is_ok_and(|v| v.split(',').any(|w| w == what))
 }
@@ -109,6 +110,7 @@ pub(in crate::ui) fn restore(s: &Settings, cmd: &CommandSender) {
     crate::voice::audio::set_ptt_release(s.push_to_talk_release_ms);
     crate::voice::audio::set_auto_sensitivity(s.voice_auto_sensitivity);
     crate::voice::audio::set_priority_key(priority_key(s));
+    crate::voice::video::codec::load_prefs();
     if s.voice_input.is_some() || s.voice_output.is_some() {
         cmd.send(Command::SetVoiceDevices { input: s.voice_input.clone(), output: s.voice_output.clone() });
     }
@@ -120,6 +122,8 @@ pub(in crate::ui) fn restore(s: &Settings, cmd: &CommandSender) {
 /// Reset voice settings, confirmed: the defaults go to `Settings`, the audio task and the devices (local, no request).
 fn reset(s: &mut Settings, cmd: &CommandSender) {
     s.reset_voice();
+    crate::voice::video::codec::set_hardware(true);
+    crate::voice::video::codec::save_prefs();
     set_priority_key(s, 0);
     crate::voice::audio::set_input_volume(s.voice_input_volume);
     crate::voice::audio::set_output_volume(s.voice_output_volume);
@@ -486,11 +490,37 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut crate::ui::UiCx<'_>) -> bool {
         let text = if me.is_some() { "Starting camera…" } else { "Press Test video to see your camera" };
         ui.painter().text(rect.center() + vec2(0.0, 24.0), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(pal.meta()), pal.muted);
     }
+    if cfg!(windows) {
+        crate::voice::video::codec::probe(ui.ctx());
+        ui.add_space(12.0);
+        let mut on = crate::voice::video::codec::hardware();
+        let hint = hardware_hint(crate::voice::video::codec::hardware_names());
+        if switch_row(ui, cx.theme, "Hardware acceleration", Some(&hint), &mut on) {
+            crate::voice::video::codec::set_hardware(on);
+            crate::voice::video::codec::save_prefs();
+        }
+        if self::demo("video") {
+            ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
+        }
+    }
     let f = &mut cx.view.user_settings_ui.voice;
     f.dirty |= picked;
     let save = f.dirty && !ui.input(|i| i.pointer.any_down());
     f.dirty &= !save;
     save
+}
+
+/// The Hardware acceleration row's description: what it does, and what this computer offers.
+fn hardware_hint(found: Option<&(Option<String>, Option<String>)>) -> String {
+    let base = "Uses your graphics card to encode your camera and stream and to decode other people's video, so calls cost less processor time and more videos can be shown at once. Applies to the next video you start or watch; Rustcord switches to the processor by itself if the card fails.";
+    match found {
+        None => format!("{base} Looking for your graphics card's video support…"),
+        Some((None, None)) => format!("{base} No hardware video encoder or decoder was found: the processor does the work."),
+        Some((enc, dec)) => {
+            let name = |n: &Option<String>| n.clone().unwrap_or_else(|| "the processor".into());
+            format!("{base} Encoding: {}. Decoding: {}.", name(enc), name(dec))
+        }
+    }
 }
 
 /// Push to talk (priority): a key held to speak as a priority speaker. It works in a server voice
@@ -700,6 +730,14 @@ fn key_name(vk: u16) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hardware_row_says_what_this_computer_offers() {
+        assert!(hardware_hint(None).ends_with("video support…"));
+        assert!(hardware_hint(Some(&(None, None))).contains("the processor does the work"));
+        let both = hardware_hint(Some(&(Some("AMD encoder".into()), None)));
+        assert!(both.ends_with("Encoding: AMD encoder. Decoding: the processor."), "{both}");
+    }
 
     #[test]
     fn virtual_key_codes() {

@@ -15,7 +15,7 @@
 use super::capture::{self, Sending, Source};
 use super::thumb;
 use super::receive::VideoRx;
-use super::{FrameWriter, MAX_FRAME_SLOTS, ScreenSource, SendLimits, StreamKind, VideoCommand, VideoCtl, VideoEvent, VideoFrames, VideoKey, VideoLink};
+use super::{FrameWriter, ScreenSource, SendLimits, StreamKind, VideoCommand, VideoCtl, VideoEvent, VideoFrames, VideoKey, VideoLink};
 use crate::auth::Secret;
 use crate::gateway::{GatewayCommand, StreamOp};
 use crate::model::{GatewayEvent, Id};
@@ -32,10 +32,9 @@ use tokio::sync::{mpsc, oneshot};
 /// From op 18/20 (or a new stream server) until the Go Live connection is up (the call view
 /// forgets a "Watch Stream" click after it).
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// Watched streams at once: one connection each, and 4 remote frame slots.
+/// Watched streams at once: one connection each, and as many remote frame slots.
 const MAX_WATCHED: usize = 4;
 /// Remote videos shown (decoded) at once: every frame slot but my two previews'. More are refused.
-const MAX_REMOTE_SHOWN: usize = MAX_FRAME_SLOTS - 2;
 const NOT_IN_CALL: &str = "Join a voice channel first.";
 
 /// Go Live stream key: `guild:{guild_id}:{channel_id}:{owner}`, or `call:{channel_id}:{owner}`
@@ -600,7 +599,7 @@ impl Video {
         }
     }
 
-    /// Decode a remote video only while shown (at most `MAX_REMOTE_SHOWN`); my own keys switch
+    /// Decode a remote video only while shown (at most `max_remote_videos`: more are refused); my own keys switch
     /// my preview.
     fn set_visible(&mut self, key: VideoKey, on: bool, me: Id) {
         if !on {
@@ -611,7 +610,7 @@ impl Video {
                 self.shown.retain(|k| !matches!(k, VideoKey::User(id) if *id != me) || rx.is_wanted(k));
             }
             let remote = self.shown.iter().filter(|k| self.is_remote(k, me)).count();
-            if !self.is_remote(&key, me) || remote < MAX_REMOTE_SHOWN {
+            if !self.is_remote(&key, me) || remote < super::max_remote_videos() {
                 self.shown.insert(key.clone());
             }
         }
@@ -727,12 +726,12 @@ mod tests {
         let (mut v, _ui) = video();
         let rx = v.link_for_call().rx;
         let (me, user) = (Id(9), |id| VideoKey::User(Id(id)));
-        for id in 1..=MAX_REMOTE_SHOWN as u64 + 1 {
+        for id in 1..=crate::voice::video::max_remote_videos() as u64 + 1 {
             v.set_visible(user(id), true, me);
         }
         v.set_visible(VideoKey::Stream(KEY.into()), true, me);
         v.set_visible(user(9), true, me);
-        assert_eq!(v.shown.len(), MAX_REMOTE_SHOWN + 1, "4 remote videos and my preview");
+        assert_eq!(v.shown.len(), crate::voice::video::max_remote_videos() + 1, "the most remote videos and my preview");
         assert!(v.shown.contains(&user(9)) && !v.shown.contains(&user(5)) && !v.shown.contains(&VideoKey::Stream(KEY.into())));
         assert!(!rx.is_wanted(&user(5)), "a refused video is not asked for");
 

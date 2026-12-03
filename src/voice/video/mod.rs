@@ -36,9 +36,19 @@ pub const VIDEO_CLOCK_HZ: u32 = 90_000;
 /// Encoded frames waiting for the transport. When full the pipeline drops the frame and makes
 /// the next one a keyframe (a gap in the reference chain would garble the receivers).
 pub const ENCODED_QUEUE: usize = 2;
-/// Videos with a frame slot at once: 4 decoded remote videos + my camera preview + my screen
-/// share preview (worst case 6 × 8.3 MB; the UI asks for at most 4 remote videos at a time).
-pub const MAX_FRAME_SLOTS: usize = 6;
+/// Videos with a frame slot at once: up to `MAX_REMOTE_HARDWARE` decoded remote videos + my camera
+/// preview + my screen share preview. A slot holds one picture at its decoded size (a camera tile
+/// is 720p at most, 3.7 MB), so a full call costs about 45 MB.
+pub const MAX_FRAME_SLOTS: usize = MAX_REMOTE_HARDWARE + 2;
+/// Remote videos the call decodes and shows at once: 4 in software, 12 while a hardware decoder
+/// does the work (Discord shows up to 25; every tile here is decoded at its own size).
+pub const MAX_REMOTE_SOFTWARE: usize = 4;
+pub const MAX_REMOTE_HARDWARE: usize = 12;
+
+/// How many remote videos the call may decode now.
+pub fn max_remote_videos() -> usize {
+    if codec::hardware_decoding() { MAX_REMOTE_HARDWARE } else { MAX_REMOTE_SOFTWARE }
+}
 /// Largest frame handed to the UI (≤ 8 MB RGBA per slot); decoders downscale bigger pictures.
 pub const MAX_FRAME_SIZE: (u32, u32) = (1920, 1080);
 
