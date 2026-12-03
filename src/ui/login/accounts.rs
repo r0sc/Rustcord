@@ -15,9 +15,13 @@ pub(in crate::ui) const ROW_H: f32 = 44.0;
 
 /// What `switch_to` needs from the signed-in side, split out so the state change is testable: the
 /// other account's snapshot comes in as an argument (the test never reads the real cache folder).
-fn load_state(snapshot: Option<crate::cache::Snapshot>, previous: &mut AppState) -> AppState {
+fn load_state(snapshot: Option<crate::cache::Snapshot>, account: Option<&SavedAccount>, previous: &mut AppState) -> AppState {
     previous.reset();
-    let loaded = snapshot.map(AppState::from_snapshot).unwrap_or_default();
+    let mut loaded = snapshot.map(AppState::from_snapshot).unwrap_or_default();
+    // No cache yet: the user panel shows the saved name and picture (and the id is known to a logout) until READY.
+    if loaded.me.is_none() {
+        loaded.me = account.map(SavedAccount::user);
+    }
     // This device's games and rich-presence apps are not an account's (`AppState::reset` keeps them).
     let mut state = loaded;
     state.activity = std::mem::take(&mut previous.activity);
@@ -68,7 +72,7 @@ pub(in crate::ui) fn switch_to(cx: &mut UiCx<'_>, id: Id) {
     }
     cx.cmd.send(Command::LeaveVoice);
     accounts::update(|a| a.active = Some(id.0));
-    *cx.state = load_state(crate::cache::load_snapshot_of(Some(id.0)), cx.state);
+    *cx.state = load_state(crate::cache::load_snapshot_of(Some(id.0)), Some(&target), cx.state);
     cx.images.clear();
     // A fresh view: no popouts or open pages of the other account. Its drafts are saved under its id and the
     // new account's loaded; the crash card is the app's, not an account's.
@@ -127,7 +131,7 @@ pub(in crate::ui) fn new_login_landed(state: &mut AppState, images: &mut crate::
             }
         });
     }
-    *state = load_state(None, state);
+    *state = load_state(None, None, state);
     images.clear();
     let drafts = crate::cache::drafts::switch(&view.drafts, None);
     let (form, input) = (std::mem::take(&mut view.login_form), std::mem::take(&mut view.login_input));
@@ -258,6 +262,7 @@ pub(super) fn saved_block(ui: &mut egui::Ui, cx: &mut UiCx<'_>, width: f32, belo
             for account in &list {
                 let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
                 let hovered = ui.rect_contains_pointer(row) || resp.has_focus();
+                let resp_focus = resp.has_focus();
                 if hovered {
                     ui.painter().rect_filled(row, pal.radius.saturating_sub(4).max(2), pal.tk.raised.blend(pal.tk.hover));
                 }
@@ -268,6 +273,12 @@ pub(super) fn saved_block(ui: &mut egui::Ui, cx: &mut UiCx<'_>, width: f32, belo
                 // The remove button is registered after the row, so it takes its own click.
                 let x = Rect::from_center_size(pos2(row.right() - 20.0, row.center().y), Vec2::splat(24.0));
                 let xr = ui.interact(x, ui.make_persistent_id(("rc_account_remove", account.id)), Sense::click());
+                if resp_focus {
+                    crate::ui::messages::focus_ring(ui, &pal, row, f32::from(pal.radius.saturating_sub(4).max(2)));
+                }
+                if xr.has_focus() {
+                    crate::ui::messages::focus_ring(ui, &pal, x, 12.0);
+                }
                 if hovered || xr.hovered() || xr.has_focus() {
                     if xr.hovered() {
                         ui.painter().circle_filled(x.center(), 12.0, pal.tk.raised.blend(pal.tk.hover).blend(pal.tk.hover));
@@ -321,10 +332,13 @@ mod tests {
         let mut old = AppState::default();
         old.me = Some(User { id: Id(1), username: "one".into(), ..User::default() });
         old.has_data = true;
-        let none = load_state(None, &mut old);
-        assert!(none.me.is_none() && !none.has_data, "no snapshot of account 2");
+        let two = SavedAccount { id: 2, name: "Two".into(), avatar: Some("h".into()), signed_out: false };
+        let none = load_state(None, Some(&two), &mut old);
+        assert!(!none.has_data, "no snapshot of account 2");
+        assert_eq!(none.me.as_ref().map(|u| (u.id, u.username.as_str(), u.avatar.as_deref())), Some((Id(2), "Two", Some("h"))), "the panel is seeded from the saved account");
+        assert!(load_state(None, None, &mut old).me.is_none());
         let snap = crate::cache::Snapshot { version: crate::cache::SNAPSHOT_VERSION, me: Some(User { id: Id(2), username: "two".into(), ..User::default() }), ..Default::default() };
-        let fresh = load_state(Some(snap), &mut old);
+        let fresh = load_state(Some(snap), Some(&two), &mut old);
         assert_eq!(fresh.me.map(|u| u.id), Some(Id(2)), "account 2's own cache, nothing of account 1");
     }
 }

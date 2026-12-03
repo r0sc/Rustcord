@@ -51,13 +51,19 @@ pub(super) fn switcher(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, item_r: 
             let x = Rect::from_center_size(pos2(r.right() - 18.0, r.center().y), Vec2::splat(24.0));
             if current {
                 icons::paint(ui.painter(), Icon::Check, Rect::from_center_size(x.center(), Vec2::splat(16.0)), text, fill);
-            } else if ui.rect_contains_pointer(r) {
-                // Registered after the row, so it takes its own click.
+            } else {
+                // Registered after the row (so it takes its own click) and always, so Tab reaches it; it shows
+                // while the pointer is on the row or the row or the button has the focus.
                 let xr = ui.interact(x, ui.make_persistent_id(("rc_account_flyout_remove", account.id)), Sense::click());
-                if xr.hovered() {
-                    ui.painter().circle_filled(x.center(), 12.0, fill.blend(pal.tk.hover));
+                if xr.has_focus() {
+                    crate::ui::messages::focus_ring(ui, pal, x, 12.0);
                 }
-                icons::paint(ui.painter(), Icon::Close, Rect::from_center_size(x.center(), Vec2::splat(16.0)), if xr.hovered() { text } else { pal.muted }, Color32::TRANSPARENT);
+                if ui.rect_contains_pointer(r) || resp.has_focus() || xr.has_focus() {
+                    if xr.hovered() {
+                        ui.painter().circle_filled(x.center(), 12.0, fill.blend(pal.tk.hover));
+                    }
+                    icons::paint(ui.painter(), Icon::Close, Rect::from_center_size(x.center(), Vec2::splat(16.0)), if xr.hovered() || xr.has_focus() { text } else { pal.muted }, Color32::TRANSPARENT);
+                }
                 xr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Remove {} from this device", account.name)));
                 if xr.on_hover_text("Remove from this device").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     pick = Some(Pick::Remove(Id(account.id)));
