@@ -2026,7 +2026,7 @@ fn message_block(
     // Right-click anywhere on the row (not in its own edit box) opens the message menu.
     if cx.view.editing != Some((lc.ch, msg.id))
         && ui.rect_contains_pointer(rect)
-        && let Some(pos) = ui.input(|i| i.pointer.secondary_clicked().then(|| i.pointer.interact_pos()).flatten())
+        && let Some(pos) = ui.input(|i| i.pointer.secondary_clicked().then(|| i.pointer.interact_pos()).flatten()).filter(|&p| !targets::on_person(ui.ctx(), p))
     {
         memo.menu = Some(MsgMenu { id: msg.id, anchor: Rect::from_pos(pos), from_button: false, new: true });
         memo.hit = targets::at(ui.ctx(), pos);
@@ -2184,6 +2184,7 @@ fn cozy_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg
             if r.clicked() && linked {
                 cx.view.open_profile(msg.author.id, lc.guild_id, r.rect.right_top() + vec2(8.0, 0.0));
             }
+            rows::person_menu(ui, cx, lc, &r, msg.author.id, !linked);
             ui.add_space(GUTTER - AVATAR);
         } else {
             // Time of a grouped message on hover, in the gutter on its first text line, ending
@@ -2249,6 +2250,7 @@ fn author_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, user: &User, memb
         if resp.clicked() && profile {
             cx.view.open_profile(user.id, lc.guild_id, r.right_top() + vec2(8.0, 0.0));
         }
+        rows::person_menu(ui, cx, lc, &resp, user.id, !profile);
         if let Some(pg) = &tag {
             super::cosmetics::tag_button(ui, cx, pg, pal.size, h, pal.text);
         }

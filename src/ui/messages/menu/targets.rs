@@ -9,6 +9,8 @@ use egui::Rect;
 pub(in crate::ui) enum Target {
     Link(String),
     Media(Box<MediaItem>),
+    /// A message author's name or avatar: the right-click opens the user menu, not the message menu.
+    User,
 }
 
 /// The targets noted in one pass.
@@ -47,6 +49,11 @@ pub(in crate::ui) fn at(ctx: &egui::Context, pos: egui::Pos2) -> Option<Target> 
     ctx.data(|d| d.get_temp::<Seen>(egui::Id::unique("rc_menu_targets"))).filter(|s| s.pass == pass).and_then(|s| s.list.into_iter().rev().find(|(r, _)| r.contains(pos)).map(|(_, t)| t))
 }
 
+/// Whether a right-click at `pos` landed on an author's name or avatar this pass.
+pub(in crate::ui) fn on_person(ctx: &egui::Context, pos: egui::Pos2) -> bool {
+    matches!(at(ctx, pos), Some(Target::User))
+}
+
 /// Whether the menu offers "Open link": web schemes only (other schemes in untrusted text could launch local programs).
 pub(super) fn openable(url: &str) -> bool {
     crate::ui::markdown::is_web_scheme(url)
@@ -68,6 +75,7 @@ pub(super) fn items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, target: &Ta
                 ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             }
         }
+        Target::User => {}
         Target::Media(item) => {
             let image = matches!(item.kind, Kind::Image { .. });
             // A media channel that hides downloads drops these, as the lightbox does.
@@ -110,6 +118,17 @@ mod tests {
             assert!(matches!(at(ctx, pos), Some(Target::Link(u)) if u == "https://b.example/"));
             assert!(at(ctx, egui::pos2(150.0, 150.0)).is_some_and(|t| matches!(t, Target::Link(u) if u == "https://a.example/")));
             assert!(at(ctx, egui::pos2(400.0, 400.0)).is_none());
+        });
+    }
+
+    #[test]
+    fn a_noted_name_or_avatar_is_a_person() {
+        let ctx = egui::Context::default();
+        let pos = egui::pos2(5.0, 5.0);
+        right_click(&ctx, pos, |ctx| {
+            assert!(!on_person(ctx, pos));
+            note(ctx, Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(20.0, 20.0)), || Some(Target::User));
+            assert!(on_person(ctx, pos) && !on_person(ctx, egui::pos2(50.0, 50.0)));
         });
     }
 

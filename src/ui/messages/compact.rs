@@ -45,6 +45,7 @@ pub(super) fn compact_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: 
         if r.clicked() && linked {
             cx.view.open_profile(msg.author.id, lc.guild_id, r.rect.right_top() + vec2(8.0, 0.0));
         }
+        rows::person_menu(ui, cx, lc, &r, msg.author.id, !linked);
         ui.add_space(6.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
@@ -71,5 +72,6 @@ fn avatar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, member:
     if r.clicked() && linked {
         cx.view.open_profile(msg.author.id, lc.guild_id, r.rect.right_top() + vec2(8.0, 0.0));
     }
+    rows::person_menu(ui, cx, lc, &r, msg.author.id, !linked);
     ui.add_space(6.0);
 }
