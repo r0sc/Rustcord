@@ -120,7 +120,7 @@ impl Tokens {
             raised,
             hover: at(c.text, k(0.06, 0.06, 0.12)),
             selected: at(c.text, mode.selected_alpha()),
-            rule: if hc { at(c.text_muted, 0.45) } else { at(c.text, k(0.10, 0.12, 0.0)) },
+            rule: if hc { at(c.text_muted, 0.8) } else { at(c.text, k(0.10, 0.12, 0.0)) },
             edge: mix(c.background, c.text_muted, if hc { 0.8 } else { 0.75 }),
             accent,
             on_accent: c.accent_text.to_color32(),
