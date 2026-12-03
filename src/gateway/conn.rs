@@ -330,7 +330,7 @@ pub(super) async fn run(
             End::Shutdown => return,
             End::AuthFailed => {
                 gw.sink.send(BackendEvent::Conn(ConnState::Offline));
-                gw.sink.send(BackendEvent::AuthFailed("The login token was rejected. Please log in again.".into()));
+                gw.sink.send(BackendEvent::AuthFailed { user: gw.token.user_id(), message: "The login token was rejected. Please log in again.".into() });
                 return;
             }
             End::Fatal(msg) => {

@@ -90,12 +90,15 @@ pub fn save_snapshot(snap: &Snapshot) -> Result<(), String> {
     }
 }
 
-/// Takes an account off this device: its snapshot, its saved token and its place in the list.
-pub fn forget(user: u64) {
+/// Takes an account off this device: its snapshot, its saved token and its place in the list. The token goes
+/// first: when the credential store refuses, the Err is returned and the account stays listed, with all it had,
+/// so the user can try again (the call device key stays for a later sign-in of the same account).
+pub fn forget(user: u64) -> Result<(), String> {
+    crate::auth::clear_account_token(user)?;
     let _ = std::fs::remove_file(snapshot_path(user));
     drafts::delete_of(user);
-    let _ = crate::auth::clear_account_token(user);
     accounts::update(|a| a.remove(user));
+    Ok(())
 }
 
 /// A rejected token of `user`: its snapshot and token entries go, but it stays in the list, marked signed
@@ -112,9 +115,11 @@ pub fn signed_out(user: u64) {
 /// goes too, and the drafts of a logout. The other accounts stay.
 pub fn clear_all(me: Option<u64>, listed: bool) {
     let paths = crate::config::paths();
+    // A rejected token of an account that is not in the list (an unremembered login) leaves nothing named behind.
     match me {
-        Some(user) if listed => signed_out(user),
-        Some(user) => forget(user),
+        Some(user) if listed && accounts::get().list.iter().any(|a| a.id == user) => signed_out(user),
+        // A failed delete is reported by the backend's logout; the entry stays for another try.
+        Some(user) => drop(forget(user)),
         None => {}
     }
     let _ = std::fs::remove_file(paths.snapshot_file());

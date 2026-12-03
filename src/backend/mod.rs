@@ -56,7 +56,16 @@ pub enum Command {
     CancelQrLogin,
     /// Disconnect, drop the token from memory and delete the signed-in account's keyring entries (`user`: who that
     /// is, when the UI knows; the session's own token names it otherwise).
-    Logout { user: Option<u64> },
+    /// `revoke`: also end the token at Discord (a click on Log out; a token Discord rejected is not sent back).
+    Logout { user: Option<u64>, revoke: bool },
+    /// Sign in as another saved account (one click): its token goes under `user-token`, `from`'s (the open account,
+    /// when its token is filed) under its own entry, the old session ends and the new one starts. Answered by
+    /// `Switched`; an error leaves the open session as it is.
+    Switch { from: Option<u64>, to: u64 },
+    /// File the open account's token under its own entry (Add account), before the login that takes `user-token`.
+    Remember { user: u64 },
+    /// Take an account off this device (token, cache, drafts, list entry). Answered by `Forgot`.
+    Forget { user: u64, name: String },
     FetchMessages { channel_id: Id, before: Option<Id>, limit: u8 },
     SendMessage { channel_id: Id, content: String, nonce: String, reply: Option<ReplyTo> },
     EditMessage { channel_id: Id, message_id: Id, content: String },
@@ -150,6 +159,7 @@ mod chat;
 mod community;
 mod social;
 mod spotify;
+pub mod switcher;
 
 pub use account::*;
 pub use chat::*;
@@ -212,8 +222,13 @@ pub enum BackendEvent {
     Conn(ConnState),
     /// Login validated; gateway is connecting.
     LoggedIn,
-    /// Token rejected (401 / gateway close 4004). The UI shows the login screen.
-    AuthFailed(String),
+    /// Token rejected (401 / gateway close 4004). The UI shows the login screen. `user`: whose session it was
+    /// (read from its token), so a late one of an earlier session is told from the open one's.
+    AuthFailed { user: Option<u64>, message: String },
+    /// `Switch` finished (the other account's session is starting) or failed.
+    Switched(Result<switcher::Switched, String>),
+    /// `Forget` finished.
+    Forgot { name: String, result: Result<(), String> },
     /// Progress of an email/password or QR login (login screen only).
     LoginStep(LoginStep),
     Gateway(GatewayEvent),
@@ -480,6 +495,7 @@ impl Session {
     ) {
         let sink = sink.clone();
         let auth_reported = self.auth_reported.clone();
+        let user = self.token.user_id();
         let (api, slot, gate) = (self.api.clone(), self.mfa.clone(), self.gate.take());
         let call = crate::api::with_captcha(self.captchas.asker(&sink), call);
         self.tasks.spawn(async move {
@@ -507,7 +523,7 @@ impl Session {
                 (Ok(v), _) => Ok(v),
                 (Err(ApiError::Unauthorized), _) => {
                     if !auth_reported.swap(true, Ordering::Relaxed) {
-                        sink.send(BackendEvent::AuthFailed(ApiError::Unauthorized.to_string()));
+                        sink.send(BackendEvent::AuthFailed { user, message: ApiError::Unauthorized.to_string() });
                     }
                     return;
                 }
@@ -1067,7 +1083,16 @@ async fn run(
                     t.abort();
                 }
             }
-            Command::Logout { user } => {
+            Command::Switch { from, to } => {
+                if switcher::switch(&mut session, from, to, &props, &sink, &voice).await {
+                    refresh_detectable(&mut session, &sink, &activity, &mut detectable_fetched);
+                }
+            }
+            Command::Remember { user } => {
+                let _ = tokio::task::spawn_blocking(move || crate::auth::remember_active(user)).await;
+            }
+            Command::Forget { user, name } => switcher::forget(user, name, &sink).await,
+            Command::Logout { user, revoke } => {
                 if let Some(t) = qr.take() {
                     t.abort();
                 }
@@ -1077,14 +1102,17 @@ async fn run(
                 // Like the image cache: the app icons of this account's friends' activities go.
                 activity.save_apps(Vec::new());
                 let mut session_token = None;
-                if let Some(old) = session.take() {
+                // A stale logout (of an account that is not the open session's) never ends the open one.
+                if let Some(old) = session.take_if(|s| !switcher::is_foreign(user, &s.token)) {
                     session_token = Some(old.token.clone());
                     // Gateway first (a 4004 after the token dies would show as AuthFailed on the new
                     // login screen), bounded so no event of the old connection arrives after Offline.
                     // Then end the token at Discord; errors ignored, a logout always completes locally.
                     let api = old.api.clone();
                     let _ = tokio::time::timeout(std::time::Duration::from_secs(3), old.shutdown()).await;
-                    let _ = tokio::time::timeout(std::time::Duration::from_secs(3), api.logout()).await;
+                    if revoke {
+                        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), api.logout()).await;
+                    }
                 }
                 // Awaited so a following Login cannot race with the delete.
                 if let Ok(Err(e)) = tokio::task::spawn_blocking(move || crate::auth::sign_out(user, session_token.as_ref())).await {
@@ -1291,7 +1319,7 @@ mod tests {
             );
         }
         // Anything else is left alone.
-        let mut logout = Command::Logout { user: None };
+        let mut logout = Command::Logout { user: None, revoke: true };
         set_answer(&mut logout, answer());
         assert!(matches!(logout, Command::Logout { .. }));
     }

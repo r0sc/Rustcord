@@ -157,14 +157,13 @@ fn remember_in(store: &dyn Store, user: u64) -> bool {
 /// Makes `to` the signed-in account: the current one (`from`) keeps its token under its own entry
 /// (a rotated token included), `to`'s goes under `user-token`. Entries are only swapped here, on the
 /// user's click. Err: no token of `to` is saved, or the store refused.
-fn activate_in(store: &dyn Store, from: Option<u64>, to: u64) -> Result<Token, String> {
-    if let Some(from) = from.filter(|f| *f != to) {
-        remember_in(store, from);
-    }
+/// The flag says whether `from`'s token was filed under its own entry (false for an unremembered login).
+fn activate_in(store: &dyn Store, from: Option<u64>, to: u64) -> Result<(Token, bool), String> {
+    let filed = from.filter(|f| *f != to).is_some_and(|from| remember_in(store, from));
     let token = store.get(&account_name(to)).and_then(|t| Token::parse(&t)).filter(|t| t.user_id().is_none_or(|id| id == to));
     let token = token.ok_or("This account is not signed in on this device any more.")?;
     store.set(ACCOUNT, token.expose())?;
-    Ok(token)
+    Ok((token, filed))
 }
 
 /// See `remember_in`. Blocking.
@@ -173,7 +172,7 @@ pub fn remember_active(user: u64) -> bool {
 }
 
 /// See `activate_in`. Blocking.
-pub fn activate(from: Option<u64>, to: u64) -> Result<Token, String> {
+pub fn activate(from: Option<u64>, to: u64) -> Result<(Token, bool), String> {
     if crate::config::offline_mode() {
         return Err("Offline mode never signs in.".into());
     }
@@ -373,12 +372,13 @@ mod tests {
         // Account 11's token rotated while it was signed in.
         let rotated = format!("{}x", token_of(11));
         store.set(ACCOUNT, &rotated).unwrap();
-        let got = activate_in(&store, Some(11), 22).unwrap();
+        let (got, filed) = activate_in(&store, Some(11), 22).unwrap();
+        assert!(filed);
         assert_eq!(got.expose(), b);
         assert_eq!(store.get(ACCOUNT).unwrap(), b);
         assert_eq!(store.get(&account_name(11)).unwrap(), rotated);
         // And back.
-        assert_eq!(activate_in(&store, Some(22), 11).unwrap().expose(), rotated);
+        assert_eq!(activate_in(&store, Some(22), 11).unwrap().0.expose(), rotated);
         assert_eq!(store.get(ACCOUNT).unwrap(), rotated);
     }
 
@@ -445,7 +445,7 @@ mod tests {
         store.set(ACCOUNT, &token_of(33)).unwrap();
         store.set(&account_name(22), &token_of(22)).unwrap();
         // `from` is None when the open account is not in the list (`filed_from`).
-        assert_eq!(activate_in(&store, None, 22).unwrap().expose(), token_of(22));
+        assert_eq!(activate_in(&store, None, 22).unwrap().0.expose(), token_of(22));
         assert_eq!(keys(&store), ["account-token-22", "user-token"]);
     }
 

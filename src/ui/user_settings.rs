@@ -895,7 +895,7 @@ fn guild_notifications(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
 }
 
 pub(in crate::ui) fn logout(cx: &mut UiCx<'_>) {
-    super::login::accounts::end_session(cx.state, cx.images, cx.view, cx.cmd, None);
+    super::login::accounts::end_session(cx.state, cx.images, cx.view, cx.cmd, None, None);
 }
 
 // ---------------------------------------------------------------------------

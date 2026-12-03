@@ -533,6 +533,7 @@ impl RustcordApp {
         };
         while let Ok(ev) = self.backend.events.try_recv() {
             self.event_pass = true;
+            if login::accounts::drops(&ev, &self.state, &self.view) { continue; } // not for the state on screen
             match ev {
                 BackendEvent::Conn(c) => {
                     if c != self.state.conn {
@@ -540,14 +541,12 @@ impl RustcordApp {
                     }
                     self.state.conn = c;
                 }
-                BackendEvent::LoggedIn => {
-                    login::accounts::new_login_landed(&mut self.state, &mut self.images, &mut self.view);
-                    login::on_logged_in(ctx, &mut self.view, &self.backend.cmd);
-                    self.view.screen = Screen::Main;
-                }
+                BackendEvent::LoggedIn => login::accounts::logged_in(ctx, &mut self.state, &mut self.images, &mut self.view, &self.backend.cmd),
                 BackendEvent::LoginStep(step) => login::on_step(&mut self.view, step),
                 // Drops the session and the rejected account's own entries (login/accounts.rs).
-                BackendEvent::AuthFailed(msg) => login::accounts::end_session(&mut self.state, &mut self.images, &mut self.view, &self.backend.cmd, Some(msg)),
+                BackendEvent::AuthFailed { user, message } => login::accounts::end_session(&mut self.state, &mut self.images, &mut self.view, &self.backend.cmd, user, Some(message)),
+                BackendEvent::Switched(result) => login::accounts::on_switched(&mut self.state, &mut self.images, &mut self.view, result),
+                BackendEvent::Forgot { name, result } => login::accounts::on_forgot(&mut self.view, &name, result),
                 BackendEvent::Gateway(ev) => {
                     if let GatewayEvent::Ready(r) = &ev {
                         // Who is signed in goes to the account list here, not in AppState (no I/O there).

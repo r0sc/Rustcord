@@ -160,7 +160,8 @@ fn remember(user: &User) {
     std::thread::spawn(move || {
         if crate::auth::remember_active(account.id) {
             update(|a| a.note(account));
-        } else {
+        } else if !get().list.iter().any(|a| a.id == account.id && !a.signed_out) {
+            // Not when a switch filed this token meanwhile: the active mark is then the other account's rightly.
             update(|a| a.not_remembered(account.id));
         }
     });
