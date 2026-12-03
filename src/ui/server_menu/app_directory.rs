@@ -231,7 +231,7 @@ pub(super) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
         }
         Some(Act::Add(url)) => {
             // An oauth2 link opens the authorize screen with this server picked; any other install page is the app's own site.
-            let link = if parse_link(&url).is_some() { format!("{url}&guild_id={guild_id}") } else { url.clone() };
+            let link = with_guild(&url, guild_id);
             if !crate::ui::app_authorize::open_link(ctx, &link) {
                 ctx.open_url(egui::OpenUrl::new_tab(url));
             }
@@ -473,6 +473,18 @@ fn tag_chip(ui: &mut egui::Ui, pal: &Pal, text: &str) {
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, pal.text);
 }
 
+/// An oauth2 install link with this server picked (a real query pair: a custom link may have no
+/// query yet, or a #fragment); any other install page as it is.
+fn with_guild(url: &str, guild_id: Id) -> String {
+    match reqwest::Url::parse(url) {
+        Ok(mut u) if parse_link(url).is_some() => {
+            u.query_pairs_mut().append_pair("guild_id", &guild_id.to_string());
+            u.to_string()
+        }
+        _ => url.to_owned(),
+    }
+}
+
 fn clip(text: &str, max: usize) -> String {
     let text = text.trim();
     if text.chars().count() <= max {
@@ -704,6 +716,15 @@ mod tests {
         assert_eq!(link_id("https://discord.com/application-directory/"), None);
         assert_eq!(link_id("https://discord.com/application-directory/abc"), None);
         assert_eq!(link_id("https://example.com/application-directory/12"), None);
+    }
+
+    #[test]
+    fn add_app_picks_this_server_as_a_query_pair() {
+        let g = Id(42);
+        let picked = |u: &str| parse_link(&with_guild(u, g)).and_then(|l| l.guild_id);
+        assert_eq!(picked("https://discord.com/oauth2/authorize?client_id=7&scope=bot"), Some(g));
+        assert_eq!(picked("https://discord.com/oauth2/authorize?client_id=7&scope=bot#top"), Some(g), "before the fragment");
+        assert_eq!(with_guild("https://example.com/install#x", g), "https://example.com/install#x", "not an oauth2 link");
     }
 
     #[test]
