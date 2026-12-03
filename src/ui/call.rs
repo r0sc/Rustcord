@@ -32,7 +32,7 @@ use tile::{arrives, tile};
 pub(in crate::ui) mod stage_page;
 pub(in crate::ui) mod soundboard;
 pub(in crate::ui) use demo::{demo, demo_wants};
-pub(in crate::ui) use popout::main_view;
+pub(in crate::ui) use popout::{dm_button, dm_card, main_view};
 use demo::demo_speak;
 
 use super::dm_call::PULSE_S;
@@ -170,6 +170,11 @@ impl CallUi {
 
 fn video(cmd: VideoCommand) -> Command {
     Command::Video(cmd)
+}
+
+/// Whether the call is in its own window.
+pub(in crate::ui) fn popped_out(view: &ViewState) -> bool {
+    view.call_ui.popout.on
 }
 
 /// The pop-out window while the call is popped out. It runs at the start of the root pass, before any

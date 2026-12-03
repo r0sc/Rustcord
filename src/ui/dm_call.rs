@@ -110,7 +110,8 @@ pub(super) fn banner(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
         return;
     }
     // Half the chat, but the composer (placed first) keeps about two message rows above it.
-    let h = if mine { (ui.max_rect().height() * 0.5).min(ui.available_height() - 96.0).clamp(120.0, 480.0) } else { BANNER_H };
+    let popped = mine && call::popped_out(cx.view);
+    let h = if popped { 96.0 } else if mine { (ui.max_rect().height() * 0.5).min(ui.available_height() - 96.0).clamp(120.0, 480.0) } else { BANNER_H };
     // 12 px of page under the stage: the first date divider doesn't touch it.
     let frame = egui::Frame::new().fill(STAGE).outer_margin(egui::Margin { bottom: 12, ..egui::Margin::ZERO });
     egui::Panel::top("rc_dm_call")
@@ -127,7 +128,14 @@ pub(super) fn banner(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
                     call::activity::chip(ui, cx, ch, r.left() + 12.0, r.center().y, r.right() - 12.0);
                 });
             }
-            if mine { call::stage(ui, cx, ch) } else { waiting(ui, cx, ch) }
+            if popped {
+                call::dm_card(ui, cx);
+            } else if mine {
+                call::stage(ui, cx, ch);
+                call::dm_button(ui, cx);
+            } else {
+                waiting(ui, cx, ch);
+            }
         });
 }
 

@@ -33,6 +33,8 @@ pub(super) struct PopOut {
     last: Option<[f32; 4]>,
     /// A change not yet on disk.
     dirty: Option<Instant>,
+    /// The title the window has now.
+    title: String,
 }
 
 fn id() -> ViewportId {
@@ -76,8 +78,14 @@ pub(in crate::ui) fn window(ctx: &Context, cx: &mut UiCx<'_>) {
     let build = cx.view.call_ui.popout.builder.get_or_insert_with(|| builder(&title, &cx.settings.call_window, monitor)).clone();
     cx.view.call_ui.popout.inside = true;
     let mut close = false;
+    // A move to another voice channel renames the open window (the builder's title is only the first one).
+    let retitle = cx.view.call_ui.popout.title != title;
+    cx.view.call_ui.popout.title.clone_from(&title);
     ctx.show_viewport_immediate(id(), build, |ui, _| {
         let ctx = ui.ctx().clone();
+        if retitle {
+            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+        }
         close = ctx.input(|i| i.viewport().close_requested());
         egui::CentralPanel::default().frame(Frame::new().fill(STAGE)).show(ui, |ui| super::show(ui, cx, 0.0));
         let full = ctx.input(|i| i.viewport().fullscreen).unwrap_or(false);
@@ -174,6 +182,30 @@ pub(in crate::ui) fn main_view(ui: &mut egui::Ui, cx: &mut UiCx<'_>, chat_w: f32
     });
     if back {
         end(cx);
+    }
+}
+
+/// A DM's call area while it is popped out: the same card as the page's, one row high.
+pub(in crate::ui) fn dm_card(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    let pal = messages::Pal::new(cx.theme);
+    let mut back = false;
+    ui.vertical_centered(|ui| {
+        ui.add_space((ui.available_height() / 2.0 - 30.0).max(8.0));
+        ui.label(egui::RichText::new("Your call is in its own window").font(bold(pal.size + 1.0)).color(pal.text));
+        ui.add_space(6.0);
+        back = messages::small_button(ui, &pal, "Pop in", pal.text).on_hover_text("Bring the call back into this window").clicked();
+    });
+    if back {
+        end(cx);
+    }
+}
+
+/// Pop out in the corner of a DM's call area (the header of a server call has its own).
+pub(in crate::ui) fn dm_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    let r = ui.max_rect();
+    let at = Rect::from_center_size(pos2(r.right() - 28.0, r.top() + 24.0), vec2(32.0, 32.0));
+    if stage_button(ui, at, "dm_call_popout", Icon::External, "Pop out", false).clicked() {
+        cx.view.call_ui.popout.on = true;
     }
 }
 
