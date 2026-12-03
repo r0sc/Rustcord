@@ -311,6 +311,8 @@ pub struct Settings {
     pub call_message_previews: bool,
     /// Call view > Pop out: where the call's own window was and whether it stays on top (this device).
     pub call_window: CallWindow,
+    /// Voice channels > Hide names: the voice channels whose people show as one row of avatars with a count (this device).
+    pub voice_names_hidden: Vec<crate::model::Id>,
     /// My Account > Call encryption: a long-term key for call verification codes (crate::voice::dave); its private half is only in the OS credential store. Off by default.
     pub call_device_key: bool,
     /// Appearance > Dark sidebar: the built-in light theme keeps the server bar, channel list and user panel dark (a theme file has its own `[dark_sidebar]`).
@@ -639,6 +641,7 @@ impl Default for Settings {
             verified_codes: Vec::new(),
             call_message_previews: true,
             call_window: CallWindow::default(),
+            voice_names_hidden: Vec::new(),
             call_device_key: false,
             dark_sidebar: false,
             follow_os_contrast: true,

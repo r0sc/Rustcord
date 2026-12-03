@@ -2,6 +2,7 @@ use super::*;
 
 mod banner;
 mod boost;
+mod names;
 pub(super) mod events;
 mod pills;
 pub(super) mod reorder;
@@ -680,6 +681,7 @@ fn channel_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, guild_id: Option<I
             cx.view.settings_open = false;
             cx.view.call_ui.chat |= connected;
         }
+        names::menu_entry(ui, cx, id, text);
     }
     super::super::tabs::menu_items(ui, cx, id);
     server_menu::channel_menu_items(ui, cx, id);
@@ -746,8 +748,12 @@ fn voice_users(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, channel_id: I
         })
         .collect();
     people.sort_by_cached_key(|p| (p.name.to_lowercase(), p.id));
-    for p in &people {
-        voice_user_row(ui, cx, (guild_id, channel_id), p, plate);
+    if names::hidden(cx, channel_id) {
+        names::folded(ui, cx, (guild_id, channel_id), &people, plate);
+    } else {
+        for p in &people {
+            voice_user_row(ui, cx, (guild_id, channel_id), p, plate);
+        }
     }
     if listening > 0 {
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::theme::row_h(VOICE_ROW_H)), Sense::hover());
