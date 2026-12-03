@@ -97,7 +97,9 @@ fn button_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
         4 => Btn::Danger,
         _ => Btn::Secondary,
     };
-    let outward = link || premium;
+    // An add-app link opens the authorize screen here (app_authorize.rs): it never leaves Rustcord, so no arrow.
+    let add_app = link && c.url.as_deref().is_some_and(|u| crate::api::apps::parse_link(u).is_some());
+    let outward = (link && !add_app) || premium;
     // A link leaves the app: room for the arrow icon at the right, in the same fill as the others.
     let shown = if outward { format!("{label}\u{2003}\u{2003}") } else { label };
     let resp = button(ui, &pal, kind, &shown, enabled);
@@ -112,6 +114,7 @@ fn button_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
         Image::from_texture(tex).paint_at(ui, at);
     }
     let resp = match (link, premium, waiting.is_some()) {
+        (true, _, _) if add_app => resp.on_hover_text(add_app_tip(msg.author.display_name())),
         (true, _, _) => resp.on_hover_text(c.url.clone().unwrap_or_default()),
         (_, true, _) => resp.on_hover_text("Opens this app's page on Discord"),
         (_, _, true) => resp.on_hover_text(format!("Waiting for {}", msg.author.display_name())),
@@ -126,6 +129,9 @@ fn button_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
     }
     if link {
         if let Some(url) = c.url.as_deref().filter(|u| web_url(u)) {
+            if add_app && super::super::app_authorize::open_link(ui.ctx(), url) {
+                return;
+            }
             if guard::trusted(&cx.settings.trusted_domains, url) {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             } else {
@@ -137,6 +143,11 @@ fn button_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
     } else {
         send(cx, lc, msg, c, None);
     }
+}
+
+/// The tooltip of an add-app link button: the app, not the address.
+fn add_app_tip(app: &str) -> String {
+    format!("Add {app} to a server or your apps")
 }
 
 /// The click goes out once. `values` are a menu's choices.
@@ -348,7 +359,7 @@ pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
     with_emoji.emoji = Some(crate::model::Emoji { name: Some("🎉".into()), ..Default::default() });
     let rows = vec![
         row(vec![btn(1, "Approve", Some("approve"), None, false), btn(2, "Later", Some("later"), None, false), btn(3, "Ship it", Some("ship"), None, false), btn(4, "Reject", Some("reject"), None, false), with_emoji]),
-        row(vec![btn(5, "Open the docs", None, Some("https://doc.rust-lang.org/book/"), false), btn(1, "Already used", Some("used"), None, true), Component { label: None, ..btn(6, "", None, None, false) }]),
+        row(vec![btn(5, "Open the docs", None, Some("https://doc.rust-lang.org/book/"), false), btn(5, "Add to your server", None, Some("https://discord.com/oauth2/authorize?client_id=1565443437363200099&scope=bot%20applications.commands"), false), btn(1, "Already used", Some("used"), None, true), Component { label: None, ..btn(6, "", None, None, false) }]),
     ];
     let m = Message {
         id: Id(newest.0.0 + (1 << 22)),
@@ -377,6 +388,15 @@ pub(super) fn demo(cx: &mut UiCx<'_>, ch: Id, demo: impl Fn(&str) -> bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_add_app_link_names_the_app_and_other_links_keep_their_address() {
+        assert_eq!(add_app_tip("Tidy"), "Add Tidy to a server or your apps");
+        let add = |u: &str| crate::api::apps::parse_link(u).is_some();
+        assert!(add("https://discord.com/oauth2/authorize?client_id=123&scope=bot"));
+        assert!(!add("https://example.com/oauth2/authorize?client_id=123&scope=bot"));
+        assert!(!add("https://discord.com/channels/1/2"));
+    }
 
     #[test]
     fn only_web_pages_open() {
