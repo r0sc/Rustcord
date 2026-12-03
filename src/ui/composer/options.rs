@@ -342,8 +342,8 @@ fn list_field(ui: &mut egui::Ui, id: egui::Id, o: &CommandOption, e: &mut Entry)
 #[allow(clippy::too_many_arguments)]
 fn text_field(ctx: &egui::Context, ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, guild_id: Option<Id>, c: &ChosenCommand, entries: &mut [Entry], i: usize, o: &CommandOption, out: &mut Out) -> egui::Rect {
     let id = field_id(ch, i);
-    // Offline demo (`RUSTCORD_MSG_DEMO=slash-pick`): the first field keeps the focus for a few passes.
-    if i == 0 && ctx.cumulative_pass_nr() < 8 && std::env::var("RUSTCORD_MSG_DEMO").is_ok_and(|v| v.split(',').any(|x| x == "slash-pick")) {
+    // Offline demo (`RUSTCORD_MSG_DEMO=slash-pick`, only with RUSTCORD_OFFLINE): the first field keeps the focus for a few passes.
+    if i == 0 && ctx.cumulative_pass_nr() < 8 && super::super::messages::demo("slash-pick") {
         ctx.memory_mut(|m| m.request_focus(id));
     }
     let had_focus = ctx.memory(|m| m.has_focus(id));
