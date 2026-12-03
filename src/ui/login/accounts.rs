@@ -30,6 +30,12 @@ fn load_state(snapshot: Option<crate::cache::Snapshot>, previous: &mut AppState)
 /// in the login screen through the usual "token rejected" path.
 pub(in crate::ui) fn switch_to(cx: &mut UiCx<'_>, id: Id) {
     let Some(target) = accounts::get().list.into_iter().find(|a| a.id == id.0) else { return };
+    if cx.state.me.as_ref().is_some_and(|u| u.id == id) {
+        // The row of the account that is open: nothing to switch, the login screen of "Add account" goes.
+        cx.view.login_form = super::LoginForm::default();
+        cx.view.screen = Screen::Main;
+        return;
+    }
     let from = cx.state.me.as_ref().map(|u| u.id.0).filter(|f| *f != id.0);
     let offline = crate::config::offline_mode();
     let token = if offline {
@@ -65,28 +71,65 @@ pub(in crate::ui) fn switch_to(cx: &mut UiCx<'_>, id: Id) {
     }
 }
 
-/// "Add account": the login screen, with the others kept (one click; nothing is sent yet).
+/// "Add account": the login screen with a Back control (one click; nothing is sent). The signed-in account
+/// stays as it is: its state, its session and the screen behind are untouched, and Back returns to it.
+/// Only a successful new login leaves it (`new_login_landed`).
 pub(in crate::ui) fn add_account(cx: &mut UiCx<'_>) {
     if accounts::get().full() {
         cx.view.toast("You can be signed in to five accounts. Remove one first.", true);
         return;
     }
-    if let Some(me) = cx.state.me.as_ref().map(|u| u.id.0) {
-        // The current account's token and cache are filed under it before the next sign-in takes `user-token`.
-        let snap = cx.state.has_data.then(|| cx.state.to_snapshot());
+    // The current account's token is filed under its own entry before a new sign-in takes `user-token`
+    // (only a saved account: an unsaved one would leave an entry no list names).
+    if let Some(me) = cx.state.me.as_ref().map(|u| u.id.0).filter(|me| accounts::get().list.iter().any(|a| a.id == *me)) {
         std::thread::spawn(move || {
             crate::auth::remember_active(me);
-            if let Some(snap) = snap.filter(|_| !crate::config::offline_mode()) {
-                let _ = crate::cache::save_snapshot(&snap);
+        });
+    }
+    cx.view.login_form = super::LoginForm { adding: cx.state.me.is_some(), ..Default::default() };
+    cx.view.login_busy = false;
+    cx.view.login_error = None;
+    cx.view.screen = Screen::Login;
+}
+
+/// The login of "Add account" worked (`BackendEvent::LoggedIn`; the backend has closed the old session): the
+/// old account's cache and drafts are kept under its id, the memory and the view start over for the new one.
+/// Nothing else changes the state: the login card's own buffers are wiped by `on_logged_in` right after.
+pub(in crate::ui) fn new_login_landed(state: &mut AppState, images: &mut crate::ui::images::ImageCache, view: &mut ViewState) {
+    if !view.login_form.adding {
+        return;
+    }
+    if state.has_data && !crate::config::offline_mode() {
+        let snap = state.to_snapshot();
+        std::thread::spawn(move || {
+            if let Err(e) = crate::cache::save_snapshot(&snap) {
+                eprintln!("rustcord: cache save failed: {e}");
             }
         });
     }
-    cx.cmd.send(Command::LeaveVoice);
-    cx.state.reset();
-    cx.images.clear();
-    let drafts = crate::cache::drafts::switch(&cx.view.drafts, None);
-    *cx.view = ViewState { drafts, crash: cx.view.crash.take(), ..ViewState::default() };
-    cx.view.login_form.adding = true;
+    *state = load_state(None, state);
+    images.clear();
+    let drafts = crate::cache::drafts::switch(&view.drafts, None);
+    let (form, input) = (std::mem::take(&mut view.login_form), std::mem::take(&mut view.login_input));
+    *view = ViewState { drafts, crash: view.crash.take(), login_form: form, login_input: input, ..ViewState::default() };
+}
+
+/// Back, at the top of the login card of "Add account" (or "Sign in to <name>"): the account that is still
+/// signed in comes back as it was.
+pub(super) fn back_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    if !cx.view.login_form.adding {
+        return;
+    }
+    let muted = crate::ui::messages::Pal::new(cx.theme).muted;
+    let back = ui.add_enabled(!cx.view.login_busy, super::text_button(egui::RichText::new("Back").color(muted))).on_hover_cursor(egui::CursorIcon::PointingHand);
+    ui.add_space(8.0);
+    if back.clicked() {
+        super::cancel_qr(&mut cx.view.login_form, cx.cmd);
+        cx.view.login_form = super::LoginForm::default(); // drop wipes password and 2FA code
+        super::forget_all_history(ui.ctx());
+        cx.view.login_error = None;
+        cx.view.screen = Screen::Main;
+    }
 }
 
 /// Logout (`error` None) or a rejected token (`Some`): ends the session and shows the login screen. Only the

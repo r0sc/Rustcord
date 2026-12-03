@@ -860,12 +860,14 @@ async fn run(
         }
         match cmd {
             Command::Login { token, remember } => {
-                if let Some(old) = session.take() {
-                    old.shutdown();
-                }
                 let api = Arc::new(ApiClient::new(token.clone(), props.clone()));
                 match api.me().await {
                     Ok(_) => {
+                        // Only a token that works ends the session that is open (Add account keeps its account
+                        // usable until here); bounded, so no event of the old connection arrives after LoggedIn.
+                        if let Some(old) = session.take() {
+                            let _ = tokio::time::timeout(std::time::Duration::from_secs(3), old.shutdown()).await;
+                        }
                         // LoggedIn first: the UI shows an ActionFailed that arrives while the
                         // login card is busy as a login error, which would hide the toast below.
                         sink.send(BackendEvent::LoggedIn);
@@ -895,12 +897,13 @@ async fn run(
                             }
                         }
                     }
+                    // Not AuthFailed: that is a signed-in session's token being rejected (the UI then logs it out).
+                    // This token never signed in anything, and another account may be open behind the login card.
                     Err(ApiError::Unauthorized) => {
                         *lock(&notice) = None;
-                        sink.send(BackendEvent::AuthFailed("That token was rejected.".into()))
+                        sink.send(login_step(LoginStep::Failed("That token was rejected.".into())))
                     }
-                    // Not an auth problem (network, 5xx, rate limit): AuthFailed would make the
-                    // UI wipe the cache and keyring. The login card shows this inline instead.
+                    // Network, 5xx, rate limit: the login card shows this inline too.
                     Err(e) => {
                         *lock(&notice) = None;
                         sink.send(BackendEvent::ActionFailed(format!("Could not log in: {e}")))

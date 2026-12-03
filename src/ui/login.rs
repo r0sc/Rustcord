@@ -224,6 +224,7 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, compact: bool) {
         mfa_tab(ui, cx);
         return;
     }
+    accounts::back_button(ui, cx);
     let (title, subtitle) = if cx.view.login_form.adding { ("Add an account", "Your other accounts stay signed in.") } else { ("Sign in to Rustcord", "Use your Discord account.") };
     header(ui, cx.theme, compact, title, (!compact).then_some(subtitle));
     ui.add_space(gap);

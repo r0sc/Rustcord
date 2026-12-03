@@ -541,6 +541,7 @@ impl RustcordApp {
                     self.state.conn = c;
                 }
                 BackendEvent::LoggedIn => {
+                    login::accounts::new_login_landed(&mut self.state, &mut self.images, &mut self.view);
                     login::on_logged_in(ctx, &mut self.view, &self.backend.cmd);
                     self.view.screen = Screen::Main;
                 }
