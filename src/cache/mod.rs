@@ -93,6 +93,7 @@ pub fn save_snapshot(snap: &Snapshot) -> Result<(), String> {
 /// Takes an account off this device: its snapshot, its saved token and its place in the list.
 pub fn forget(user: u64) {
     let _ = std::fs::remove_file(snapshot_path(user));
+    drafts::delete_of(user);
     let _ = crate::auth::clear_account_token(user);
     accounts::update(|a| a.remove(user));
 }
@@ -108,5 +109,5 @@ pub fn clear_all(me: Option<u64>) {
     let _ = std::fs::remove_file(paths.snapshot_file());
     let _ = std::fs::remove_dir_all(paths.images_dir());
     let _ = std::fs::remove_file(paths.cache_dir.join(crate::quests::NOTIFIED_FILE));
-    drafts::delete();
+    drafts::delete(me);
 }

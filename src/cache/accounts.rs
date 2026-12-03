@@ -123,6 +123,8 @@ impl Accounts {
 /// is in the credential store (a login that was not remembered stays out of the list); the copy
 /// is made off the UI thread.
 pub fn on_ready(user: &User) {
+    // The drafts typed so far are this account's (a first login has no owner yet).
+    super::drafts::adopt(user.id.0);
     let account = saved_of(user);
     if crate::config::offline_mode() {
         update(|a| a.note(account));

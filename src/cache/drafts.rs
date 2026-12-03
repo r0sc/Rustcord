@@ -1,11 +1,15 @@
-//! Unsent composer drafts kept across a restart: `drafts.json` next to the snapshot, only for
+//! Unsent composer drafts kept across a restart, one file per account (`drafts-<user id>.json`
+//! next to the snapshot; `drafts.json` is the file from before several accounts), only for
 //! channels something was typed in (a sent or cleared draft is dropped from the file). It holds
 //! message text only, never the token, and nothing here is logged. Written at most once a
-//! second after a change and when the app exits; deleted with the rest of the cache on logout.
+//! second after a change and when the app exits; an account's file goes with its logout or when
+//! it is removed from this device. A switch saves the old account's drafts under its id and loads
+//! the other's (`switch`): no account's drafts are written over by another's.
 
 use crate::model::Id;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 pub const FILE: &str = "drafts.json";
@@ -21,8 +25,23 @@ struct File {
     drafts: HashMap<String, String>,
 }
 
-fn path() -> std::path::PathBuf {
-    crate::config::paths().cache_dir.join(FILE)
+/// Whose drafts `ViewState::drafts` holds (None: not known yet, the file from before several accounts).
+static OWNER: Mutex<Option<u64>> = Mutex::new(None);
+
+fn owner() -> Option<u64> {
+    *OWNER.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn set_owner(user: Option<u64>) {
+    *OWNER.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = user;
+}
+
+fn file_name(user: Option<u64>) -> String {
+    user.map_or_else(|| FILE.to_owned(), |id| format!("drafts-{id}.json"))
+}
+
+fn path_of(user: Option<u64>) -> std::path::PathBuf {
+    crate::config::paths().cache_dir.join(file_name(user))
 }
 
 /// The kept drafts as they are written: non-blank, cut to `MAX_CHARS`, at most `MAX_DRAFTS`.
@@ -44,26 +63,74 @@ fn encode(drafts: &HashMap<Id, String>) -> Vec<u8> {
     serde_json::to_vec(&file).unwrap_or_default()
 }
 
-/// The drafts of the last run (empty when there is no file or it is unreadable).
+fn load_of(user: Option<u64>) -> HashMap<Id, String> {
+    std::fs::read(path_of(user)).map(|b| decode(&b)).unwrap_or_default()
+}
+
+/// The file from before several accounts is the first account's: it becomes that account's own.
+fn migrate(user: u64) {
+    let own = path_of(Some(user));
+    if !own.exists() {
+        let _ = std::fs::rename(path_of(None), own);
+    }
+}
+
+/// The drafts of the account that was signed in at the last run (empty when there is no file or it
+/// is unreadable). Called once, at the start.
 pub fn load() -> HashMap<Id, String> {
-    std::fs::read(path()).map(|b| decode(&b)).unwrap_or_default()
+    let active = super::accounts::get().active;
+    if let Some(user) = active {
+        migrate(user);
+    }
+    set_owner(active);
+    load_of(active)
+}
+
+/// The first READY of a login: these drafts are this account's from now on (the saver then writes
+/// them to its own file).
+pub fn adopt(user: u64) {
+    if owner().is_none() {
+        migrate(user);
+        set_owner(Some(user));
+    }
+}
+
+/// Writes (or, when none are left, removes) one account's file.
+fn write_to(user: Option<u64>, drafts: &HashMap<Id, String>) -> Result<(), String> {
+    let now = clean(drafts);
+    if now.is_empty() {
+        return std::fs::remove_file(path_of(user)).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(|e| e.to_string());
+    }
+    crate::config::write_private(&path_of(user), &encode(&now))
+}
+
+/// A switch of account: the drafts on screen are saved under the account they belong to, and the
+/// other account's are loaded. Blocking (one small file each way), on the user's click.
+pub fn switch(old: &HashMap<Id, String>, to: Option<u64>) -> HashMap<Id, String> {
+    if let Err(e) = write_to(owner(), old) {
+        eprintln!("rustcord: could not save drafts: {e}");
+    }
+    set_owner(to);
+    load_of(to)
 }
 
 /// Keeps the file in step with `ViewState::drafts`.
 pub struct Saver {
-    /// What the file holds.
+    /// What the file holds, and whose file that is.
     saved: HashMap<Id, String>,
+    owner: Option<u64>,
     last_write: Instant,
 }
 
 impl Saver {
     pub fn new(loaded: &HashMap<Id, String>) -> Self {
-        Self { saved: clean(loaded), last_write: Instant::now() - EVERY }
+        Self { saved: clean(loaded), owner: owner(), last_write: Instant::now() - EVERY }
     }
 
     /// Call each pass on the main screen. Writes after a change (a later pass is asked for when
     /// the write has to wait, so a pause after the last keystroke still saves).
     pub fn tick(&mut self, ctx: &egui::Context, drafts: &HashMap<Id, String>) {
+        self.follow_owner();
         if self.is_current(drafts) {
             return;
         }
@@ -77,17 +144,26 @@ impl Saver {
 
     /// Writes now if something changed (the app exits).
     pub fn flush(&mut self, drafts: &HashMap<Id, String>) {
+        self.follow_owner();
         if self.is_current(drafts) {
             return;
         }
         let now = clean(drafts);
-        let result = if now.is_empty() { std::fs::remove_file(path()).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(|e| e.to_string()) } else { crate::config::write_private(&path(), &encode(&now)) };
-        if let Err(e) = result {
+        if let Err(e) = write_to(self.owner, &now) {
             eprintln!("rustcord: could not save drafts: {e}");
         }
         // A failed write waits for the next change: no write and wake every second on a full or read-only disk.
         self.saved = now;
         self.last_write = Instant::now();
+    }
+
+    /// After a switch (or the first READY of a login) the file is another one: what it holds is `saved`.
+    fn follow_owner(&mut self) {
+        let now = owner();
+        if now != self.owner {
+            self.owner = now;
+            self.saved = load_of(now);
+        }
     }
 
     /// The file already holds these drafts (no allocation in the usual case: it runs every pass).
@@ -106,9 +182,16 @@ impl Saver {
     }
 }
 
-/// Logout: the file goes with the rest of the cache.
-pub fn delete() {
-    let _ = std::fs::remove_file(path());
+/// Removing an account from this device: its file goes.
+pub fn delete_of(user: u64) {
+    let _ = std::fs::remove_file(path_of(Some(user)));
+}
+
+/// Logout, or removing an account from this device: its file goes (and the one from before several
+/// accounts, which is no one's any more once someone logs out).
+pub fn delete(user: Option<u64>) {
+    let _ = std::fs::remove_file(path_of(user));
+    let _ = std::fs::remove_file(path_of(None));
 }
 
 #[cfg(test)]
@@ -126,6 +209,13 @@ mod tests {
         assert_eq!(kept, map(&[(1, "hello"), (4, "multi\nline \u{1F980}")]));
         assert_eq!(decode(&encode(&kept)), kept);
         assert!(decode(b"not json").is_empty() && decode(b"{\"drafts\":{\"x\":\"a\",\"5\":\"b\"}}") == map(&[(5, "b")]));
+    }
+
+    #[test]
+    fn every_account_has_its_own_file() {
+        assert_eq!(file_name(Some(42)), "drafts-42.json");
+        assert_eq!(file_name(None), FILE);
+        assert_ne!(file_name(Some(1)), file_name(Some(2)));
     }
 
     #[test]

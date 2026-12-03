@@ -56,8 +56,10 @@ pub(in crate::ui) fn switch_to(cx: &mut UiCx<'_>, id: Id) {
     accounts::update(|a| a.active = Some(id.0));
     *cx.state = load_state(crate::cache::load_snapshot_of(Some(id.0)), cx.state);
     cx.images.clear();
-    // A fresh view: no drafts, popouts or open pages of the other account.
-    *cx.view = ViewState { screen: Screen::Main, ..ViewState::default() };
+    // A fresh view: no popouts or open pages of the other account. Its drafts are saved under its id and the
+    // new account's loaded; the crash card is the app's, not an account's.
+    let drafts = crate::cache::drafts::switch(&cx.view.drafts, Some(id.0));
+    *cx.view = ViewState { screen: Screen::Main, drafts, crash: cx.view.crash.take(), ..ViewState::default() };
     if let Some(token) = token {
         cx.cmd.send(Command::Resume { token });
     }
@@ -82,7 +84,8 @@ pub(in crate::ui) fn add_account(cx: &mut UiCx<'_>) {
     cx.cmd.send(Command::LeaveVoice);
     cx.state.reset();
     cx.images.clear();
-    *cx.view = ViewState::default();
+    let drafts = crate::cache::drafts::switch(&cx.view.drafts, None);
+    *cx.view = ViewState { drafts, crash: cx.view.crash.take(), ..ViewState::default() };
     cx.view.login_form.adding = true;
 }
 
@@ -95,7 +98,7 @@ pub(in crate::ui) fn end_session(state: &mut AppState, images: &mut crate::ui::i
     state.reset();
     images.clear();
     // Fresh view state: login screen, no drafts or other leftovers of this account.
-    *view = ViewState { login_error: error, ..ViewState::default() };
+    *view = ViewState { login_error: error, crash: view.crash.take(), ..ViewState::default() };
     std::thread::spawn(move || crate::cache::clear_all(me));
 }
 
