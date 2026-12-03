@@ -476,13 +476,7 @@ impl MfEncoder {
     fn open(act: &IMFActivate, name: String, w: u32, h: u32, limits: SendLimits) -> Result<MfEncoder, String> {
         let fps = limits.fps.clamp(1, 60);
         let mut m = Mft::open(act, name)?;
-        let out = media_type(MFVideoFormat_H264, (w, h), fps)?;
-        // SAFETY: plain COM calls on the transform and types made here.
-        unsafe {
-            out.SetUINT32(&MF_MT_AVG_BITRATE, limits.max_bitrate).map_err(err("bitrate"))?;
-            out.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Base.0 as u32).map_err(err("profile"))?;
-            m.t.SetOutputType(0, &out, 0).map_err(err("The encoder refused the output type"))?;
-        }
+        // The encoder's settings go in before the types: some encoders read rate control only then.
         let api = m.t.cast::<ICodecAPI>().ok();
         if let Some(api) = &api {
             let set = |key: &GUID, v: VARIANT| {
@@ -494,6 +488,13 @@ impl MfEncoder {
             set(&CODECAPI_AVEncMPVGOPSize, VARIANT::from(fps * super::KEYFRAME_SECS));
             set(&CODECAPI_AVEncMPVDefaultBPictureCount, VARIANT::from(0u32));
             set(&CODECAPI_AVLowLatencyMode, VARIANT::from(true));
+        }
+        let out = media_type(MFVideoFormat_H264, (w, h), fps)?;
+        // SAFETY: plain COM calls on the transform and types made here.
+        unsafe {
+            out.SetUINT32(&MF_MT_AVG_BITRATE, limits.max_bitrate).map_err(err("bitrate"))?;
+            out.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Base.0 as u32).map_err(err("profile"))?;
+            m.t.SetOutputType(0, &out, 0).map_err(err("The encoder refused the output type"))?;
         }
         let input = media_type(MFVideoFormat_NV12, (w, h), fps)?;
         // SAFETY: plain COM call.
