@@ -1193,7 +1193,7 @@ pub(super) use channels::events::create as create_event;
 pub(super) use channels::{folding, listed_channels, open_channel, reveal, row_fills};
 pub(super) use dms::{dm_avatar_at, listed_dms, name_and_status};
 pub(super) use dark::menu as dark_menu;
-pub(super) use panel::{demo_status, my_presence, toggle_voice, user_panel_height};
+pub(super) use panel::{demo_status, my_presence, toggle_voice, user_panel_height, user_panel_reserve};
 use channels::{Plate, row_chrome, row_text_color};
 use dms::dm_list;
 use island::call_island;

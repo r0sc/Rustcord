@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 mod apply;
 pub(crate) mod fonts;
+pub(crate) mod glass;
 mod gradient;
 mod os;
 mod tokens;
@@ -49,6 +50,64 @@ pub fn density() -> crate::config::Density {
     match DENSITY.load(std::sync::atomic::Ordering::Relaxed) { 0 => D::Compact, 2 => D::Spacious, _ => D::Default }
 }
 
+/// Appearance > Design: 0 = Discord (also while not chosen), 1 = Rustcord. Read by every renderer that differs.
+static DESIGN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Appearance > Glass (f32 bits, 0..1), Reduce transparency and Backdrop, the Rustcord design's other options.
+static GLASS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f00_0000); // 0.5
+static REDUCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static BACKDROP: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_design(d: Option<crate::config::Design>) {
+    DESIGN.store(u8::from(d == Some(crate::config::Design::Rustcord)), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The Rustcord design (aurora, glass panes) is on; false for the Discord design and until one is chosen.
+pub fn is_rustcord() -> bool {
+    DESIGN.load(std::sync::atomic::Ordering::Relaxed) == 1
+}
+
+pub fn set_glass(v: f32) {
+    let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.5 };
+    GLASS.store(v.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn glass() -> f32 {
+    f32::from_bits(GLASS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+pub fn set_reduce_transparency(on: bool) {
+    REDUCE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn reduce_transparency() -> bool {
+    REDUCE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_backdrop(b: crate::config::Backdrop) {
+    use crate::config::Backdrop as B;
+    BACKDROP.store(match b { B::Aurora => 0, B::Nightshade => 1, B::Lagoon => 2, B::Dusk => 3 }, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn backdrop() -> crate::config::Backdrop {
+    use crate::config::Backdrop as B;
+    match BACKDROP.load(std::sync::atomic::Ordering::Relaxed) { 1 => B::Nightshade, 2 => B::Lagoon, 3 => B::Dusk, _ => B::Aurora }
+}
+
+/// The theme the settings ask for: the Rustcord design wears its own glass theme (built from the backdrop and
+/// glass settings), the Discord design the picked one.
+pub fn wear(s: &crate::config::Settings) -> Theme {
+    match s.design {
+        Some(crate::config::Design::Rustcord) => Theme::rustcord(s.backdrop, s.glass, s.reduce_transparency),
+        _ => Theme::find(&s.theme),
+    }
+}
+
+/// Place names (servers, channels, locations, page titles): the Rustcord design's wide face; registered in both
+/// designs, where it draws like semibold.
+pub fn place_family() -> egui::FontFamily {
+    egui::FontFamily::Name("rc-place".into())
+}
+
 /// A list row's height at the chosen density (`base` = the Default height).
 pub fn row_h(base: f32) -> f32 {
     density().row(base)
@@ -61,7 +120,11 @@ pub fn group_gap(setting: f32) -> f32 {
 
 /// `c` moved towards its own grey by the saturation setting.
 fn desaturate(c: [u8; 4]) -> [u8; 4] {
-    let s = f32::from_bits(SATURATION.load(std::sync::atomic::Ordering::Relaxed));
+    desaturate_by(c, f32::from_bits(SATURATION.load(std::sync::atomic::Ordering::Relaxed)))
+}
+
+/// `c` moved towards its own grey by `s` (1 = unchanged, 0 = grey).
+fn desaturate_by(c: [u8; 4], s: f32) -> [u8; 4] {
     if s >= 1.0 {
         return c;
     }
@@ -597,8 +660,10 @@ pub fn bold_family() -> egui::FontFamily {
 /// the font paths change (font loading is the expensive part).
 #[derive(Default)]
 pub struct ThemeApplier {
-    /// `(ui_font, mono_font, gg sans generation)` of the font set currently installed in egui.
-    fonts_key: Option<(String, String, u32)>,
+    /// `(ui_font, mono_font, gg sans generation, Rustcord design)` of the font set currently installed in egui.
+    fonts_key: Option<(String, String, u32, bool)>,
+    /// The aurora texture, grain and pane colours (glass.rs).
+    glass: glass::Cache,
     /// Gradient of the applied theme, and its window mesh for one window rect (gradient.rs).
     gradient: Option<ThemeGradient>,
     gradient_mesh: Option<(egui::Rect, std::sync::Arc<egui::Mesh>)>,

@@ -56,6 +56,8 @@ pub struct Tokens {
     /// Purple as text, glyph, ring or bar: readable (4.5:1) on a chip inside a mention row and on
     /// the floats, hue kept.
     pub accent_ink: Color32,
+    /// Mentions of me: the bar, the arrival light, my @-chip text. Ember in the Rustcord design, else `accent_ink`.
+    pub mention_ink: Color32,
     /// Keyboard focus ring (`accent_ink`).
     pub focus: Color32,
     /// The lit top edge of raised layers (dark themes only).
@@ -92,8 +94,16 @@ pub struct Tokens {
 /// Amber (`attention`) of the dark and light modes, for gradient themes' mention tint.
 pub(super) const ATTENTION: (Rgba, Rgba) = (Rgba::rgb(0xeb, 0xc1, 0x66), Rgba::rgb(0xa8, 0x6b, 0x00));
 
+/// Ember, the Rustcord design's colour for what is about you.
+const EMBER: Rgba = Rgba::rgb(0xff, 0x9a, 0x5c);
+
 impl Tokens {
     pub fn new(c: &ThemeColors) -> Self {
+        Self::with_design(c, super::is_rustcord())
+    }
+
+    /// The tokens of `c` as the Rustcord design (`rustcord`) or the Discord design wears them.
+    pub fn with_design(c: &ThemeColors, rustcord: bool) -> Self {
         let mode = Mode::of(c);
         let k = |d: f32, l: f32, h: f32| match mode {
             Mode::Dark => d,
@@ -115,6 +125,7 @@ impl Tokens {
         let chip = |under: Color32| under.blend(accent.gamma_multiply(chip_a));
         let row = c.background.to_color32().blend(c.mention_highlight.to_color32()); // opaque for gradient themes too
         let accent_ink = readable_on(readable_on(accent, chip(row)), raised);
+        let mention_ink = if rustcord { readable_on(readable_on(EMBER.to_color32(), chip(row)), raised) } else { accent_ink };
         Self {
             mode,
             raised,
@@ -125,6 +136,7 @@ impl Tokens {
             accent,
             on_accent: c.accent_text.to_color32(),
             accent_ink,
+            mention_ink,
             focus: accent_ink,
             sheen: if mode == Mode::Dark { Color32::from_white_alpha(15) } else { Color32::TRANSPARENT },
             positive: pick(0x50c76a, 0x1d8b3d, 0x4fe07a),
@@ -217,6 +229,12 @@ mod tests {
             assert!(ratio(tk.accent_ink, row.blend(tk.chip)) >= 4.5, "{} accent_ink on a chip in a mention row", t.name);
             assert!(ratio(tk.accent_ink, tk.raised) >= 4.5, "{} accent_ink on floats", t.name);
         }
+        // Mentions: the accent's ink in the Discord design, a readable Ember in the Rustcord design.
+        let night = Theme::nightshade().colors;
+        assert_eq!(Tokens::with_design(&night, false).mention_ink, Tokens::with_design(&night, false).accent_ink);
+        let rc = Theme::rustcord(crate::config::Backdrop::Aurora, 0.5, false).colors;
+        let ember = Tokens::with_design(&rc, true);
+        assert!(ember.mention_ink.r() > ember.mention_ink.b() && ratio(ember.mention_ink, ember.raised) >= 4.5);
         // The spec's value for Nightshade's edge (mix of background and muted text).
         assert_eq!(Tokens::new(&Theme::nightshade().colors).edge, Color32::from_rgb(0x83, 0x80, 0x8f));
     }

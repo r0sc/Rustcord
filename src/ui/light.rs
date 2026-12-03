@@ -34,9 +34,7 @@ pub fn soft_glow(rect: Rect, radius: f32, color: Color32, blur: f32) -> Shape {
 /// the height, `rule` from 70 % down; `cr` its corners (speech corner too).
 #[allow(dead_code)]
 pub fn edge_light(rect: Rect, cr: CornerRadius, aura: Color32, rule: Color32) -> Shape {
-    let inner = CornerRadiusF32 { nw: f32::from(cr.nw) - 0.5, ne: f32::from(cr.ne) - 0.5, sw: f32::from(cr.sw) - 0.5, se: f32::from(cr.se) - 0.5 };
-    let mut pts = Vec::new();
-    tessellator::path::rounded_rectangle(&mut pts, RoundedRect::new(rect.shrink(0.5), inner));
+    let pts = outline(rect, cr);
     let (top, mid) = (aura.gamma_multiply(0.85), aura.gamma_multiply(0.25));
     let stroke = PathStroke::new_uv(1.0, move |bb, p| {
         let t = egui::remap_clamp(p.y, bb.y_range(), 0.0..=1.0);
@@ -47,6 +45,30 @@ pub fn edge_light(rect: Rect, cr: CornerRadius, aura: Color32, rule: Color32) ->
         }
     });
     Shape::closed_line(densify(&pts, 12.0, true), stroke)
+}
+
+/// The 1 px outline of `rect` at half a pixel in, corners `cr`.
+fn outline(rect: Rect, cr: CornerRadius) -> Vec<Pos2> {
+    let inner = CornerRadiusF32 { nw: f32::from(cr.nw) - 0.5, ne: f32::from(cr.ne) - 0.5, sw: f32::from(cr.sw) - 0.5, se: f32::from(cr.se) - 0.5 };
+    let mut pts = Vec::new();
+    tessellator::path::rounded_rectangle(&mut pts, RoundedRect::new(rect.shrink(0.5), inner));
+    pts
+}
+
+/// A glass pane's 1 px rim: `stops` (position 0..1, colour) run along the diagonal from the top left corner to
+/// the bottom right one.
+pub fn rim_diagonal(rect: Rect, cr: CornerRadius, stops: &[(f32, Color32)]) -> Shape {
+    let stops = stops.to_vec();
+    let stroke = PathStroke::new_uv(1.0, move |bb, p| {
+        let t = ((p.x - bb.left()) / bb.width() + (p.y - bb.top()) / bb.height()) / 2.0;
+        let next = stops.iter().position(|s| s.0 > t).unwrap_or(stops.len());
+        match (next.checked_sub(1).map(|i| stops[i]), stops.get(next)) {
+            (Some((a, ca)), Some(&(b, cb))) => ca.lerp_to_gamma(cb, (t - a) / (b - a)),
+            (Some((_, c)), None) | (None, Some(&(_, c))) => c,
+            (None, None) => Color32::TRANSPARENT,
+        }
+    });
+    Shape::closed_line(densify(&outline(rect, cr), 12.0, true), stroke)
 }
 
 /// The sheen catching the pointer (the user panel, DESIGN §6.2): the line of `messages::sheen`

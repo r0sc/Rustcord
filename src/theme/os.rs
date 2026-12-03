@@ -29,6 +29,10 @@ fn next(s: &Settings, dark: bool, seen: Option<bool>) -> Option<String> {
 
 /// Once per frame. Returns true when the theme changed (the caller re-applies it).
 pub fn sync(ctx: &egui::Context, theme: &mut Theme, s: &mut Settings) -> bool {
+    // The Rustcord design has its own look: light or dark flat themes mean nothing on the aurora.
+    if super::is_rustcord() {
+        return false;
+    }
     let id = egui::Id::unique("rc_theme_sync_seen");
     if !s.sync_theme {
         ctx.data_mut(|d| d.remove_temp::<bool>(id));

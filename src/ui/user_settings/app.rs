@@ -383,7 +383,7 @@ fn follow_os_contrast(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         return;
     }
     ctx.data_mut(|d| d.insert_temp(id, now));
-    let want = if now { crate::theme::Theme::find("High Contrast") } else { crate::theme::Theme::find(&cx.settings.theme) };
+    let want = if now { crate::theme::Theme::find("High Contrast") } else { crate::theme::wear(cx.settings) };
     if *cx.theme != want {
         *cx.theme = want;
         cx.view.theme_dirty = true;

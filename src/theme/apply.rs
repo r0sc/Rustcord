@@ -10,12 +10,14 @@ impl ThemeApplier {
         // Locked across set_fonts: the gg sans download thread re-applies under the same lock.
         let mut gg = super::fonts::gg();
         gg.applied = Some(theme.font.clone());
-        let key = (theme.font.ui_font.clone(), theme.font.mono_font.clone(), gg.generation);
+        let key = (theme.font.ui_font.clone(), theme.font.mono_font.clone(), gg.generation, super::is_rustcord());
         if self.fonts_key.as_ref() != Some(&key) {
             ctx.set_fonts(build_fonts(&theme.font, gg.faces()));
             self.fonts_key = Some(key);
         }
         drop(gg);
+        let tokens = theme.tokens();
+        self.glass.snapshot(theme, tokens.rule);
         if self.gradient != theme.gradient {
             self.gradient = theme.gradient.clone();
             self.gradient_mesh = None;
@@ -23,7 +25,7 @@ impl ThemeApplier {
 
         let which = if theme.dark { egui::Theme::Dark } else { egui::Theme::Light };
         ctx.set_theme(which);
-        ctx.data_mut(|d| d.insert_temp(super::tokens_id(), theme.tokens()));
+        ctx.data_mut(|d| d.insert_temp(super::tokens_id(), tokens));
         let visuals = visuals(theme);
         let size = if theme.font.size.is_finite() { theme.font.size.clamp(6.0, 48.0) } else { 15.0 };
         let compact = theme.layout.compact;
@@ -267,6 +269,7 @@ pub(super) fn build_fonts(font: &ThemeFont, gg: &[(u16, FontData)]) -> FontDefin
     }
     defs.families.insert(medium_family(), with(medium, &prop));
     defs.families.insert(semibold_family(), with(semibold, &semibold_chain));
+    defs.families.insert(super::place_family(), defs.families[&semibold_family()].clone());
     defs.families.insert(FontFamily::Name(BOLD_FAMILY.into()), with(gg_bold, &bold_chain));
     // Box drawing without gg sans: its ━ ─ are short dashes; the provider finds Segoe UI Symbol's.
     defs.families.insert(box_family(), prop.iter().filter(|n| !n.starts_with("gg-sans-")).cloned().collect());

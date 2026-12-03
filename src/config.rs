@@ -105,6 +105,35 @@ impl Density {
     }
 }
 
+/// Appearance > Design: the Rustcord design (aurora and glass panes) or the Discord design (flat columns).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Design {
+    #[default]
+    Discord,
+    Rustcord,
+}
+
+/// Appearance > Backdrop (Rustcord design): which still aurora sits behind the panes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Backdrop {
+    #[default]
+    Aurora,
+    Nightshade,
+    Lagoon,
+    Dusk,
+}
+
+/// Appearance > Server list (Rustcord design): icons only, or icons with the server names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerList {
+    #[default]
+    Icons,
+    Names,
+}
+
 /// Voice & Video > Input profile: presets over the microphone processing switches.
 /// Custom (the default) keeps whatever the switches say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -319,6 +348,16 @@ pub struct Settings {
     pub call_device_key: bool,
     /// Appearance > Dark sidebar: the built-in light theme keeps the server bar, channel list and user panel dark (a theme file has its own `[dark_sidebar]`).
     pub dark_sidebar: bool,
+    /// Appearance > Design (this device). None = not chosen yet: the Discord design, and the first start asks (ui/design_pick.rs).
+    pub design: Option<Design>,
+    /// Appearance > Backdrop (Rustcord design): the still aurora behind the panes.
+    pub backdrop: Backdrop,
+    /// Appearance > Glass (Rustcord design): 0 = most solid, 1 = clearest; never below the backdrop's contrast floor.
+    pub glass: f32,
+    /// Appearance > Reduce transparency (Rustcord design): solid panes, plain backdrop.
+    pub reduce_transparency: bool,
+    /// Appearance > Server list (Rustcord design): icons only, or icons with names.
+    pub server_list: ServerList,
     /// Accessibility > Contrast (Windows): wear the High Contrast theme while Windows' High Contrast mode is on.
     pub follow_os_contrast: bool,
     /// Appearance > Sync with computer: wear `theme_light` or `theme_dark` as the OS goes light or dark (`theme/os.rs`).
@@ -653,6 +692,11 @@ impl Default for Settings {
             pinned_channels: Vec::new(),
             call_device_key: false,
             dark_sidebar: false,
+            design: None,
+            backdrop: Backdrop::default(),
+            glass: 0.5,
+            reduce_transparency: false,
+            server_list: ServerList::default(),
             follow_os_contrast: true,
             sync_theme: false,
             theme_light: "Lilac".into(),
@@ -734,6 +778,10 @@ impl Settings {
         crate::theme::set_saturation(self.saturation);
         crate::theme::set_dark_sidebar_default(self.dark_sidebar);
         crate::theme::set_density(self.density);
+        crate::theme::set_design(self.design);
+        crate::theme::set_glass(self.glass);
+        crate::theme::set_reduce_transparency(self.reduce_transparency);
+        crate::theme::set_backdrop(self.backdrop);
         crate::names::publish(&self.custom_names);
         crate::voice::levels::publish(&self.user_audio);
         crate::voice::dave::set_device_key(self.call_device_key);
@@ -981,6 +1029,12 @@ mod tests {
         assert!(!old.dark_sidebar && old.follow_os_contrast);
         let own: Settings = toml::from_str(&toml::to_string_pretty(&Settings { dark_sidebar: true, follow_os_contrast: false, ..Default::default() }).unwrap()).unwrap();
         assert!(own.dark_sidebar && !own.follow_os_contrast);
+        // The design is not chosen in old files (the Discord design); the glass options default to the spec's.
+        assert!(old.design.is_none() && old.backdrop == Backdrop::Aurora && old.glass == 0.5 && !old.reduce_transparency && old.server_list == ServerList::Icons);
+        let text = toml::to_string_pretty(&old).unwrap();
+        assert!(!text.contains("design"), "an unset design writes no key: {text}");
+        let rc: Settings = toml::from_str(&toml::to_string_pretty(&Settings { design: Some(Design::Rustcord), server_list: ServerList::Names, ..Default::default() }).unwrap()).unwrap();
+        assert!(rc.design == Some(Design::Rustcord) && rc.server_list == ServerList::Names);
         // The silence notice is on unless switched off; unread badge too; Sync with computer is off.
         assert!(old.silence_notice && old.unread_badge && !old.sync_theme);
         let off: Settings = toml::from_str(&toml::to_string_pretty(&Settings { silence_notice: false, ..Default::default() }).unwrap()).unwrap();

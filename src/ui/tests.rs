@@ -50,12 +50,12 @@ fn parse_window_size() {
 
 #[test]
 fn channel_list_gives_way_to_the_message_area() {
-    assert_eq!(channel_list_width(1180.0, MEMBER_LIST_W, None), (303.0, 360.0));
-    assert_eq!(channel_list_width(1000.0, MEMBER_LIST_W, None), (214.0, 214.0));
-    assert_eq!(channel_list_width(720.0, 0.0, None), (198.0, 198.0));
-    assert_eq!(channel_list_width(600.0, 0.0, None), (192.0, 192.0));
-    assert_eq!(channel_list_width(1180.0, 0.0, Some(500.0)), (360.0, 360.0));
-    assert_eq!(channel_list_width(1180.0, 0.0, Some(100.0)).0, 192.0);
+    assert_eq!(channel_list_width(1180.0, MEMBER_LIST_W, GUILD_BAR_W, None), (303.0, 360.0));
+    assert_eq!(channel_list_width(1000.0, MEMBER_LIST_W, GUILD_BAR_W, None), (214.0, 214.0));
+    assert_eq!(channel_list_width(720.0, 0.0, GUILD_BAR_W, None), (198.0, 198.0));
+    assert_eq!(channel_list_width(600.0, 0.0, GUILD_BAR_W, None), (192.0, 192.0));
+    assert_eq!(channel_list_width(1180.0, 0.0, GUILD_BAR_W, Some(500.0)), (360.0, 360.0));
+    assert_eq!(channel_list_width(1180.0, 0.0, GUILD_BAR_W, Some(100.0)).0, 192.0);
 }
 
 #[test]

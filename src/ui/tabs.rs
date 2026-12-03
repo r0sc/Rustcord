@@ -226,7 +226,7 @@ pub(super) fn bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         return;
     }
     let pal = Pal::new(cx.theme);
-    egui::Panel::top("rc_tabs").exact_size(BAR_H * grow).resizable(false).show_separator_line(false).frame(Frame::new().fill(pal.bg)).show(ui, |ui| {
+    egui::Panel::top("rc_tabs").exact_size(BAR_H * grow).resizable(false).show_separator_line(false).frame(Frame::new().fill(pal.band())).show(ui, |ui| {
         // Laid out at full height inside the panel, then drawn shifted up by the unfinished part so
         // the tabs ride the growing bar down (no child rect may reach above the panel).
         let clip = ui.max_rect();

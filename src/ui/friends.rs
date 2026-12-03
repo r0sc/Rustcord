@@ -123,7 +123,7 @@ fn header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal) {
         .exact_size(49.0)
         .resizable(false)
         .show_separator_line(false)
-        .frame(Frame::new().fill(pal.bg).inner_margin(Margin { left: 16, right: 12, top: 0, bottom: 0 }))
+        .frame(Frame::new().fill(pal.band()).inner_margin(Margin { left: 16, right: 12, top: 0, bottom: 0 }))
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;

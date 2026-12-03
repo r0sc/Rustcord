@@ -41,6 +41,8 @@ const FRAME: (f32, f32) = (0.70, 0.65); // title bar, server bar ("higher")
 const SIDE: (f32, f32) = (0.75, 0.70); // channel list card, member list ("high")
 const CHAT: (f32, f32) = (0.80, 0.85); // pages ("chat")
 
+const CLEAR: Rgba = Rgba([0, 0, 0, 0]);
+
 /// The built-in gradient themes, in picker order.
 pub(super) fn presets() -> impl Iterator<Item = Theme> {
     PRESETS.iter().map(|&(name, dark, angle, stops, overlay)| {
@@ -104,6 +106,10 @@ impl Theme {
     /// the theme's own colours. Gradient themes: black (dark) or white (light) overlays over the
     /// window gradient, one level per panel (§13.4B).
     pub fn panel_fills(&self) -> PanelFills {
+        // The Rustcord design paints its panes itself (`ui::glass`): the frames carry no fill.
+        if super::is_rustcord() {
+            return PanelFills { frame: CLEAR, card: CLEAR, chat: CLEAR, side: CLEAR };
+        }
         let c = &self.colors;
         let Some(g) = &self.gradient else {
             return PanelFills { frame: c.guild_bar, card: c.sidebar, chat: c.background, side: c.sidebar };
@@ -339,6 +345,10 @@ impl ThemeApplier {
     /// Paints the theme's gradient over the whole window, under everything (no-op for flat
     /// themes). The mesh is rebuilt only when the window size or the theme changes.
     pub fn paint_background(&mut self, ctx: &egui::Context) {
+        // The Rustcord theme has no gradient: its backdrop is the aurora.
+        if super::is_rustcord() {
+            return self.glass.paint(ctx);
+        }
         let Some(g) = &self.gradient else { return };
         let rect = ctx.viewport_rect();
         if self.gradient_mesh.as_ref().is_none_or(|(r, _)| *r != rect) {

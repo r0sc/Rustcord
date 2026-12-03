@@ -105,7 +105,7 @@ fn guild_members(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
 /// Flat themes fade a long list into its pane at the scrolled edges (`scroll_fades`): egui's own
 /// fade goes off then (gradient themes keep it: their panes show the window gradient).
 pub(super) fn flat_fades(ui: &mut egui::Ui, cx: &UiCx<'_>) -> bool {
-    let flat = cx.theme.gradient.is_none();
+    let flat = cx.theme.gradient.is_none() && !crate::theme::is_rustcord();
     if flat {
         ui.spacing_mut().scroll.fade.strength = 0.0;
     }

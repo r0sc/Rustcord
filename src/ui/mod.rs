@@ -25,6 +25,7 @@ use demo_modal::demo_modal;
 mod focus_ring;
 pub mod forum;
 pub mod forward;
+mod glass;
 pub mod frame_stats;
 pub mod game_invite;
 pub mod friends;
@@ -463,8 +464,8 @@ impl RustcordApp {
         token: Option<Token>,
         started: Instant,
     ) -> Self {
-        let theme = Theme::find(&settings.theme);
-        crate::theme::init_fonts(ctx, settings.use_discord_font);
+        let theme = crate::theme::wear(&settings);
+        crate::theme::init_fonts(ctx, settings.use_discord_font && !crate::theme::is_rustcord());
         let mut theme_applier = ThemeApplier::default();
         theme_applier.apply(ctx, &theme);
 
@@ -1175,7 +1176,7 @@ impl eframe::App for RustcordApp {
             }
             Screen::Main => {
                 // Gradient themes: the window gradient under the translucent panels.
-                self.theme_applier.paint_background(&ctx); call::popout_view(&ctx, &mut cx);
+                self.theme_applier.paint_background(&ctx); glass::begin(&ctx); call::popout_view(&ctx, &mut cx);
                 // Taken before the page draws: the composer / message editor would read the same
                 // Ctrl+Enter as Enter and send the draft.
                 let accept = cx.state.incoming_call().is_some()
@@ -1186,6 +1187,7 @@ impl eframe::App for RustcordApp {
                     user_settings::mfa_dialog(ui, &mut cx);
                 }
                 main_layout(ui, &mut cx, &up);
+                glass::end(&ctx);
                 call::pip_view(&ctx, &mut cx); // after the page: Tab reaches the small video after the call controls
                 let _t = frame_stats::scope("popups");
                 profile::show_popup(&ctx, &mut cx);
@@ -1321,7 +1323,7 @@ fn title_bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status) {
         .exact_size(TITLE_BAR_H)
         .resizable(false)
         .show_separator_line(false)
-        .frame(egui::Frame::new().fill(cx.theme.panel_fills().frame.to_color32()))
+        .frame(egui::Frame::new().fill(glass::title_fill(cx.theme, !(up.screen || cx.view.screen == Screen::Login || crate::lock::locked()))))
         .show(ui, |ui| {
             chrome::title_bar(ui, &c, |ui| {
                 if up.screen || cx.view.screen == Screen::Login || crate::lock::locked() {
@@ -1353,8 +1355,8 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
     let fill = cx.theme.panel_fills();
     let width = ui.available_width();
     let right = right_column_w(cx.view, cx.settings, cx.state, width);
-    let (channels_w, max_w) = channel_list_width(width, right, cx.view.channel_list_w);
-    let edge = sidebar::line(&c);
+    let (channels_w, max_w) = channel_list_width(width, right, glass::chrome_w(cx.settings), cx.view.channel_list_w);
+    let edge = glass::edge(&c);
     frame_stats::time("title", || title_bar(ui, cx, up));
     let bar_h = streamer_bar::show(ui, cx);
     // The settings panel fades in and settles 0.98 -> 1 over LARGE (§7); closing is instant.
@@ -1363,7 +1365,7 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
     if hidden {
         pickers::close_if_open(ui.ctx(), cx);
         cx.view.inbox_open = false;
-        if !cx.view.backdrop_asked {
+        if !cx.view.backdrop_asked && !crate::theme::is_rustcord() {
             // One frame draws the app as usual (below) and takes its picture; no read ack comes
             // of it (the auto-ack gate in `RustcordApp::sync` stays on `chat_hidden`).
             cx.view.backdrop_asked = true;
@@ -1391,8 +1393,8 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
                     let top = (TITLE_BAR_H + bar_h) / (rect.height() + TITLE_BAR_H + bar_h);
                     ui.painter().image(id, rect, egui::Rect::from_min_max(egui::pos2(0.0, top), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
                 }
-                ui.painter().rect_filled(rect, 0.0, scrim.gamma_multiply(shown));
-                ui.with_visual_transform(motion::about(rect.center(), egui::lerp(0.98..=1.0, shown)), |ui| {
+                ui.painter().rect_filled(rect, 0.0, glass::scrim(scrim).gamma_multiply(shown));
+                ui.with_visual_transform(glass::settings_motion(rect, shown), |ui| {
                     ui.multiply_opacity(shown);
                     add(ui);
                 });
@@ -1418,14 +1420,15 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
         egui::Rect::from_min_size(egui::pos2(r.right() - w, r.top()), egui::vec2(w, r.height()))
     };
     let _t = frame_stats::scope("rail");
+    let rail_in = glass::rail_inner(cx.settings);
     if lists > 0.0 {
         egui::Panel::left("guild_bar")
-            .exact_size(GUILD_BAR_W * lists)
+            .exact_size(glass::rail_w(cx.settings) * lists)
             .resizable(false)
             .show_separator_line(false)
-            .frame(egui::Frame::new().fill(fill.frame.to_color32()))
+            .frame(glass::frame(fill.frame, glass::Gap::Rail, lists))
             .show(ui, |ui| {
-                let (clip, full) = (ui.max_rect(), slid(ui, GUILD_BAR_W));
+                let (clip, full) = (ui.max_rect(), slid(ui, rail_in));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(full), |ui| {
                     ui.set_clip_rect(clip.intersect(ui.clip_rect()));
                     regions::note(ui.ctx(), regions::Region::Servers, clip);
@@ -1438,15 +1441,15 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
     // On the server-bar colour, which shows around the card's rounded corner.
     let list = if lists > 0.0 {
         egui::Panel::left("channel_list")
-            .exact_size(channels_w * lists)
+            .exact_size((channels_w + glass::gap()) * lists)
             .resizable(false)
             .show_separator_line(false)
-            .frame(egui::Frame::new().fill(fill.frame.to_color32()))
+            .frame(glass::frame(fill.frame, glass::Gap::List, lists))
             .show(ui, |ui| {
                 let (clip, full) = (ui.max_rect(), slid(ui, channels_w));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(full), |ui| {
                     ui.set_clip_rect(clip.intersect(ui.clip_rect()));
-                    sidebar::paint_card(ui.painter(), full, &ThemeColors { sidebar: fill.card, ..c.clone() });
+                    glass::card(ui, full, &c, fill.card, sidebar::user_panel_reserve(ui.ctx(), cx));
                     regions::note(ui.ctx(), regions::Region::Channels, clip);
                     sidebar::channel_list(ui, cx)
                 });
@@ -1461,7 +1464,8 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
         ui.painter().vline(list.right() - 0.5, list.y_range(), edge);
     }
 
-    let page = egui::Frame::new().fill(fill.chat.to_color32());
+    let page = glass::frame(fill.chat, glass::Gap::Center, lists);
+    let side_page = glass::frame(fill.chat, glass::Gap::Right, 1.0);
     let _t = frame_stats::scope("page");
     if friends::is_open(cx.state) {
         pickers::close_if_open(ui.ctx(), cx);
@@ -1469,6 +1473,7 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
         let (quests, requests) = (cx.view.quests_ui.open, cx.view.requests_ui.open);
         cx.view.tabs_ui.split_focus = false; // a split is not on screen here
         egui::CentralPanel::default().frame(page).show(ui, |ui| {
+            glass::pane(ui, glass::Level::Chat);
             if quests {
                 quests::show(ui, cx)
             } else if requests {
@@ -1494,11 +1499,11 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
         // The thread panel has its own header: full height, beside the chat's.
         if let Some(t) = thread.filter(|_| right > 0.0 && !searching) {
             let r = egui::Panel::right("thread_panel")
-                .exact_size(THREAD_PANEL_W)
+                .exact_size(THREAD_PANEL_W + glass::gap())
                 .resizable(false)
                 .show_separator_line(false)
-                .frame(page)
-                .show(ui, |ui| threads::panel(ui, cx, t))
+                .frame(side_page)
+                .show(ui, |ui| { glass::pane(ui, glass::Level::Chat); threads::panel(ui, cx, t) })
                 .response
                 .rect;
             ui.painter().vline(r.left() + 0.5, r.y_range(), edge);
@@ -1507,11 +1512,11 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
         let mut split_rect = None;
         if let Some(s) = split.filter(|_| right > 0.0) {
             let r = egui::Panel::right("split_panel")
-                .exact_size(tabs::split_w(width, (GUILD_BAR_W + channels_w) * lists))
+                .exact_size(tabs::split_w(width, (glass::rail_w(cx.settings) + channels_w + glass::gap()) * lists) + glass::gap())
                 .resizable(false)
                 .show_separator_line(false)
-                .frame(page)
-                .show(ui, |ui| tabs::split_panel(ui, cx, s))
+                .frame(side_page)
+                .show(ui, |ui| { glass::pane(ui, glass::Level::Chat); tabs::split_panel(ui, cx, s) })
                 .response
                 .rect;
             ui.painter().vline(r.left() + 0.5, r.y_range(), edge);
@@ -1521,34 +1526,39 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("rc_split_w"), (r.width(), pass)));
         }
         // The tab bar and the header span the page and the member list / search results, like the web client's title section.
-        frame_stats::time("+tabs", || tabs::bar(ui, cx));
-        frame_stats::time("+header", || messages::chat_header(ui, cx));
+        if !crate::theme::is_rustcord() {
+            frame_stats::time("+tabs", || tabs::bar(ui, cx));
+            frame_stats::time("+header", || messages::chat_header(ui, cx));
+        }
         // Open search results take the member list's place, so does the thread panel.
         if searching {
             search::side_panel(ui, cx);
         } else if thread.is_none() && split.is_none() && right > 0.0 {
             let _t = frame_stats::scope("+members");
             let r = egui::Panel::right("member_list")
-                .exact_size(MEMBER_LIST_W)
+                .exact_size(MEMBER_LIST_W + glass::gap())
                 .resizable(false)
                 .show_separator_line(false)
-                .frame(egui::Frame::new().fill(fill.side.to_color32()))
-                .show(ui, |ui| members::show(ui, cx))
+                .frame(glass::frame(fill.side, glass::Gap::Right, 1.0))
+                .show(ui, |ui| { glass::pane(ui, glass::Level::Side); members::show(ui, cx) })
                 .response
                 .rect;
             regions::note(ui.ctx(), regions::Region::Members, r);
             ui.painter().vline(r.left() + 0.5, r.y_range(), edge);
         }
         let _t = frame_stats::scope("+chat");
-        let central = egui::CentralPanel::default().frame(page).show(ui, |ui| match (thread, split, forum::open_forum(cx.state)) {
-            // Too narrow for a split: the thread panel or the split pane takes the page (and the focus).
-            (Some(t), _, _) if right == 0.0 => threads::panel(ui, cx, t),
-            (None, Some(s), _) if right == 0.0 => {
-                cx.view.tabs_ui.split_focus = true;
-                tabs::split_panel(ui, cx, s)
-            }
-            (_, _, Some(f)) => forum::show(ui, cx, f),
-            _ => focus_column(ui, lists, |ui| messages::show(ui, cx)),
+        let central = egui::CentralPanel::default().frame(page).show(ui, |ui| {
+            glass::chat_pane(ui, cx);
+            glass::below(ui, |ui| match (thread, split, forum::open_forum(cx.state)) {
+                // Too narrow for a split: the thread panel or the split pane takes the page (and the focus).
+                (Some(t), _, _) if right == 0.0 => threads::panel(ui, cx, t),
+                (None, Some(s), _) if right == 0.0 => {
+                    cx.view.tabs_ui.split_focus = true;
+                    tabs::split_panel(ui, cx, s)
+                }
+                (_, _, Some(f)) => forum::show(ui, cx, f),
+                _ => focus_column(ui, lists, |ui| messages::show(ui, cx)),
+            })
         });
         regions::note(ui.ctx(), regions::Region::Chat, central.response.rect);
         // Too narrow for a side-by-side split: the split pane is the whole page.
@@ -1564,8 +1574,9 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
     if lists >= 1.0 {
         channel_list_handle(ui, cx, list, max_w);
     }
-    let shift = (1.0 - lists) * (GUILD_BAR_W + channels_w);
-    frame_stats::time("user panel", || sidebar::user_panel(ui.ctx(), cx, GUILD_BAR_W + channels_w, shift));
+    let stack_w = glass::rail_w(cx.settings) + channels_w + glass::gap();
+    let shift = (1.0 - lists) * stack_w;
+    frame_stats::time("user panel", || sidebar::user_panel(ui.ctx(), cx, stack_w, shift));
 }
 
 /// Widest the chat column gets in focus mode.
@@ -1589,8 +1600,8 @@ fn focus_column(ui: &mut egui::Ui, t: f32, add: impl FnOnce(&mut egui::Ui)) {
 /// (width, current maximum) of the channel list in a window `width` wide with a `right` px
 /// right column: 303 px or the width the user dragged it to, narrowed so the message area
 /// keeps 450 px, never under 192 px.
-fn channel_list_width(width: f32, right: f32, user: Option<f32>) -> (f32, f32) {
-    let room = width - GUILD_BAR_W - MESSAGES_MIN_W - right;
+fn channel_list_width(width: f32, right: f32, chrome: f32, user: Option<f32>) -> (f32, f32) {
+    let room = width - chrome - MESSAGES_MIN_W - right;
     let max_w = room.clamp(CHANNEL_LIST_MIN_W, CHANNEL_LIST_MAX_W);
     (user.unwrap_or(CHANNEL_LIST_W).clamp(CHANNEL_LIST_MIN_W, max_w), max_w)
 }
@@ -1598,14 +1609,16 @@ fn channel_list_width(width: f32, right: f32, user: Option<f32>) -> (f32, f32) {
 /// 4 px resize handle on the channel list's right edge: drag it, or focus it (Tab) and use
 /// ←/→ (10 px), Home/End. Registered after the message area so it wins the hover there.
 fn channel_list_handle(ui: &mut egui::Ui, cx: &mut UiCx<'_>, list: egui::Rect, max_w: f32) {
-    let rect = egui::Rect::from_x_y_ranges(list.right() - 2.0..=list.right() + 2.0, list.y_range());
+    // In the middle of the gap between the list and the page.
+    let x = list.right() - glass::gap() / 2.0;
+    let rect = egui::Rect::from_x_y_ranges(x - 2.0..=x + 2.0, list.y_range());
     let resp = ui.interact(rect, ui.make_persistent_id("channel_list_resize"), egui::Sense::click_and_drag());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Splitter, true, "Resize channel list"));
-    let mut w = resp.interact_pointer_pos().filter(|_| resp.dragged()).map(|p| p.x - list.left());
+    let mut w = resp.interact_pointer_pos().filter(|_| resp.dragged()).map(|p| p.x - list.left() - glass::gap() / 2.0);
     if resp.has_focus() {
         let filter = egui::EventFilter { horizontal_arrows: true, ..Default::default() };
         ui.memory_mut(|m| m.set_focus_lock_filter(resp.id, filter));
-        let keys = [(egui::Key::ArrowLeft, list.width() - 10.0), (egui::Key::ArrowRight, list.width() + 10.0), (egui::Key::Home, 0.0), (egui::Key::End, f32::MAX)];
+        let keys = [(egui::Key::ArrowLeft, list.width() - glass::gap() - 10.0), (egui::Key::ArrowRight, list.width() - glass::gap() + 10.0), (egui::Key::Home, 0.0), (egui::Key::End, f32::MAX)];
         w = keys.into_iter().find(|(k, _)| ui.input(|i| i.key_pressed(*k))).map(|(_, w)| w).or(w);
     }
     if let Some(w) = w {
@@ -1616,7 +1629,7 @@ fn channel_list_handle(ui: &mut egui::Ui, cx: &mut UiCx<'_>, list: egui::Rect, m
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
     }
     if resp.hovered() || resp.dragged() || resp.has_focus() {
-        ui.painter().vline(list.right() - 0.5, list.y_range(), ui.visuals().widgets.hovered.fg_stroke);
+        ui.painter().vline(x, list.y_range(), ui.visuals().widgets.hovered.fg_stroke);
     }
 }
 
@@ -1638,7 +1651,7 @@ fn right_column_w(view: &ViewState, settings: &Settings, state: &AppState, width
         if width >= MEMBER_LIST_MIN_WINDOW_W { THREAD_PANEL_W } else { 0.0 }
     } else if state.split_channel.is_some() {
         // Half the room right of the lists (narrow windows give the page to the split pane).
-        if width >= tabs::SPLIT_MIN_WINDOW_W { tabs::split_w(width, GUILD_BAR_W + CHANNEL_LIST_W) } else { 0.0 }
+        if width >= tabs::SPLIT_MIN_WINDOW_W { tabs::split_w(width, glass::rail_w(settings) + CHANNEL_LIST_W) } else { 0.0 }
     } else if member_list_shown(settings, state, width) {
         MEMBER_LIST_W
     } else {

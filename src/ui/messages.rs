@@ -1065,7 +1065,7 @@ fn chat(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, panel: bool) {
     egui::Panel::bottom(if panel { "rc_thread_composer" } else { "rc_composer" })
         .resizable(false)
         .show_separator_line(false)
-        .frame(Frame::new().fill(pal.bg).inner_margin(Margin { left: 8, right: 8, top: 0, bottom: 8 }))
+        .frame(Frame::new().fill(pal.band()).inner_margin(Margin { left: 8, right: 8, top: 0, bottom: 8 }))
         .show(ui, |ui| {
             if jump {
                 ui.spacing_mut().item_spacing.y = 0.0;

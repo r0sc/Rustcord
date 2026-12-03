@@ -85,10 +85,15 @@ fn account_h(theme: &Theme) -> f32 {
     ACCOUNT_H.max(3.0 * theme.font.size + 12.0)
 }
 
+/// The height `user_panel_space` reserves under a column's content.
+pub(in crate::ui) fn user_panel_reserve(ctx: &egui::Context, cx: &UiCx<'_>) -> f32 {
+    user_panel_h(ctx, cx) + 2.0 * PANEL_MARGIN
+}
+
 /// Empty bottom panel that keeps a column's content above the floating user panel.
 pub(super) fn user_panel_space(ui: &mut egui::Ui, cx: &UiCx<'_>, salt: &str) {
     egui::Panel::bottom(salt)
-        .exact_size(user_panel_h(ui.ctx(), cx) + 2.0 * PANEL_MARGIN)
+        .exact_size(user_panel_reserve(ui.ctx(), cx))
         .resizable(false)
         .show_separator_line(false)
         .frame(egui::Frame::new())
