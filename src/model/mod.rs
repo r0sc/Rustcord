@@ -19,6 +19,7 @@ mod modal;
 mod notice;
 pub mod perm;
 mod sticker;
+mod template;
 mod user;
 
 pub use channel::*;
@@ -29,6 +30,7 @@ pub use modal::*;
 pub use notice::{Notice, NoticeKind};
 pub use perm::Perms;
 pub use sticker::*;
+pub use template::*;
 pub use user::*;
 
 // ---------------------------------------------------------------------------

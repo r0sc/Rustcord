@@ -13,6 +13,7 @@ fn parse_code(text: &str) -> Option<String> {
 /// `Modal::JoinServer` (Add a server): Create my own (name, icon) or Join a server (link ->
 /// Continue resolves its preview -> Join server accepts it).
 pub fn join_server_modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
+    super::templates::demo(cx);
     let status = op_state(cx.state, cx.view.server_menu_ui.op).cloned();
     // Created / joined: the state opens the server once its GUILD_CREATE arrives.
     if let Some(OpState::Done(_)) = status {
@@ -22,6 +23,7 @@ pub fn join_server_modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         Step::Start => start_screen(ctx, cx),
         Step::Create => create_screen(ctx, cx, status),
         Step::Join => join_screen(ctx, cx, status),
+        Step::Template => super::templates::template_screen(ctx, cx),
     }
 }
 
@@ -34,6 +36,10 @@ fn start_screen(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         ui.add_space(8.0);
         if big_choice(ui, &pal, Icon::Plus, "Create my own").clicked() {
             next = Some(Step::Create);
+        }
+        ui.add_space(8.0);
+        if big_choice(ui, &pal, Icon::Copy, "Start from a template").clicked() {
+            next = Some(Step::Template);
         }
         ui.add_space(16.0);
         ui.vertical_centered(|ui| ui.label(RichText::new("Have an invite already?").font(super::super::semibold(pal.heading())).color(pal.text)));
@@ -55,7 +61,7 @@ fn start_screen(ctx: &egui::Context, cx: &mut UiCx<'_>) {
 
 /// 56 px full-width choice row: icon, label (heading 16/600), chevron; a `rule` outline
 /// (it is a button among text), the `hover` fill on hover.
-fn big_choice(ui: &mut egui::Ui, pal: &Pal, icon: Icon, label: &str) -> egui::Response {
+pub(super) fn big_choice(ui: &mut egui::Ui, pal: &Pal, icon: Icon, label: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
     let hot = resp.hovered() || resp.has_focus();
     ui.painter().rect(rect, pal.radius, if resp.hovered() { pal.tk.hover } else { Color32::TRANSPARENT }, Stroke::new(1.0, pal.tk.rule), egui::StrokeKind::Inside);
@@ -71,7 +77,7 @@ fn big_choice(ui: &mut egui::Ui, pal: &Pal, icon: Icon, label: &str) -> egui::Re
 }
 
 /// Back (left, ghost) and the action (right, the primary). Some(true) = action, Some(false) = Back.
-fn back_and(ui: &mut egui::Ui, pal: &Pal, action: &str, enabled: bool) -> Option<bool> {
+pub(super) fn back_and(ui: &mut egui::Ui, pal: &Pal, action: &str, enabled: bool) -> Option<bool> {
     ui.add_space(8.0);
     // The dialog's pinned last row; Back first (left), so it comes first in the Tab order.
     super::super::dialog_footer(ui, |ui| {
@@ -132,8 +138,21 @@ fn create_screen(ctx: &egui::Context, cx: &mut UiCx<'_>, status: Option<OpState>
     match resp.inner {
         Some(true) => {
             let m = &cx.view.server_menu_ui;
-            let cmd = AccountCommand::CreateGuild { name: m.text.trim().to_owned(), icon: m.icon.clone() };
+            let (name, icon) = (m.text.trim().to_owned(), m.icon.clone());
+            let cmd = match m.template.clone() {
+                Some(code) => AccountCommand::CreateGuildFromTemplate { code, name, icon },
+                None => AccountCommand::CreateGuild { name, icon },
+            };
             send_tracked(cx, cmd);
+        }
+        // Back from a template's form returns to its preview.
+        Some(false) if cx.view.server_menu_ui.template.is_some() => {
+            if let Some(op) = cx.view.server_menu_ui.op.take() {
+                cx.state.account.ops.remove(&op);
+            }
+            let m = &mut cx.view.server_menu_ui;
+            (m.step, m.icon) = (Step::Template, None);
+            m.text = format!("https://discord.new/{}", m.template.take().unwrap_or_default());
         }
         Some(false) => back_to_start(cx),
         None if resp.should_close() => close(cx),
@@ -141,7 +160,7 @@ fn create_screen(ctx: &egui::Context, cx: &mut UiCx<'_>, status: Option<OpState>
     }
 }
 
-fn back_to_start(cx: &mut UiCx<'_>) {
+pub(super) fn back_to_start(cx: &mut UiCx<'_>) {
     if let Some(op) = cx.view.server_menu_ui.op.take() {
         cx.state.account.ops.remove(&op);
     }
@@ -256,7 +275,7 @@ fn invite_card(ui: &mut egui::Ui, pal: &Pal, images: &mut super::super::images::
     });
 }
 
-fn stat(ui: &mut egui::Ui, pal: &Pal, dot: Color32, text: &str) {
+pub(super) fn stat(ui: &mut egui::Ui, pal: &Pal, dot: Color32, text: &str) {
     let (r, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
     ui.painter().circle_filled(r.center(), 4.0, dot);
     ui.label(RichText::new(text).size(pal.meta()).color(pal.muted));

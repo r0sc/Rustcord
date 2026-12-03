@@ -37,6 +37,8 @@ pub mod profile;
 mod raw;
 pub mod requests;
 mod soundboard;
+mod templates;
+pub use templates::template_code;
 
 use raw::{Failed, Payload};
 

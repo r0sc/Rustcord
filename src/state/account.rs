@@ -10,6 +10,8 @@
 
 /// `AppState::account_check`: the local permission gate for admin commands.
 mod admin;
+mod templates;
+pub use templates::TemplateEntry;
 
 use super::{AppState, social};
 use crate::api::settings_proto::{self, SettingValue};
@@ -62,6 +64,8 @@ pub struct AccountState {
     pub created_invite: Option<CreatedInvite>,
     /// Invite embeds / join dialog, least recently requested first (≤ `INVITE_CACHE`).
     pub invite_previews: VecDeque<InvitePreview>,
+    /// Add a server > Start from a template: the template last asked for (`templates.rs`).
+    pub template: Option<TemplateEntry>,
     /// Guild or channel to open once the gateway knows it (after CreateGuild, AcceptInvite,
     /// CreateChannel).
     select_on_create: Option<Id>,
@@ -352,7 +356,7 @@ impl AppState {
             }
             E::Done { op, result } => {
                 if let Ok(Some(id)) = result
-                    && matches!(op.kind, OpKind::CreateGuild | OpKind::AcceptInvite | OpKind::CreateChannel | OpKind::JoinGuild | OpKind::SubmitJoinRequest)
+                    && matches!(op.kind, OpKind::CreateGuild | OpKind::CreateGuildFromTemplate | OpKind::AcceptInvite | OpKind::CreateChannel | OpKind::JoinGuild | OpKind::SubmitJoinRequest)
                 {
                     self.account.select_on_create = Some(id);
                     self.on_account_created(id);
@@ -377,6 +381,7 @@ impl AppState {
                 Some(v) => v.result = Some(result),
                 None => return result.err(),
             },
+            E::TemplateResolved { .. } => self.account.template_answer(ev),
             E::InviteResolved { code, result } => {
                 if let Some(p) = self.account.invite_previews.iter_mut().find(|p| p.code == code) {
                     (p.loading, p.result) = (false, Some(result));

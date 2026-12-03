@@ -125,6 +125,12 @@ pub enum AccountCommand {
     /// `POST /guilds` (name 2-100, optional icon file) -> `Done(Some(guild id))`; the state
     /// opens the guild when its GUILD_CREATE arrives.
     CreateGuild { name: String, icon: Option<PathBuf> },
+    /// `GET /guilds/templates/{code}` -> `TemplateResolved`. Sent on the user's Continue click in
+    /// Add a server > Start from a template, never on its own.
+    ResolveTemplate { code: String },
+    /// `POST /guilds/templates/{code} {"name","icon"}` on the user's Create click -> `Done(Some(guild
+    /// id))`; the state opens the guild when its GUILD_CREATE arrives.
+    CreateGuildFromTemplate { code: String, name: String, icon: Option<PathBuf> },
     /// `DELETE /users/@me/guilds/{g} {"lurking":false}` (not for the owner). GUILD_DELETE follows.
     LeaveGuild { guild_id: Id },
     /// `PATCH /guilds/{g}` with the set fields (MANAGE_GUILD). GUILD_UPDATE follows.
@@ -360,6 +366,7 @@ pub enum OpKind {
     SetServerTag,
     SetServerProfile,
     CreateGuild,
+    CreateGuildFromTemplate,
     LeaveGuild,
     UpdateGuild,
     TransferOwnership,
@@ -389,6 +396,7 @@ pub enum OpKind {
     UpdateEmoji,
     CreateInvite,
     ResolveInvite,
+    ResolveTemplate,
     AcceptInvite,
     DeleteInvite,
     FetchGuildInvites,
@@ -473,6 +481,8 @@ impl AccountCommand {
             C::SetServerTag { .. } => (OpKind::SetServerTag, None),
             C::SetServerProfile { guild_id, .. } => (OpKind::SetServerProfile, Some(*guild_id)),
             C::CreateGuild { .. } => (OpKind::CreateGuild, None),
+            C::CreateGuildFromTemplate { .. } => (OpKind::CreateGuildFromTemplate, None),
+            C::ResolveTemplate { .. } => (OpKind::ResolveTemplate, None),
             C::LeaveGuild { guild_id } => (OpKind::LeaveGuild, Some(*guild_id)),
             C::UpdateGuild { guild_id, .. } => (OpKind::UpdateGuild, Some(*guild_id)),
             C::TransferOwnership { guild_id, .. } => (OpKind::TransferOwnership, Some(*guild_id)),
@@ -643,6 +653,8 @@ pub enum AccountEvent {
     /// `Ok(None)` = invites are paused for this guild (HTTP 204).
     InviteCreated { channel_id: Id, result: Result<Option<Invite>, String> },
     InviteResolved { code: String, result: Result<Invite, String> },
+    /// Answer of `ResolveTemplate`, echoing its code.
+    TemplateResolved { code: String, result: Result<crate::model::TemplatePreview, String> },
     /// One page (≤ 1000, by user id); `after` echoes the request.
     BansLoaded { guild_id: Id, after: Option<Id>, result: Result<Vec<Ban>, String> },
     InvitesLoaded { guild_id: Id, result: Result<Vec<Invite>, String> },
@@ -936,6 +948,15 @@ fn handle_account_cmd(cmd: AccountCommand, op: AccountOp, session: &mut Option<S
         }
         C::CreateGuild { name, icon } => {
             rest(session, sink, move |api| async move { api.create_guild(&name, icon).await }, created(op, "Could not create the server"));
+        }
+        C::CreateGuildFromTemplate { code, name, icon } => {
+            rest(session, sink, move |api| async move { api.create_guild_from_template(&code, &name, icon).await }, created(op, "Could not create the server"));
+        }
+        C::ResolveTemplate { code } => {
+            let c = code.clone();
+            rest(session, sink, move |api| async move { api.resolve_template(&c).await }, move |result| {
+                Some(ev(AccountEvent::TemplateResolved { code, result }))
+            });
         }
         C::LeaveGuild { guild_id } => {
             rest(session, sink, move |api| async move { api.leave_guild(guild_id).await }, done(op, "Could not leave the server"));

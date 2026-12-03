@@ -14,7 +14,7 @@
 //! - Dialogs: Create Channel / Category (`CreateChannel`, kinds 0 / 2 / 5 / 15, Private =
 //!   deny View Channel to @everyone once the channel exists), Invite (`created_invite` +
 //!   `CreateInvite`, copy, expiry / use limit), Add a Server (create: `CreateGuild` with name and
-//!   icon; join: `invite_code`, `request_invite` + `ResolveInvite` preview, then `AcceptInvite`),
+//!   icon, or `CreateGuildFromTemplate` after a template's preview (`templates.rs`); join: `invite_code`, `request_invite` + `ResolveInvite` preview, then `AcceptInvite`),
 //!   Moderate (kick / ban with reason and the ban's delete-messages preset).
 //!
 //! Hook-up guide: docs/ACCOUNT_SERVER_DESIGN.md. Every item is gated with `account_check` and
@@ -49,6 +49,7 @@ mod overrides;
 pub(in crate::ui) use overrides::{bell, bell_guild};
 mod rail_menu;
 mod stage;
+mod templates;
 
 pub use join::{Answer, join_application_modal, join_server_modal};
 pub(super) use join::{check_row, open_application};
@@ -114,6 +115,8 @@ pub struct ServerMenuUi {
     icon: Option<PathBuf>,
     /// Add a Server > Join: the code whose preview is shown.
     code: Option<String>,
+    /// Add a Server > Create: the template the server is made from (None = a blank one).
+    template: Option<String>,
     /// Invite: settings shown; expiry and use limit of the next link; "Copied" since (ctx time).
     invite_edit: bool,
     max_age: u32,
@@ -152,6 +155,7 @@ impl Default for ServerMenuUi {
             step: Step::Start,
             icon: None,
             code: None,
+            template: None,
             invite_edit: false,
             max_age: 604_800,
             max_uses: 0,
@@ -178,6 +182,7 @@ enum Step {
     Start,
     Create,
     Join,
+    Template,
 }
 
 /// Opens a server dialog with fresh drafts. Invite People asks for its link right away (the
@@ -197,6 +202,7 @@ fn close(cx: &mut UiCx<'_>) {
         cx.state.account.ops.remove(&op);
     }
     cx.state.account.created_invite = None;
+    cx.state.account.template = None;
     cx.view.server_menu_ui.linked = None;
     cx.view.modal = None;
 }
