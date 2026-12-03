@@ -8,6 +8,8 @@
 //! software ones synchronous; `Mft` hides the difference. Pictures go in and out as system
 //! memory NV12 (no Direct3D buffers), low-latency, Constrained-Baseline-compatible (no B-frames).
 
+mod dxva;
+
 use super::I420;
 use openh264::formats::YUVSource;
 use crate::voice::video::{EncodedFrame, SendLimits};
@@ -22,7 +24,7 @@ use windows::Win32::Media::MediaFoundation::{
     MF_MT_MAJOR_TYPE, MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK,
     MF_VERSION, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFSTARTUP_NOSOCKET, MFShutdown, MFStartup, MFT_CATEGORY_VIDEO_DECODER,
     MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT, MFT_FRIENDLY_NAME_Attribute,
-    MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO,
+    MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_END_OF_STREAM, MFT_MESSAGE_NOTIFY_END_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO,
     MFTEnumEx, MFVideoFormat_H264, MFVideoFormat_NV12, MFVideoInterlace_Progressive, eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_Base,
 };
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree};
@@ -34,7 +36,9 @@ const STALL: Duration = Duration::from_millis(1500);
 /// How long an encode waits for its picture to come out (a low-latency encoder needs a few
 /// milliseconds; a later one is taken up by the next call).
 const ENCODE_WAIT: Duration = Duration::from_millis(40);
-const DECODE_WAIT: Duration = Duration::from_millis(40);
+/// A decode never waits for its output (one thread decodes every video in turn: a decoder that holds a
+/// frame must not stall the others); what is not out yet is collected by the next call.
+const DECODE_WAIT: Duration = Duration::ZERO;
 const NAL_IDR: u8 = 5;
 const NAL_SPS: u8 = 7;
 const NAL_AUD: u8 = 9;
@@ -112,7 +116,8 @@ fn friendly_name(a: &IMFActivate) -> String {
 pub fn hardware_names() -> (Option<String>, Option<String>) {
     let Ok(_mf) = Mf::start() else { return (None, None) };
     let first = |c, i, o| enumerate(c, Kind::Hardware, i, o).into_iter().next().map(|(_, n)| n);
-    (first(MFT_CATEGORY_VIDEO_ENCODER, MFVideoFormat_NV12, MFVideoFormat_H264), first(MFT_CATEGORY_VIDEO_DECODER, MFVideoFormat_H264, MFVideoFormat_NV12))
+    let decoder = first(MFT_CATEGORY_VIDEO_DECODER, MFVideoFormat_H264, MFVideoFormat_NV12).or_else(dxva::name);
+    (first(MFT_CATEGORY_VIDEO_ENCODER, MFVideoFormat_NV12, MFVideoFormat_H264), decoder)
 }
 
 /// One transform and the bookkeeping of its asynchronous protocol.
@@ -124,12 +129,25 @@ struct Mft {
     provides_samples: bool,
     out_size: u32,
     name: String,
+    act: IMFActivate,
     _mf: Mf,
 }
 
 // SAFETY: a transform made by `Mft::open` lives in the multithreaded apartment (free-threaded
 // proxies), and one owner (a capture or receive thread) uses it at a time.
 unsafe impl Send for Mft {}
+
+impl Drop for Mft {
+    fn drop(&mut self) {
+        // SAFETY: plain COM calls; failures are ignored (the transform is going away). Without the
+        // shutdown an encoder session on the GPU can outlive the object (NVENC allows only a few).
+        unsafe {
+            let _ = self.t.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+            let _ = self.t.ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+            let _ = self.act.ShutdownObject();
+        }
+    }
+}
 
 /// What one `ProcessOutput` gave.
 enum Out {
@@ -152,7 +170,7 @@ impl Mft {
                 attrs.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1).map_err(err("Could not unlock the transform"))?;
                 events = Some(t.cast::<IMFMediaEventGenerator>().map_err(err("The transform has no events"))?);
             }
-            Ok(Mft { t, events, need_input: 0, have_output: 0, provides_samples: false, out_size: 0, name, _mf: mf })
+            Ok(Mft { t, events, need_input: 0, have_output: 0, provides_samples: false, out_size: 0, name, act: act.clone(), _mf: mf })
         }
     }
 
@@ -497,6 +515,11 @@ impl MfEncoder {
             // SAFETY: plain COM call; an encoder without it still makes its own keyframes.
             let _ = unsafe { api.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &VARIANT::from(1u32)) };
         }
+        // One frame waiting is the most the queue may hold: after a late output (a busy GPU) this
+        // call hands it out and leaves the picture, so a hiccup never adds delay for the rest of the call.
+        if !self.ready.is_empty() {
+            return Ok(self.ready.pop_front());
+        }
         yuv_to_nv12(picture, &mut self.nv12);
         let sample = new_sample(&self.nv12, hns, 10_000_000 / i64::from(self.fps))?;
         self.m.feed(&sample)?;
@@ -551,6 +574,8 @@ pub struct MfDecoder {
     out: Option<Geometry>,
     pts: i64,
     picture: Option<I420>,
+    /// Windows' decoder on the graphics card (DXVA) instead of a hardware transform.
+    gpu: Option<dxva::Gpu>,
 }
 
 impl MfDecoder {
@@ -558,7 +583,16 @@ impl MfDecoder {
         let _probe = Mf::start()?;
         let mut last = "No hardware H.264 decoder.".to_string();
         for (act, name) in enumerate(MFT_CATEGORY_VIDEO_DECODER, kind, MFVideoFormat_H264, MFVideoFormat_NV12) {
-            match Self::open(&act, name) {
+            match Self::open(&act, name, None) {
+                Ok(d) => return Ok(d),
+                Err(e) => last = e,
+            }
+        }
+        // No decoder transform of the card's own (AMD, NVIDIA list none): Windows' decoder on the card.
+        if kind == Kind::Hardware
+            && let Some((act, name)) = enumerate(MFT_CATEGORY_VIDEO_DECODER, Kind::Software, MFVideoFormat_H264, MFVideoFormat_NV12).into_iter().next()
+        {
+            match dxva::Gpu::new().and_then(|g| Self::open(&act, name, Some(g))) {
                 Ok(d) => return Ok(d),
                 Err(e) => last = e,
             }
@@ -571,8 +605,16 @@ impl MfDecoder {
         &self.m.name
     }
 
-    fn open(act: &IMFActivate, name: String) -> Result<MfDecoder, String> {
+    #[cfg(test)]
+    pub fn on_gpu(&self) -> bool {
+        self.gpu.is_some()
+    }
+
+    fn open(act: &IMFActivate, name: String, gpu: Option<dxva::Gpu>) -> Result<MfDecoder, String> {
         let m = Mft::open(act, name)?;
+        if let Some(g) = &gpu {
+            g.attach(&m.t)?;
+        }
         // SAFETY: plain COM calls.
         unsafe {
             if let Ok(attrs) = m.t.GetAttributes() {
@@ -581,7 +623,7 @@ impl MfDecoder {
             let input = media_type(MFVideoFormat_H264, (0, 0), 30)?;
             m.t.SetInputType(0, &input, 0).map_err(err("The decoder refused H.264 input"))?;
         }
-        let mut d = MfDecoder { m, out: None, pts: 0, picture: None };
+        let mut d = MfDecoder { m, out: None, pts: 0, picture: None, gpu };
         // Some decoders only list their output types after the first SPS: `Changed` retries then.
         let _ = d.negotiate();
         d.m.begin()?;
@@ -639,14 +681,20 @@ impl MfDecoder {
         }
         let Some(s) = last else { return Ok(None) };
         let Some(Geometry { coded, stride, crop: (x0, y0, w, h) }) = self.out else { return Err("The decoder gave a picture before its size.".into()) };
-        let (data, _) = read_sample(&s)?;
+        let (data, stride, plane_rows) = match &mut self.gpu {
+            Some(g) => g.read(&s)?,
+            None => {
+                let (data, _) = read_sample(&s)?;
+                // The chroma plane starts after the padded luma rows: whatever the buffer holds beyond the luma.
+                let rows = (data.len() * 2 / (3 * stride)).max(coded.1 as usize);
+                (data, stride, rows)
+            }
+        };
         if w < 2 || h < 2 || x0 + w > coded.0 || y0 + h > coded.1 {
             return Err("The decoder reported an empty or odd picture area.".into());
         }
         let (w, h) = (w as usize, h as usize);
-        // The chroma plane starts after the padded luma rows: whatever the buffer holds beyond the luma.
-        let plane_rows = (data.len() * 2 / (3 * stride)).max(coded.1 as usize);
-        if data.len() < stride * plane_rows + stride * (coded.1 as usize / 2 - 1) + coded.0 as usize {
+        if stride < coded.0 as usize || data.len() < stride * plane_rows + stride * (coded.1 as usize / 2 - 1) + coded.0 as usize {
             return Err("The decoder's picture is shorter than its size.".into());
         }
         if self.picture.as_ref().is_none_or(|p| p.dimensions() != (w, h)) {
@@ -752,7 +800,7 @@ mod tests {
             }
         }
         assert!(keyframes >= 1);
-        Some((format!("{} -> {}", enc.name(), dec.name()), shown))
+        Some((format!("{} -> {}{}", enc.name(), dec.name(), if dec.on_gpu() { " (decoded on the GPU through DXVA)" } else { "" }), shown))
     }
 
     #[test]
@@ -772,7 +820,9 @@ mod tests {
         for (enc, dec) in [(Kind::Hardware, Kind::Software), (Kind::Software, Kind::Hardware), (Kind::Hardware, Kind::Hardware)] {
             if let Some((names, shown)) = round_trip(enc, dec, (640, 360)) {
                 eprintln!("{names}: {shown} pictures");
-                assert!(shown >= 30, "{names} showed only {shown} of 45 pictures");
+                // Windows' software encoder delivers 29 of the 45 itself (as in the software test).
+                let least = if enc == Kind::Hardware { 30 } else { 20 };
+                assert!(shown >= least, "{names} showed only {shown} of 45 pictures");
             }
         }
     }

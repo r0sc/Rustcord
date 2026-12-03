@@ -75,7 +75,7 @@ zeroize = "1.9.1"
 # Security_Credentials_UI + Win32_System_WinRT: Windows Hello for the app lock.
 # Win32_Media_Speech: SAPI voice for the VcNarrator plugin. Win32_UI_Shell: the installer's
 # shortcuts (IShellLinkW) and known folders.
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi_Common", "Win32_Media_Audio", "Win32_NetworkManagement_QoS", "Win32_Networking_WinSock", "Win32_System_Com_StructuredStorage", "Win32_Media_MediaFoundation", "Media_Control", "Security_Credentials_UI", "Storage_Streams", "Win32_Media_Speech", "Win32_System_Com", "Win32_System_Variant", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi_Common", "Win32_Media_Audio", "Win32_NetworkManagement_QoS", "Win32_Networking_WinSock", "Win32_System_Com_StructuredStorage", "Win32_Media_MediaFoundation", "Media_Control", "Security_Credentials_UI", "Storage_Streams", "Win32_Media_Speech", "Win32_System_Com", "Win32_System_Variant", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The `#[implement]` macro of `windows` expands against this crate by name (the completion handler of the Go Live sound capture); already in the tree.
 windows-core = "0.62.2"
 # Screen / window capture (Windows Graphics Capture; approved).
