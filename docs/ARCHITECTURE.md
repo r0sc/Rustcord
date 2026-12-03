@@ -422,6 +422,9 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
   `RUSTCORD_WEBHOOK_DEMO=edit` / `RUSTCORD_SOUNDBOARD_DEMO=edit` open the first webhook's / sound's edit
   form; `RUSTCORD_ROLE_DEMO=links` (with `server-settings:role-<id>`) opens the role's Links tab,
   `RUSTCORD_ROLE_DEMO=managed` makes the role named Contributors a managed one.
+  `RUSTCORD_ROLE_DEMO=linked-roles` (server menu, ui/server_menu/linked_roles.rs) opens the Linked roles dialog once with sample roles;
+  `linked-roles:role` opens the first role's page, `linked-roles:done` as a role I hold and may remove.
+  `RUSTCORD_NAV_DEMO=ask:links` (ui/friends.rs, with `RUSTCORD_OPEN=channel:1565443437363200030`) makes me the first group DM's owner and opens Add friends to DM (the invite links).
   `RUSTCORD_NAV_DEMO=thread-members`: in an open thread the member list shows the cached users
   (ui/members/thread.rs). `RUSTCORD_CALL_DEMO`: `verify` (made-up DAVE peers, so a person's menu
   has View verification code), `verify-open` (with `verify`: the first person's dialog open),
