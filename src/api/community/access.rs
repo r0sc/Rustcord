@@ -225,15 +225,35 @@ impl ApiClient {
 
     /// One click on Save: the form only when the rules or questions were edited (a mode change
     /// alone must not rewrite them), then who may join as its own field of the server profile.
+    /// When the second request fails after the first went through, the saved form is put back
+    /// (`undo`: the form as it was read and whether the server reviewed applications) so nothing
+    /// stays half saved; the error says exactly what is saved when that is not possible.
     // UNCONFIRMED: `visibility` on `PATCH /guilds/{g}/profile` (live-only).
-    pub async fn save_access(&self, guild_id: Id, form: Option<&Form>, apply: bool, visibility: Option<u8>) -> Result<(), ApiError> {
+    pub async fn save_access(&self, guild_id: Id, form: Option<&Form>, apply: bool, visibility: Option<u8>, undo: Option<(&Form, bool)>) -> Result<(), ApiError> {
         if let Some(f) = form {
             self.save_verification_form(guild_id, f, apply).await?;
         }
-        match visibility {
-            Some(v) => self.save_profile(guild_id, &ProfilePatch { visibility: Some(v), ..ProfilePatch::default() }).await,
-            None => Ok(()),
+        let Some(v) = visibility else { return Ok(()) };
+        match self.save_profile(guild_id, &ProfilePatch { visibility: Some(v), ..ProfilePatch::default() }).await {
+            Err(e) if form.is_some() => {
+                let restored = match undo {
+                    Some((old, reviewed)) => Some(self.save_verification_form(guild_id, old, reviewed).await.map_err(|e| e.to_string())),
+                    None => None,
+                };
+                Err(text(&half_save(&e.to_string(), restored)))
+            }
+            other => other,
         }
+    }
+}
+
+/// What the page says when the mode failed after the rules and questions were saved:
+/// `restored` is None when they could not be put back for lack of the old ones.
+pub fn half_save(mode_error: &str, restored: Option<Result<(), String>>) -> String {
+    match restored {
+        Some(Ok(())) => format!("Nothing was saved. The way people join could not be changed: {mode_error}"),
+        Some(Err(back)) => format!("The rules and questions were saved, but the way people join was not ({mode_error}), and putting the old rules and questions back failed too ({back}). Check the page before saving again."),
+        None => format!("The rules and questions were saved, but the way people join was not: {mode_error}"),
     }
 }
 
@@ -241,6 +261,7 @@ impl ApiClient {
 mod tests {
     use super::*;
 
+#[test]    fn a_failed_mode_says_what_is_saved() {        assert!(half_save("no", Some(Ok(()))).starts_with("Nothing was saved"));        let both = half_save("no", Some(Err("offline".into())));        assert!(both.contains("were saved, but") && both.contains("(no)") && both.contains("(offline)"), "{both}");        let alone = half_save("no", None);        assert!(alone.contains("were saved") && alone.ends_with("no"), "{alone}");    }
     fn sample() -> Value {
         json!({
             "version": "2026-11-01T12:00:00+00:00", "description": "Tell us about you.",

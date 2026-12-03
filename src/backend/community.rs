@@ -144,7 +144,9 @@ pub enum CommunityCommand {
     /// Save them (a click on Save changes): `form` only when the rules or questions were edited,
     /// `apply` = the server reviews applications, so the questions go out too; `visibility` only
     /// when the mode changed (2 invite only, 3 apply to join). `reply` says how it ended.
-    VerificationSave { guild_id: Id, form: Option<Box<VerificationForm>>, apply: bool, visibility: Option<u8>, reply: Reply },
+    /// `undo`: the form as it was read and whether applications were reviewed, to put back if the
+    /// mode then fails (nothing stays half saved).
+    VerificationSave { guild_id: Id, form: Option<Box<VerificationForm>>, apply: bool, visibility: Option<u8>, undo: Option<Box<(VerificationForm, bool)>>, reply: Reply },
     /// Load the web presence settings (the page opening). Owner or Administrator.
     WebGet { guild_id: Id, slot: WebSlot },
     /// Save the three switches (a click on Save changes); `reply` says how it ended.
@@ -193,7 +195,7 @@ impl CommunityCommand {
             C::Incident { guild_id, invites, dms, reply } => Some(C::Incident { guild_id: *guild_id, invites: invites.clone(), dms: dms.clone(), reply: reply.clone() }),
             C::RaidAlerts { guild_id, on, reply } => Some(C::RaidAlerts { guild_id: *guild_id, on: *on, reply: reply.clone() }),
             C::AlertsChannel { guild_id, channel_id, reply } => Some(C::AlertsChannel { guild_id: *guild_id, channel_id: *channel_id, reply: reply.clone() }),
-            C::VerificationSave { guild_id, form, apply, visibility, reply } => Some(C::VerificationSave { guild_id: *guild_id, form: form.clone(), apply: *apply, visibility: *visibility, reply: reply.clone() }),
+            C::VerificationSave { guild_id, form, apply, visibility, undo, reply } => Some(C::VerificationSave { guild_id: *guild_id, form: form.clone(), apply: *apply, visibility: *visibility, undo: undo.clone(), reply: reply.clone() }),
             C::WebSave { guild_id, presence, reply } => Some(C::WebSave { guild_id: *guild_id, presence: *presence, reply: reply.clone() }),
             C::CommunitySave { guild_id, change, reply } => Some(C::CommunitySave { guild_id: *guild_id, change: change.clone(), reply: reply.clone() }),
             C::ProfileSave { guild_id, patch, reply } => Some(C::ProfileSave { guild_id: *guild_id, patch: patch.clone(), reply: reply.clone() }),
@@ -321,9 +323,9 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
                 None
             });
         }
-        C::VerificationSave { guild_id, form, apply, visibility, reply } => {
+        C::VerificationSave { guild_id, form, apply, visibility, undo, reply } => {
             let wake = sink.clone();
-            rest(session, sink, move |api| async move { api.save_access(guild_id, form.as_deref(), apply, visibility).await }, move |r| {
+            rest(session, sink, move |api| async move { api.save_access(guild_id, form.as_deref(), apply, visibility, undo.as_deref().map(|(f, r)| (f, *r))).await }, move |r| {
                 put(&reply, |slot| *slot = Some(r));
                 wake.wake();
                 None
@@ -798,7 +800,7 @@ mod tests {
     #[test]
     fn the_access_form_needs_manage_server_and_a_save_is_retried_after_2fa() {
         let get = CommunityCommand::VerificationGet { guild_id: G, slot: VerificationSlot::default() };
-        let save = CommunityCommand::VerificationSave { guild_id: G, form: None, apply: false, visibility: None, reply: Reply::default() };
+        let save = CommunityCommand::VerificationSave { guild_id: G, form: None, apply: false, visibility: None, undo: None, reply: Reply::default() };
         for c in [&get, &save] {
             assert_eq!(c.check(&state(perm::MANAGE_GUILD)), Ok(()));
             assert_eq!(c.check(&state(perm::KICK_MEMBERS)), Err(MANAGE_SERVER));

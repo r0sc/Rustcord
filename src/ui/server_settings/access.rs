@@ -381,7 +381,7 @@ pub(super) fn access(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                 } else {
                     let reply = Reply::default();
                     cx.view.server_settings_ui.access.save = Some(reply.clone());
-                    cx.cmd.send(Command::Community(CommunityCommand::VerificationSave { guild_id, form: send_form.then(|| Box::new(form)), apply, visibility: mode, reply }));
+                    cx.cmd.send(Command::Community(CommunityCommand::VerificationSave { guild_id, form: send_form.then(|| Box::new(form)), apply, visibility: mode, undo: send_form.then(|| Box::new((base, reviews))), reply }));
                 }
             }
         }
