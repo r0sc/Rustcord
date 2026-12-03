@@ -342,6 +342,8 @@ fn about(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, user: &User, guild_id:
         cosmetics::connections_grid(ui, pal, &connections);
     }
     cosmetics::game_collection(ui, cx, pal, &widgets);
+    // A bot: what it is, Add app, Store and Data access (the same part as the popout).
+    super::profile::app::show(ui, cx, pal, user);
     if let Some(note) = note.filter(|_| cx.state.me.as_ref().is_none_or(|m| m.id != user.id)) {
         label(ui, pal, "Note");
         note_field(ui, cx, user.id, &note);

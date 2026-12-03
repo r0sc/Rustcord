@@ -2,7 +2,7 @@
 //! click only) and Data access (which data it may read, from its application flags). The details come
 //! from `Command::AppInfo` once per bot (`GET /applications/public`); until they arrive, or when Discord
 //! does not list the app, the card shows nothing of this. Nothing is added from here.
-//! Test hook `RUSTCORD_APP_DEMO=1` (offline only): a fixture app answers for every bot.
+//! Test hook `RUSTCORD_APP_DEMO=1` (offline only): a fixture app answers for every profile, bot or not.
 
 use super::{section, Pal, UiCx};
 use crate::api::apps::{data_access, install_url, store_url, PublicApp};
@@ -55,8 +55,8 @@ fn app_of(ui: &Ui, cx: &mut UiCx<'_>, user: &User) -> Option<Arc<Answer>> {
 }
 
 /// The card's app part for a bot (nothing for a person, or while the app is unknown).
-pub(super) fn show(ui: &mut Ui, cx: &mut UiCx<'_>, pal: &Pal, user: &User) {
-    if !user.bot {
+pub(in crate::ui) fn show(ui: &mut Ui, cx: &mut UiCx<'_>, pal: &Pal, user: &User) {
+    if !(user.bot || demo()) {
         return;
     }
     let Some(answer) = app_of(ui, cx, user) else { return };

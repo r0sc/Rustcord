@@ -1181,7 +1181,7 @@ pub(super) fn cover_uv(tex: Vec2, target: Vec2) -> Rect {
     }
 }
 
-mod app;
+pub(super) mod app;
 
 #[cfg(test)]
 mod tests {
