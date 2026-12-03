@@ -252,14 +252,16 @@ fn apps_submenu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id) {
         return;
     }
     let groups = by_app(&hits, &cmds::uses(cx));
-    let head = cx.theme.font.size - 3.0;
+    let head = cx.theme.font.size - 2.0;
     let (text, muted) = (cx.theme.colors.text.to_color32(), cx.theme.colors.text_muted.to_color32());
     let (mut run, mut load) = (None, false);
-    egui::containers::menu::SubMenuButton::new(RichText::new("Apps").color(text)).ui(ui, |ui| {
+    // Clicking the search box must not close the menu it sits in (the profile card's More menu closes on any click).
+    let keep_open = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    let id = egui::Id::unique(("rc_apps_search", user.0));
+    egui::containers::menu::SubMenuButton::new(RichText::new("Apps").color(text)).config(keep_open).ui(ui, |ui| {
         menu_setup(ui);
         if !hits.is_empty() {
             let search = hits.len() >= APPS_SEARCH_FROM;
-            let id = ui.make_persistent_id("rc_apps_search");
             let mut query: String = if search { ui.data_mut(|d| d.get_temp(id)).unwrap_or_default() } else { String::new() };
             if search {
                 ui.add(egui::TextEdit::singleline(&mut query).hint_text("Search apps").desired_width(220.0));
@@ -274,7 +276,7 @@ fn apps_submenu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id) {
                     ui.add_space(if n == 0 { 2.0 } else { 8.0 });
                     ui.horizontal(|ui| {
                         ui.add_space(10.0);
-                        ui.label(RichText::new(app).size(head).color(muted));
+                        ui.label(RichText::new(app).size(head).strong().color(muted));
                     });
                     for h in list {
                         if menu_item(ui, &h.slash.shown[0], MenuIcon::Glyph(""), text) {
@@ -292,7 +294,13 @@ fn apps_submenu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id) {
             // Nothing is asked for on hover: the click asks, once.
             load = menu_item(ui, "Load apps", MenuIcon::Glyph(""), text);
         }
+        if run.is_some() || load {
+            ui.close();
+        }
     });
+    if run.is_some() {
+        ui.data_mut(|d| d.remove_temp::<String>(id));
+    }
     if load {
         cmds::fetch(cx, ch, index.failed.is_some());
     }
