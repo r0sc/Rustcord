@@ -57,6 +57,8 @@ pub enum Page {
     Template,
     /// The public web page of a discoverable server.
     Web,
+    /// List the server in Discover: the requirements, category, keywords, Enable and Disable.
+    Discovery,
     /// Turn Community on, its overview, turn it off.
     Community,
     /// The questions new members answer and the default channels (Community).
@@ -89,7 +91,7 @@ pub enum Page {
 impl Page {
     /// Nav groups: the server's own pages, Apps, Community, User management, Moderation.
     const SERVER: [Page; 10] = [Page::Overview, Page::Boost, Page::Profile, Page::Tag, Page::Roles, Page::Emoji, Page::Stickers, Page::Soundboard, Page::Widget, Page::Template];
-    const COMMUNITY: [Page; 4] = [Page::Community, Page::Onboarding, Page::Welcome, Page::Web];
+    const COMMUNITY: [Page; 5] = [Page::Community, Page::Onboarding, Page::Welcome, Page::Discovery, Page::Web];
     const PEOPLE: [Page; 5] = [Page::Members, Page::Applications, Page::Invites, Page::Access, Page::Bans];
     const MODERATION: [Page; 3] = [Page::Safety, Page::AutoMod, Page::AuditLog];
     const APPS: [Page; 2] = [Page::Integrations, Page::Webhooks];
@@ -108,6 +110,7 @@ impl Page {
             Page::Template => "Server template",
             Page::Community => "Community",
             Page::Web => "Web presence",
+            Page::Discovery => "Discovery",
             Page::Onboarding => "Onboarding",
             Page::Welcome => "Welcome screen",
             Page::Integrations => "Integrations",
@@ -138,6 +141,7 @@ impl Page {
             Page::Template => Icon::Copy,
             Page::Community => Icon::Flag,
             Page::Web => Icon::Globe,
+            Page::Discovery => Icon::Search,
             Page::Onboarding => Icon::Poll,
             Page::Welcome => Icon::Info,
             Page::Integrations => Icon::Desktop,
@@ -188,6 +192,8 @@ impl Page {
             Page::Access => access::allowed(state, guild_id).is_ok(),
             // Only a server that can be found has a web page; the page itself says if it isn't.
             Page::Web => web::allowed(state, guild_id).is_ok() && state.guild(guild_id).is_some_and(|g| g.features.iter().any(|f| f == "COMMUNITY")),
+            // Only a Community server can be listed; the page itself says what is missing.
+            Page::Discovery => discovery::allowed(state, guild_id).is_ok() && state.guild(guild_id).is_some_and(|g| g.features.iter().any(|f| f == "COMMUNITY")),
             // Onboarding belongs to Community servers.
             Page::Onboarding => onboarding::allowed(state, guild_id).is_ok() && state.guild(guild_id).is_some_and(|g| g.features.iter().any(|f| f == "COMMUNITY")),
             Page::Welcome => welcome::allowed(state, guild_id).is_ok() && state.guild(guild_id).is_some_and(|g| g.features.iter().any(|f| f == "COMMUNITY")),
@@ -254,6 +260,8 @@ pub struct ServerSettingsUi {
     access: access::State,
     /// Web presence: the edits and the settings as read.
     web: web::State,
+    /// Discovery: the listing edits and what was read once when the page opened.
+    discovery: discovery::State,
     /// Community: the walk-through, the overview's edits and the settings as read.
     community: community::State,
     /// Onboarding: the edits and the questions as read.
@@ -382,6 +390,7 @@ fn enter(cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
         Page::Access => access::fetch(cx, guild_id),
         Page::Community => community::fetch(cx, guild_id),
         Page::Web => web::fetch(cx, guild_id),
+        Page::Discovery => discovery::fetch(cx, guild_id),
         Page::Onboarding => onboarding::fetch(cx, guild_id),
         Page::Welcome => welcome::fetch(cx, guild_id),
         Page::Applications => members::applications::fetch(cx, guild_id),
@@ -562,6 +571,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
             Page::Access => access::access(ui, cx, guild_id),
             Page::Community => community::community(ui, cx, guild_id),
             Page::Web => web::web(ui, cx, guild_id),
+            Page::Discovery => discovery::discovery(ui, cx, guild_id),
             Page::Onboarding => onboarding::onboarding(ui, cx, guild_id),
             Page::Welcome => welcome::welcome(ui, cx, guild_id),
             Page::Bans => bans(ui, cx, guild_id),
@@ -772,6 +782,7 @@ mod soundboard;
 mod stickers;
 mod tag;
 mod template;
+mod discovery;
 mod web;
 mod webhooks;
 mod welcome;
@@ -810,6 +821,7 @@ mod tests {
         assert_eq!(Page::from_name("audit log"), Some(Page::AuditLog));
         assert_eq!(Page::from_name("access"), Some(Page::Access));
         assert_eq!(Page::from_name("web presence"), Some(Page::Web));
+        assert_eq!(Page::from_name("discovery"), Some(Page::Discovery));
         assert_eq!(Page::from_name("community"), Some(Page::Community));
         assert_eq!(Page::from_name("onboarding"), Some(Page::Onboarding));
         assert_eq!(Page::from_name("welcome screen"), Some(Page::Welcome));
@@ -825,6 +837,7 @@ mod tests {
     #[test]
     fn web_presence_sits_in_the_community_group_and_every_page_is_in_one_group() {
         assert!(Page::COMMUNITY.contains(&Page::Web) && !Page::SERVER.contains(&Page::Web));
+        assert!(Page::COMMUNITY.contains(&Page::Discovery));
         let all: Vec<Page> = Page::SERVER.into_iter().chain(Page::APPS).chain(Page::COMMUNITY).chain(Page::PEOPLE).chain(Page::MODERATION).collect();
         for (i, p) in all.iter().enumerate() {
             assert!(!all[i + 1..].contains(p), "{p:?} is listed twice");

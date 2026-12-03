@@ -23,6 +23,8 @@ mod access;
 pub use access::{Form as VerificationForm, Kind as QuestionKind, MAX_CHOICES, MAX_QUESTIONS, MAX_RULES, MAX_TEXT, Question, parse_form as parse_verification_form};
 mod discover;
 pub use discover::{Category as DiscoverCategory, Listing as DiscoverListing, PAGE as DISCOVER_PAGE, Page as DiscoverPage, Preview as DiscoverPreview, PreviewEmoji};
+mod discovery;
+pub use discovery::{Check as DiscoveryCheck, DISCOVERABLE, DiscoveryEdit, DiscoveryInfo, Listing as DiscoveryListing, MAX_KEYWORD, MAX_KEYWORDS, MAX_SUBCATEGORIES, Requirements as DiscoveryRequirements, edit_problem as discovery_problem};
 mod audit;
 pub use audit::{ACTIONS, AuditEntry, Change as AuditChange, AuditFilter, AuditPage, AuditUser, action_label, sentence as audit_sentence};
 mod events;

@@ -18,6 +18,8 @@ mod audit;
 pub use audit::AuditSlot;
 mod discover;
 pub use discover::{CategoriesSlot, ListSlot, PreviewSlot};
+mod discovery;
+pub use discovery::DiscoverySlot;
 mod events;
 pub use events::{EventChange, EventsSlot, can_create_events, can_manage_event};
 mod applicant;
@@ -175,6 +177,14 @@ pub enum CommunityCommand {
     /// One change from the Community page (a click on Finish, Save changes or Disable Community);
     /// `reply` says how it ended.
     CommunitySave { guild_id: Id, now: Box<crate::api::community::CommunityInfo>, change: Box<crate::api::community::CommunityChange>, reply: Reply },
+    /// Load the Discovery page's checklist and listing (the page opening, once).
+    DiscoveryGet { guild_id: Id, slot: DiscoverySlot },
+    /// Save the changed parts of the listing (a click on Save changes); `now` is the listing as read.
+    /// Administrator. `reply` says how it ended.
+    DiscoverySave { guild_id: Id, now: Box<crate::api::community::DiscoveryListing>, edit: Box<crate::api::community::DiscoveryEdit>, reply: Reply },
+    /// Turn Discovery on or off (a click on Enable or Disable): the server's features with that
+    /// entry switched, one request. Administrator.
+    DiscoveryToggle { guild_id: Id, features: Vec<String>, on: bool, reply: Reply },
     /// Load Discover's categories (the Discover window opening, or Try again).
     DiscoverCategories { slot: CategoriesSlot },
     /// One page of Discover's list or of a search (opening, a category click, Enter in the search
@@ -206,6 +216,8 @@ impl CommunityCommand {
             C::AlertsChannel { guild_id, channel_id, reply } => Some(C::AlertsChannel { guild_id: *guild_id, channel_id: *channel_id, reply: reply.clone() }),
             C::VerificationSave { guild_id, form, apply, visibility, undo, reply } => Some(C::VerificationSave { guild_id: *guild_id, form: form.clone(), apply: *apply, visibility: *visibility, undo: undo.clone(), reply: reply.clone() }),
             C::WebSave { guild_id, presence, reply } => Some(C::WebSave { guild_id: *guild_id, presence: *presence, reply: reply.clone() }),
+            C::DiscoverySave { guild_id, now, edit, reply } => Some(C::DiscoverySave { guild_id: *guild_id, now: now.clone(), edit: edit.clone(), reply: reply.clone() }),
+            C::DiscoveryToggle { guild_id, features, on, reply } => Some(C::DiscoveryToggle { guild_id: *guild_id, features: features.clone(), on: *on, reply: reply.clone() }),
             C::CommunitySave { guild_id, now, change, reply } => Some(C::CommunitySave { guild_id: *guild_id, now: now.clone(), change: change.clone(), reply: reply.clone() }),
             C::ProfileSave { guild_id, patch, reply } => Some(C::ProfileSave { guild_id: *guild_id, patch: patch.clone(), reply: reply.clone() }),
             C::OnboardingSave { guild_id, onboarding, reply } => Some(C::OnboardingSave { guild_id: *guild_id, onboarding: onboarding.clone(), reply: reply.clone() }),
@@ -397,6 +409,30 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
         C::CommandPermsSave { guild_id, app, entry, overrides, reply } => {
             let wake = sink.clone();
             rest(session, sink, move |api| async move { api.set_command_permissions(app, guild_id, entry, &overrides).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r));
+                wake.wake();
+                None
+            });
+        }
+        C::DiscoveryGet { guild_id, slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.discovery_info(guild_id).await }, move |r| {
+                put(&slot, |v| *v = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::DiscoverySave { guild_id, now, edit, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.save_discovery(guild_id, &now, &edit).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r));
+                wake.wake();
+                None
+            });
+        }
+        C::DiscoveryToggle { guild_id, features, on, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.set_discoverable(guild_id, &features, on).await }, move |r| {
                 put(&reply, |slot| *slot = Some(r));
                 wake.wake();
                 None
@@ -675,6 +711,8 @@ impl CommunityCommand {
             C::VerificationGet { guild_id, .. } | C::VerificationSave { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::MANAGE_GUILD != 0, MANAGE_SERVER),
             C::WebGet { guild_id, .. } | C::WebSave { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::ADMINISTRATOR != 0, ADMIN_ONLY),
             C::AuditLog { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::VIEW_AUDIT_LOG != 0, AUDIT),
+            C::DiscoveryGet { guild_id, .. } => discovery::check_read(s, *guild_id),
+            C::DiscoverySave { guild_id, .. } | C::DiscoveryToggle { guild_id, .. } => discovery::check_write(s, *guild_id),
             C::CommunityGet { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::MANAGE_GUILD != 0, MANAGE_SERVER),
             C::CommunitySave { guild_id, change, .. } => enable::check(s, *guild_id, change),
             C::CommandPermsGet { guild_id, .. } => command_perms::check_read(s, *guild_id),

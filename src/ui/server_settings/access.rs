@@ -4,8 +4,8 @@
 //! when the page opens (`VerificationGet`, `ProfileGet`); the edits are a draft that the page's
 //! Save sends (`VerificationSave`, Manage Server): the form only when the rules or questions
 //! were edited, the mode as its own field only when it changed. Moderators answer the
-//! applications on the Applications page. Discoverable is listed but off: listing a server in
-//! Discovery is a later page. The wire format is unconfirmed (api/community/access.rs).
+//! applications on the Applications page. Discoverable is listed but off here: the Discovery page
+//! lists a server. The wire format is unconfirmed (api/community/access.rs).
 
 use super::*;
 use crate::api::community::{MAX_CHOICES, MAX_QUESTIONS, MAX_RULES, MAX_TEXT, Question, QuestionKind, VerificationForm, parse_verification_form};
@@ -16,7 +16,7 @@ use crate::backend::{CommunityCommand, Fetch, ProfileSlot, Reply, VerificationSl
 enum Mode {
     InviteOnly,
     Apply,
-    /// Public in Discovery: shown, not offered (listing is a later page).
+    /// Public in Discovery: shown, not offered here (the Discovery page lists the server).
     Public,
 }
 
@@ -285,7 +285,7 @@ pub(super) fn access(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
             }
             hint(ui, theme, "People need an invite link to get in.");
             if base.mode == Mode::Public && cur.mode != Mode::Public {
-                hint(ui, theme, "Saving takes the server out of Discovery. Rustcord can't list it again.");
+                hint(ui, theme, "Saving takes the server out of Discovery. The Discovery page lists it again.");
             }
             ui.add_space(8.0);
             let apply_ok = can && community;
@@ -298,8 +298,8 @@ pub(super) fn access(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                 hint(ui, theme, "Apply to join needs a Community server.");
             }
             ui.add_space(8.0);
-            radio_row(ui, &pal, "Discoverable", cur.mode == Mode::Public, false).on_disabled_hover_text("Discovery listings aren't available in Rustcord yet.");
-            hint(ui, theme, "Listing the server in Discovery isn't available in Rustcord yet.");
+            radio_row(ui, &pal, "Discoverable", cur.mode == Mode::Public, false).on_disabled_hover_text("Turn Discovery on in the Discovery page.");
+            hint(ui, theme, "To list the server in Discover, turn Discovery on in the Discovery page.");
 
             section_count(ui, theme, "Rules", cur.rules.len());
             hint(ui, theme, "New members read and agree to these before they can talk.");
