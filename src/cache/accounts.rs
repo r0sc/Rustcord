@@ -135,9 +135,14 @@ impl Accounts {
 /// A READY arrived: this account is the signed-in one. A new one is saved only when its own token
 /// is in the credential store (a login that was not remembered stays out of the list); the copy
 /// is made off the UI thread.
-pub fn on_ready(user: &User) {
-    // The drafts typed so far are this account's (a first login has no owner yet).
-    super::drafts::adopt(user.id.0);
+pub fn on_ready(user: &User, drafts: std::collections::HashMap<Id, String>) -> std::collections::HashMap<Id, String> {
+    // The drafts on screen are this account's, merged with its own file (`drafts::adopt`).
+    let drafts = super::drafts::adopt(user.id.0, drafts);
+    remember(user);
+    drafts
+}
+
+fn remember(user: &User) {
     let account = saved_of(user);
     if crate::config::offline_mode() {
         update(|a| a.note(account));

@@ -442,7 +442,7 @@ pub struct RustcordApp {
     captcha: crate::captcha::Inline,
     /// Voice, mute and stream sounds come from what changed between two passes.
     cues: crate::sounds::Cues,
-    /// Keeps `ViewState::drafts` in `cache/drafts.json`.
+    /// Keeps `ViewState::drafts` in `drafts-<user id>.json`.
     drafts_saver: crate::cache::drafts::Saver,
 }
 
@@ -462,7 +462,7 @@ impl RustcordApp {
         theme_applier.apply(ctx, &theme);
 
         let state = snapshot.map(AppState::from_snapshot).unwrap_or_default();
-        let drafts = crate::cache::drafts::load();
+        let drafts = crate::cache::drafts::load(token.as_ref().and_then(Token::user_id));
         let drafts_saver = crate::cache::drafts::Saver::new(&drafts);
         let mut view = ViewState { crash: crate::crash::pending(), drafts, ..Default::default() };
         let offline = crate::config::offline_mode();
@@ -551,7 +551,7 @@ impl RustcordApp {
                 BackendEvent::Gateway(ev) => {
                     if let GatewayEvent::Ready(r) = &ev {
                         // Who is signed in goes to the account list here, not in AppState (no I/O there).
-                        crate::cache::accounts::on_ready(&r.user);
+                        self.view.drafts = crate::cache::accounts::on_ready(&r.user, std::mem::take(&mut self.view.drafts));
                         // New session: op 37 subscriptions only survive a RESUME.
                         self.view.member_list_sub = None;
                     }

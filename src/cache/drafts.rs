@@ -75,23 +75,44 @@ fn migrate(user: u64) {
     }
 }
 
-/// The drafts of the account that was signed in at the last run (empty when there is no file or it
-/// is unreadable). Called once, at the start.
-pub fn load() -> HashMap<Id, String> {
-    let active = super::accounts::get().active;
-    if let Some(user) = active {
+/// The drafts of the account the stored token is of (`user`; None: no token or one that names nobody):
+/// empty when there is no file or it is unreadable. Called once, at the start.
+pub fn load(user: Option<u64>) -> HashMap<Id, String> {
+    if let Some(user) = user {
         migrate(user);
     }
-    set_owner(active);
-    load_of(active)
+    set_owner(user);
+    load_of(user)
 }
 
-/// The first READY of a login: these drafts are this account's from now on (the saver then writes
-/// them to its own file).
-pub fn adopt(user: u64) {
-    if owner().is_none() {
-        migrate(user);
-        set_owner(Some(user));
+/// What a READY of `user` does to the drafts on screen: the account's own file is read in and nothing
+/// is ever written over it. The drafts of an account that was kept signed out (or not loaded yet)
+/// come back; typing that is on screen wins for the same channel.
+fn merge(mut on_screen: HashMap<Id, String>, stored: HashMap<Id, String>) -> HashMap<Id, String> {
+    for (channel, text) in stored {
+        on_screen.entry(channel).or_insert(text);
+    }
+    on_screen
+}
+
+/// A READY of `user`: these are the drafts of the session now open. With no owner yet (a first login, or a
+/// restart after a login that was not remembered) the typing so far is `user`'s and joins its file; with
+/// another owner the drafts on screen go to that account's file and `user`'s come back instead.
+pub fn adopt(user: u64, on_screen: HashMap<Id, String>) -> HashMap<Id, String> {
+    match owner() {
+        Some(o) if o == user => on_screen,
+        Some(o) => {
+            if let Err(e) = write_to(Some(o), &on_screen) {
+                eprintln!("rustcord: could not save drafts: {e}");
+            }
+            set_owner(Some(user));
+            load_of(Some(user))
+        }
+        None => {
+            migrate(user);
+            set_owner(Some(user));
+            merge(on_screen, load_of(Some(user)))
+        }
     }
 }
 
@@ -209,6 +230,15 @@ mod tests {
         assert_eq!(kept, map(&[(1, "hello"), (4, "multi\nline \u{1F980}")]));
         assert_eq!(decode(&encode(&kept)), kept);
         assert!(decode(b"not json").is_empty() && decode(b"{\"drafts\":{\"x\":\"a\",\"5\":\"b\"}}") == map(&[(5, "b")]));
+    }
+
+    #[test]
+    fn a_ready_keeps_the_accounts_own_drafts_and_the_typing_on_screen() {
+        let merged = merge(map(&[(1, "typed now")]), map(&[(1, "old"), (2, "kept")]));
+        assert_eq!(merged, map(&[(1, "typed now"), (2, "kept")]), "on-screen text wins, the file's other channels come back");
+        assert_eq!(merge(HashMap::new(), map(&[(2, "kept")])), map(&[(2, "kept")]), "a signed-out account's drafts are shown, not erased");
+        let s = Saver::new(&map(&[(2, "kept")]));
+        assert!(!s.is_current(&merged) && s.is_current(&map(&[(2, "kept")])));
     }
 
     #[test]
