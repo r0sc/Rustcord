@@ -394,6 +394,22 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_rejection_and_events_behind_the_login_screen_are_not_applied() {
+        let mut state = AppState::default();
+        state.me = Some(User { id: Id(2), ..User::default() });
+        let mut view = ViewState::default();
+        let failed = |user| BackendEvent::AuthFailed { user, message: String::new() };
+        assert!(drops(&failed(Some(1)), &state, &view), "another session's rejection is stale");
+        assert!(!drops(&failed(Some(2)), &state, &view) && !drops(&failed(None), &state, &view));
+        let gateway = BackendEvent::Gateway(crate::model::GatewayEvent::Resumed);
+        assert!(!drops(&gateway, &state, &view));
+        view.screen = Screen::Login; // Add account: the open account still gets its events
+        assert!(!drops(&gateway, &state, &view));
+        state.me = None; // logged out: a late event of the closed session is not applied behind the card
+        assert!(drops(&gateway, &state, &view));
+    }
+
+    #[test]
     fn the_signed_in_account_is_listed_even_when_not_saved() {
         let me = User { id: Id(9), username: "me".into(), ..User::default() };
         let list = rows(Some(&me));

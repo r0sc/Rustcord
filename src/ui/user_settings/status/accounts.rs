@@ -78,7 +78,8 @@ pub(super) fn switcher(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, item_r: 
             }
         }
         ui.separator();
-        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+        // Greyed out (five saved) it is no stop for Tab: nothing could be shown for its focus.
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), if full { Sense::hover() } else { Sense::click() });
         let fill = if full { ui.visuals().window_fill } else if resp.hovered() || resp.has_focus() { ui.visuals().widgets.hovered.weak_bg_fill } else { ui.visuals().window_fill };
         ui.painter().rect_filled(r, item_r, fill);
         let color = if full { pal.muted } else { text };

@@ -170,6 +170,12 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         let height_id = ui.make_persistent_id("login_card_height");
         let seen = ui.ctx().data(|d| d.get_temp::<(f32, f32)>(height_id)).filter(|&(at, _)| at == avail_h);
         let card_h = seen.map_or(avail_h, |(_, h)| h);
+        // The saved accounts under the card can reach behind the footer: the thumb shows (a thin one that stays) so
+        // it is clear the page scrolls; a floating bar only appears on hover.
+        if !crate::cache::accounts::get().list.is_empty() && !accounts::beside(ui.available_width(), CARD_W.min(ui.available_width() - 32.0)) {
+            let scroll = &mut ui.spacing_mut().scroll;
+            (scroll.floating, scroll.bar_width, scroll.foreground_color) = (false, 6.0, false);
+        }
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.add_space(((avail_h - card_h) / 2.0).max(8.0));
             ui.vertical_centered(|ui| {
@@ -918,7 +924,8 @@ fn error_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
 /// Full-width primary button (§9, 40 tall); shows a spinner while a login request is in flight.
 pub(super) fn primary_button(ui: &mut egui::Ui, cx: &UiCx<'_>, label: &str, enabled: bool) -> egui::Response {
     let c = &cx.theme.colors;
-    let busy = cx.view.login_busy;
+    // A password reset in flight is on the "Forgot your password?" line, not a sign-in: the button stays neutral.
+    let busy = cx.view.login_busy && cx.view.login_form.reset != Reset::Sending;
     // A faded accent button reads as a faded purple; disabled gets the neutral fill instead.
     let neutral = cx.theme.tokens().selected;
     let (fill, text) = if enabled || busy { (c.accent.to_color32(), c.accent_text) } else { (neutral, c.text_muted) };
