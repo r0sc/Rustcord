@@ -167,8 +167,17 @@ pub fn on_leave(want_presence: &mut Option<UserStatus>, my_status: UserStatus) {
     mine().on_leave(want_presence, my_status);
 }
 
-/// The text of a type 6 activity: `state`, else `details`, else a `name` other than the generic one.
+/// The text of a type 6 activity. UNVERIFIED shape, read both ways: the official client most likely
+/// sends a preset's id ("doing-chores") or "custom" in `state` with the words in `details`; this
+/// client sends the words themselves in `state`. So an id becomes its label, "custom" takes
+/// `details`, anything else is the text: `state`, else `details`, else a `name` other than the generic one.
 pub fn text_of(state: Option<&str>, details: Option<&str>, name: &str) -> Option<String> {
+    let state = state.map(str::trim).filter(|t| !t.is_empty());
+    let (state, details) = match state {
+        Some(s) if s.eq_ignore_ascii_case("custom") => (None, details),
+        Some(s) => (Preset::of(&s.replace('-', " ")).map(Preset::label).or(Some(s)), details),
+        None => (None, details),
+    };
     let name = Some(name).filter(|n| *n != NAME);
     [state, details, name].into_iter().flatten().map(str::trim).find(|t| !t.is_empty()).map(|t| t.chars().take(MAX_SEEN_CHARS).collect())
 }
@@ -272,6 +281,11 @@ mod tests {
         assert_eq!(text_of(None, None, "Napping").as_deref(), Some("Napping"));
         assert_eq!(text_of(None, None, NAME), None, "the generic name says nothing");
         assert_eq!(text_of(Some(&"é".repeat(300)), None, NAME).unwrap().chars().count(), MAX_SEEN_CHARS);
+        // The other shape: a preset id, or "custom" with the words in details.
+        assert_eq!(text_of(Some("doing-chores"), None, NAME).as_deref(), Some("Doing chores"));
+        assert_eq!(text_of(Some("watching-stuff"), Some("x"), NAME).as_deref(), Some("Watching stuff"));
+        assert_eq!(text_of(Some("custom"), Some(" touching grass "), NAME).as_deref(), Some("touching grass"));
+        assert_eq!(text_of(Some("custom"), None, NAME), None, "no words, nothing to show");
     }
 
     #[test]
