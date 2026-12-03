@@ -795,10 +795,10 @@ pub fn gifv(ui: &mut egui::Ui, cx: &mut UiCx<'_>, item: &MediaItem, max: Vec2) -
     ui.is_rect_visible(rect) && gifv_view(ui, cx, item, rect, false).clicked()
 }
 
-/// gifv autoplay: always in the lightbox, else while hovered, or with "Play animated GIFs" on
-/// (reduced motion turns it off) while the window has focus.
-fn gifv_plays(lightbox: bool, hovered: bool, animate_always: bool, focused: bool) -> bool {
-    lightbox || hovered || (animate_always && focused)
+/// gifv autoplay: always in the lightbox, else while hovered (not under Never), or with animations
+/// on Always (reduced motion lowers it to On hover) while the window has focus.
+fn gifv_plays(lightbox: bool, hovered: bool, mode: AnimateMode, focused: bool) -> bool {
+    lightbox || (hovered && mode != AnimateMode::Never) || (mode == AnimateMode::Always && focused)
 }
 
 fn gifv_view(ui: &mut egui::Ui, cx: &mut UiCx<'_>, item: &MediaItem, rect: Rect, always: bool) -> egui::Response {
@@ -807,7 +807,7 @@ fn gifv_view(ui: &mut egui::Ui, cx: &mut UiCx<'_>, item: &MediaItem, rect: Rect,
     let pal = Pal::new(cx.theme);
     let key = item.key();
     let resp = ui.interact(rect, egui::Id::unique(("rc_gifv", key, always)), Sense::click());
-    let want = gifv_plays(always, resp.hovered(), cx.settings.animate_others == AnimateMode::Always, cx.view.window_focused);
+    let want = gifv_plays(always, resp.hovered(), cx.settings.animate_others, cx.view.window_focused);
     let radius = if always { 0 } else { pal.radius };
     // Not wanted here: `end_frame` pauses it unless another copy wants it.
     if want && !item.unsupported {
@@ -1214,11 +1214,13 @@ mod tests {
 
     #[test]
     fn gifv_autoplay_rules() {
-        assert!(gifv_plays(false, false, true, true), "setting on, window focused");
-        assert!(!gifv_plays(false, false, true, false), "setting on, window in the background");
-        assert!(!gifv_plays(false, false, false, true), "setting off (or reduced motion): rests on the poster");
-        assert!(gifv_plays(false, true, false, false), "hovered always plays");
-        assert!(gifv_plays(true, false, false, false), "the lightbox always plays");
+        use AnimateMode::{Always, Hover, Never};
+        assert!(gifv_plays(false, false, Always, true), "setting on, window focused");
+        assert!(!gifv_plays(false, false, Always, false), "setting on, window in the background");
+        assert!(!gifv_plays(false, false, Hover, true), "On hover (or reduced motion): rests on the poster");
+        assert!(gifv_plays(false, true, Hover, false), "hovered plays");
+        assert!(!gifv_plays(false, true, Never, true), "Never: the poster even under the pointer");
+        assert!(gifv_plays(true, false, Never, false), "the lightbox always plays");
     }
 
     #[test]
