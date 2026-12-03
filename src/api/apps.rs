@@ -38,6 +38,8 @@ pub struct PublicApp {
     pub flags: Option<u64>,
     /// False for an app only its owner can add.
     pub bot_public: Option<bool>,
+    /// True for an app with paid SKUs (live-only: Discord's field name is unconfirmed); only then has it a store.
+    pub is_monetized: Option<bool>,
     pub custom_install_url: Option<String>,
     pub install_params: Option<InstallParams>,
 }

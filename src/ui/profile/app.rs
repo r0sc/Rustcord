@@ -85,8 +85,8 @@ pub(super) fn show(ui: &mut Ui, cx: &mut UiCx<'_>, pal: &Pal, user: &User) {
             }
         }
         if let Some(url) = store_url(app) {
-            // Discord's own page in the browser: the app's listing.
-            if button(ui, pal, Btn::Secondary, "Store", true).on_hover_text("Opens the app's page on Discord's website").clicked() {
+            // Discord's own page in the browser: the app's store.
+            if button(ui, pal, Btn::Secondary, "Store", true).on_hover_text("Opens the app's store on Discord's website").clicked() {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(url.as_str()));
             }
         }
@@ -115,7 +115,7 @@ fn demo() -> bool {
 }
 
 fn demo_app(user: &User) -> PublicApp {
-    let json = format!(r#"{{"id":"{}","description":"Keeps the build channel tidy: posts CI results and closes stale threads.","flags":{},"bot_public":true,"install_params":{{"scopes":["bot","applications.commands"],"permissions":"2048"}}}}"#, user.id.0, (1u64 << 18) | (1 << 13));
+    let json = format!(r#"{{"id":"{}","description":"Keeps the build channel tidy: posts CI results and closes stale threads.","flags":{},"bot_public":true,"is_monetized":true,"install_params":{{"scopes":["bot","applications.commands"],"permissions":"2048"}}}}"#, user.id.0, (1u64 << 18) | (1 << 13));
     serde_json::from_str(&json).unwrap_or_default()
 }
 

@@ -41,14 +41,14 @@ pub fn install_url(app: &PublicApp) -> Option<Url> {
     Some(url)
 }
 
-/// The app's page on Discord's website (its listing and reviews), for the profile's Store button: only for a
-/// public app. Opening it is the user's click.
+/// The app's store page on Discord's website, for the profile's Store button: only for a public app that
+/// Discord says sells something. Opening it is the user's click.
 pub fn store_url(app: &PublicApp) -> Option<Url> {
-    if app.bot_public == Some(false) {
+    if app.bot_public == Some(false) || app.is_monetized != Some(true) {
         return None;
     }
     let mut url = Url::parse("https://discord.com/application-directory/").ok()?;
-    url.path_segments_mut().ok()?.pop_if_empty().push(&app.id.to_string());
+    url.path_segments_mut().ok()?.pop_if_empty().push(&app.id.to_string()).push("store");
     Some(url)
 }
 
@@ -127,9 +127,11 @@ mod tests {
     }
 
     #[test]
-    fn the_store_page_is_the_apps_listing_and_only_for_a_public_app() {
-        assert_eq!(store_url(&app(r#"{"id":"7"}"#)).unwrap().as_str(), "https://discord.com/application-directory/7");
-        assert!(store_url(&app(r#"{"id":"7","bot_public":false}"#)).is_none());
+    fn the_store_page_is_only_for_a_public_app_that_sells() {
+        assert_eq!(store_url(&app(r#"{"id":"7","is_monetized":true}"#)).unwrap().as_str(), "https://discord.com/application-directory/7/store");
+        assert!(store_url(&app(r#"{"id":"7"}"#)).is_none(), "nothing says it sells");
+        assert!(store_url(&app(r#"{"id":"7","is_monetized":false}"#)).is_none());
+        assert!(store_url(&app(r#"{"id":"7","bot_public":false,"is_monetized":true}"#)).is_none());
     }
 
     #[test]
