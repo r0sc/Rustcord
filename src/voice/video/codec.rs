@@ -263,8 +263,11 @@ enum EncoderImp {
 /// has one, openh264 otherwise, and openh264 from the moment the hardware one fails.
 pub struct Encoder {
     imp: EncoderImp,
+    #[cfg_attr(not(windows), allow(dead_code, reason = "read when the hardware encoder fails"))]
     size: (u32, u32),
+    #[cfg_attr(not(windows), allow(dead_code, reason = "read when the hardware encoder fails"))]
     limits: SendLimits,
+    #[cfg_attr(not(windows), allow(dead_code, reason = "read when the hardware encoder fails"))]
     screen: bool,
 }
 
@@ -275,11 +278,13 @@ impl Encoder {
     /// uses the screen usage type (software encoder).
     pub fn new(width: u32, height: u32, limits: SendLimits, screen: bool) -> Result<Encoder, String> {
         #[cfg(windows)]
-        check_size(width, height)?;
-        if hardware() && !ENCODER_FAILED.load(Ordering::Relaxed) {
-            match mf::MfEncoder::new(width, height, limits, mf::Kind::Hardware) {
-                Ok(e) => return Ok(Encoder { imp: EncoderImp::Hardware(e), size: (width, height), limits, screen }),
-                Err(e) => eprintln!("video: no hardware encoder ({e}); using openh264"),
+        {
+            check_size(width, height)?;
+            if hardware() && !ENCODER_FAILED.load(Ordering::Relaxed) {
+                match mf::MfEncoder::new(width, height, limits, mf::Kind::Hardware) {
+                    Ok(e) => return Ok(Encoder { imp: EncoderImp::Hardware(e), size: (width, height), limits, screen }),
+                    Err(e) => eprintln!("video: no hardware encoder ({e}); using openh264"),
+                }
             }
         }
         Encoder::software(width, height, limits, screen)
