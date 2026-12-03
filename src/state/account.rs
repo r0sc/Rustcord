@@ -10,6 +10,7 @@
 
 /// `AppState::account_check`: the local permission gate for admin commands.
 mod admin;
+mod joined;
 mod templates;
 pub use templates::TemplateEntry;
 
@@ -66,6 +67,8 @@ pub struct AccountState {
     pub invite_previews: VecDeque<InvitePreview>,
     /// Add a server > Start from a template: the template last asked for (`templates.rs`).
     pub template: Option<TemplateEntry>,
+    /// Welcome screens that came with join answers, until the UI opens that server (`joined.rs`).
+    join_screens: Vec<(Id, crate::api::community::WelcomeScreen)>,
     /// Guild or channel to open once the gateway knows it (after CreateGuild, AcceptInvite,
     /// CreateChannel).
     select_on_create: Option<Id>,
@@ -382,6 +385,7 @@ impl AppState {
                 None => return result.err(),
             },
             E::TemplateResolved { .. } => self.account.template_answer(ev),
+            E::Joined { guild_id, welcome } => self.account.keep_join_screen(guild_id, *welcome),
             E::InviteResolved { code, result } => {
                 if let Some(p) = self.account.invite_previews.iter_mut().find(|p| p.code == code) {
                     (p.loading, p.result) = (false, Some(result));

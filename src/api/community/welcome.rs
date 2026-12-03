@@ -48,26 +48,6 @@ pub fn parse_welcome(v: &Value) -> WelcomeScreen {
     WelcomeScreen { enabled: v.get("enabled").and_then(Value::as_bool), description: text(v, "description").unwrap_or_default(), channels }
 }
 
-/// Welcome screens that came with a join answer, until the UI opens that server (at most a few:
-/// a screen nobody asked for is dropped by the next ones).
-static JOINED: std::sync::Mutex<Vec<(Id, WelcomeScreen)>> = std::sync::Mutex::new(Vec::new());
-
-/// Keeps the screen a join answer carried for `take_join_screen`.
-pub fn keep_join_screen(guild_id: Id, screen: WelcomeScreen) {
-    let mut list = JOINED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    list.retain(|(g, _)| *g != guild_id);
-    list.push((guild_id, screen));
-    if list.len() > 8 {
-        list.remove(0);
-    }
-}
-
-/// The screen kept for a server just joined (once).
-pub fn take_join_screen(guild_id: Id) -> Option<WelcomeScreen> {
-    let mut list = JOINED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    list.iter().position(|(g, _)| *g == guild_id).map(|i| list.remove(i).1)
-}
-
 impl WelcomeScreen {
     /// Is there anything to show a new member?
     pub fn is_useful(&self) -> bool {
@@ -138,20 +118,6 @@ impl ApiClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_join_screen_is_kept_once_and_the_oldest_makes_room() {
-        let screen = |d: &str| WelcomeScreen { description: d.into(), ..Default::default() };
-        keep_join_screen(Id(9_001), screen("a"));
-        keep_join_screen(Id(9_001), screen("b"));
-        assert_eq!(take_join_screen(Id(9_001)).map(|s| s.description), Some("b".into()), "the newer replaces the older");
-        assert!(take_join_screen(Id(9_001)).is_none(), "taken once");
-        for i in 0..10 {
-            keep_join_screen(Id(9_100 + i), screen("x"));
-        }
-        assert!(take_join_screen(Id(9_100)).is_none(), "the oldest was dropped");
-        assert!(take_join_screen(Id(9_109)).is_some());
-    }
 
     fn sample() -> Value {
         json!({ "description": "Rust people, welcome.", "welcome_channels": [

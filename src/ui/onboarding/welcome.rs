@@ -6,7 +6,7 @@
 //! screen and stays away from a screen with nothing on it. Test hook:
 //! `RUSTCORD_NAV_DEMO=welcome-screen` (fixture screen in the open server).
 //! The join answer carries the screen too (`welcome_screen`, read in api/guild_admin.rs and kept
-//! for this dialog by `keep_join_screen`): the request is only made when the answer had none.
+//! for this dialog by `AccountState::keep_join_screen`, from `AccountEvent::Joined`): the request is only made when the answer had none.
 
 use super::{Pal, UiCx, has_feature, lock, paint_emoji};
 use crate::api::community::{WelcomeChannel, WelcomeScreen};
@@ -39,7 +39,7 @@ pub(super) fn on_join(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
         return;
     }
     // Always taken, so a screen of a server without the feature does not wait for a later join.
-    let kept = crate::api::community::take_join_screen(guild_id);
+    let kept = cx.state.account.take_join_screen(guild_id);
     if !has_feature(cx, guild_id, FEATURE) {
         return;
     }

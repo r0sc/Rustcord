@@ -45,7 +45,7 @@ pub use safety::{Pause, RAID_ALERTS_OFF};
 mod stage;
 pub use stage::StageVoice;
 mod welcome;
-pub use welcome::{MAX_CHANNELS as MAX_WELCOME_CHANNELS, MAX_DESCRIPTION as MAX_WELCOME_DESCRIPTION, MAX_LINE as MAX_WELCOME_LINE, WelcomeChannel, WelcomeScreen, keep_join_screen, parse_welcome, take_join_screen};
+pub use welcome::{MAX_CHANNELS as MAX_WELCOME_CHANNELS, MAX_DESCRIPTION as MAX_WELCOME_DESCRIPTION, MAX_LINE as MAX_WELCOME_LINE, WelcomeChannel, WelcomeScreen, parse_welcome};
 
 /// The longest timeout Discord takes: 28 days.
 pub const MAX_TIMEOUT_SECS: u32 = 28 * 86_400;

@@ -689,6 +689,9 @@ pub enum AccountEvent {
     /// A join needs a captcha: the user solves it (`captcha::offer`) and `retry` goes out again
     /// as `JoinWithCaptcha`. The join's progress entry stays `Pending` meanwhile.
     JoinCaptcha { op: AccountOp, challenge: CaptchaChallenge, retry: Box<AccountCommand> },
+    /// The join answer carried the server's Welcome screen: the state keeps it until the UI
+    /// opens that server (`AccountState::take_join_screen`).
+    Joined { guild_id: Id, welcome: Box<crate::api::community::WelcomeScreen> },
     /// The server just joined wants its rules accepted first (`show_verification_form`).
     RulesFirst { guild_id: Id },
     /// `FetchServerExtra`.
@@ -1298,8 +1301,8 @@ fn join(cmd: AccountCommand, answer: Option<CaptchaAnswer>, session: &mut Option
         move |r| {
             let ev = match r {
                 Ok(Join::Joined { guild_id, rules_first, welcome }) => {
-                    if let Some(w) = welcome {
-                        crate::api::community::keep_join_screen(guild_id, *w);
+                    if let Some(welcome) = welcome {
+                        events.send(BackendEvent::Account(AccountEvent::Joined { guild_id, welcome }));
                     }
                     if rules_first {
                         events.send(BackendEvent::Account(AccountEvent::RulesFirst { guild_id }));
