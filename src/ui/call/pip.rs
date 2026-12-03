@@ -5,7 +5,7 @@
 //! until the call view is opened again. It repaints only when a new frame arrives; at rest it costs
 //! no frames. Test hook: `RUSTCORD_CALL_DEMO=people,video,pip` (with `RUSTCORD_OPEN=voice:<id>,channel:<text id>`).
 
-use super::{paint_video_plain, FG};
+use super::{paint_video, paint_video_plain, FG};
 use crate::model::Id;
 use crate::ui::{icons, messages, motion, UiCx};
 use crate::voice::video::stream::parse_stream_key;
@@ -31,6 +31,8 @@ pub(super) struct Pip {
     pos: Option<Pos2>,
     /// While dragged: where the pointer holds it.
     grab: Option<Vec2>,
+    /// The x was clicked on my own stream's view: hidden until I stream again.
+    closed_share: Option<VideoKey>,
 }
 
 impl Pip {
@@ -49,6 +51,7 @@ impl Pip {
             *self = Pip { pos: self.pos, ..Pip::default() };
         } else if open {
             self.closed = false;
+            self.closed_share = None;
             self.key = pick(focus, self.key.as_ref(), want, |k| mine(k, me));
         } else if self.key.as_ref().is_some_and(|k| !alive(k)) {
             self.key = None;
@@ -86,6 +89,13 @@ fn pick(focus: Option<&VideoKey>, current: Option<&VideoKey>, want: &HashSet<Vid
     keys.first().map(|&k| k.clone())
 }
 
+/// One of the two buttons of my own stream's view, right to left along its bottom edge.
+fn own_pill(rect: Rect, i: usize) -> Rect {
+    let (w, h) = ([64.0, 98.0][i], 22.0);
+    let right = rect.right() - 8.0 - if i == 0 { 98.0 + 4.0 } else { 0.0 };
+    Rect::from_min_size(pos2(right - w, rect.bottom() - 8.0 - h), vec2(w, h))
+}
+
 /// `pos` kept inside `window` (below the title bar).
 fn clamp(pos: Pos2, window: Rect) -> Pos2 {
     let max = (window.right_bottom() - SIZE - Vec2::splat(MARGIN)).max(pos2(window.left() + MARGIN, window.top() + TOP));
@@ -100,11 +110,15 @@ fn rubber(past: Vec2) -> Vec2 {
 }
 
 /// Drawn every pass from `main_layout`; nothing unless I am in a call, the call view is not open and a
-/// video was kept.
+/// video was kept, or I am streaming (then my own stream is shown, with Settings and Stop streaming on hover).
 pub(in crate::ui) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     let Some(ch) = cx.state.voice.channel_id else { return };
     let ui_state = &cx.view.call_ui;
-    let Some(key) = ui_state.pip.key.clone().filter(|_| !ui_state.pip.closed && !super::is_open(cx.state) && !ui_state.popout.on && ui_state.frames.is_some()) else { return };
+    let away = !super::is_open(cx.state) && !ui_state.popout.on && ui_state.frames.is_some();
+    let own_share = cx.state.voice.video.screen_share.clone().map(VideoKey::Stream);
+    // Closing it hides it for this stream only: a new stream shows it again.
+    let own = ui_state.pip.key.is_none() && own_share.is_some() && ui_state.pip.closed_share != own_share;
+    let Some(key) = (if own { own_share.clone() } else { ui_state.pip.key.clone().filter(|_| !ui_state.pip.closed) }).filter(|_| away) else { return };
     let window = ctx.content_rect();
     let pip = &mut cx.view.call_ui.pip;
     // While held, the picture follows the pointer this very pass; past the window's edge it resists
@@ -124,16 +138,16 @@ pub(in crate::ui) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     }
     let slack = if held_at.is_some() { over } else { vec2(motion::value(ctx, id.with("ox"), 0.0, motion::BASE), motion::value(ctx, id.with("oy"), 0.0, motion::BASE)) };
     let pos = base + slack;
-    let owner = match &key {
+    let owner = if own { cx.state.me.as_ref().map(|u| u.id) } else { match &key {
         VideoKey::Stream(k) => parse_stream_key(k).map(|(_, _, o)| o),
         VideoKey::User(u) => Some(*u),
         VideoKey::Media(_) => None,
-    };
-    let name = owner.and_then(|o| cx.state.users.get(&o)).map_or_else(|| "Call".to_owned(), |u| u.display_name().to_owned());
+    } };
+    let name = if own { "You".to_owned() } else { owner.and_then(|o| cx.state.users.get(&o)).map_or_else(|| "Call".to_owned(), |u| u.display_name().to_owned()) };
     let stream = matches!(key, VideoKey::Stream(_));
     let pal = messages::Pal::new(cx.theme);
     let fade = motion::opened(ctx, LayerId::new(Order::Middle, id), motion::FAST);
-    let (mut back, mut close) = (false, false);
+    let (mut back, mut close, mut settings, mut stop) = (false, false, false, false);
     let mut held = None;
     egui::Area::new(id).order(Order::Middle).fixed_pos(pos).show(ctx, |ui| {
         ui.multiply_opacity(fade);
@@ -142,12 +156,20 @@ pub(in crate::ui) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         let x = Rect::from_min_size(pos2(rect.right() - CLOSE - 6.0, rect.top() + 6.0), Vec2::splat(CLOSE));
         let xr = ui.interact(x, id.with("close"), Sense::click());
         xr.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Close the small video"));
-        let hot = resp.hovered() || xr.hovered() || resp.has_focus() || xr.has_focus() || resp.dragged();
+        // My own stream: Settings and Stop streaming, bottom right, while the picture is hot.
+        let (sr, tr) = (own_pill(rect, 0), own_pill(rect, 1));
+        let (sresp, tresp) = if own { (Some(ui.interact(sr, id.with("settings"), Sense::click())), Some(ui.interact(tr, id.with("stop"), Sense::click()))) } else { (None, None) };
+        let on = |r: &Option<egui::Response>| r.as_ref().is_some_and(|r| r.hovered() || r.has_focus());
+        let hot = on(&sresp) || on(&tresp) || resp.hovered() || xr.hovered() || resp.has_focus() || xr.has_focus() || resp.dragged();
         // The dim and its controls fade in and out (FAST, eased; none with reduced motion).
         let k = motion::value(ctx, id.with("hot"), if hot { 1.0 } else { 0.0 }, motion::FAST);
         let p = ui.painter();
         p.rect_filled(rect, 8, Color32::BLACK);
-        paint_video_plain(p, &mut cx.view.call_ui, &key, rect);
+        if own {
+            paint_video(p, &mut cx.view.call_ui, &key, rect, true);
+        } else {
+            paint_video_plain(p, &mut cx.view.call_ui, &key, rect);
+        }
         p.rect_stroke(rect, 8, Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Inside);
         // The name, bottom left, on a dark pill.
         let galley = p.layout_no_wrap(name.clone(), FontId::proportional(pal.meta()), FG);
@@ -172,8 +194,25 @@ pub(in crate::ui) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             p.circle_filled(x.center(), CLOSE / 2.0, if xr.hovered() { Color32::from_black_alpha(220).gamma_multiply(k) } else { Color32::from_black_alpha(150).gamma_multiply(k) });
             icons::paint(p, icons::Icon::Close, Rect::from_center_size(x.center(), Vec2::splat(14.0)), FG.gamma_multiply(k), Color32::TRANSPARENT);
         }
+        if let (Some(a), Some(b)) = (&sresp, &tresp) {
+            for (r, rc, text) in [(a, sr, "Settings"), (b, tr, "Stop streaming")] {
+                let g = ui.painter().layout_no_wrap(text.into(), FontId::proportional(pal.meta()), FG.gamma_multiply(k));
+                ui.painter().rect_filled(rc, 4, Color32::from_black_alpha(if r.hovered() { 230 } else { 170 }).gamma_multiply(k));
+                ui.painter().galley(rc.center() - g.size() / 2.0, g, FG.gamma_multiply(k));
+                r.widget_info(|| WidgetInfo::labeled(Role::Button, true, text));
+                if r.has_focus() {
+                    messages::focus_ring(ui, &pal, rc, 4.0);
+                }
+                r.clone().on_hover_cursor(CursorIcon::PointingHand);
+            }
+            settings = a.clicked();
+            stop = b.clicked();
+        }
         if resp.has_focus() {
             messages::focus_ring(ui, &pal, rect, 8.0);
+        }
+        if xr.has_focus() {
+            messages::focus_ring(ui, &pal, x, CLOSE / 2.0);
         }
         resp.clone().on_hover_cursor(if resp.dragged() { CursorIcon::Grabbing } else { CursorIcon::PointingHand });
         xr.clone().on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Close");
@@ -183,14 +222,22 @@ pub(in crate::ui) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             held = Some(None);
         }
         close = xr.clicked();
-        back = resp.clicked() && !close;
+        back = resp.clicked() && !close && !settings && !stop;
     });
     let pip = &mut cx.view.call_ui.pip;
     if let Some(h) = held {
         pip.grab = h;
     }
     if close {
-        pip.closed = true;
+        if own {
+            pip.closed_share = own_share;
+        } else {
+            pip.closed = true;
+        }
+    } else if settings {
+        crate::ui::screen_share::open_switch(cx);
+    } else if stop {
+        super::toggle_share(cx);
     } else if back {
         cx.state.select_channel(ch);
         cx.view.settings_open = false;
