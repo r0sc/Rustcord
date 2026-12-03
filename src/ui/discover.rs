@@ -371,11 +371,11 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, l: &DiscoverListing, w:
     // Opaque: the icon's cut-out and the Verified check sit on this colour.
     let fill = if resp.hovered() || resp.has_focus() { pal.bg.blend(pal.tk.hover) } else { pal.bg };
     ui.painter().rect_filled(rect, r, fill);
-    if pal.tk.mode == crate::theme::Mode::HighContrast {
-        ui.painter().rect_stroke(rect, r, egui::Stroke::new(1.0, pal.tk.rule), egui::StrokeKind::Inside);
-    }
     let pic = Rect::from_min_size(rect.min, vec2(w, PIC_H));
     cover(ui, cx, pic, (r, false), splash_url(l), fallback(l, pal.dark));
+    // E1 card (DESIGN 6.1), as the App directory's: a hairline edge, the stronger one in High Contrast; over the picture too.
+    let edge = if pal.tk.mode == crate::theme::Mode::HighContrast { pal.tk.edge } else { pal.tk.rule };
+    ui.painter().rect_stroke(rect, r, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
     let icon_rect = Rect::from_min_size(pos2(rect.left() + 12.0, pic.bottom() - ICON / 2.0), Vec2::splat(ICON));
     ui.painter().rect_filled(icon_rect.expand(4.0), f32::from(r), fill);
     icon(ui, cx, pal, icon_rect, l);
