@@ -335,6 +335,8 @@ mod setup {
 
     /// The account name of a call device key (`auth::device_entry`) up to the user id.
     const DEVICE_KEY_PREFIX: &str = "call-device-key-";
+    /// The account name of a saved account's token (`auth::account_name`) up to the user id.
+    const ACCOUNT_TOKEN_PREFIX: &str = "account-token-";
 
     /// The names of the Windows credentials that start with `prefix` (`CredEnumerateW`; its filter
     /// takes only a trailing `*`). The keyring crate cannot list entries, and the user ids are not
@@ -364,14 +366,14 @@ mod setup {
         }
     }
 
-    /// The keyring account names (`call-device-key-<user id>`) among the credential `targets` of
+    /// The keyring account names (`<prefix><user id>`) among the credential `targets` of
     /// `service`; the keyring names a Windows credential `<account>.<service>`.
-    fn device_key_accounts(targets: &[String], service: &str) -> Vec<String> {
+    fn keyed_accounts(targets: &[String], service: &str, prefix: &str) -> Vec<String> {
         let suffix = format!(".{service}");
         targets
             .iter()
             .filter_map(|t| t.strip_suffix(&suffix))
-            .filter(|account| account.strip_prefix(DEVICE_KEY_PREFIX).is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())))
+            .filter(|account| account.strip_prefix(prefix).is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())))
             .map(str::to_owned)
             .collect()
     }
@@ -408,12 +410,14 @@ mod setup {
                 Ok(()) | Err(keyring::Error::NoEntry) => {}
                 Err(e) => return Err(format!("Could not remove the app lock: {e}")),
             }
-            // The call device keys, one per account that used call encryption on this PC
-            // (src/auth.rs: account "call-device-key-<user id>").
-            for user in device_key_accounts(&credential_targets(DEVICE_KEY_PREFIX), o.id.id) {
-                match keyring::Entry::new(o.id.id, &user).and_then(|e| e.delete_credential()) {
-                    Ok(()) | Err(keyring::Error::NoEntry) => {}
-                    Err(e) => return Err(format!("Could not remove a call device key: {e}")),
+            // The call device keys, one per account that used call encryption on this PC, and the
+            // saved accounts' tokens (src/auth.rs: "call-device-key-<user id>", "account-token-<user id>").
+            for prefix in [DEVICE_KEY_PREFIX, ACCOUNT_TOKEN_PREFIX] {
+                for user in keyed_accounts(&credential_targets(prefix), o.id.id, prefix) {
+                    match keyring::Entry::new(o.id.id, &user).and_then(|e| e.delete_credential()) {
+                        Ok(()) | Err(keyring::Error::NoEntry) => {}
+                        Err(e) => return Err(format!("Could not remove a saved login or call key: {e}")),
+                    }
                 }
             }
         }
@@ -557,11 +561,13 @@ mod setup {
         }
 
         #[test]
-        fn purge_finds_the_call_device_keys_of_this_identity_only() {
+        fn purge_finds_the_call_device_keys_and_account_tokens_of_this_identity_only() {
             let t = |s: &str| s.to_owned();
             let targets = [t("call-device-key-123.Rustcord"), t("call-device-key-456.Rustcord"), t("call-device-key-789.RustcordSetupTest"), t("call-device-key-x1.Rustcord"), t("call-device-key-.Rustcord"), t("user-token.Rustcord")];
-            assert_eq!(device_key_accounts(&targets, "Rustcord"), ["call-device-key-123", "call-device-key-456"]);
-            assert_eq!(device_key_accounts(&targets, "RustcordSetupTest"), ["call-device-key-789"]);
+            assert_eq!(keyed_accounts(&targets, "Rustcord", DEVICE_KEY_PREFIX), ["call-device-key-123", "call-device-key-456"]);
+            assert_eq!(keyed_accounts(&targets, "RustcordSetupTest", DEVICE_KEY_PREFIX), ["call-device-key-789"]);
+            let targets = [t("account-token-11.Rustcord"), t("account-token-22.RustcordSetupTest"), t("account-token-.Rustcord"), t("user-token.Rustcord")];
+            assert_eq!(keyed_accounts(&targets, "Rustcord", ACCOUNT_TOKEN_PREFIX), ["account-token-11"]);
         }
 
         /// A real credential of the test identity goes through the listing and the purge's delete.
@@ -571,7 +577,7 @@ mod setup {
             let (service, account) = (TEST.id, "call-device-key-424242");
             let entry = keyring::Entry::new(service, account).unwrap();
             entry.set_password("test").expect("the Windows credential store");
-            let found = device_key_accounts(&credential_targets(DEVICE_KEY_PREFIX), service);
+            let found = keyed_accounts(&credential_targets(DEVICE_KEY_PREFIX), service, DEVICE_KEY_PREFIX);
             assert!(found.iter().any(|a| a == account), "{found:?}");
             for a in &found {
                 keyring::Entry::new(service, a).unwrap().delete_credential().unwrap();
