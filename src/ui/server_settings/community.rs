@@ -154,9 +154,10 @@ enum Pick {
     Create,
 }
 
-/// A channel menu button. `create` = the name offered for a new channel, `none` = the entry
-/// that clears the pick (and its label while nothing is picked).
-fn channel_pick(ui: &mut egui::Ui, pal: &Pal, state: &AppState, guild_id: Id, current: Option<Id>, create: Option<&str>, none: Option<&str>, enabled: bool) -> Option<Pick> {
+/// A channel menu button. `extra` = (the name offered for a new channel, the entry
+/// that clears the pick, also its label while nothing is picked).
+fn channel_pick(ui: &mut egui::Ui, pal: &Pal, state: &AppState, guild_id: Id, current: Option<Id>, extra: (Option<&str>, Option<&str>), enabled: bool) -> Option<Pick> {
+    let (create, none) = extra;
     let mut out = None;
     let label = channel_label(state, current, none.unwrap_or("Pick a channel"));
     let b = button(ui, pal, Btn::Secondary, &label, enabled);
@@ -306,7 +307,7 @@ pub(super) fn community(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                                 field_label(ui, theme, title);
                                 let name = if rules { "rules" } else { "moderator-only" };
                                 let busy = s.creating.as_ref().is_some_and(|c| c.rules == rules);
-                                match channel_pick(ui, &pal, state, guild_id, cur, (!busy).then_some(name), None, toggle.is_ok() && !busy) {
+                                match channel_pick(ui, &pal, state, guild_id, cur, ((!busy).then_some(name), None), toggle.is_ok() && !busy) {
                                     Some(Pick::Channel(c)) => {
                                         if rules { w.rules = c } else { w.updates = c }
                                     }
@@ -388,7 +389,7 @@ pub(super) fn community(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
             let channel_row = |ui: &mut egui::Ui, title: &str, tip: &str, saved: Option<Id>, draft: &mut Option<Id>, none: Option<&str>| -> Option<Pick> {
                 field_label(ui, theme, title);
                 hint(ui, theme, tip);
-                let pick = channel_pick(ui, &pal, state, guild_id, draft.or(saved), None, none, can);
+                let pick = channel_pick(ui, &pal, state, guild_id, draft.or(saved), (None, none), can);
                 if let Some(Pick::Channel(c)) = &pick {
                     *draft = c.filter(|c| Some(*c) != saved);
                 }
@@ -400,7 +401,7 @@ pub(super) fn community(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
             let mut updates = e.updates;
             channel_row(ui, "Community updates channel", "Where Discord sends news about Community features.", info.updates_channel_id, &mut updates, None);
             e.updates = updates;
-field_label(ui, theme, "Safety notifications channel");            hint(ui, theme, "Where raid and DM spam alerts go.");            let alerts = e.alerts.unwrap_or(info.alerts_channel_id);            if let Some(Pick::Channel(c)) = channel_pick(ui, &pal, state, guild_id, alerts, None, Some("No channel"), can) {                e.alerts = (c != info.alerts_channel_id).then_some(c);            }
+field_label(ui, theme, "Safety notifications channel");            hint(ui, theme, "Where raid and DM spam alerts go.");            let alerts = e.alerts.unwrap_or(info.alerts_channel_id);            if let Some(Pick::Channel(c)) = channel_pick(ui, &pal, state, guild_id, alerts, (None, Some("No channel")), can) {                e.alerts = (c != info.alerts_channel_id).then_some(c);            }
             field_label(ui, theme, "Default notification settings");
             hint(ui, theme, "What new members get until they choose for themselves.");
             let cur = e.notifications.unwrap_or(info.default_notifications);

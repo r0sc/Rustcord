@@ -49,7 +49,7 @@ pub(super) fn rows(indexes: &[Arc<CommandIndex>], app: Id) -> Vec<Row> {
         let name = if c.user || index.messages.iter().any(|m| m.id == c.id) { c.shown.join(" ") } else { format!("/{}", c.shown.first().cloned().unwrap_or_default()) };
         out.push(Row { id: c.id, name, description: c.description.clone(), needs: c.needs });
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|r| r.name.to_lowercase());
     out
 }
 
@@ -251,7 +251,8 @@ pub(super) fn page(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, app: Id, 
             }
             Do::Reset(entry) => {
                 let s = &mut cx.view.server_settings_ui.integrations;
-                (s.drafts.remove(&entry), s.failed.remove(&entry));
+                s.drafts.remove(&entry);
+                s.failed.remove(&entry);
             }
             Do::Save(entry, overrides) => save(cx, guild_id, app, entry, overrides),
         }
