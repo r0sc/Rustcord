@@ -43,7 +43,7 @@ pub(super) struct State {
 
 /// Members whose name contains `q` (lowercase, not empty): the loaded member list first, then
 /// what the member search answered, each person once, at most `limit`.
-fn member_matches(state: &AppState, guild_id: Id, q: &str, limit: usize) -> Vec<AuditUser> {
+pub(super) fn member_matches(state: &AppState, guild_id: Id, q: &str, limit: usize) -> Vec<AuditUser> {
     use crate::model::MemberListItem;
     let listed = state.member_lists.get(&guild_id).into_iter().flat_map(|l| &l.items).filter_map(|it| match it {
         MemberListItem::Member { member, .. } => Some(member),

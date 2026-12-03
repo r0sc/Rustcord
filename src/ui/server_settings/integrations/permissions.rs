@@ -27,6 +27,9 @@ pub(in crate::ui::server_settings) struct State {
     failed: HashMap<Id, String>,
     /// The command whose card is open.
     open: Option<Id>,
+    /// The member search box of the Add menu, and the text a search was last asked for.
+    query: String,
+    asked: String,
 }
 
 /// One command of the app as the page lists it (a subcommand shares its parent's entry).
@@ -42,12 +45,19 @@ pub(super) struct Row {
 pub(super) fn rows(indexes: &[Arc<CommandIndex>], app: Id) -> Vec<Row> {
     let mut out: Vec<Row> = Vec::new();
     for (index, c) in indexes.iter().flat_map(|i| i.commands.iter().chain(&i.users).chain(&i.messages).map(move |c| (i, c))).filter(|(_, c)| c.app == app) {
-        if out.iter().any(|r| r.id == c.id) {
+        // A command with subcommands is described by their names (its own description is not in the index).
+        let sub = c.shown.get(1..).filter(|rest| !rest.is_empty() && !c.user).map(|rest| rest.join(" "));
+        if let Some(r) = out.iter_mut().find(|r| r.id == c.id) {
+            if let Some(sub) = sub {
+                r.description.push_str(", ");
+                r.description.push_str(&sub);
+            }
             continue;
         }
         // A subcommand's row is its parent: the name is the first word.
         let name = if c.user || index.messages.iter().any(|m| m.id == c.id) { c.shown.join(" ") } else { format!("/{}", c.shown.first().cloned().unwrap_or_default()) };
-        out.push(Row { id: c.id, name, description: c.description.clone(), needs: c.needs });
+        let description = sub.map_or_else(|| c.description.clone(), |sub| format!("Subcommands: {sub}"));
+        out.push(Row { id: c.id, name, description, needs: c.needs });
     }
     out.sort_by_key(|r| r.name.to_lowercase());
     out
@@ -168,12 +178,13 @@ enum Do {
     Save(Id, Vec<Override>),
     Reset(Id),
     Toggle(Id),
+    /// The Add menu's member search text.
+    Search(String),
 }
 
 /// The app's page. Returns true while it should stay open (false: back to the list).
 pub(super) fn page(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, app: Id, title: &str) -> bool {
-    // The answers of the saves that came back.
-    let mut refetch = false;
+    // The answers of the saves that came back: a saved entry replaces its rules in the list in place.
     {
         let s = &mut cx.view.server_settings_ui.integrations;
         let done: Vec<(Id, Result<(), String>)> = s.saves.iter().filter_map(|(e, r)| Some((*e, r.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()?))).collect();
@@ -181,16 +192,17 @@ pub(super) fn page(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, app: Id, 
             s.saves.remove(&entry);
             match result {
                 Ok(()) => {
-                    s.drafts.remove(&entry);
                     s.failed.remove(&entry);
-                    refetch = true;
+                    if let (Some(overrides), Some(slot)) = (s.drafts.remove(&entry), &s.slot)
+                        && let Fetch::Ready(list) = &mut *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+                    {
+                        list.retain(|p| p.id != entry);
+                        list.push(CommandPerms { id: entry, overrides });
+                    }
                 }
                 Err(e) => drop(s.failed.insert(entry, e)),
             }
         }
-    }
-    if refetch {
-        fetch(cx, guild_id, app);
     }
     let pal = Pal::new(cx.theme);
     let theme = &*cx.theme;
@@ -233,7 +245,7 @@ pub(super) fn page(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, app: Id, 
                     }
                 }
                 Some(i) if i.loading => hint(ui, theme, "Loading the commands…"),
-                Some(i) if i.failed.is_some() && i.ready.is_empty() => {
+                Some(i) if i.failed.is_some() => {
                     error_text(ui, theme, i.failed.as_deref().unwrap_or_default());
                     retry_index = button(ui, &pal, Btn::Secondary, "Try again", true).clicked();
                 }
@@ -248,6 +260,12 @@ pub(super) fn page(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, app: Id, 
             Do::Toggle(id) => {
                 let s = &mut cx.view.server_settings_ui.integrations;
                 s.open = if s.open == Some(id) { None } else { Some(id) };
+            }
+            Do::Search(q) => {
+                if !crate::config::offline_mode() && cx.state.need_member_search(guild_id, &q, crate::ui::autocomplete::SEARCH_LIMIT) {
+                    cx.cmd.send(Command::Chat(ChatCommand::SearchMembers { guild_id, query: q.clone(), limit: crate::ui::autocomplete::SEARCH_LIMIT }));
+                }
+                cx.view.server_settings_ui.integrations.asked = q;
             }
             Do::Reset(entry) => {
                 let s = &mut cx.view.server_settings_ui.integrations;
@@ -313,6 +331,7 @@ impl Env<'_> {
             }
             _ if o.id == wire::all_channels(self.guild_id) => ("All channels".into(), pal.muted),
             _ => match self.state.channels.get(&o.id) {
+                Some(c) if matches!(c.kind, ct::GUILD_VOICE | ct::GUILD_STAGE_VOICE) => (format!("{} (voice)", self.state.channel_name(o.id)), pal.text),
                 Some(_) => (format!("# {}", self.state.channel_name(o.id)), pal.text),
                 None => ("Deleted channel".into(), pal.muted),
             },
@@ -379,7 +398,9 @@ fn card(ui: &mut egui::Ui, env: &Env<'_>, s: &mut State, list: &[CommandPerms], 
                 ui,
                 |ui| {
                     let (dot, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-                    ui.painter().circle_filled(dot.center(), 5.0, color);
+                    if o.kind == wire::ROLE {
+                        ui.painter().circle_filled(dot.center(), 5.0, color);
+                    }
                     ui.add(egui::Label::new(RichText::new(&name).font(FontId::new(pal.ui(), crate::theme::medium_family())).color(pal.text)).truncate());
                 },
                 |ui| {
@@ -428,15 +449,24 @@ fn card(ui: &mut egui::Ui, env: &Env<'_>, s: &mut State, list: &[CommandPerms], 
                     }
                 }
             }
-            let people = crate::ui::pick::member_opts(state, Some(env.guild_id), Id(0));
-            let people: Vec<_> = people.iter().filter_map(|o| Some((Id(o.value.parse().ok()?), &o.label))).filter(|(id, _)| !cur.iter().any(|o| o.kind == wire::USER && o.id == *id)).take(40).collect();
-            if !people.is_empty() {
-                ui.separator();
-                ui.label(RichText::new("Members").size(pal.meta()).color(pal.muted));
-                for (id, name) in people {
-                    if menu_item(ui, name, MenuIcon::Glyph(""), pal.text) {
-                        add(&mut cur, id, wire::USER);
-                    }
+            ui.separator();
+            ui.label(RichText::new("Members").size(pal.meta()).color(pal.muted));
+            ui.add(egui::TextEdit::singleline(&mut s.query).hint_text("Search members").desired_width(f32::INFINITY));
+            let q = s.query.trim().to_lowercase();
+            // Typed text asks the server's member search (once per text); nothing typed lists the cached members.
+            let people: Vec<(Id, String)> = if q.is_empty() {
+                let all = crate::ui::pick::member_opts(state, Some(env.guild_id), Id(0));
+                all.iter().filter_map(|o| Some((Id(o.value.parse().ok()?), o.label.clone()))).take(40).collect()
+            } else {
+                if s.asked != q {
+                    todo.push(Do::Search(q.clone()));
+                }
+                super::super::audit_log::member_matches(state, env.guild_id, &q, 25).into_iter().map(|u| (u.id, u.name)).collect()
+            };
+            let people: Vec<_> = people.into_iter().filter(|(id, _)| !cur.iter().any(|o| o.kind == wire::USER && o.id == *id)).collect();
+            for (id, name) in people {
+                if menu_item(ui, &name, MenuIcon::Glyph(""), pal.text) {
+                    add(&mut cur, id, wire::USER);
                 }
             }
         });
@@ -452,7 +482,8 @@ fn card(ui: &mut egui::Ui, env: &Env<'_>, s: &mut State, list: &[CommandPerms], 
             let mut chans: Vec<_> = state.channels.values().filter(|c| c.guild_id == Some(env.guild_id) && !matches!(c.kind, ct::GUILD_CATEGORY) && !cur.iter().any(|o| o.kind == wire::CHANNEL && o.id == c.id)).collect();
             chans.sort_by_key(|c| (c.position, c.id));
             for c in chans.into_iter().take(100) {
-                if menu_item(ui, &format!("# {}", state.channel_name(c.id)), MenuIcon::Glyph(""), pal.text) {
+                let label = if matches!(c.kind, ct::GUILD_VOICE | ct::GUILD_STAGE_VOICE) { format!("{} (voice)", state.channel_name(c.id)) } else { format!("# {}", state.channel_name(c.id)) };
+                if menu_item(ui, &label, MenuIcon::Glyph(""), pal.text) {
                     add(&mut cur, c.id, wire::CHANNEL);
                 }
             }
@@ -506,6 +537,8 @@ mod tests {
         let i = [Arc::new(demo_index(Id(11)))];
         let r = rows(&i, Id(11));
         assert_eq!(r.iter().map(|r| (r.id.0, r.name.as_str())).collect::<Vec<_>>(), [(102, "/panel"), (101, "/ticket"), (103, "Open ticket")], "a subcommand is its parent's row");
+        assert_eq!(r[1].description, "Subcommands: new, close");
+        assert_eq!(r[0].description, "Post the ticket panel");
         assert!(rows(&i, Id(12)).is_empty(), "another app's commands are not listed");
     }
 

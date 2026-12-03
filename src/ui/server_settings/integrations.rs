@@ -178,7 +178,7 @@ pub(super) fn integrations(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                             }
                             clicked = b.on_hover_text(format!("Remove {}", i.title())).clicked();
                             if let Some(app) = i.application.as_ref().filter(|_| i.is_app()) {
-                                let mut p = button(ui, &pal, Btn::Secondary, "Permissions", true);
+                                let mut p = button(ui, &pal, Btn::Secondary, "Manage", true);
                                 p = p.on_hover_text(format!("Who can use the commands of {}", i.title()));
                                 if p.clicked() {
                                     open_app = Some(app.id);
