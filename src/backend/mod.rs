@@ -54,8 +54,9 @@ pub enum Command {
     StartQrLogin { remember: bool },
     /// Stop the QR login (other tab chosen / login screen left).
     CancelQrLogin,
-    /// Disconnect, drop the token from memory and delete it from the keyring.
-    Logout,
+    /// Disconnect, drop the token from memory and delete the signed-in account's keyring entries (`user`: who that
+    /// is, when the UI knows; the session's own token names it otherwise).
+    Logout { user: Option<u64> },
     FetchMessages { channel_id: Id, before: Option<Id>, limit: u8 },
     SendMessage { channel_id: Id, content: String, nonce: String, reply: Option<ReplyTo> },
     EditMessage { channel_id: Id, message_id: Id, content: String },
@@ -361,6 +362,8 @@ struct Session {
     voice: VoiceManager,
     /// This login is in the keyring: a rotated token replaces it there (`TokenSwap`).
     remember: bool,
+    /// The token it started with: `Logout` deletes `user-token` only when it is this account's.
+    token: Token,
     /// The gated action waiting for its 2FA re-check (`FinishMfa` / `CancelMfa`).
     mfa: Arc<std::sync::Mutex<Option<PendingMfa>>>,
     /// Set by `handle_account` for the `spawn` of the command it handles.
@@ -446,12 +449,12 @@ fn swap_token(
 
 impl Session {
     fn start(api: Arc<ApiClient>, token: Token, remember: bool, props: &Arc<ClientProps>, sink: &EventSink, voice: &VoiceManager) -> Self {
-        let gateway = crate::gateway::spawn(token, props.clone(), sink.clone(), voice.feed());
+        let gateway = crate::gateway::spawn(token.clone(), props.clone(), sink.clone(), voice.feed());
         voice.attach_gateway(Some(gateway.tx.clone()));
         let (mut tasks, auth_reported) = (tokio::task::JoinSet::new(), Arc::new(AtomicBool::new(false)));
         // Keeps my Spotify activity current while the Spotify connection shows it (idle otherwise).
         tasks.spawn(spotify::manager(api.clone()));
-        Self { api, gateway, tasks, auth_reported, voice: voice.clone(), remember, mfa: Default::default(), gate: None, captchas: Default::default() }
+        Self { api, gateway, tasks, auth_reported, voice: voice.clone(), remember, token, mfa: Default::default(), gate: None, captchas: Default::default() }
     }
 
     fn token_swap(&self, sink: &EventSink) -> TokenSwap {
@@ -1061,7 +1064,7 @@ async fn run(
                     t.abort();
                 }
             }
-            Command::Logout => {
+            Command::Logout { user } => {
                 if let Some(t) = qr.take() {
                     t.abort();
                 }
@@ -1070,7 +1073,9 @@ async fn run(
                 auth_client = None;
                 // Like the image cache: the app icons of this account's friends' activities go.
                 activity.save_apps(Vec::new());
+                let mut session_token = None;
                 if let Some(old) = session.take() {
+                    session_token = Some(old.token.clone());
                     // Gateway first (a 4004 after the token dies would show as AuthFailed on the new
                     // login screen), bounded so no event of the old connection arrives after Offline.
                     // Then end the token at Discord; errors ignored, a logout always completes locally.
@@ -1079,7 +1084,7 @@ async fn run(
                     let _ = tokio::time::timeout(std::time::Duration::from_secs(3), api.logout()).await;
                 }
                 // Awaited so a following Login cannot race with the delete.
-                if let Ok(Err(e)) = tokio::task::spawn_blocking(crate::auth::clear_token).await {
+                if let Ok(Err(e)) = tokio::task::spawn_blocking(move || crate::auth::sign_out(user, session_token.as_ref())).await {
                     sink.send(BackendEvent::ActionFailed(format!("Logged out, but {e}.")));
                 }
                 sink.send(BackendEvent::Conn(ConnState::Offline));
@@ -1283,9 +1288,9 @@ mod tests {
             );
         }
         // Anything else is left alone.
-        let mut logout = Command::Logout;
+        let mut logout = Command::Logout { user: None };
         set_answer(&mut logout, answer());
-        assert!(matches!(logout, Command::Logout));
+        assert!(matches!(logout, Command::Logout { .. }));
     }
 
     #[test]

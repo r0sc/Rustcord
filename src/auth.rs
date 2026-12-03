@@ -180,12 +180,30 @@ pub fn activate(from: Option<u64>, to: u64) -> Result<Token, String> {
     activate_in(&Keyring, from, to)
 }
 
-/// Removes an account's own entry (log out or remove it from this device). Not `user-token`.
-pub fn clear_account_token(user: u64) -> Result<(), String> {
+/// A logout, a rejected token or removing an account from this device: deletes only that account's
+/// entries. `user-token` goes only when the token in it is the account's own (a login that was not
+/// remembered leaves another account's there); `account-token-<user>` is the account's own. The
+/// account is `user`, else the one `session` (the signed-in session's token) names.
+fn sign_out_in(store: &dyn Store, user: Option<u64>, session: Option<&Token>) -> Result<(), String> {
+    let user = user.or_else(|| session.and_then(Token::user_id));
+    let stored = store.get(ACCOUNT).and_then(|t| Token::parse(&t));
+    if stored.is_some_and(|t| user.is_some_and(|u| t.user_id() == Some(u)) || session == Some(&t)) {
+        store.delete(ACCOUNT)?;
+    }
+    user.map_or(Ok(()), |u| store.delete(&account_name(u)))
+}
+
+/// See `sign_out_in`. Blocking. Offline runs never touch the credential store.
+pub fn sign_out(user: Option<u64>, session: Option<&Token>) -> Result<(), String> {
     if crate::config::offline_mode() {
         return Ok(());
     }
-    Keyring.delete(&account_name(user))
+    sign_out_in(&Keyring, user, session)
+}
+
+/// Removes an account from this device (see `sign_out_in`).
+pub fn clear_account_token(user: u64) -> Result<(), String> {
+    sign_out(Some(user), None)
 }
 
 /// The keyring account of a call device key: `call-device-key-<user id>` (`device_entry`).
@@ -373,6 +391,53 @@ mod tests {
         assert!(store.get(&account_name(22)).is_none());
         assert!(activate_in(&store, Some(22), 22).is_err());
         assert_eq!(store.get(ACCOUNT).unwrap(), token_of(11), "a failed switch leaves the sign-in alone");
+    }
+
+    /// `user-token` holds 11's token (a remembered, active account) and 11 and 22 are saved.
+    fn two_saved(store: &Map) {
+        store.set(ACCOUNT, &token_of(11)).unwrap();
+        store.set(&account_name(11), &token_of(11)).unwrap();
+        store.set(&account_name(22), &token_of(22)).unwrap();
+    }
+
+    fn keys(store: &Map) -> Vec<String> {
+        let mut k: Vec<String> = store.0.borrow().keys().cloned().collect();
+        k.sort();
+        k
+    }
+
+    #[test]
+    fn logging_out_of_an_unremembered_login_keeps_the_other_accounts_tokens() {
+        let store = Map::default();
+        two_saved(&store);
+        // Signed in as 33 without staying signed in: `user-token` is still 11's.
+        sign_out_in(&store, Some(33), Some(&Token::parse(&token_of(33)).unwrap())).unwrap();
+        assert_eq!(keys(&store), ["account-token-11", "account-token-22", "user-token"]);
+        assert_eq!(store.get(ACCOUNT).unwrap(), token_of(11));
+    }
+
+    #[test]
+    fn logging_out_removes_exactly_the_accounts_two_entries() {
+        let store = Map::default();
+        two_saved(&store);
+        sign_out_in(&store, Some(11), None).unwrap();
+        assert_eq!(keys(&store), ["account-token-22"]);
+        // A rotated token of the session is still its own.
+        two_saved(&store);
+        store.set(ACCOUNT, &format!("{}x", token_of(11))).unwrap();
+        sign_out_in(&store, None, Some(&Token::parse(&token_of(11)).unwrap())).unwrap();
+        assert_eq!(keys(&store), ["account-token-22"]);
+    }
+
+    #[test]
+    fn a_token_that_names_no_user_goes_when_it_is_the_sessions() {
+        let store = Map::default();
+        let plain = "abcdefghijklmnopqrstuvwxyz.123";
+        store.set(ACCOUNT, plain).unwrap();
+        sign_out_in(&store, None, Some(&Token::parse("zzzzzzzzzzzzzzzzzzzzzzzzzz.123").unwrap())).unwrap();
+        assert!(store.get(ACCOUNT).is_some());
+        sign_out_in(&store, None, Some(&Token::parse(plain).unwrap())).unwrap();
+        assert!(keys(&store).is_empty());
     }
 
     #[test]

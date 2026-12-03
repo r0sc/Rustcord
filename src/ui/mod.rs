@@ -545,14 +545,8 @@ impl RustcordApp {
                     self.view.screen = Screen::Main;
                 }
                 BackendEvent::LoginStep(step) => login::on_step(&mut self.view, step),
-                BackendEvent::AuthFailed(msg) => {
-                    self.state.reset();
-                    self.images.clear();
-                    self.view = ViewState { login_error: Some(msg), ..ViewState::default() };
-                    // Drops the session and deletes the rejected token from the keyring.
-                    self.backend.cmd.send(Command::Logout);
-                    std::thread::spawn(crate::cache::clear_all);
-                }
+                // Drops the session and the rejected account's own entries (login/accounts.rs).
+                BackendEvent::AuthFailed(msg) => login::accounts::end_session(&mut self.state, &mut self.images, &mut self.view, &self.backend.cmd, Some(msg)),
                 BackendEvent::Gateway(ev) => {
                     if matches!(ev, GatewayEvent::Ready(_)) {
                         // New session: op 37 subscriptions only survive a RESUME.

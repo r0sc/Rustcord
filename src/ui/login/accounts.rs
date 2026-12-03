@@ -85,6 +85,19 @@ pub(in crate::ui) fn add_account(cx: &mut UiCx<'_>) {
     cx.view.login_form.adding = true;
 }
 
+/// Logout (`error` None) or a rejected token (`Some`): ends the session and shows the login screen. Only the
+/// signed-in account's own entries go: its id is read before the reset, and the backend closes the
+/// gateway and deletes the keyring entries that are that account's (`auth::sign_out`).
+pub(in crate::ui) fn end_session(state: &mut AppState, images: &mut crate::ui::images::ImageCache, view: &mut ViewState, cmd: &crate::backend::CommandSender, error: Option<String>) {
+    let me = state.me.as_ref().map(|u| u.id.0).filter(|id| *id != 0);
+    cmd.send(Command::Logout { user: me });
+    state.reset();
+    images.clear();
+    // Fresh view state: login screen, no drafts or other leftovers of this account.
+    *view = ViewState { login_error: error, ..ViewState::default() };
+    std::thread::spawn(move || crate::cache::clear_all(me));
+}
+
 /// Takes an account that is not the signed-in one off this device: its token, cache and list entry.
 pub(in crate::ui) fn remove(cx: &mut UiCx<'_>, id: Id) {
     let Some(account) = accounts::get().list.into_iter().find(|a| a.id == id.0) else { return };

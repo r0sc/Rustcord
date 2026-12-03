@@ -895,12 +895,7 @@ fn guild_notifications(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
 }
 
 pub(in crate::ui) fn logout(cx: &mut UiCx<'_>) {
-    cx.cmd.send(Command::Logout);
-    cx.state.reset();
-    cx.images.clear();
-    // Fresh view state: login screen, no drafts or other leftovers of this account.
-    *cx.view = ViewState::default();
-    std::thread::spawn(crate::cache::clear_all);
+    super::login::accounts::end_session(cx.state, cx.images, cx.view, cx.cmd, None);
 }
 
 // ---------------------------------------------------------------------------

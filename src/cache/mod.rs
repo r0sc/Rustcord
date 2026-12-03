@@ -97,11 +97,12 @@ pub fn forget(user: u64) {
     accounts::update(|a| a.remove(user));
 }
 
-/// Logout (or a rejected token): the signed-in account's snapshot, its saved token and its place in
-/// the account list go; the image cache and drafts go too. The other accounts stay.
-pub fn clear_all() {
+/// Logout (or a rejected token) of `me`, the signed-in account (read from the state before it was reset,
+/// never from the saved active mark: that can be another account's): its snapshot, its saved token and its
+/// place in the account list go; the image cache and drafts go too. The other accounts stay.
+pub fn clear_all(me: Option<u64>) {
     let paths = crate::config::paths();
-    if let Some(user) = accounts::get().active {
+    if let Some(user) = me {
         forget(user);
     }
     let _ = std::fs::remove_file(paths.snapshot_file());
