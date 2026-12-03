@@ -21,7 +21,7 @@ pub const MAX_SUBCATEGORIES: usize = 5;
 
 /// What Discord checks, by the key of its answer.
 const CHECKS: [(&str, &str); 6] = [
-    ("sufficient_guild_age", "The server is at least 8 weeks old"),
+    ("age", "The server is at least 8 weeks old"),
     ("size", "The server has enough members"),
     ("healthy", "Members are active and come back"),
     ("safe_environment", "The server follows the Discovery guidelines"),
@@ -41,12 +41,14 @@ pub struct Requirements {
     pub checks: Vec<Check>,
     /// Discord is still measuring the server's activity.
     pub pending: bool,
+    /// Discord's own verdict (`sufficient`), when the answer carries one.
+    pub sufficient: Option<bool>,
 }
 
 impl Requirements {
     /// Something is not met (or not measured yet): Discord would refuse to list the server.
     pub fn blocked(&self) -> bool {
-        self.pending || self.checks.iter().any(|c| !c.ok)
+        self.pending || self.sufficient == Some(false) || self.checks.iter().any(|c| !c.ok)
     }
 }
 
@@ -56,6 +58,8 @@ pub struct Listing {
     pub primary: Option<u32>,
     pub subcategories: Vec<u32>,
     pub keywords: Vec<String>,
+    /// The cover (discovery splash) picked in the page: `Some(None)` removes it. Never read from Discord.
+    pub cover: Option<Option<std::path::PathBuf>>,
 }
 
 /// What the page needs. A part that could not be read is None (the page says so).
@@ -73,6 +77,8 @@ pub struct DiscoveryEdit {
     pub keywords: Option<Vec<String>>,
     pub add: Vec<u32>,
     pub remove: Vec<u32>,
+    /// A new cover file, or `Some(None)` to remove it (`PATCH /guilds/{g} {"discovery_splash"}`).
+    pub cover: Option<Option<std::path::PathBuf>>,
 }
 
 impl DiscoveryEdit {
@@ -109,15 +115,17 @@ pub fn parse_requirements(v: &Value) -> Requirements {
     let checks = CHECKS
         .iter()
         .filter_map(|(key, label)| {
-            let ok = v.get(*key)?.as_bool()?;
-            let label = match (*key, v.get("minimum_size").and_then(Value::as_u64)) {
-                ("size", Some(n)) => format!("The server has at least {} members", thousands(n)),
+            // Discord's key is `age`; `sufficient_guild_age` is the older spelling.
+            let ok = v.get(*key).or_else(|| v.get("sufficient_guild_age").filter(|_| *key == "age"))?.as_bool()?;
+            let label = match (*key, v.get("minimum_size").and_then(Value::as_u64), v.get("minimum_age").and_then(Value::as_u64)) {
+                ("size", Some(n), _) => format!("The server has at least {} members", thousands(n)),
+                ("age", _, Some(days)) => format!("The server is at least {} weeks old", days.div_ceil(7)),
                 _ => (*label).to_owned(),
             };
             Some(Check { label, ok })
         })
         .collect();
-    Requirements { checks, pending: v.get("health_score_pending").and_then(Value::as_bool).unwrap_or(false) }
+    Requirements { checks, pending: v.get("health_score_pending").and_then(Value::as_bool).unwrap_or(false), sufficient: v.get("sufficient").and_then(Value::as_bool) }
 }
 
 fn thousands(n: u64) -> String {
@@ -139,6 +147,7 @@ pub fn parse_listing(v: &Value) -> Listing {
         primary,
         subcategories: ids("category_ids").into_iter().filter(|c| Some(*c) != primary).collect(),
         keywords: v.get("keywords").and_then(Value::as_array).map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect()).unwrap_or_default(),
+        cover: None,
     }
 }
 
@@ -172,11 +181,19 @@ impl ApiClient {
             return Err(text(why));
         }
         let g = guild_id.to_string();
+        // Deletes first: a subcategory that becomes the primary one must be gone before the PATCH names it.
+        for id in &edit.remove {
+            self.admin(Method::DELETE, Self::url(&["discovery", &g, "categories", &id.to_string()]), None, &[]).await?;
+        }
         if let Some(body) = edit.body() {
             self.admin(Method::PATCH, Self::url(&["discovery", &g]), Some(body), &[]).await?;
         }
-        for id in &edit.remove {
-            self.admin(Method::DELETE, Self::url(&["discovery", &g, "categories", &id.to_string()]), None, &[]).await?;
+        if let Some(cover) = &edit.cover {
+            let uri = match cover {
+                Some(path) => Some(crate::api::account::image_data_uri(path.clone(), crate::api::account::ImageKind::InviteBackground).await?),
+                None => None,
+            };
+            self.admin(Method::PATCH, Self::url(&["guilds", &g]), Some(json!({ "discovery_splash": uri })), &[]).await?;
         }
         for id in &edit.add {
             self.admin(Method::POST, Self::url(&["discovery", &g, "categories"]), Some(json!({ "category_id": id })), &[]).await?;
@@ -208,17 +225,22 @@ mod tests {
         assert!(parse_requirements(&json!({"healthy":true,"health_score_pending":true})).blocked(), "still measuring is not eligible");
         assert_eq!(parse_requirements(&json!({"size":"yes"})), Requirements::default());
         assert!(!parse_requirements(&json!([])).blocked(), "nothing known: Discord decides");
+        let aged = parse_requirements(&json!({"age":true,"minimum_age":56,"sufficient":false}));
+        assert_eq!(aged.checks, vec![Check { label: "The server is at least 8 weeks old".into(), ok: true }]);
+        assert!(aged.blocked(), "Discord's verdict gates Enable");
+        assert_eq!(parse_requirements(&json!({"sufficient_guild_age":false})).checks.len(), 1, "the older key still reads");
     }
 
     #[test]
     fn the_listing_leaves_the_primary_out_of_the_subcategories() {
         let l = parse_listing(&json!({"primary_category_id":1,"category_ids":[1,3,5,"x"],"keywords":["rust",4,"tools"]}));
-        assert_eq!(l, Listing { primary: Some(1), subcategories: vec![3, 5], keywords: vec!["rust".into(), "tools".into()] });
+        assert_eq!(l, Listing { primary: Some(1), subcategories: vec![3, 5], keywords: vec!["rust".into(), "tools".into()], cover: None });
         assert_eq!(parse_listing(&json!({})), Listing::default());
     }
 
     #[test]
     fn the_patch_carries_only_what_changed() {
+        assert!(!DiscoveryEdit { cover: Some(None), ..Default::default() }.is_empty(), "a cover alone is a change");
         let e = DiscoveryEdit { primary: Some(2), ..Default::default() };
         assert_eq!(e.body(), Some(json!({"primary_category_id":2})));
         let e = DiscoveryEdit { keywords: Some(vec!["a".into()]), add: vec![3], ..Default::default() };

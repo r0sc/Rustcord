@@ -2,7 +2,7 @@
 //! the listing (primary category, subcategories, keywords) are read once when the page opens
 //! (`DiscoveryGet`); Enable and Disable are one request each (`DiscoveryToggle`, Disable asks
 //! first), Save changes sends the edited parts of the listing (`DiscoverySave`). Everyone with
-//! Manage Server sees the page; only the owner and administrators can change it, and Enable is
+//! Manage Server sees the page and edits the listing; only the owner and administrators can turn it on or off, and Enable is
 //! off while a check is unmet or still being measured. The routes and bodies are unconfirmed
 //! (api/community/discovery.rs). Test hook: `RUSTCORD_DISCOVERY_DEMO=on|blocked|pending|
 //! unread|failed` with `RUSTCORD_OPEN=server-settings:discovery` (offline sample).
@@ -34,7 +34,7 @@ pub(super) fn allowed(state: &AppState, guild_id: Id) -> Result<(), &'static str
     CommunityCommand::DiscoveryGet { guild_id, slot: DiscoverySlot::default() }.check(state)
 }
 
-/// May I change it (Administrator)?
+/// May I turn it on or off (Administrator)?
 fn may_edit(state: &AppState, guild_id: Id) -> Result<(), &'static str> {
     CommunityCommand::DiscoveryToggle { guild_id, features: Vec::new(), on: true, reply: Reply::default() }.check(state)
 }
@@ -57,9 +57,10 @@ fn demo(hook: &str) -> Fetch<DiscoveryInfo> {
             check("The server has a rules channel", true),
         ],
         pending: hook == "pending",
+        sufficient: None,
     };
-    let categories = ["Gaming", "Music", "Education", "Science & Tech", "Entertainment", "Student hubs"].iter().zip(1..).map(|(n, id)| DiscoverCategory { id, name: (*n).to_owned() }).collect();
-    let listing = DiscoveryListing { primary: Some(4), subcategories: vec![3], keywords: vec!["rust".into(), "tools".into(), "code review".into()] };
+    let categories = ["Gaming", "Music", "Education", "Science & Tech", "Entertainment", "Student hubs"].iter().zip(1..).map(|(n, id)| DiscoverCategory { id, name: (*n).to_owned(), primary: id < 6 }).collect();
+    let listing = DiscoveryListing { primary: Some(4), subcategories: vec![3], keywords: vec!["rust".into(), "tools".into(), "code review".into()], cover: None };
     match hook {
         "failed" => Fetch::Failed("Couldn't reach Discord.".into()),
         "unread" => Fetch::Ready(DiscoveryInfo { requirements: None, listing: None, categories: Vec::new() }),
@@ -92,6 +93,7 @@ fn diff(saved: &DiscoveryListing, draft: &DiscoveryListing) -> DiscoveryEdit {
         keywords: (draft.keywords != saved.keywords).then(|| draft.keywords.clone()),
         add: draft.subcategories.iter().copied().filter(|c| !saved.subcategories.contains(c)).collect(),
         remove: saved.subcategories.iter().copied().filter(|c| !draft.subcategories.contains(c)).collect(),
+        cover: draft.cover.clone(),
     }
 }
 
@@ -219,7 +221,7 @@ pub(super) fn discovery(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                 None => hint(ui, theme, "Discord didn't send the listing, so it can't be changed here yet."),
                 Some(saved) => {
                     let mut cur = cx.view.server_settings_ui.discovery.draft.clone().unwrap_or_else(|| saved.clone());
-                    listing_form(ui, &pal, theme, &info.categories, &mut cur, &mut cx.view.server_settings_ui.discovery.keyword, can);
+                    listing_form(ui, &pal, theme, &info.categories, &mut cur, &mut cx.view.server_settings_ui.discovery.keyword, (check.is_ok(), on));
                     dirty = !diff(saved, &cur).is_empty();
                     cx.view.server_settings_ui.discovery.draft = dirty.then_some(cur);
                     ui.add_space(24.0);
@@ -304,13 +306,15 @@ fn send_toggle(cx: &mut UiCx<'_>, guild_id: Id, reply: Reply, cmd: Command, on: 
 }
 
 /// Primary category, subcategories and keywords.
-fn listing_form(ui: &mut egui::Ui, pal: &Pal, theme: &crate::theme::Theme, cats: &[DiscoverCategory], cur: &mut DiscoveryListing, typed: &mut String, can: bool) {
+#[allow(clippy::too_many_arguments)]
+fn listing_form(ui: &mut egui::Ui, pal: &Pal, theme: &crate::theme::Theme, cats: &[DiscoverCategory], cur: &mut DiscoveryListing, typed: &mut String, (can, on): (bool, bool)) {
     field_label(ui, theme, "Primary category");
     hint(ui, theme, "Where the server shows up first in Discover.");
     let shown = category_name(cats, cur.primary).unwrap_or("Pick a category").to_owned();
     ui.add_enabled_ui(can && !cats.is_empty(), |ui| {
         egui::ComboBox::from_id_salt("discovery_primary").selected_text(shown).width(ui.available_width().min(400.0)).icon(super::super::user_settings::combo_icon).show_ui(ui, |ui| {
-            for c in cats {
+            let now = cur.primary;
+            for c in cats.iter().filter(|c| c.primary || now == Some(c.id)) {
                 if ui.add(egui::Button::selectable(cur.primary == Some(c.id), &c.name)).clicked() {
                     cur.primary = Some(c.id);
                     cur.subcategories.retain(|s| *s != c.id);
@@ -339,6 +343,23 @@ fn listing_form(ui: &mut egui::Ui, pal: &Pal, theme: &crate::theme::Theme, cats:
                     cur.subcategories.push(c.id);
                 }
             }
+        }
+    });
+    field_label(ui, theme, "Cover image");
+    hint(ui, theme, "Shows on the server's card in Discover. 1920×1080 (16:9) works best. The server has to be listed to change it.");
+    ui.horizontal(|ui| {
+        if button(ui, pal, Btn::Secondary, "Upload image", can && on).clicked()
+            && let Some(path) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"]).pick_file()
+        {
+            cur.cover = Some(Some(path));
+        }
+        if button(ui, pal, Btn::Ghost, "Remove cover", can && on && cur.cover != Some(None)).clicked() {
+            cur.cover = Some(None);
+        }
+        match &cur.cover {
+            Some(Some(p)) => hint(ui, theme, &p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+            Some(None) => hint(ui, theme, "The cover is removed when you save."),
+            None => {}
         }
     });
     field_label(ui, theme, "Keywords");
@@ -375,7 +396,7 @@ mod tests {
     use super::*;
 
     fn listing(primary: u32, subs: &[u32], words: &[&str]) -> DiscoveryListing {
-        DiscoveryListing { primary: Some(primary), subcategories: subs.to_vec(), keywords: words.iter().map(|s| (*s).to_owned()).collect() }
+        DiscoveryListing { primary: Some(primary), subcategories: subs.to_vec(), keywords: words.iter().map(|s| (*s).to_owned()).collect(), cover: None }
     }
 
     #[test]
