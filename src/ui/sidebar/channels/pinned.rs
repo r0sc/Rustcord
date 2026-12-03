@@ -62,7 +62,7 @@ fn toggle(list: &mut Vec<Id>, id: Id) {
 
 /// Test hook (offline): two pins in the open server.
 pub(super) fn demo(cx: &mut UiCx<'_>, items: &[SidebarItem]) {
-    if !nav_demo("pinned") {
+    if !crate::config::offline_mode() || !nav_demo("pinned") {
         return;
     }
     let channels: Vec<Id> = items.iter().filter_map(|i| if let SidebarItem::Channel { id } = i { Some(*id) } else { None }).collect();
