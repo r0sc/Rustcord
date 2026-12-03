@@ -599,7 +599,7 @@ fn email_tab(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     ui.add_space(16.0);
     let form = &cx.view.login_form;
     let can_submit = !busy && !offline && !form.email.trim().is_empty() && !form.password.is_empty();
-    let resp = primary_button(ui, cx, if !busy { "Sign in" } else if cx.view.login_form.reset == Reset::Sending { "Sending…" } else { "Signing in…" }, can_submit);
+    let resp = primary_button(ui, cx, if busy && cx.view.login_form.reset != Reset::Sending { "Signing in…" } else { "Sign in" }, can_submit);
     if can_submit && (resp.clicked() || enter) {
         let form = &mut cx.view.login_form;
         // Move the typed bytes into the Secret (no copy) and keep a fresh pre-sized buffer.
@@ -619,7 +619,9 @@ fn forgot_password(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     let enabled = !cx.view.login_busy && !crate::config::offline_mode();
     let link_color = cx.theme.colors.link.to_color32();
     ui.add_space(4.0);
-    let link = ui.add_enabled(enabled, text_button(RichText::new("Forgot your password?").color(link_color)));
+    // The request is the link's business: the Sign in button keeps its name (disabled) meanwhile.
+    let text = if cx.view.login_form.reset == Reset::Sending { "Sending…" } else { "Forgot your password?" };
+    let link = ui.add_enabled(enabled, text_button(RichText::new(text).color(link_color)));
     let link = link.on_hover_text("Email a link to reset your password to the address above").on_hover_cursor(egui::CursorIcon::PointingHand);
     if !(enabled && link.clicked()) {
         return;
@@ -1012,7 +1014,7 @@ pub fn on_step(view: &mut super::ViewState, step: LoginStep) {
 /// Test hook `RUSTCORD_LOGIN_TAB`: `mfa` shows the 2FA form with every method (no network).
 pub fn open_test_tab(view: &mut super::ViewState, tab: &str) {
     view.login_form.tab = match tab {
-        "email" | "mfa" | "add" | "signin" => LoginTab::Email,
+        "email" | "mfa" | "add" | "signin" | "resetting" => LoginTab::Email,
         "token" => LoginTab::Token,
         _ => LoginTab::Qr,
     };
@@ -1021,6 +1023,12 @@ pub fn open_test_tab(view: &mut super::ViewState, tab: &str) {
     // `signin`: "Sign in to <name>" for the first account of the saved list that is signed out.
     if tab == "signin" {
         view.login_form.target = crate::cache::accounts::get().list.into_iter().find(|a| a.signed_out);
+    }
+    // `resetting`: a password reset request is out (the Sign in button stays 'Sign in', the link says 'Sending…').
+    if tab == "resetting" {
+        view.login_form.email = "me@example.test".into();
+        view.login_form.reset = Reset::Sending;
+        view.login_busy = true;
     }
     if tab == "mfa" {
         on_step(view, LoginStep::MfaRequired { methods: vec![MfaMethod::Totp, MfaMethod::Sms, MfaMethod::Backup] });
