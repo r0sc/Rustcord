@@ -144,17 +144,20 @@
 <section class="sec" id="extras" aria-labelledby="extras-title">
   <div class="wrap">
     <h2 class="sec-title" id="extras-title">Also built in</h2>
+    <p class="sec-lede">Most of what the Discord app does is in Rustcord too. What is missing is under <a href="#limits-title">Limits</a>.</p>
     <ul class="feats">
+      <li><h3>Slash commands and apps</h3><p>Commands, buttons, menus and app forms run only when you click. The App directory adds apps to your account or a server.</p></li>
+      <li><h3>Stages and soundboard</h3><p>Stage channels with speakers, audience and raised hands. The soundboard plays sounds in calls.</p></li>
+      <li><h3>Voice and Go Live</h3><p>Noise suppression, a volume per person and a call window that pops out. On Windows, Go Live can share the app’s sound.</p></li>
+      <li><h3>Server settings</h3><p>Manage roles, AutoMod, onboarding, webhooks, stickers and sounds, and read the audit log.</p></li>
+      <li><h3>Discover</h3><p>Find public servers by category or search and join from their card.</p></li>
+      <li><h3>Several accounts</h3><p>Sign in with up to five accounts and switch between them from the user panel.</p></li>
       <li><h3>Tabs and split view</h3><p>Open channels and DMs in tabs, or show two chats side by side.</p></li>
       <li><h3>Rich presence</h3><p>Games on this computer show their status and pictures through Rustcord.</p></li>
+      <li><h3>Game overlay</h3><p>On Windows, who is talking, cameras, streams and notifications show over windowed games. Nothing is injected.</p></li>
       <li><h3>Local profile</h3><p>Use any image or GIF as your banner and avatar. Only you see them.</p></li>
-      <li><h3>Hidden words</h3><p>Messages with words you hide fold into one line, only on your screen.</p></li>
-      <li><h3>Keyword alerts and quiet hours</h3><p>Messages with your keywords notify you, even in muted channels. Quiet hours pause notifications.</p></li>
-      <li><h3>Saved messages</h3><p>Keep messages in your inbox and get a reminder. The list stays on this computer.</p></li>
-      <li><h3>Game overlay</h3><p>On Windows, who is talking and notifications show over windowed games. Nothing is injected.</p></li>
       <li><h3>App lock</h3><p>A PIN or Windows Hello locks the window. The cache on disk is not encrypted.</p></li>
       <li><h3>Themes</h3><p>Themes are TOML files with a live editor, import and export.</p></li>
-      <li><h3>Custom sounds</h3><p>Messages, mentions and calls can play your own WAV or Ogg Opus file, everywhere or per server, channel or DM.</p></li>
     </ul>
     <p class="meta sec-after">The <a href="https://github.com/r0sc/Rustcord#features">README</a> lists the rest.</p>
   </div>
@@ -165,20 +168,22 @@
     <section aria-labelledby="privacy-title">
       <h2 class="sec-title" id="privacy-title">Privacy</h2>
       <ul class="facts">
-        <li>With “Stay signed in”, the login token is kept in the system’s credential store. Logging out deletes it and the cache.</li>
+        <li>With “Stay signed in”, each account’s login token is kept in the system’s credential store. Logging out deletes that account’s token, cache and unsent drafts.</li>
         <li>Passwords and 2FA codes are never written to disk or logs.</li>
-        <li>Camera and screen are captured only after you click.</li>
+        <li>Camera, screen and app sound are captured only after you click.</li>
         <li>Crash reports stay in the config folder. Nothing is sent.</li>
         <li>By default your activity shows “Playing Rustcord”, so others can see which client you use. Settings → Activity privacy turns this off.</li>
+        <li>If your Spotify connection is set to show as your status, Rustcord asks Spotify what is playing and shows it as your activity.</li>
       </ul>
     </section>
     <section aria-labelledby="limits-title">
       <h2 class="sec-title" id="limits-title">Limits</h2>
       <ul class="facts">
         <li>Camera and screen share work on Windows only. Linux and macOS can watch streams.</li>
-        <li>Not included: slash commands, bot buttons, a sticker picker, account creation and most Nitro features.</li>
+        <li>Not included: joining Activities, clips, video backgrounds, spell check, reporting messages and account creation. Nitro, boosts, gifts and Shop items cannot be bought in Rustcord.</li>
         <li>Vencord and BetterDiscord plugins and CSS themes cannot be loaded.</li>
         <li>On Linux, and on Windows without WebView2, Rustcord cannot show Discord’s captcha. QR code and token sign-in work without it.</li>
+        <li>Many newer features were only tried offline with demo data, among them slash commands and apps, stages, the soundboard, Discover and switching accounts.</li>
       </ul>
     </section>
   </div>
