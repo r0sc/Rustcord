@@ -166,30 +166,120 @@ fn invite_targets(state: &AppState) -> Vec<(Id, Id)> {
     .collect()
 }
 
-/// Apps ▸: the user commands (type 2) of the apps usable in the open channel, the ones I ran most
-/// first, from the command index already fetched. Opening the menu sends nothing; with no index
+use super::super::composer::commands as cmds;
+
+/// `RUSTCORD_MSG_DEMO=user-apps` (offline only; nothing is sent): once, a made-up command index for
+/// the open channel with person commands of five apps (twelve in all, so the search box shows), and
+/// the roles may use app commands.
+fn demo_index(cx: &mut UiCx<'_>, ch: Id) {
+    use crate::backend::{CommandIndex, IndexApp, IndexScope, Slash};
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if !super::super::messages::demo("user-apps") || ONCE.is_completed() {
+        return;
+    }
+    ONCE.call_once(|| {
+        let apps = ["Alpha", "Pix", "Quote it", "Roll", "Zoo"];
+        let names = ["Wave", "Report", "Show avatar", "Quote", "Roll dice", "Pet", "Feed", "Photo", "Crop", "Poke", "Hug", "Dance"];
+        let user = |i: usize| Slash { id: Id(900 + i as u64), app: Id(80 + (i % apps.len()) as u64), shown: vec![names[i].into()], path: vec![names[i].into()], dm_permission: true, user: true, ..Default::default() };
+        let index = CommandIndex {
+            users: (0..names.len()).map(user).collect(),
+            apps: apps.iter().enumerate().map(|(i, n)| IndexApp { id: Id(80 + i as u64), name: (*n).into(), ..Default::default() }).collect(),
+            ..Default::default()
+        };
+        // Crop (the Roll app's) ran twice: that app's group comes first.
+        cx.settings.command_uses = vec![crate::config::CommandUse { id: Id(908), runs: 2 }];
+        let guild = cx.state.channels.get(&ch).and_then(|c| c.guild_id);
+        if let Some(g) = guild.and_then(|g| cx.state.guilds.iter_mut().find(|x| x.id == g)) {
+            for r in &mut g.roles {
+                r.permissions.0 |= crate::model::perm::USE_APPLICATION_COMMANDS;
+            }
+        }
+        for scope in cx.state.command_scopes(ch) {
+            cx.state.apply_command_index(scope, Ok(std::sync::Arc::new(if scope == IndexScope::User { CommandIndex::default() } else { index.clone() })));
+        }
+    });
+}
+
+/// Past this many commands the Apps list gets a search box.
+const APPS_SEARCH_FROM: usize = 10;
+
+/// `hits` grouped under each app's name: the app with the most-run command first (equal ones by
+/// name), each app's commands most-run first. A command without a known app goes under "Other".
+fn by_app(hits: &[cmds::Hit], uses: &[crate::config::CommandUse]) -> Vec<(String, Vec<cmds::Hit>)> {
+    use std::cmp::Reverse;
+    let runs = |h: &cmds::Hit| uses.iter().find(|u| u.id == h.slash.id).map_or(0, |u| u.runs);
+    let mut groups: Vec<(String, Vec<cmds::Hit>)> = Vec::new();
+    for h in hits {
+        let name = h.app.as_ref().map(|a| a.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Other".to_owned());
+        match groups.iter_mut().find(|g| g.0 == name) {
+            Some(g) => g.1.push(h.clone()),
+            None => groups.push((name, vec![h.clone()])),
+        }
+    }
+    // Stable sorts: `hits` came by app name, then command name.
+    for g in &mut groups {
+        g.1.sort_by_key(|h| Reverse(runs(h)));
+    }
+    groups.sort_by_key(|g| Reverse(g.1.iter().map(runs).max().unwrap_or(0)));
+    groups
+}
+
+/// The groups' commands whose name or app contains `query` (any case); a matching app keeps all its commands.
+fn matching(groups: &[(String, Vec<cmds::Hit>)], query: &str) -> Vec<(String, Vec<cmds::Hit>)> {
+    let q = query.trim().to_lowercase();
+    let has = |s: &str| s.to_lowercase().contains(&q);
+    groups
+        .iter()
+        .filter_map(|(app, hits)| {
+            let kept: Vec<cmds::Hit> = if has(app) { hits.clone() } else { hits.iter().filter(|h| has(&h.menu_label())).cloned().collect() };
+            (!kept.is_empty()).then(|| (app.clone(), kept))
+        })
+        .collect()
+}
+
+/// Apps ▸: the user commands (type 2) of the apps usable in the open channel, under each app's name, the ones I ran most
+/// first (with a search box when there are many), from the command index already fetched. Opening the menu sends nothing; with no index
 /// the item offers "Load apps" (one request on the click); with an index and no command it is not
 /// shown. Not shown without an open channel (the Friends page): the app answers in a channel. A
 /// click runs one command on this person.
 fn apps_submenu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, user: Id) {
-    use super::super::composer::commands as cmds;
     let Some(ch) = cx.state.selected_channel else { return };
     let guild_id = cx.state.channels.get(&ch).and_then(|c| c.guild_id);
-    let mut hits = cmds::user_commands(cx.state, ch);
+    demo_index(cx, ch);
+    let hits = cmds::user_commands(cx.state, ch);
     let index = cx.state.channel_commands(ch);
     if hits.is_empty() && !index.ready.is_empty() && !index.loading {
         return;
     }
-    cmds::most_run_first(&mut hits, &cmds::uses(cx));
+    let groups = by_app(&hits, &cmds::uses(cx));
+    let head = cx.theme.font.size - 3.0;
     let (text, muted) = (cx.theme.colors.text.to_color32(), cx.theme.colors.text_muted.to_color32());
     let (mut run, mut load) = (None, false);
     egui::containers::menu::SubMenuButton::new(RichText::new("Apps").color(text)).ui(ui, |ui| {
         menu_setup(ui);
         if !hits.is_empty() {
+            let search = hits.len() >= APPS_SEARCH_FROM;
+            let id = ui.make_persistent_id("rc_apps_search");
+            let mut query: String = if search { ui.data_mut(|d| d.get_temp(id)).unwrap_or_default() } else { String::new() };
+            if search {
+                ui.add(egui::TextEdit::singleline(&mut query).hint_text("Search apps").desired_width(220.0));
+                ui.data_mut(|d| d.insert_temp(id, query.clone()));
+            }
+            let shown = if query.trim().is_empty() { groups.clone() } else { matching(&groups, &query) };
             egui::ScrollArea::vertical().max_height(320.0).auto_shrink([true, true]).show(ui, |ui| {
-                for h in &hits {
-                    if menu_item(ui, &h.menu_label(), MenuIcon::Glyph(""), text) {
-                        run = Some(h.clone());
+                if shown.is_empty() {
+                    ui.label(RichText::new("No command matches").color(muted));
+                }
+                for (n, (app, list)) in shown.iter().enumerate() {
+                    ui.add_space(if n == 0 { 2.0 } else { 8.0 });
+                    ui.horizontal(|ui| {
+                        ui.add_space(10.0);
+                        ui.label(RichText::new(app).size(head).color(muted));
+                    });
+                    for h in list {
+                        if menu_item(ui, &h.slash.shown[0], MenuIcon::Glyph(""), text) {
+                            run = Some(h.clone());
+                        }
                     }
                 }
             });
@@ -258,6 +348,32 @@ mod tests {
             s.channels.insert(Id(ch), Channel { id: Id(ch), guild_id: Some(Id(g)), kind: channel_type::GUILD_TEXT, ..Default::default() });
         }
         s
+    }
+
+    fn hit(id: u64, app: &str, name: &str) -> cmds::Hit {
+        let slash = crate::backend::Slash { id: Id(id), shown: vec![name.to_owned()], path: vec![name.to_owned()], ..Default::default() };
+        cmds::Hit { slash, app: (!app.is_empty()).then(|| crate::backend::IndexApp { name: app.to_owned(), ..Default::default() }) }
+    }
+
+    #[test]
+    fn apps_group_by_name_with_the_most_run_first() {
+        use crate::config::CommandUse;
+        // `hits` come by app name, then command name.
+        let hits = [hit(1, "Alpha", "Ping"), hit(2, "Alpha", "Wave"), hit(3, "Pix", "Crop"), hit(4, "", "Lone")];
+        let names = |g: &[(String, Vec<cmds::Hit>)]| g.iter().map(|(a, l)| format!("{a}: {}", l.iter().map(|h| h.slash.shown[0].as_str()).collect::<Vec<_>>().join(","))).collect::<Vec<_>>();
+        assert_eq!(names(&by_app(&hits, &[])), ["Alpha: Ping,Wave", "Pix: Crop", "Other: Lone"]);
+        let uses = [CommandUse { id: Id(3), runs: 5 }, CommandUse { id: Id(2), runs: 2 }];
+        assert_eq!(names(&by_app(&hits, &uses)), ["Pix: Crop", "Alpha: Wave,Ping", "Other: Lone"]);
+    }
+
+    #[test]
+    fn the_apps_search_matches_commands_and_whole_apps() {
+        let groups = by_app(&[hit(1, "Alpha", "Ping"), hit(2, "Alpha", "Wave"), hit(3, "Pix", "Crop")], &[]);
+        let names = |q: &str| matching(&groups, q).iter().flat_map(|(_, l)| l.iter().map(|h| h.slash.shown[0].clone())).collect::<Vec<_>>();
+        assert_eq!(names("WAV"), ["Wave"]);
+        assert_eq!(names("alp"), ["Ping", "Wave"], "an app that matches keeps all its commands");
+        assert!(names("zzz").is_empty());
+        assert_eq!(names("  "), ["Ping", "Wave", "Crop"], "a blank query keeps all");
     }
 
     #[test]
