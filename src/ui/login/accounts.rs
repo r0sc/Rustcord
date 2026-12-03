@@ -29,14 +29,19 @@ fn load_state(snapshot: Option<crate::cache::Snapshot>, previous: &mut AppState)
 /// the one connection moves to the other account. Never retried: a token that no longer works ends
 /// in the login screen through the usual "token rejected" path.
 pub(in crate::ui) fn switch_to(cx: &mut UiCx<'_>, id: Id) {
-    let Some(target) = accounts::get().list.into_iter().find(|a| a.id == id.0) else { return };
+    let list = accounts::get().list;
+    let Some(target) = list.iter().find(|a| a.id == id.0).cloned() else { return };
     if cx.state.me.as_ref().is_some_and(|u| u.id == id) {
         // The row of the account that is open: nothing to switch, the login screen of "Add account" goes.
         cx.view.login_form = super::LoginForm::default();
         cx.view.screen = Screen::Main;
         return;
     }
-    let from = cx.state.me.as_ref().map(|u| u.id.0).filter(|f| *f != id.0);
+    if target.signed_out {
+        open_login(cx, Some(target)); // its token is gone: the login screen, not a switch
+        return;
+    }
+    let from = filed_from(cx.state.me.as_ref(), &list, id.0);
     let offline = crate::config::offline_mode();
     let token = if offline {
         None
@@ -44,7 +49,10 @@ pub(in crate::ui) fn switch_to(cx: &mut UiCx<'_>, id: Id) {
         match crate::auth::activate(from, id.0) {
             Ok(t) => Some(t),
             Err(e) => {
-                cx.view.toast(format!("Could not switch to {}: {e} Sign in again from the login screen.", target.name), true);
+                // The entry stays, signed out; nothing is retried.
+                accounts::update(|a| a.sign_out(id.0));
+                cx.view.toast(format!("Could not switch to {}: {e}", target.name), true);
+                open_login(cx, Some(SavedAccount { signed_out: true, ..target }));
                 return;
             }
         }
@@ -86,10 +94,22 @@ pub(in crate::ui) fn add_account(cx: &mut UiCx<'_>) {
             crate::auth::remember_active(me);
         });
     }
-    cx.view.login_form = super::LoginForm { adding: cx.state.me.is_some(), ..Default::default() };
+    open_login(cx, None);
+}
+
+/// The login screen, over the open account when there is one (Back returns to it): `target`: a signed-out account
+/// of the list to sign in again.
+fn open_login(cx: &mut UiCx<'_>, target: Option<SavedAccount>) {
+    cx.view.login_form = super::LoginForm { adding: cx.state.me.is_some(), target, ..Default::default() };
     cx.view.login_busy = false;
     cx.view.login_error = None;
     cx.view.screen = Screen::Login;
+}
+
+/// Whose token is filed under its own entry when the account `to` becomes the signed-in one: the signed-in
+/// account, when it is one of the list (an unsaved one gets no entry that no list or purge names).
+fn filed_from(me: Option<&crate::model::User>, list: &[SavedAccount], to: u64) -> Option<u64> {
+    me.map(|u| u.id.0).filter(|f| *f != to && list.iter().any(|a| a.id == *f))
 }
 
 /// The login of "Add account" worked (`BackendEvent::LoggedIn`; the backend has closed the old session): the
@@ -115,9 +135,9 @@ pub(in crate::ui) fn new_login_landed(state: &mut AppState, images: &mut crate::
 }
 
 /// Back, at the top of the login card of "Add account" (or "Sign in to <name>"): the account that is still
-/// signed in comes back as it was.
+/// signed in comes back as it was; with none, the plain login screen.
 pub(super) fn back_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
-    if !cx.view.login_form.adding {
+    if !cx.view.login_form.adding && cx.view.login_form.target.is_none() {
         return;
     }
     let muted = crate::ui::messages::Pal::new(cx.theme).muted;
@@ -125,24 +145,32 @@ pub(super) fn back_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     ui.add_space(8.0);
     if back.clicked() {
         super::cancel_qr(&mut cx.view.login_form, cx.cmd);
-        cx.view.login_form = super::LoginForm::default(); // drop wipes password and 2FA code
+        let adding = cx.view.login_form.adding;
+        cx.view.login_form = super::LoginForm { adding, ..Default::default() }; // drop wipes password and 2FA code
         super::forget_all_history(ui.ctx());
         cx.view.login_error = None;
-        cx.view.screen = Screen::Main;
+        if adding {
+            cx.view.login_form.adding = false;
+            cx.view.screen = Screen::Main;
+        }
     }
 }
 
-/// Logout (`error` None) or a rejected token (`Some`): ends the session and shows the login screen. Only the
+/// Logout (`error` None: the account leaves the list) or a rejected token (`Some`: it stays listed, signed out): ends
+/// the session and shows the login screen. Only the
 /// signed-in account's own entries go: its id is read before the reset, and the backend closes the
 /// gateway and deletes the keyring entries that are that account's (`auth::sign_out`).
 pub(in crate::ui) fn end_session(state: &mut AppState, images: &mut crate::ui::images::ImageCache, view: &mut ViewState, cmd: &crate::backend::CommandSender, error: Option<String>) {
     let me = state.me.as_ref().map(|u| u.id.0).filter(|id| *id != 0);
+    let error_shown = error.is_some();
     cmd.send(Command::Logout { user: me });
+    // The drafts on screen go under this account's id (a logout deletes that file; a rejected token keeps it).
+    crate::cache::drafts::switch(&view.drafts, None);
     state.reset();
     images.clear();
     // Fresh view state: login screen, no drafts or other leftovers of this account.
     *view = ViewState { login_error: error, crash: view.crash.take(), ..ViewState::default() };
-    std::thread::spawn(move || crate::cache::clear_all(me));
+    std::thread::spawn(move || crate::cache::clear_all(me, error_shown));
 }
 
 /// Takes an account that is not the signed-in one off this device: its token, cache and list entry.
@@ -179,6 +207,20 @@ pub(in crate::ui) fn paint_picture(ui: &mut egui::Ui, cx: &mut UiCx<'_>, account
     crate::ui::avatar_at(ui, cx.images, &url, rect, false, 1.0);
 }
 
+/// The name at `left` of `row`, with "Signed out" under it for an account whose token is gone.
+pub(in crate::ui) fn paint_name(ui: &mut egui::Ui, pal: &crate::ui::messages::Pal, account: &SavedAccount, row: Rect, left: f32, max_w: f32, color: Color32) {
+    let name = crate::ui::one_line(ui, account.name.clone(), egui::FontId::new(pal.ui(), crate::theme::medium_family()), color, max_w);
+    if !account.signed_out {
+        ui.painter().galley(pos2(left, row.center().y - name.size().y / 2.0), name, color);
+        return;
+    }
+    let note = crate::ui::one_line(ui, "Signed out".to_owned(), egui::FontId::proportional(pal.meta()), pal.muted, max_w);
+    let top = row.center().y - (name.size().y + note.size().y) / 2.0;
+    let below = top + name.size().y;
+    ui.painter().galley(pos2(left, top), name, color);
+    ui.painter().galley(pos2(left, below), note, pal.muted);
+}
+
 /// Under the login card: the accounts saved on this device, to sign in as one with a click.
 /// Returns the height it took (the card above is centred with it).
 pub(super) fn saved_block(ui: &mut egui::Ui, cx: &mut UiCx<'_>, width: f32) -> f32 {
@@ -206,9 +248,9 @@ pub(super) fn saved_block(ui: &mut egui::Ui, cx: &mut UiCx<'_>, width: f32) -> f
                     ui.painter().rect_filled(row, pal.radius.saturating_sub(4).max(2), pal.tk.raised.blend(pal.tk.hover));
                 }
                 paint_picture(ui, cx, account, Rect::from_center_size(pos2(row.left() + 24.0, row.center().y), Vec2::splat(28.0)));
-                let g = crate::ui::one_line(ui, account.name.clone(), egui::FontId::new(pal.ui(), crate::theme::medium_family()), pal.text, row.width() - 48.0 - 36.0);
-                ui.painter().galley(pos2(row.left() + 46.0, row.center().y - g.size().y / 2.0), g, pal.text);
-                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Sign in as {}", account.name)));
+                paint_name(ui, &pal, account, row, row.left() + 46.0, row.width() - 48.0 - 36.0, pal.text);
+                let sign_in = if account.signed_out { format!("Sign in to {}", account.name) } else { format!("Sign in as {}", account.name) };
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, sign_in.clone()));
                 // The remove button is registered after the row, so it takes its own click.
                 let x = Rect::from_center_size(pos2(row.right() - 20.0, row.center().y), Vec2::splat(24.0));
                 let xr = ui.interact(x, ui.make_persistent_id(("rc_account_remove", account.id)), Sense::click());
@@ -222,7 +264,7 @@ pub(super) fn saved_block(ui: &mut egui::Ui, cx: &mut UiCx<'_>, width: f32) -> f
                 xr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Remove {} from this device", account.name)));
                 if xr.on_hover_text("Remove from this device").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     removed = Some(account.id);
-                } else if resp.on_hover_text(format!("Sign in as {}", account.name)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                } else if resp.on_hover_text(sign_in).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     chosen = Some(account.id);
                 }
             }
@@ -240,6 +282,16 @@ pub(super) fn saved_block(ui: &mut egui::Ui, cx: &mut UiCx<'_>, width: f32) -> f
 mod tests {
     use super::*;
     use crate::model::User;
+
+    #[test]
+    fn only_a_saved_account_has_its_token_filed_on_a_switch() {
+        let user = |id| User { id: Id(id), ..User::default() };
+        let list = [SavedAccount { id: 1, name: "one".into(), avatar: None, signed_out: false }];
+        assert_eq!(filed_from(Some(&user(1)), &list, 2), Some(1));
+        assert_eq!(filed_from(Some(&user(9)), &list, 2), None, "unsaved: no orphan entry");
+        assert_eq!(filed_from(Some(&user(1)), &list, 1), None);
+        assert_eq!(filed_from(None, &list, 2), None);
+    }
 
     #[test]
     fn the_signed_in_account_is_listed_even_when_not_saved() {

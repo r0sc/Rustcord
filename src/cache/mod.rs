@@ -98,16 +98,29 @@ pub fn forget(user: u64) {
     accounts::update(|a| a.remove(user));
 }
 
-/// Logout (or a rejected token) of `me`, the signed-in account (read from the state before it was reset,
-/// never from the saved active mark: that can be another account's): its snapshot, its saved token and its
-/// place in the account list go; the image cache and drafts go too. The other accounts stay.
-pub fn clear_all(me: Option<u64>) {
+/// A rejected token of `user`: its snapshot and token entries go, but it stays in the list, marked signed
+/// out (a click on it opens the login screen for it). Its drafts stay for the next sign-in.
+pub fn signed_out(user: u64) {
+    let _ = std::fs::remove_file(snapshot_path(user));
+    let _ = crate::auth::clear_account_token(user);
+    accounts::update(|a| a.sign_out(user));
+}
+
+/// Logout (`listed` false: the account leaves this device's list) or a rejected token (`listed` true: it
+/// stays, signed out) of `me`, the signed-in account (read from the state before it was reset, never from
+/// the saved active mark: that can be another account's). Its snapshot and saved token go; the image cache
+/// goes too, and the drafts of a logout. The other accounts stay.
+pub fn clear_all(me: Option<u64>, listed: bool) {
     let paths = crate::config::paths();
-    if let Some(user) = me {
-        forget(user);
+    match me {
+        Some(user) if listed => signed_out(user),
+        Some(user) => forget(user),
+        None => {}
     }
     let _ = std::fs::remove_file(paths.snapshot_file());
     let _ = std::fs::remove_dir_all(paths.images_dir());
     let _ = std::fs::remove_file(paths.cache_dir.join(crate::quests::NOTIFIED_FILE));
-    drafts::delete(me);
+    if !listed {
+        drafts::delete(me);
+    }
 }

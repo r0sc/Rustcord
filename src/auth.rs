@@ -430,6 +430,26 @@ mod tests {
     }
 
     #[test]
+    fn a_rejected_token_leaves_every_other_entry_alone() {
+        let store = Map::default();
+        two_saved(&store);
+        // 22 is signed in (its token is in its own entry only) and its token is rejected.
+        sign_out_in(&store, Some(22), Some(&Token::parse(&token_of(22)).unwrap())).unwrap();
+        assert_eq!(keys(&store), ["account-token-11", "user-token"]);
+        assert_eq!(store.get(ACCOUNT).unwrap(), token_of(11));
+    }
+
+    #[test]
+    fn switching_away_from_an_unsaved_account_writes_no_entry_for_it() {
+        let store = Map::default();
+        store.set(ACCOUNT, &token_of(33)).unwrap();
+        store.set(&account_name(22), &token_of(22)).unwrap();
+        // `from` is None when the open account is not in the list (`filed_from`).
+        assert_eq!(activate_in(&store, None, 22).unwrap().expose(), token_of(22));
+        assert_eq!(keys(&store), ["account-token-22", "user-token"]);
+    }
+
+    #[test]
     fn a_token_that_names_no_user_goes_when_it_is_the_sessions() {
         let store = Map::default();
         let plain = "abcdefghijklmnopqrstuvwxyz.123";

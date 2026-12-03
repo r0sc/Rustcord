@@ -13,6 +13,9 @@ pub struct SavedAccount {
     pub name: String,
     #[serde(default)]
     pub avatar: Option<String>,
+    /// Its token was rejected (or is gone): still listed, with a sign-in prompt instead of a switch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub signed_out: bool,
 }
 
 impl SavedAccount {
@@ -43,6 +46,16 @@ impl Accounts {
         true
     }
 
+    /// Its token is gone (rejected, or deleted): the entry stays, marked signed out; the active one is then none.
+    pub fn sign_out(&mut self, id: u64) {
+        if let Some(a) = self.list.iter_mut().find(|a| a.id == id) {
+            a.signed_out = true;
+        }
+        if self.active == Some(id) {
+            self.active = None;
+        }
+    }
+
     /// Takes the account out; the active one is then none.
     pub fn remove(&mut self, id: u64) {
         self.list.retain(|a| a.id != id);
@@ -59,7 +72,7 @@ impl Accounts {
 /// How an account shows: the display name, else the username.
 pub fn saved_of(user: &User) -> SavedAccount {
     let name = user.global_name.as_deref().filter(|n| !n.trim().is_empty()).unwrap_or(&user.username);
-    SavedAccount { id: user.id.0, name: name.to_owned(), avatar: user.avatar.clone() }
+    SavedAccount { id: user.id.0, name: name.to_owned(), avatar: user.avatar.clone(), signed_out: false }
 }
 
 fn file() -> std::path::PathBuf {
@@ -153,7 +166,7 @@ mod tests {
     use super::*;
 
     fn acct(id: u64, name: &str) -> SavedAccount {
-        SavedAccount { id, name: name.into(), avatar: None }
+        SavedAccount { id, name: name.into(), avatar: None, signed_out: false }
     }
 
     #[test]
@@ -165,6 +178,21 @@ mod tests {
         a.note(acct(2, "two"));
         a.not_remembered(2);
         assert_eq!(a.active, Some(2));
+    }
+
+    #[test]
+    fn a_rejected_account_stays_listed_as_signed_out_until_it_signs_in_again() {
+        let mut a = Accounts::default();
+        a.note(acct(1, "one"));
+        a.note(acct(2, "two"));
+        a.sign_out(2);
+        assert_eq!((a.list.len(), a.active), (2, None));
+        assert!(a.list[1].signed_out && !a.list[0].signed_out);
+        assert!(!a.full() && serde_json::to_string(&a).unwrap().contains(r#""signed_out":true"#));
+        a.sign_out(9); // not listed: nothing is added
+        assert_eq!(a.list.len(), 2);
+        a.note(acct(2, "two"));
+        assert!(!a.list[1].signed_out && a.active == Some(2));
     }
 
     #[test]

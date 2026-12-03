@@ -36,7 +36,8 @@ pub(super) fn switcher(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, item_r: 
 
     let me = cx.state.me.as_ref().map(|u| u.id.0);
     let list = login_accounts::rows(cx.state.me.as_ref());
-    let full = list.len() >= MAX_ACCOUNTS;
+    // Saved accounts only: a signed-in one that was not remembered takes no place in the list.
+    let full = crate::cache::accounts::get().full();
     let mut pick = None;
     flyout(&ctx, id, row, &resp, ui.layer_id(), &[], false, |ui| {
         let text = ui.visuals().text_color();
@@ -46,8 +47,7 @@ pub(super) fn switcher(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, item_r: 
             let fill = if resp.hovered() || ui.rect_contains_pointer(r) || resp.has_focus() { ui.visuals().widgets.hovered.weak_bg_fill } else { ui.visuals().window_fill };
             ui.painter().rect_filled(r, item_r, fill);
             login_accounts::paint_picture(ui, cx, account, Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), Vec2::splat(28.0)));
-            let g = crate::ui::one_line(ui, account.name.clone(), FontId::new(pal.ui(), crate::theme::medium_family()), text, r.width() - 44.0 - 36.0);
-            ui.painter().galley(pos2(r.left() + 44.0, r.center().y - g.size().y / 2.0), g, text);
+            login_accounts::paint_name(ui, pal, account, r, r.left() + 44.0, r.width() - 44.0 - 36.0, text);
             let x = Rect::from_center_size(pos2(r.right() - 18.0, r.center().y), Vec2::splat(24.0));
             if current {
                 icons::paint(ui.painter(), Icon::Check, Rect::from_center_size(x.center(), Vec2::splat(16.0)), text, fill);

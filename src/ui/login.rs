@@ -83,6 +83,8 @@ pub struct LoginForm {
     reset: Reset,
     /// Opened by Add account: another account is signed in and stays so (`accounts::add_account`).
     adding: bool,
+    /// An account listed as signed out that this screen signs in again (a click on its row): "Sign in to <name>".
+    target: Option<crate::cache::accounts::SavedAccount>,
 }
 
 /// Where Forgot your password stands.
@@ -107,6 +109,7 @@ impl Default for LoginForm {
             mfa: None,
             reset: Reset::Idle,
             adding: false,
+            target: None,
         }
     }
 }
@@ -225,8 +228,12 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, compact: bool) {
         return;
     }
     accounts::back_button(ui, cx);
-    let (title, subtitle) = if cx.view.login_form.adding { ("Add an account", "Your other accounts stay signed in.") } else { ("Sign in to Rustcord", "Use your Discord account.") };
-    header(ui, cx.theme, compact, title, (!compact).then_some(subtitle));
+    let (title, subtitle) = match (&cx.view.login_form.target, cx.view.login_form.adding) {
+        (Some(t), _) => (format!("Sign in to {}", t.name), "Your session on this device ended."),
+        (None, true) => ("Add an account".to_owned(), "Your other accounts stay signed in."),
+        (None, false) => ("Sign in to Rustcord".to_owned(), "Use your Discord account."),
+    };
+    header(ui, cx.theme, compact, &title, (!compact).then_some(subtitle));
     ui.add_space(gap);
     tabs(ui, cx);
     ui.add_space(gap);
@@ -987,12 +994,16 @@ pub fn on_step(view: &mut super::ViewState, step: LoginStep) {
 /// Test hook `RUSTCORD_LOGIN_TAB`: `mfa` shows the 2FA form with every method (no network).
 pub fn open_test_tab(view: &mut super::ViewState, tab: &str) {
     view.login_form.tab = match tab {
-        "email" | "mfa" | "add" => LoginTab::Email,
+        "email" | "mfa" | "add" | "signin" => LoginTab::Email,
         "token" => LoginTab::Token,
         _ => LoginTab::Qr,
     };
     // `add`: the screen Add account opens (the email tab).
     view.login_form.adding = tab == "add";
+    // `signin`: "Sign in to <name>" for the first account of the saved list that is signed out.
+    if tab == "signin" {
+        view.login_form.target = crate::cache::accounts::get().list.into_iter().find(|a| a.signed_out);
+    }
     if tab == "mfa" {
         on_step(view, LoginStep::MfaRequired { methods: vec![MfaMethod::Totp, MfaMethod::Sms, MfaMethod::Backup] });
     }
