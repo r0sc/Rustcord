@@ -18,9 +18,10 @@ pub(super) fn now_ms() -> i64 {
 }
 
 /// The wait to the next wall-clock second: every channel's timer asks for the same moment, so the
-/// repaints merge into one a second however many are listed.
+/// repaints merge into one a second however many are listed. The 30 ms slack keeps a wake that lands
+/// just before the boundary from scheduling a 1 ms follow-up (two frames in a second).
 fn to_next_second(now_ms: i64) -> Duration {
-    Duration::from_millis((1000 - now_ms.rem_euclid(1000)) as u64)
+    Duration::from_millis((1000 - now_ms.rem_euclid(1000)) as u64 + 30)
 }
 
 /// The text of the timer row.
@@ -163,8 +164,8 @@ fn demo(state: &mut AppState) {
 mod tests {
     #[test]
     fn the_timer_row_reads_active_and_the_clock() {
-        assert_eq!(super::to_next_second(5_250), std::time::Duration::from_millis(750));
-        assert_eq!(super::to_next_second(5_000), std::time::Duration::from_millis(1000));
+        assert_eq!(super::to_next_second(5_250), std::time::Duration::from_millis(780));
+        assert_eq!(super::to_next_second(5_000), std::time::Duration::from_millis(1030));
         assert_eq!(super::active_text(65), "Active 1:05");
         assert_eq!(super::active_text(3725), "Active 1:02:05");
     }
