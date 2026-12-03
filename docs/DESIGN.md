@@ -1557,7 +1557,12 @@ it. If it is built later, use Secondary buttons 40 tall with a 20 px icon, in a 
 - Panel: E3, 440 wide, radius modal, padding 32.
 - Logo 56; "Sign in to Rustcord" in display; "Use your Discord account." in ui `text_muted`.
 - Segmented tabs, 40 px inputs, primary "Sign in".
-- Footer (login.rs:298-302): two centred meta lines with no middle dots:
+- Saved accounts (up to five): a box with the card's own edge and width, "Your accounts on this device", 44 px rows
+  (picture 28, name; a signed-out account has "Signed out" under its name and opens "Sign in to <name>"), a remove
+  × per row. Beside the card (24 gap, 300 wide, top-aligned) when the panel is wide enough, so all rows show at
+  1000x700; under it on narrow windows. Rows and × are tab stops with the focus ring. "Add account" and "Sign in to
+  <name>" start with a muted "Back" text button that returns to the open account. "Forgot your password?" turns to
+  "Sending..." while its request is out; the Sign in button keeps its name.- Footer (login.rs:298-302): two centred meta lines with no middle dots:
   - "Rustcord 0.1.0 is an unofficial client and is not affiliated with Discord."
   - "Third-party clients can break Discord's Terms of Service."
 
