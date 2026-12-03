@@ -112,18 +112,55 @@ pub(super) fn open(cx: &mut UiCx<'_>, guild_id: Id, app: Id) {
     ask_indexes(cx, guild_id, app, false);
 }
 
-/// One request per index the cache lacks (`retry`: the failed ones again, on the user's click).
+/// The indexes this page has to ask for: the server's own, if the cache lacks it. `want_command_index`
+/// also marks my own apps' index as loading; nothing is sent for it here, so it is unmarked again
+/// (it would stay loading, and the composer would never ask for it).
+fn indexes_to_ask(state: &mut AppState, guild_id: Id, ch: Id, retry: bool) -> Vec<IndexScope> {
+    let scopes = if retry { state.retry_command_index(ch) } else { state.want_command_index(ch) };
+    scopes
+        .into_iter()
+        .filter(|scope| {
+            let mine = *scope == IndexScope::Guild(guild_id);
+            if !mine {
+                state.chat.commands.indexes.remove(scope);
+            }
+            mine
+        })
+        .collect()
+}
+
+/// One request for the server's command index when the cache lacks it (`retry`: a failed one
+/// again, on the user's click).
 fn ask_indexes(cx: &mut UiCx<'_>, guild_id: Id, app: Id, retry: bool) {
     let Some(ch) = any_channel(cx.state, guild_id) else { return };
-    let scopes = if retry { cx.state.retry_command_index(ch) } else { cx.state.want_command_index(ch) };
-    for scope in scopes {
+    for scope in indexes_to_ask(cx.state, guild_id, ch, retry) {
         if crate::config::offline_mode() {
-            let index = if scope == IndexScope::Guild(guild_id) { demo_index(app) } else { CommandIndex::default() };
-            cx.state.apply_command_index(scope, Ok(Arc::new(index)));
+            cx.state.apply_command_index(scope, Ok(Arc::new(demo_index(app))));
         } else {
             cx.cmd.send(Command::Chat(ChatCommand::FetchCommandIndex { scope }));
         }
     }
+}
+
+/// A page's way back: an arrow and the parent's name, level with the title below it. The 8 px of
+/// padding its hover fill needs sit outside the page column, so the arrow starts at the column's edge.
+fn back_control(ui: &mut egui::Ui, pal: &Pal, label: &str, tip: &str) -> bool {
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), FontId::proportional(pal.ui()), pal.text);
+    let (slot, _) = ui.allocate_exact_size(vec2(16.0 + 6.0 + galley.size().x + 8.0, 32.0), Sense::hover());
+    let rect = Rect::from_min_max(slot.min - vec2(8.0, 0.0), slot.max);
+    let resp = ui.interact(rect, ui.make_persistent_id(("rc_back", label)), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Back to {label}")));
+    let hot = resp.hovered() || resp.has_focus();
+    if hot {
+        ui.painter().rect_filled(rect, pal.radius, pal.tk.hover);
+    }
+    let color = if hot { pal.text } else { pal.muted };
+    icons::paint(ui.painter(), Icon::ArrowLeft, Rect::from_center_size(pos2(slot.left() + 8.0, slot.center().y), Vec2::splat(16.0)), color, Color32::TRANSPARENT);
+    ui.painter().galley(pos2(slot.left() + 22.0, slot.center().y - galley.size().y / 2.0), galley, color);
+    if resp.has_focus() {
+        focus_ring(ui, pal, rect, f32::from(pal.radius));
+    }
+    resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 /// Opens a command's card (the offline test hook).
@@ -210,10 +247,8 @@ pub(super) fn page(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, app: Id, 
     let can = write_check(state, guild_id);
     let index = any_channel(state, guild_id).map(|ch| state.channel_commands(ch));
     let loaded = cx.view.server_settings_ui.integrations.slot.as_ref().map(|s| s.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone());
-    let (mut back, mut retry_index, mut retry, mut todo) = (false, false, false, Vec::new());
-    ui.horizontal(|ui| {
-        back = button(ui, &pal, Btn::Ghost, "‹ Integrations", true).on_hover_text("Back to the apps in this server").clicked();
-    });
+    let (mut retry_index, mut retry, mut todo) = (false, false, Vec::new());
+    let back = back_control(ui, &pal, "Integrations", "Back to the apps in this server");
     page_title(ui, theme, &format!("{title} permissions"));
     hint(ui, theme, "Choose who can use this app's commands and in which channels. A command without rules of its own follows the app's.");
     if let Err(why) = can {
@@ -530,6 +565,18 @@ mod tests {
 
     fn o(id: u64, kind: u8, allow: bool) -> Override {
         Override { id: Id(id), kind, allow }
+    }
+
+    #[test]
+    fn the_page_asks_only_for_the_servers_index_and_leaves_no_other_one_loading() {
+        let mut s = AppState::default();
+        let ch = crate::model::Channel { id: Id(5), guild_id: Some(Id(1)), kind: crate::model::channel_type::GUILD_TEXT, ..Default::default() };
+        s.channels.insert(ch.id, ch);
+        assert_eq!(indexes_to_ask(&mut s, Id(1), Id(5), false), [IndexScope::Guild(Id(1))]);
+        assert!(!s.chat.commands.indexes.contains_key(&IndexScope::User), "my own apps' index is not marked as loading");
+        assert!(indexes_to_ask(&mut s, Id(1), Id(5), false).is_empty(), "loading counts as asked");
+        // The composer, later, still gets to ask for the other one.
+        assert_eq!(s.want_command_index(Id(5)), [IndexScope::User]);
     }
 
     #[test]
