@@ -171,9 +171,15 @@ fn video(cmd: VideoCommand) -> Command {
     Command::Video(cmd)
 }
 
-/// Drawn every pass from `main_layout`: the pop-out window while the call is popped out, and the small video.
-pub(in crate::ui) fn pip_view(ctx: &egui::Context, cx: &mut UiCx<'_>) {
+/// The pop-out window while the call is popped out. It runs at the start of the root pass, before any
+/// of its text is laid out: the window's own pass applies pending font changes (a theme change, the
+/// gg sans download), and text laid out earlier in the root pass would keep glyphs of the old atlas.
+pub(in crate::ui) fn popout_view(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     popout::window(ctx, cx);
+}
+
+/// Drawn every pass after the page: the small video.
+pub(in crate::ui) fn pip_view(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     pip::show(ctx, cx);
 }
 

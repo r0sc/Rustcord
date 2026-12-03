@@ -1171,7 +1171,7 @@ impl eframe::App for RustcordApp {
             }
             Screen::Main => {
                 // Gradient themes: the window gradient under the translucent panels.
-                self.theme_applier.paint_background(&ctx);
+                self.theme_applier.paint_background(&ctx); call::popout_view(&ctx, &mut cx);
                 // Taken before the page draws: the composer / message editor would read the same
                 // Ctrl+Enter as Enter and send the draft.
                 let accept = cx.state.incoming_call().is_some()
