@@ -49,10 +49,11 @@ fn scope_text(scope: &str) -> Option<&'static str> {
     })
 }
 
-/// The ways the app can be added: a bot always goes to a server; otherwise what Discord lists, or what the link says.
+/// The ways the app can be added: what Discord lists, or what the link says; a bot link always has "A server"
+/// and has "My apps" too when Discord lists it.
 fn kinds_of(link: &AuthLink, preview: &Preview) -> Vec<u8> {
     if link.has_bot() {
-        return vec![GUILD_INSTALL];
+        return if preview.kinds.contains(&USER_INSTALL) { vec![GUILD_INSTALL, USER_INSTALL] } else { vec![GUILD_INSTALL] };
     }
     let kinds: Vec<u8> = preview.kinds.clone();
     if kinds.is_empty() { vec![link.integration_type] } else { kinds }
@@ -61,6 +62,11 @@ fn kinds_of(link: &AuthLink, preview: &Preview) -> Vec<u8> {
 /// May I add an app to a server with these permissions: Manage Server (owners and Administrators have every bit).
 fn manages(perms: u64) -> bool {
     perms & perm::MANAGE_GUILD != 0
+}
+
+/// The permission bits I hold in the picked server (all of them while none is picked): a bit I lack is shown disabled and left out of the grant.
+fn have(state: &AppState, s: &Screen) -> u64 {
+    s.guild.filter(|_| s.kind == GUILD_INSTALL).map_or(u64::MAX, |g| state.guild_permissions(g))
 }
 
 fn managed_guilds(state: &AppState) -> Vec<(Id, String)> {
@@ -162,7 +168,7 @@ pub fn show(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     match resp.inner {
         Some(Act::Authorize) => {
             let slot: GrantSlot = Arc::default();
-            let grant = Grant { integration_type: s.kind, guild_id: s.guild.filter(|_| s.kind == GUILD_INSTALL), permissions: s.ticked & s.link.permissions };
+            let grant = Grant { integration_type: s.kind, guild_id: s.guild.filter(|_| s.kind == GUILD_INSTALL), permissions: s.ticked & s.link.permissions & have(cx.state, &s) };
             cx.cmd.send(Command::Chat(ChatCommand::Authorize { link: s.link.clone(), grant, slot: slot.clone() }));
             (s.grant, s.outcome) = (Some(slot), None);
         }
@@ -191,7 +197,7 @@ fn body(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, s: &mut Screen, guilds:
             dialog_footer(ui, |ui| button(ui, pal, Btn::Ghost, "Cancel", true).clicked().then_some(Act::Close))
         }
         Some(Err(e)) => {
-            callout(ui, pal, Callout::Danger, &format!("This app could not be loaded. {e}"));
+            callout(ui, pal, Callout::Danger, &format!("This app could not be loaded. {}", if e.ends_with('.') { e.clone() } else { format!("{e}.") }));
             ui.add_space(8.0);
             dialog_footer(ui, |ui| button(ui, pal, Btn::Primary, "Close", true).clicked().then_some(Act::Close))
         }
@@ -211,7 +217,7 @@ fn body(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, s: &mut Screen, guilds:
                 if s.kind == GUILD_INSTALL {
                     servers(ui, cx, pal, s, guilds);
                 }
-                scopes(ui, pal, &p.name, &s.link);
+                scopes(ui, pal, &p.name, &s.link, s.kind);
                 if s.kind == GUILD_INSTALL && s.link.has_bot() && s.link.permissions != 0 {
                     permissions(ui, cx, pal, s);
                 }
@@ -282,9 +288,9 @@ fn servers(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, s: &mut Screen, guil
     });
 }
 
-fn scopes(ui: &mut egui::Ui, pal: &Pal, name: &str, link: &AuthLink) {
+fn scopes(ui: &mut egui::Ui, pal: &Pal, name: &str, link: &AuthLink, kind: u8) {
     section(ui, pal, &format!("This will let {name}"));
-    for scope in &link.scopes {
+    for scope in &link.scopes_for(kind) {
         let text = scope_text(scope).map_or_else(|| format!("Use the {scope} access"), str::to_owned);
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("•").color(pal.muted));
@@ -296,16 +302,17 @@ fn scopes(ui: &mut egui::Ui, pal: &Pal, name: &str, link: &AuthLink) {
 fn permissions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, s: &mut Screen) {
     section(ui, pal, "Permissions it asks for");
     ui.with_layout(Layout::top_down(Align::Min), |ui| {
-        egui::ScrollArea::vertical().id_salt("rc_authorize_perms").max_height(200.0).auto_shrink([false, true]).show(ui, |ui| {
-            for (bit, name) in asked_permissions(s.link.permissions) {
-                let o = Opt { value: bit.to_string(), label: name, desc: None, emoji: None };
-                if option_row(ui, cx.images, pal, &o, s.ticked >> bit & 1 == 1, true, true).clicked() {
-                    s.ticked ^= 1 << bit;
-                }
+        // No inner scroll: the dialog scrolls as a whole, so no asked permission hides before Authorize.
+        let have = have(cx.state, s);
+        for (bit, name) in asked_permissions(s.link.permissions) {
+            let held = have >> bit & 1 == 1;
+            let o = Opt { value: bit.to_string(), label: if held { name } else { format!("{name} (you lack it in this server)") }, desc: None, emoji: None };
+            if option_row(ui, cx.images, pal, &o, held && s.ticked >> bit & 1 == 1, true, held).clicked() && held {
+                s.ticked ^= 1 << bit;
             }
-        });
+        }
     });
-    if s.ticked & perm::ADMINISTRATOR != 0 {
+    if s.ticked & have(cx.state, s) & perm::ADMINISTRATOR != 0 {
         ui.add_space(4.0);
         callout(ui, pal, Callout::Warn, "Administrator gives this app every permission in the server. Untick it unless you trust the app.");
     }
@@ -338,10 +345,20 @@ mod tests {
     #[test]
     fn a_bot_goes_to_a_server_and_the_rest_follows_what_discord_lists() {
         let none = Preview::default();
-        assert_eq!(kinds_of(&link("https://discord.com/oauth2/authorize?client_id=1&scope=bot&integration_type=1"), &Preview { kinds: vec![0, 1], ..none.clone() }), [GUILD_INSTALL]);
+        assert_eq!(kinds_of(&link("https://discord.com/oauth2/authorize?client_id=1&scope=bot&integration_type=1"), &Preview { kinds: vec![0, 1], ..none.clone() }), [GUILD_INSTALL, USER_INSTALL], "a bot link offers My apps when Discord lists it");
+        assert_eq!(kinds_of(&link("https://discord.com/oauth2/authorize?client_id=1&scope=bot"), &Preview { kinds: vec![0], ..none.clone() }), [GUILD_INSTALL]);
+        assert_eq!(kinds_of(&link("https://discord.com/oauth2/authorize?client_id=1&scope=bot"), &none), [GUILD_INSTALL]);
         let cmds = link("https://discord.com/oauth2/authorize?client_id=1&scope=applications.commands&integration_type=1");
         assert_eq!(kinds_of(&cmds, &none), [USER_INSTALL]);
         assert_eq!(kinds_of(&cmds, &Preview { kinds: vec![0, 1], ..none }), [GUILD_INSTALL, USER_INSTALL]);
+    }
+
+    #[test]
+    fn a_permission_i_lack_in_the_server_is_not_granted() {
+        let state = AppState::default();
+        let s = Screen { link: link("https://discord.com/oauth2/authorize?client_id=1&scope=bot"), asked: true, slot: Arc::default(), preview: None, kind: GUILD_INSTALL, guild: Some(Id(9)), ticked: u64::MAX, grant: None, outcome: None };
+        assert_eq!(have(&state, &s), 0, "a server I do not know gives me nothing");
+        assert_eq!(have(&state, &Screen { guild: None, ..s.clone() }), u64::MAX, "no server picked: nothing is masked");
     }
 
     #[test]
