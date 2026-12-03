@@ -8,14 +8,27 @@ use crate::api::guild_admin::emoji_slots;
 use crate::backend::AccountCommand;
 use crate::state::account::OpState;
 use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 
 /// The emoji being added: the picked file and its name.
 #[derive(Clone, Default)]
 pub(super) struct Draft {
     path: PathBuf,
     name: String,
-    /// An animated GIF: it takes one of the server's animated emoji slots.
-    animated: bool,
+    /// An animated GIF takes one of the server's animated emoji slots. Read off the UI thread
+    /// (`check_animated`): unset until then, and Upload waits for it.
+    animated: Arc<OnceLock<bool>>,
+}
+
+/// Reads `path` on its own thread to learn whether it is an animated GIF; wakes the UI when known.
+fn check_animated(ctx: &egui::Context, path: &std::path::Path) -> Arc<OnceLock<bool>> {
+    let slot = Arc::new(OnceLock::new());
+    let (out, path, ctx) = (slot.clone(), path.to_owned(), ctx.clone());
+    std::thread::spawn(move || {
+        let _ = out.set(crate::api::account::is_animated_gif(&path));
+        ctx.request_repaint();
+    });
+    slot
 }
 
 /// An emoji name from a file name: `[A-Za-z0-9_]`, 2-32 characters.
@@ -57,7 +70,7 @@ pub(super) fn footer(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut 
     // Test hook (`RUSTCORD_OFFLINE=1 RUSTCORD_MSG_DEMO=emoji,emoji-add[-failed]`): once, a file is already picked.
     static DEMO: std::sync::Once = std::sync::Once::new();
     if mem.add.is_none() && std::env::var_os("RUSTCORD_OFFLINE").is_some() && super::super::messages::demo("emoji-add") && !DEMO.is_completed() {
-        DEMO.call_once(|| mem.add = Some(Draft { path: PathBuf::from("party parrot.gif"), name: "party_parrot".into(), animated: true }));
+        DEMO.call_once(|| mem.add = Some(Draft { path: PathBuf::from("party parrot.gif"), name: "party_parrot".into(), animated: Arc::new(OnceLock::from(true)) }));
         if super::super::messages::demo("emoji-add-failed") {
             cx.state.account.ops.insert(op_of(guild), OpState::Failed("Could not add the emoji: this image is too large.".into()));
         }
@@ -81,14 +94,15 @@ pub(super) fn footer(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut 
         {
             let name = name_from(&path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
             cx.state.account.ops.remove(&op);
-            let animated = crate::api::account::is_animated_gif(&path);
+            let animated = check_animated(ui.ctx(), &path);
             mem.add = Some(Draft { path, name, animated });
         }
         return (false, b.rect.width() + 12.0);
     };
     let busy = state == Some(OpState::Pending);
-    let room = full(cx.state, guild, draft.animated);
-    let ok = valid_name(&draft.name) && !busy && room.is_none();
+    let kind = draft.animated.get().copied();
+    let room = kind.and_then(|animated| full(cx.state, guild, animated));
+    let ok = valid_name(&draft.name) && !busy && room.is_none() && kind.is_some();
     let (mut upload, mut cancel) = (false, false);
     cancel |= super::super::messages::vector_button(&mut child, pal, Vector::Close, "Cancel", 28.0, false, pal.text).clicked() && !busy;
     upload |= button(&mut child, pal, Btn::Primary, if busy { "Uploading…" } else { "Upload" }, ok).on_disabled_hover_text(room.clone().unwrap_or_default()).clicked();
@@ -99,6 +113,7 @@ pub(super) fn footer(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut 
     let (text, color) = match (&state, &room) {
         (Some(OpState::Failed(e)), _) => (e.clone(), danger),
         (_, Some(why)) => (why.clone(), danger),
+        _ if kind.is_none() => ("Checking the file…".to_owned(), pal.muted),
         _ => (draft.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), pal.muted),
     };
     child.add(egui::Label::new(egui::RichText::new(&text).size(pal.meta()).color(color)).truncate()).on_hover_text(&text);
@@ -123,6 +138,16 @@ mod tests {
         assert_eq!(name_from("a"), "emoji_a");
         assert_eq!(name_from(&"x".repeat(40)).len(), 32);
         assert!(valid_name("pepe_2") && !valid_name("a") && !valid_name("no spaces") && !valid_name(&"x".repeat(33)));
+    }
+
+    #[test]
+    fn the_gif_check_runs_off_the_ui_thread_and_a_missing_file_is_no_gif() {
+        let slot = check_animated(&egui::Context::default(), std::path::Path::new("definitely-missing-rustcord.gif"));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while slot.get().is_none() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(slot.get(), Some(&false));
     }
 
     #[test]
