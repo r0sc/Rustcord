@@ -66,10 +66,11 @@ fn groups_hash(state: &AppState, ch: Id, query: &str) -> u64 {
     (ch, query, rights(state, ch)).hash(&mut h);
     for g in &state.guilds {
         (g.id, g.stickers.len()).hash(&mut h);
-        g.stickers.iter().for_each(|s| (s.id, s.available).hash(&mut h));
+        g.stickers.iter().for_each(|s| (s.id, s.available, &s.name, &s.tags).hash(&mut h));
     }
     let packs = state.chat.sticker_packs.packs();
     (packs.len(), packs.iter().map(|p| p.stickers.len()).sum::<usize>()).hash(&mut h);
+    packs.iter().flat_map(|p| &p.stickers).for_each(|s| (s.id, &s.name, &s.tags).hash(&mut h));
     h.finish()
 }
 
@@ -156,14 +157,19 @@ fn grid(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut super::Mem, a
                 }
                 for (ri, row) in g.items.chunks(COLS).enumerate() {
                     let (rr, _) = ui.allocate_exact_size(vec2(width, cell_w + GAP), Sense::hover());
-                    if !ui.is_rect_visible(rr) {
-                        continue;
-                    }
+                    let visible = ui.is_rect_visible(rr);
                     for (ci, item) in row.iter().enumerate() {
                         let (s, usable) = item;
                         let cell = Rect::from_min_size(pos2(rr.left() + ci as f32 * (cell_w + GAP), rr.top()), Vec2::splat(cell_w));
                         let id = ui.scope_id().with(("rc_sticker_cell", gi, ri * COLS + ci));
+                        // Cells out of view still take Tab (the grid is one stop per sticker) and scroll into view when they get it.
                         let resp = ui.interact(cell, id, Sense::click());
+                        if !visible {
+                            if resp.has_focus() {
+                                resp.scroll_to_me(None);
+                            }
+                            continue;
+                        }
                         let ok = *usable == StickerUse::Ok;
                         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ok, &s.name));
                         if resp.hovered() || resp.has_focus() {
@@ -174,8 +180,8 @@ fn grid(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut super::Mem, a
                             super::super::messages::focus_ring(ui, pal, cell, f32::from(pal.radius));
                         }
                         paint_sticker(ui, cx, mem, pal, item, cell.shrink(8.0), resp.hovered());
+                        // No tooltip, as on the Emoji tab: the footer names the sticker (and says why it is greyed).
                         let resp = resp.on_hover_cursor(if ok { CursorIcon::PointingHand } else { CursorIcon::NotAllowed });
-                        let resp = resp.on_hover_text(&s.name);
                         if resp.clicked() {
                             match usable.hint() {
                                 None => pick = Some(Pick::SendSticker(s.id)),
@@ -239,13 +245,18 @@ fn footer(ui: &mut egui::Ui, pal: &Pal, mem: &Mem) {
     ui.painter().rect_filled(rect, egui::CornerRadius { nw: 0, ne: 0, sw: r, se: r }, pal.bg.gamma_multiply(0.6));
     ui.painter().hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, pal.line()));
     let Some((name, from, hint)) = &mem.preview else { return };
+    // As the Emoji tab's footer: a lock before the name of one that can't be used, the reason in the muted line.
     let x = rect.left() + 16.0;
+    let name_x = if hint.is_some() { x + 20.0 } else { x };
     let w = rect.width() - 32.0;
-    let g = super::super::one_line(ui, name.as_str(), super::super::bold(pal.size), pal.text, w);
-    let sub = super::super::one_line(ui, hint.map_or(from.as_str(), |h| h), FontId::proportional(pal.meta()), if hint.is_some() { pal.danger } else { pal.muted }, w);
+    let g = super::super::one_line(ui, name.as_str(), super::super::bold(pal.size), pal.text, w - (name_x - x));
+    let sub = super::super::one_line(ui, hint.map_or(from.as_str(), |h| h), FontId::proportional(pal.meta()), pal.muted, w);
     let y = rect.center().y - (g.size().y + sub.size().y) / 2.0;
     let below = y + g.size().y;
-    ui.painter().galley(pos2(x, y), g, pal.text);
+    if hint.is_some() {
+        icons::paint(ui.painter(), Vector::Lock, Rect::from_min_size(pos2(x, y + g.size().y / 2.0 - 8.0), Vec2::splat(16.0)), pal.text, Color32::TRANSPARENT);
+    }
+    ui.painter().galley(pos2(name_x, y), g, pal.text);
     ui.painter().galley(pos2(x, below), sub, pal.muted);
 }
 
@@ -304,6 +315,18 @@ mod tests {
         assert_eq!(g[1].items[0].1, StickerUse::NeedsNitro, "no Nitro on a state without an account");
         assert_eq!(g[2].items[0].1, StickerUse::Ok, "standard stickers are free");
         assert_eq!(g[1].items[0].0.guild_id, Some(Id(1)), "stamped with its server");
+    }
+
+    #[test]
+    fn a_renamed_or_retagged_sticker_rebuilds_the_cached_groups() {
+        let mut s = state();
+        let first = groups_hash(&s, Id(100), "");
+        s.guilds[0].stickers[0].name = "Wave hello".into();
+        let renamed = groups_hash(&s, Id(100), "");
+        s.guilds[0].stickers[0].tags = "hi".into();
+        let retagged = groups_hash(&s, Id(100), "");
+        s.chat.sticker_packs.answer(Ok(vec![StickerPack { id: Id(5), name: "Pack".into(), stickers: vec![Sticker { id: Id(50), name: "Hi".into(), ..Default::default() }], ..Default::default() }]));
+        assert!(first != renamed && renamed != retagged && retagged != groups_hash(&s, Id(100), ""), "a name, tags or a pack sticker changes the hash");
     }
 
     #[test]

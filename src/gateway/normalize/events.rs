@@ -75,6 +75,16 @@ mod tests {
     }
 
     #[test]
+    fn a_stickers_update_carries_the_servers_whole_list() {
+        let d = r#"{"guild_id":"1","stickers":[{"id":"5","name":"Wave","tags":"hi","format_type":1,"available":true},{"id":"6","name":"Cat"}]}"#;
+        let frame = format!(r#"{{"op":0,"t":"GUILD_STICKERS_UPDATE","s":1,"d":{d}}}"#);
+        let out = super::super::dispatch("GUILD_STICKERS_UPDATE", frame.as_bytes(), Id(0)).unwrap();
+        assert!(matches!(&out[..], [GatewayEvent::GuildStickersUpdate { guild_id: Id(1), stickers }] if stickers.len() == 2 && stickers[0].name == "Wave" && stickers[0].id == Id(5)), "{out:?}");
+        let none = super::super::dispatch("GUILD_STICKERS_UPDATE", br#"{"op":0,"t":"GUILD_STICKERS_UPDATE","s":1,"d":{"guild_id":"1","stickers":[]}}"#, Id(0)).unwrap();
+        assert!(matches!(&none[..], [GatewayEvent::GuildStickersUpdate { stickers, .. }] if stickers.is_empty()), "the last sticker deleted sends an empty list");
+    }
+
+    #[test]
     fn a_guild_payloads_events_take_its_id() {
         let list: Vec<ScheduledEvent> = serde_json::from_str(r#"[{"id":"5"},{"name":"no id"}]"#).unwrap();
         let out = of_guild(list, Id(9));
