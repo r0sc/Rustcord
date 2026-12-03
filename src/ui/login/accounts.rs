@@ -13,10 +13,11 @@ use egui::{Color32, Frame, Margin, Rect, Sense, Vec2, pos2, vec2};
 /// Row height in the list and in the switcher flyout.
 pub(in crate::ui) const ROW_H: f32 = 44.0;
 
-/// What `switch_to` needs from the signed-in side, split out so the state change is testable.
-fn load_state(user: u64, previous: &mut AppState) -> AppState {
+/// What `switch_to` needs from the signed-in side, split out so the state change is testable: the
+/// other account's snapshot comes in as an argument (the test never reads the real cache folder).
+fn load_state(snapshot: Option<crate::cache::Snapshot>, previous: &mut AppState) -> AppState {
     previous.reset();
-    let loaded = crate::cache::load_snapshot_of(Some(user)).map(AppState::from_snapshot).unwrap_or_default();
+    let loaded = snapshot.map(AppState::from_snapshot).unwrap_or_default();
     // This device's games and rich-presence apps are not an account's (`AppState::reset` keeps them).
     let mut state = loaded;
     state.activity = std::mem::take(&mut previous.activity);
@@ -53,7 +54,7 @@ pub(in crate::ui) fn switch_to(cx: &mut UiCx<'_>, id: Id) {
     }
     cx.cmd.send(Command::LeaveVoice);
     accounts::update(|a| a.active = Some(id.0));
-    *cx.state = load_state(id.0, cx.state);
+    *cx.state = load_state(crate::cache::load_snapshot_of(Some(id.0)), cx.state);
     cx.images.clear();
     // A fresh view: no drafts, popouts or open pages of the other account.
     *cx.view = ViewState { screen: Screen::Main, ..ViewState::default() };
@@ -208,7 +209,10 @@ mod tests {
         let mut old = AppState::default();
         old.me = Some(User { id: Id(1), username: "one".into(), ..User::default() });
         old.has_data = true;
-        let fresh = load_state(2, &mut old);
-        assert!(fresh.me.is_none() && !fresh.has_data, "no snapshot of account 2 here");
+        let none = load_state(None, &mut old);
+        assert!(none.me.is_none() && !none.has_data, "no snapshot of account 2");
+        let snap = crate::cache::Snapshot { version: crate::cache::SNAPSHOT_VERSION, me: Some(User { id: Id(2), username: "two".into(), ..User::default() }), ..Default::default() };
+        let fresh = load_state(Some(snap), &mut old);
+        assert_eq!(fresh.me.map(|u| u.id), Some(Id(2)), "account 2's own cache, nothing of account 1");
     }
 }
