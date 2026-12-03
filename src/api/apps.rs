@@ -1,6 +1,6 @@
 //! Game detection and activity icons (crate::activity): the detectable-games list and public
 //! application metadata (icons), both GETs the official client makes too, through the limiter;
-//! `apps/commands.rs`: the slash command index; `apps/interactions.rs`: running a command; `apps/options.rs`: its options and the checks before it is sent.
+//! `apps/commands.rs`: the slash command index; `apps/directory.rs`: the App Directory; `apps/interactions.rs`: running a command; `apps/options.rs`: its options and the checks before it is sent.
 //!
 //! OWNERSHIP: activities engineer.
 
@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 mod authorize;
 mod commands;
+pub mod directory;
 mod install;
 mod interactions;
 mod options;

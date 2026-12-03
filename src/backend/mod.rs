@@ -48,6 +48,8 @@ pub enum Command {
     CaptchaFor { id: u64, reply: CaptchaReply },
     /// A bot's profile asks for its app (where to add it, what data it reads): the answer lands in `slot`.
     AppInfo { app: Id, slot: AppInfoSlot },
+    /// One request of the App Directory (a click in it): the answer lands in `slot`.
+    Directory { req: crate::api::apps::directory::DirReq, guild: Option<Id>, slot: crate::api::apps::directory::DirSlot },
     /// The user dismissed a DM's safety banner: one POST with the warning ids (wire format unverified).
     AckSafety { channel_id: Id, ids: Vec<String> },
     /// Start a QR-code (remote auth) login; replaces a running one.
@@ -167,6 +169,7 @@ pub use community::*;
 pub use social::*;
 pub use spotify::SpotifyCommand;
 mod app_info;
+mod directory;
 mod captcha_desk;
 pub use app_info::AppInfoSlot;
 use account::handle_account;
@@ -1053,6 +1056,7 @@ async fn run(
                 });
             }
             Command::AppInfo { app, slot } => app_info::handle(app, slot, &mut session, &sink),
+            Command::Directory { req, guild, slot } => directory::handle(req, guild, slot, &mut session, &sink),
             Command::AckSafety { channel_id, ids } => {
                 if let Some(s) = &mut session {
                     let api = s.api.clone();

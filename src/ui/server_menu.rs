@@ -39,6 +39,7 @@ use egui::{Align2, Button, Color32, PopupCloseBehavior, Rect, RichText, Role, Se
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+mod app_directory;
 mod favorites;
 mod invite_friends;
 mod join;
@@ -231,6 +232,7 @@ pub(super) fn op_state(state: &AppState, op: Option<AccountOp>) -> Option<&OpSta
 /// invite.
 pub fn server_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, title: String, rect: Rect) {
     linked_roles::demo_open(cx, guild_id);
+    app_directory::show(ui.ctx(), cx, guild_id);
     let c = cx.theme.colors.clone();
     let invite = invite_channel(cx.state, guild_id).filter(|&ch| can_invite(cx.state, ch));
     let pill_w = rect.width() - 16.0 - if invite.is_some() { 36.0 } else { 0.0 };
@@ -313,6 +315,7 @@ fn header_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     if crate::backend::can_create_events(cx.state, guild_id).is_ok() && menu_item(ui, "Create event", MenuIcon::Icon(Icon::Plus), text) {
         super::sidebar::create_event(ui.ctx(), guild_id);
     }
+    app_directory::menu_entry(ui, cx, guild_id, text);
     ui.separator();
     notification_menu(ui, cx, guild_id, None, true);
     sounds_item(ui, cx, guild_id);
