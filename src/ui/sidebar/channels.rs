@@ -835,7 +835,7 @@ fn voice_user_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, (guild_id, channel_id): 
     let hang = crate::activity::hang::of_user(u.id).filter(|_| u.id != cx.state.me.as_ref().map_or(Id(0), |m| m.id)).or_else(|| cx.state.me.as_ref().filter(|m| m.id == u.id).and_then(|_| crate::activity::hang::current()).map(|h| h.text));
     let after = text_left + g.size().x + 8.0;
     if let Some(h) = hang.as_deref().filter(|_| right - 4.0 - after >= 40.0) {
-        let hg = one_line(ui, h, FontId::proportional(size - 2.0), muted.gamma_multiply(0.8), right - 4.0 - after);
+        let hg = one_line(ui, h, FontId::proportional(size - 2.0), muted, right - 4.0 - after);
         ui.painter().galley(pos2(after, cy - hg.size().y / 2.0), hg, muted);
     }
     ui.painter().galley(pos2(text_left, cy - g.size().y / 2.0), g, color);
