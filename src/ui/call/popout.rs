@@ -147,6 +147,15 @@ pub(in crate::ui) fn main_view(ui: &mut egui::Ui, cx: &mut UiCx<'_>, chat_w: f32
     let pal = messages::Pal::new(cx.theme);
     let fill = cx.theme.colors.background.to_color32();
     let mut back = false;
+    // The call's text chat stays in this window beside the card (the pop-out has no room for it).
+    let chat = cx.view.call_ui.chat;
+    if chat && chat_w > 0.0 {
+        let r = egui::Panel::right("call_chat").exact_size(chat_w).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(fill)).show(ui, |ui| messages::show(ui, cx)).response.rect;
+        ui.painter().vline(r.left() + 0.5, r.y_range(), crate::ui::sidebar::line(&cx.theme.colors));
+    } else if !chat {
+        super::pickers::close_if_open(ui.ctx(), cx);
+    }
+    let wide = ui.ctx().content_rect().width() >= crate::ui::MEMBER_LIST_MIN_WINDOW_W;
     egui::CentralPanel::default().frame(Frame::new().fill(fill)).show(ui, |ui| {
         ui.vertical_centered(|ui| {
             ui.add_space((ui.available_height() / 2.0 - 56.0).max(24.0));
@@ -155,6 +164,12 @@ pub(in crate::ui) fn main_view(ui: &mut egui::Ui, cx: &mut UiCx<'_>, chat_w: f32
             ui.label(egui::RichText::new("Pop in to bring it back here.").color(pal.muted));
             ui.add_space(16.0);
             back = messages::small_button(ui, &pal, "Pop in", pal.text).on_hover_text("Bring the call back into this window").clicked();
+            if wide {
+                ui.add_space(8.0);
+                if messages::small_button(ui, &pal, if chat { "Hide chat" } else { "Show chat" }, pal.text).clicked() {
+                    cx.view.call_ui.chat = !chat;
+                }
+            }
         });
     });
     if back {
@@ -162,27 +177,29 @@ pub(in crate::ui) fn main_view(ui: &mut egui::Ui, cx: &mut UiCx<'_>, chat_w: f32
     }
 }
 
-/// Width the header's window buttons take (36 px each): Pop out, or Stay on top, Full screen and Pop in.
+/// Width the header's window buttons take (36 px each): Pop out and Full screen, or Stay on top, Full screen and Pop in.
 pub(super) fn buttons_w(inside: bool) -> f32 {
-    if inside { 108.0 } else { 36.0 }
+    if inside { 108.0 } else { 72.0 }
 }
 
 /// The header's window buttons, right to left from `more` (the More options button's rect).
 pub(super) fn buttons(ui: &mut egui::Ui, cx: &mut UiCx<'_>, more: Rect) {
     let at = |k: f32| more.translate(vec2(-36.0 * k, 0.0));
-    if !cx.view.call_ui.popout.inside {
+    let ctx = ui.ctx().clone();
+    let inside = cx.view.call_ui.popout.inside;
+    // Full screen is in both: the root window here, the pop-out window there.
+    let full = ctx.input(|i| i.viewport().fullscreen).unwrap_or(false);
+        if stage_button(ui, at(2.0), "call_full", Icon::Expand, if full { "Leave full screen" } else { "Full screen" }, full).clicked() {
+        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!full));
+    }
+    if !inside {
         if stage_button(ui, at(1.0), "call_popout", Icon::External, "Pop out", false).clicked() {
             cx.view.call_ui.popout.on = true;
         }
         return;
     }
-    let ctx = ui.ctx().clone();
     if stage_button(ui, at(1.0), "call_popin", Icon::Collapse, "Pop in", false).clicked() {
         end(cx);
-    }
-    let full = ctx.input(|i| i.viewport().fullscreen).unwrap_or(false);
-    if stage_button(ui, at(2.0), "call_full", Icon::Expand, if full { "Leave full screen" } else { "Full screen" }, full).clicked() {
-        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!full));
     }
     let top = cx.settings.call_window.on_top;
     if stage_button(ui, at(3.0), "call_top", Icon::Pin, if top { "Stop staying on top" } else { "Stay on top" }, top).clicked() {
