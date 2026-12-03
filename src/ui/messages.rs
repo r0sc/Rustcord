@@ -1300,7 +1300,7 @@ fn new_messages_bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut M
 /// `sent` (a pending message of mine from the start, confirmed 1.5 s later).
 pub(super) fn demo(flag: &str) -> bool {
     static FLAGS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    FLAGS.get_or_init(|| std::env::var("RUSTCORD_MSG_DEMO").unwrap_or_default()).split(',').any(|f| f.trim() == flag)
+    FLAGS.get_or_init(|| if crate::config::offline_mode() { std::env::var("RUSTCORD_MSG_DEMO").unwrap_or_default() } else { String::new() }).split(',').any(|f| f.trim() == flag)
 }
 
 /// `RUSTCORD_MSG_DEMO=arrive`: once, 1.5 s after start, "on my way" from the first cached user that
@@ -1347,7 +1347,7 @@ fn demo_arrive(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, newest: Option<Id
 
 fn demo_setup(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id, newest: Option<Id>) {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    if ONCE.is_completed() || std::env::var_os("RUSTCORD_MSG_DEMO").is_none() {
+    if ONCE.is_completed() || !crate::config::offline_mode() || std::env::var_os("RUSTCORD_MSG_DEMO").is_none() {
         return;
     }
     ONCE.call_once(|| {
