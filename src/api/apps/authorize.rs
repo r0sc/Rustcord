@@ -34,6 +34,13 @@ impl AuthLink {
     pub fn has_bot(&self) -> bool {
         self.scopes.iter().any(|s| s == "bot")
     }
+
+    /// The scopes of one way to add the app: "My apps" has no bot in a server, so `bot` is left out and
+    /// `applications.commands` stays (it is all a user install needs).
+    pub fn scopes_for(&self, kind: u8) -> Vec<String> {
+        let v: Vec<String> = self.scopes.iter().filter(|s| kind == GUILD_INSTALL || *s != "bot").cloned().collect();
+        if v.is_empty() { vec!["applications.commands".to_owned()] } else { v }
+    }
 }
 
 /// An add-app link as `discord.com/oauth2/authorize?client_id=…&scope=bot…`. Anything that signs a person
@@ -120,7 +127,7 @@ pub struct Grant {
 fn url_of(link: &AuthLink, kind: u8, permissions: u64) -> Url {
     let mut url = ApiClient::url(&["oauth2", "authorize"]);
     let mut q = url.query_pairs_mut();
-    q.append_pair("client_id", &link.client_id.0.to_string()).append_pair("scope", &link.scopes.join(" "));
+    q.append_pair("client_id", &link.client_id.0.to_string()).append_pair("scope", &link.scopes_for(kind).join(" "));
     if link.has_bot() && kind == GUILD_INSTALL {
         q.append_pair("permissions", &permissions.to_string());
     }
@@ -166,6 +173,18 @@ mod tests {
         assert!(l.has_bot());
         let u = parse_link("https://canary.discord.com/api/v10/oauth2/authorize/?client_id=5&scope=applications.commands&integration_type=1").unwrap();
         assert_eq!((u.integration_type, u.has_bot()), (USER_INSTALL, false));
+    }
+
+    #[test]
+    fn my_apps_leaves_the_bot_scope_out() {
+        let l = parse_link("https://discord.com/oauth2/authorize?client_id=5&scope=bot%20applications.commands%20identify").unwrap();
+        assert_eq!(l.scopes_for(GUILD_INSTALL), ["bot", "applications.commands", "identify"]);
+        assert_eq!(l.scopes_for(USER_INSTALL), ["applications.commands", "identify"]);
+        let only_bot = parse_link("https://discord.com/oauth2/authorize?client_id=5&scope=bot").unwrap();
+        assert_eq!(only_bot.scopes_for(USER_INSTALL), ["applications.commands"]);
+        let u = url_of(&l, USER_INSTALL, 0);
+        assert!(u.query().unwrap().contains("scope=applications.commands+identify&integration_type=1"), "{u}");
+        assert!(!u.query().unwrap().contains("permissions"));
     }
 
     #[test]
