@@ -773,6 +773,11 @@ pub(in crate::ui) use overview::can_hand_to;
 use overview::{EMOJI_PX, EmojiEdit, delete_dialog, delete_open, emoji, fetch_emoji_roles, open_delete, overview, reset, safety};
 use roles::{PERMS, PermRow, T, V, role_editor, roles};
 
+/// Every permission bit the roles page lists, with its name, in the page's order.
+pub(in crate::ui) fn perm_names() -> impl Iterator<Item = (u8, &'static str)> {
+    PERMS.iter().flat_map(|(_, rows)| rows.iter().map(|r| (r.0, r.1)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

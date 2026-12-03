@@ -20,18 +20,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// The description is cut here.
 const DESCRIPTION_MAX: usize = 200;
 
-/// The permission bits an app can ask, as Discord's own client names them.
-const PERMISSIONS: &[(u8, &str)] = &[
-    (3, "Administrator"), (10, "View Channels"), (4, "Manage Channels"), (28, "Manage Roles"), (43, "Create Expressions"), (30, "Manage Expressions"),
-    (7, "View Audit Log"), (29, "Manage Webhooks"), (5, "Manage Server"), (19, "View Server Insights"), (0, "Create Invite"), (26, "Change Nickname"),
-    (27, "Manage Nicknames"), (1, "Kick Members"), (2, "Ban Members"), (40, "Timeout Members"), (11, "Send Messages"), (38, "Send Messages in Threads"),
-    (35, "Create Public Threads"), (36, "Create Private Threads"), (14, "Embed Links"), (15, "Attach Files"), (6, "Add Reactions"), (18, "Use External Emoji"),
-    (37, "Use External Stickers"), (17, "Mention @everyone, @here and All Roles"), (13, "Manage Messages"), (51, "Pin Messages"), (34, "Manage Threads"),
-    (16, "Read Message History"), (12, "Send Text-to-Speech Messages"), (46, "Send Voice Messages"), (49, "Create Polls"), (52, "Bypass Slowmode"),
-    (20, "Connect"), (21, "Speak"), (9, "Video"), (42, "Use Soundboard"), (45, "Use External Sounds"), (25, "Use Voice Activity"), (8, "Priority Speaker"),
-    (22, "Mute Members"), (23, "Deafen Members"), (24, "Move Members"), (32, "Request to Speak"), (48, "Set Voice Channel Status"),
-    (31, "Use Application Commands"), (39, "Use Activities"), (50, "Use External Apps"), (44, "Create Events"), (33, "Manage Events"),
-];
+/// The permission bits an app can ask, named as the roles page names them, Administrator first (as
+/// Discord's own authorize screen).
+fn named_permissions() -> impl Iterator<Item = (u8, &'static str)> {
+    let admin = perm::ADMINISTRATOR.trailing_zeros() as u8;
+    let all = super::server_settings::perm_names;
+    all().filter(move |p| p.0 == admin).chain(all().filter(move |p| p.0 != admin))
+}
 
 /// What a scope lets the app do, in plain words (a scope Discord adds later shows its own name).
 fn scope_text(scope: &str) -> Option<&'static str> {
@@ -73,10 +68,10 @@ fn managed_guilds(state: &AppState) -> Vec<(Id, String)> {
     state.guilds.iter().filter(|g| manages(state.guild_permissions(g.id))).map(|g| (g.id, g.name.clone())).collect()
 }
 
-/// The permissions the link asks, in the order of `PERMISSIONS`; a bit with no name last.
+/// The permissions the link asks, in the order of `named_permissions`; a bit with no name last.
 fn asked_permissions(bits: u64) -> Vec<(u8, String)> {
-    let mut v: Vec<(u8, String)> = PERMISSIONS.iter().filter(|(b, _)| bits >> b & 1 == 1).map(|&(b, n)| (b, n.to_owned())).collect();
-    v.extend((0..64u8).filter(|b| bits >> b & 1 == 1 && !PERMISSIONS.iter().any(|(k, _)| k == b)).map(|b| (b, format!("Permission {b}"))));
+    let mut v: Vec<(u8, String)> = named_permissions().filter(|(b, _)| bits >> b & 1 == 1).map(|(b, n)| (b, n.to_owned())).collect();
+    v.extend((0..64u8).filter(|b| bits >> b & 1 == 1 && !named_permissions().any(|(k, _)| k == *b)).map(|b| (b, format!("Permission {b}"))));
     v
 }
 
@@ -370,10 +365,12 @@ mod tests {
 
     #[test]
     fn every_named_bit_is_listed_once() {
-        let mut bits: Vec<u8> = PERMISSIONS.iter().map(|p| p.0).collect();
+        let mut bits: Vec<u8> = named_permissions().map(|p| p.0).collect();
+        let count = bits.len();
         bits.sort_unstable();
         bits.dedup();
-        assert_eq!(bits.len(), PERMISSIONS.len());
+        assert_eq!(bits.len(), count);
+        assert_eq!(named_permissions().next(), Some((3, "Administrator")));
     }
 
     #[test]
