@@ -264,11 +264,14 @@ impl AppState {
                     None => return result.err(),
                 }
             }
-            E::FriendResult { target: FriendTarget::User(id), result } => match result {
-                Ok(FriendReply::ConfirmStranger) => self.social.confirm_stranger = Some(id),
-                Ok(FriendReply::Done) => {}
-                Err(e) => return Some(e),
-            },
+            E::FriendResult { target: FriendTarget::User(id), result } => {
+                self.social.notices.accept_done(id); // answered: the row is Accept again (or gone)
+                match result {
+                    Ok(FriendReply::ConfirmStranger) => self.social.confirm_stranger = Some(id),
+                    Ok(FriendReply::Done) => {}
+                    Err(e) => return Some(e),
+                }
+            }
             E::NoticesLoaded(result) => self.social.notices.loaded(result),
             E::MentionsLoaded { filter, before, limit, result } => {
                 let v = self.social.mentions.as_mut().filter(|v| v.filter == filter)?;

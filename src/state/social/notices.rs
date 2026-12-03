@@ -102,6 +102,11 @@ impl NoticeView {
         self.accepting.push((user, now));
     }
 
+    /// The Accept of `user` was answered (a failure too): no wait is left.
+    pub fn accept_done(&mut self, user: crate::model::Id) {
+        self.accepting.retain(|(u, _)| *u != user);
+    }
+
     /// The time left to wait for the answer to the Accept of `user` (None: none is out).
     pub fn accepting(&self, user: crate::model::Id, now: Instant) -> Option<Duration> {
         self.accepting.iter().find(|(u, _)| *u == user).and_then(|(_, t)| ACCEPT_WAIT.checked_sub(now.duration_since(*t))).filter(|d| !d.is_zero())
@@ -184,6 +189,9 @@ mod tests {
         assert!(v.accepting(user, t0 + Duration::from_secs(9)).is_some());
         assert!(v.accepting(crate::model::Id(8), t0).is_none());
         assert!(v.accepting(user, t0 + Duration::from_secs(11)).is_none(), "no answer: the button comes back");
+        v.accept_started(user, t0);
+        v.accept_done(user);
+        assert!(v.accepting(user, t0).is_none(), "an answer, a failure too, ends the wait at once");
     }
 
     #[test]

@@ -363,6 +363,11 @@ impl InFlight {
 
 static ACCEPTING: InFlight = InFlight(std::sync::Mutex::new(Vec::new()));
 
+/// A session starts: an Accept of the session before (its task ended with it) is no one's in flight any more.
+pub(super) fn new_session() {
+    lock(&ACCEPTING.0).clear();
+}
+
 /// `Command::Social`: every request goes through `rest` (answers + 401 handling); the calls
 /// live in `api/social.rs`.
 pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, sink: &EventSink) {

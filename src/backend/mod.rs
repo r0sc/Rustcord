@@ -464,6 +464,7 @@ fn swap_token(
 
 impl Session {
     fn start(api: Arc<ApiClient>, token: Token, remember: bool, props: &Arc<ClientProps>, sink: &EventSink, voice: &VoiceManager) -> Self {
+        social::new_session();
         let gateway = crate::gateway::spawn(token.clone(), props.clone(), sink.clone(), voice.feed());
         voice.attach_gateway(Some(gateway.tx.clone()));
         let (mut tasks, auth_reported) = (tokio::task::JoinSet::new(), Arc::new(AtomicBool::new(false)));

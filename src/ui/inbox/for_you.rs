@@ -5,7 +5,7 @@
 
 use super::super::messages::{Pal, icon_button, small_button};
 use super::super::sidebar::empty_state;
-use super::super::{UiCx, bold};
+use super::super::UiCx;
 use crate::backend::{Command, ContextLocation, SocialCommand};
 use crate::model::relationship_type::INCOMING;
 use crate::model::{Id, Notice, NoticeKind};
@@ -120,8 +120,8 @@ fn row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, n: &Notice, i: usize, no
                     if let Some(job) = styled {
                         ui.add(Label::new(job).selectable(false).wrap());
                     } else {
-                        let weight = if unread { bold(pal.size) } else { egui::FontId::proportional(pal.size) };
-                        ui.add(Label::new(RichText::new(&line).font(weight).color(pal.text)).selectable(false).wrap());
+                        // Unread shows as the dot on every row, not as a weight only some rows could have.
+                        ui.add(Label::new(RichText::new(&line).size(pal.size).color(pal.text)).selectable(false).wrap());
                     }
                     if let Some(w) = &when {
                         ui.add(Label::new(RichText::new(w).size(pal.meta()).color(pal.muted)).selectable(false));
