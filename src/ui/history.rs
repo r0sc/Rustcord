@@ -184,7 +184,8 @@ pub(super) fn buttons(ui: &mut egui::Ui, cx: &mut UiCx<'_>, row: Rect) {
     let h = load(&ctx);
     // Under Server settings the layer owns the page, like the keys.
     let open = cx.view.server_settings.is_none();
-    let x = row.left() + if cfg!(target_os = "macos") { 80.0 } else { 8.0 };
+    // From the window's left edge, like Discord's: `row` leaves room for the window buttons on both sides.
+    let x = ctx.content_rect().left() + if cfg!(target_os = "macos") { 80.0 } else { 8.0 };
     for (i, (back, icon, name, can)) in [(true, Icon::ArrowLeft, "Back", h.can_back() && open), (false, Icon::ArrowRight, "Forward", h.can_forward() && open)].into_iter().enumerate() {
         let slot = Rect::from_min_size(pos2(x + 32.0 * i as f32, row.center().y - 14.0), vec2(28.0, 28.0));
         let tip = match shortcut(cx.settings, if back { Bind::Back } else { Bind::Forward }) {
