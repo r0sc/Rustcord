@@ -10,7 +10,7 @@ use super::*;
 use crate::model::{GatewayEvent, VoiceInfoEvent};
 use std::time::Duration;
 
-/// Height of the status and timer rows.
+/// Height of the status and timer rows at Default density (`theme::row_h` scales it with the Density setting).
 const INFO_ROW_H: f32 = 20.0;
 
 pub(super) fn now_ms() -> i64 {
@@ -110,7 +110,7 @@ pub(super) fn stream_card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, key: String, nam
 }
 
 fn info_row(ui: &mut egui::Ui) -> Rect {
-    ui.allocate_exact_size(vec2(ui.available_width(), INFO_ROW_H), Sense::hover()).0
+    ui.allocate_exact_size(vec2(ui.available_width(), crate::theme::row_h(INFO_ROW_H)), Sense::hover()).0
 }
 
 fn demo(state: &mut AppState) {
