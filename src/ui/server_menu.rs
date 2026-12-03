@@ -53,6 +53,7 @@ mod rail_menu;
 mod stage;
 mod templates;
 
+pub use app_directory::{is_link as is_app_link, open_link as open_app_link};
 pub use header::server_header;
 pub(in crate::ui) use header::{mark_tip, more_button};
 pub use join::{Answer, join_application_modal, join_server_modal};

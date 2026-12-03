@@ -16,6 +16,7 @@ use crate::api::apps::directory::{AppPage, Category, DirAnswer, DirApp, DirReq, 
 use crate::api::apps::{install_url, parse_link, store_url, PublicApp};
 use crate::backend::Command;
 use crate::model::Id;
+use crate::theme::Mode;
 use crate::ui::icons::{self, Icon};
 use crate::ui::images::{circle_image, fit_image, paint_initial};
 use crate::ui::messages::{callout, Callout, MenuIcon, menu_item};
@@ -26,7 +27,7 @@ use std::sync::PoisonError;
 const WIDTH: f32 = 760.0;
 const COLUMNS: usize = 3;
 const GAP: f32 = 12.0;
-const CARD_H: f32 = 100.0;
+const CARD_H: f32 = 116.0;
 const ICON: f32 = 40.0;
 /// Apps of a collection shown on the home page.
 const SHOWN: usize = 6;
@@ -47,6 +48,8 @@ struct Page {
     /// A failed Load more.
     note: Option<String>,
     copied: bool,
+    /// Not drawn yet: the first pass scrolls to the top, so a screen never opens at the last one's offset.
+    fresh: bool,
 }
 
 /// The open directory (egui memory, one per window).
@@ -78,6 +81,30 @@ pub(super) fn menu_entry(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, tex
     }
 }
 
+/// The id in a link to an app's page in the directory (what Copy link gives).
+fn link_id(url: &str) -> Option<Id> {
+    let rest = url.trim().strip_prefix("https://").or_else(|| url.trim().strip_prefix("http://"))?;
+    let rest = rest.strip_prefix("www.").unwrap_or(rest);
+    let tail = ["discord.com/application-directory/", "discordapp.com/application-directory/"].iter().find_map(|p| rest.strip_prefix(p))?;
+    let digits = &tail[..tail.find(|c: char| !c.is_ascii_digit()).unwrap_or(tail.len())];
+    digits.parse().ok().filter(|&n: &u64| n != 0).map(Id)
+}
+
+/// Whether `url` is an app's directory page (the link then opens it here).
+pub fn is_link(url: &str) -> bool {
+    link_id(url).is_some()
+}
+
+/// A directory link in chat opens that app's page here, on the open server (the dialog is drawn
+/// from its header); false without an open server, and the link goes to the browser.
+pub fn open_link(ctx: &egui::Context, cx: &mut UiCx<'_>, url: &str) -> bool {
+    let (Some(id), Some(guild)) = (link_id(url), cx.state.selected_guild) else { return false };
+    let page = ask(cx, guild, DirReq::App(id));
+    put(ctx, Some(Dir { guild, query: String::new(), stack: vec![page], categories: Vec::new() }));
+    ctx.request_repaint();
+    true
+}
+
 fn open(ctx: &egui::Context, cx: &mut UiCx<'_>, guild: Id) {
     let home = ask(cx, guild, DirReq::Home);
     put(ctx, Some(Dir { guild, query: String::new(), stack: vec![home], categories: Vec::new() }));
@@ -86,7 +113,7 @@ fn open(ctx: &egui::Context, cx: &mut UiCx<'_>, guild: Id) {
 
 /// A screen for `req`, asking for it now (the offline demo answers from the fixture instead).
 fn ask(cx: &mut UiCx<'_>, guild: Id, req: DirReq) -> Page {
-    let mut page = Page { req: req.clone(), slot: None, answer: None, more: None, done: false, note: None, copied: false };
+    let mut page = Page { req: req.clone(), slot: None, answer: None, more: None, done: false, note: None, copied: false, fresh: true };
     if crate::config::offline_mode() {
         page.answer = Some(fixture::answer(&req));
     } else {
@@ -172,6 +199,9 @@ pub(super) fn show(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
         Some(Act::Close) => return put(ctx, None),
         Some(Act::Back) => {
             dir.stack.pop();
+            if let Some(p) = dir.stack.last_mut() {
+                p.fresh = true;
+            }
         }
         Some(Act::Search(q)) => {
             dir.query = q.clone();
@@ -244,6 +274,9 @@ fn more(cx: &mut UiCx<'_>, guild: Id, p: &mut Page) {
 }
 
 fn body(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, dir: &mut Dir) -> Option<Act> {
+    if dir.stack.last_mut().is_some_and(|p| std::mem::take(&mut p.fresh)) {
+        ui.scroll_to_cursor(Some(egui::Align::TOP));
+    }
     let mut act = toolbar(ui, pal, dir);
     ui.add_space(4.0);
     let Some(page) = dir.stack.last().cloned() else { return Some(Act::Close) };
@@ -379,7 +412,9 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, a: &DirApp, w: f32) -> 
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &a.name));
     if ui.is_rect_visible(rect) {
         let radius = pal.card_radius();
-        ui.painter().rect_filled(rect, radius, if r.hovered() { pal.tk.hover } else { pal.bg });
+        // E1 card (DESIGN 6.1): a fill and a hairline edge, the stronger edge in High Contrast.
+        let edge = if pal.tk.mode == Mode::HighContrast { pal.tk.edge } else { pal.tk.rule };
+        ui.painter().rect(rect, radius, if r.hovered() { pal.tk.hover } else { pal.bg }, Stroke::new(1.0, edge), StrokeKind::Inside);
         if r.has_focus() {
             ui.painter().rect_stroke(rect, radius, Stroke::new(2.0, pal.tk.focus), StrokeKind::Inside);
         }
@@ -389,10 +424,17 @@ fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, a: &DirApp, w: f32) -> 
         let mut child = ui.new_child(UiBuilder::new().max_rect(text).layout(egui::Layout::top_down(egui::Align::Min)));
         child.set_clip_rect(text.intersect(ui.clip_rect()));
         child.spacing_mut().item_spacing.y = 2.0;
-        child.add(Label::new(RichText::new(&a.name).font(semibold(pal.ui())).color(pal.text)).truncate());
-        if let Some(s) = &a.summary {
-            child.add(Label::new(RichText::new(clip(s, SUMMARY_MAX)).size(pal.meta()).color(pal.muted)).wrap());
+        child.add(Label::new(RichText::new(&a.name).font(semibold(pal.ui())).color(pal.text)).truncate().selectable(false));
+        if !a.tags.is_empty() {
+            let tags = a.tags.iter().map(|t| Tag::label(*t)).collect::<Vec<_>>().join(" · ");
+            child.add(Label::new(RichText::new(tags).size(pal.label()).color(pal.tk.accent_ink)).truncate().selectable(false));
         }
+        if let Some(s) = &a.summary {
+            child.add(Label::new(RichText::new(clip(s, SUMMARY_MAX)).size(pal.meta()).color(pal.muted)).wrap().selectable(false));
+        }
+    }
+    if r.gained_focus() {
+        r.scroll_to_me(None);
     }
     r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(a.categories.join(", "))
 }
@@ -416,14 +458,19 @@ fn chip_button(ui: &mut egui::Ui, pal: &Pal, text: &str) -> egui::Response {
         ui.painter().rect_stroke(rect, 16, Stroke::new(2.0, pal.tk.focus), StrokeKind::Inside);
     }
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, pal.text);
+    if r.gained_focus() {
+        r.scroll_to_me(None);
+    }
     r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A small label chip (Partner, In-app purchases, a category).
 fn tag_chip(ui: &mut egui::Ui, pal: &Pal, text: &str) {
-    egui::Frame::new().fill(pal.tk.chip).corner_radius(4).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| {
-        ui.label(RichText::new(text).size(pal.label()).color(pal.text));
-    });
+    // One painted box: a framed label inside a wrapping row would break the text one letter per line.
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::proportional(pal.label()), pal.text);
+    let (rect, _) = ui.allocate_exact_size(galley.size() + vec2(12.0, 4.0), Sense::hover());
+    ui.painter().rect_filled(rect, 4, pal.tk.chip);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, pal.text);
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -530,6 +577,9 @@ fn app_page(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, page: &Page, a: &Ap
         heading(ui, pal, "Links");
         for (label, url) in &a.links {
             let r = ui.add(Label::new(RichText::new(*label).size(pal.ui()).color(pal.link)).sense(Sense::click()));
+            if r.gained_focus() {
+                r.scroll_to_me(None);
+            }
             if r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("Opens {url} in your browser")).clicked() {
                 act = Some(Act::Link(url.clone()));
             }
@@ -553,6 +603,9 @@ fn tabs(ui: &mut egui::Ui, pal: &Pal, a: &AppPage, act: &mut Option<Act>) {
             let r = ui.add(Label::new(RichText::new("Store").size(pal.ui()).color(pal.link)).sense(Sense::click()));
             icons::paint(ui.painter(), Icon::External, Rect::from_center_size(pos2(r.rect.right() + 8.0, r.rect.center().y), Vec2::splat(12.0)), pal.link, pal.tk.raised);
             ui.add_space(12.0);
+            if r.gained_focus() {
+                r.scroll_to_me(None);
+            }
             if r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Opens the app's store on Discord's website in your browser").clicked() {
                 *act = Some(Act::Link(url.to_string()));
             }
@@ -605,7 +658,7 @@ mod tests {
     #[test]
     fn load_more_follows_a_full_page_only() {
         let full: Vec<DirApp> = (1..=PAGE as u64).map(app).collect();
-        let mut p = Page { req: DirReq::Home, slot: None, answer: Some(Ok(DirAnswer::Results { apps: full, page: 1 })), more: None, done: false, note: None, copied: false };
+        let mut p = Page { req: DirReq::Home, slot: None, answer: Some(Ok(DirAnswer::Results { apps: full, page: 1 })), more: None, done: false, note: None, copied: false, fresh: true };
         assert!(can_load_more(&p));
         p.done = true;
         assert!(!can_load_more(&p));
@@ -621,7 +674,7 @@ mod tests {
     fn the_next_page_is_merged_and_a_short_page_ends_the_list() {
         let full: Vec<DirApp> = (1..=PAGE as u64).map(app).collect();
         let slot = DirSlot::default();
-        let mut p = Page { req: DirReq::Home, slot: None, answer: Some(Ok(DirAnswer::Results { apps: full, page: 1 })), more: Some(slot.clone()), done: false, note: None, copied: false };
+        let mut p = Page { req: DirReq::Home, slot: None, answer: Some(Ok(DirAnswer::Results { apps: full, page: 1 })), more: Some(slot.clone()), done: false, note: None, copied: false, fresh: true };
         *slot.lock().unwrap() = Some(Ok(DirAnswer::Results { apps: vec![app(100), app(101)], page: 2 }));
         poll(&mut p);
         let Some(Ok(DirAnswer::Results { apps, page })) = &p.answer else { panic!("results") };
@@ -642,6 +695,15 @@ mod tests {
         assert_eq!(asked_bits(&with(serde_json::json!(2048))), 2048);
         assert_eq!(asked_bits(&PublicApp::default()), 0);
         assert_eq!(permission_names(1 << 63).len(), 1);
+    }
+
+    #[test]
+    fn a_directory_link_names_its_app() {
+        assert_eq!(link_id("https://discord.com/application-directory/1565443437363200101"), Some(Id(1_565_443_437_363_200_101)));
+        assert_eq!(link_id("http://www.discord.com/application-directory/12?x=1"), Some(Id(12)));
+        assert_eq!(link_id("https://discord.com/application-directory/"), None);
+        assert_eq!(link_id("https://discord.com/application-directory/abc"), None);
+        assert_eq!(link_id("https://example.com/application-directory/12"), None);
     }
 
     #[test]
