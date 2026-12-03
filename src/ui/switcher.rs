@@ -112,7 +112,7 @@ fn act(ctx: &egui::Context, cx: &mut UiCx<'_>, b: Bind, open: bool) {
         }
         Bind::PrevChannel | Bind::NextChannel | Bind::PrevUnread | Bind::NextUnread => {
             let (down, unread) = (matches!(b, Bind::NextChannel | Bind::NextUnread), matches!(b, Bind::PrevUnread | Bind::NextUnread));
-            if let Some(c) = next_channel(cx.state, cx.view, down, unread) {
+            if let Some(c) = next_channel(cx.state, cx.view, &cx.settings.pinned_channels, down, unread) {
                 cx.state.select_channel(c);
                 sidebar::reveal(ctx, c);
             }
@@ -225,9 +225,9 @@ fn rail(s: &AppState) -> Vec<Option<Id>> {
 }
 
 /// The channel Alt+Up / Down (`unread`: Alt+Shift) lands on in the open server or the DM list.
-fn next_channel(s: &AppState, v: &ViewState, down: bool, unread: bool) -> Option<Id> {
+fn next_channel(s: &AppState, v: &ViewState, pinned: &[Id], down: bool, unread: bool) -> Option<Id> {
     let list = match s.selected_guild {
-        Some(g) => sidebar::listed_channels(s, v, g),
+        Some(g) => sidebar::listed_channels(s, v, g, pinned),
         None => sidebar::listed_dms(s, v).0,
     };
     // Voice and stage channels keep their place in the order but are never landed on: a click there joins.

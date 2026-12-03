@@ -44,7 +44,7 @@ fn rail_rank(state: &AppState) -> Option<usize> {
 fn list_rank(state: &AppState, view: &ViewState) -> Option<usize> {
     let c = state.selected_channel?;
     match state.selected_guild {
-        Some(g) => sidebar::listed_channels(state, view, g).iter().position(|id| *id == c),
+        Some(g) => sidebar::listed_channels(state, view, g, &[]).iter().position(|id| *id == c),
         None => sidebar::listed_dms(state, view).0.iter().position(|id| *id == c),
     }
 }

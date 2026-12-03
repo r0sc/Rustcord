@@ -282,11 +282,13 @@ fn stays_listed(s: &AppState, id: Id) -> bool {
 
 /// Channel and thread ids of a server in sidebar order, as the list shows them (voice channels
 /// included; the caller filters).
-pub(in crate::ui) fn listed_channels(s: &AppState, view: &ViewState, guild_id: Id) -> Vec<Id> {
+/// `pinned`: the channels pinned to the top (`Settings::pinned_channels`), as the list draws them.
+pub(in crate::ui) fn listed_channels(s: &AppState, view: &ViewState, guild_id: Id, pinned: &[Id]) -> Vec<Id> {
     let mut items = s.sidebar_channels(guild_id);
     if view.hide_muted.contains(&guild_id) {
         drop_muted(s, &mut items);
     }
+    let items = pinned::arrange(items, pinned);
     let threads = s.sidebar_threads(guild_id);
     let mut out = Vec::new();
     let mut collapsed = false;
@@ -871,9 +873,11 @@ mod tests {
         let mut view = ViewState::default();
         let rust = Id(1565443437363200006);
         let ids = |ns: &[u64]| ns.iter().map(|n| Id(1565443437363200000 + n)).collect::<Vec<_>>();
-        assert_eq!(listed_channels(&s, &view, rust), ids(&[10, 11, 12, 14]));
+        assert_eq!(listed_channels(&s, &view, rust, &[]), ids(&[10, 11, 12, 14]));
         view.collapsed_categories.insert(Id(1565443437363200013));
-        assert_eq!(listed_channels(&s, &view, rust), ids(&[10, 11, 12]));
+        assert_eq!(listed_channels(&s, &view, rust, &[]), ids(&[10, 11, 12]));
+        // A pinned channel leads the list and stays listed under a collapsed category.
+        assert_eq!(listed_channels(&s, &view, rust, &ids(&[14])), ids(&[14, 10, 11, 12]));
     }
 
     #[test]

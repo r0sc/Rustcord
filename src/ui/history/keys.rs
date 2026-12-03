@@ -64,7 +64,7 @@ fn act(ctx: &egui::Context, cx: &mut UiCx<'_>, b: Bind) {
             }
             None => cx.view.toast("You are not in a call", false),
         },
-        Bind::PrevMention | Bind::NextMention => match next_mention(cx.state, cx.view, b == Bind::NextMention) {
+        Bind::PrevMention | Bind::NextMention => match next_mention(cx.state, cx.view, &cx.settings.pinned_channels, b == Bind::NextMention) {
             Some(c) => {
                 cx.state.select_channel(c);
                 sidebar::reveal(ctx, c);
@@ -102,9 +102,9 @@ fn pick(list: &[Id], at: Option<Id>, down: bool, ok: impl Fn(Id) -> bool) -> Opt
 
 /// The channel Ctrl+Shift+Alt+Up / Down lands on: the next one with a mention in the open server's
 /// list or the DM list, voice channels left out (a click there joins).
-fn next_mention(s: &AppState, v: &ViewState, down: bool) -> Option<Id> {
+fn next_mention(s: &AppState, v: &ViewState, pinned: &[Id], down: bool) -> Option<Id> {
     let list = match s.selected_guild {
-        Some(g) => sidebar::listed_channels(s, v, g),
+        Some(g) => sidebar::listed_channels(s, v, g, pinned),
         None => sidebar::listed_dms(s, v).0,
     };
     pick(&list, s.selected_channel, down, |id| {
