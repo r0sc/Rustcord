@@ -109,10 +109,10 @@ pub(super) fn take(ctx: &egui::Context, edit_id: egui::Id, draft: &mut String, f
     if !focused && !picker {
         return None;
     }
-    let (emoji, gif, upload, wrap_key) = ctx.input_mut(|i| {
+    let (emoji, gif, sticker, upload, wrap_key) = ctx.input_mut(|i| {
         let upload = focused && can_attach && !i.modifiers.alt && i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::U);
         let wrapped = [Key::B, Key::I, Key::U].into_iter().find(|k| focused && !upload && chord(i, *k));
-        (chord(i, Key::E), chord(i, Key::G), upload, wrapped)
+        (chord(i, Key::E), chord(i, Key::G), chord(i, Key::S), upload, wrapped)
     });
     let italic = took_italic(ctx, edit_id);
     if let Some(m) = wrap_key.and_then(marker).or(italic.then_some("*")) {
@@ -128,10 +128,11 @@ pub(super) fn take(ctx: &egui::Context, edit_id: egui::Id, draft: &mut String, f
         st.cursor.set_char_range(Some(CCursorRange::two(caret(keep.start), caret(keep.end))));
         st.store(ctx, edit_id);
     }
-    match (emoji, gif, upload) {
-        (true, _, _) => Some(Action::Picker(Tab::Emoji)),
-        (_, true, _) => Some(Action::Picker(Tab::Gif)),
-        (_, _, true) => Some(Action::Upload),
+    match (emoji, gif, sticker, upload) {
+        (true, ..) => Some(Action::Picker(Tab::Emoji)),
+        (_, true, ..) => Some(Action::Picker(Tab::Gif)),
+        (_, _, true, _) => Some(Action::Picker(Tab::Sticker)),
+        (.., true) => Some(Action::Upload),
         _ => None,
     }
 }
@@ -240,6 +241,7 @@ mod tests {
         press(&ctx, Key::E, Modifiers::COMMAND, |c| assert_eq!(take(c, id, &mut draft, true, false, true), Some(Action::Picker(Tab::Emoji))));
         // The picker's own field has the focus: its keys still work, text keys do not.
         press(&ctx, Key::G, Modifiers::COMMAND, |c| assert_eq!(take(c, id, &mut draft, false, true, true), Some(Action::Picker(Tab::Gif))));
+        press(&ctx, Key::S, Modifiers::COMMAND, |c| assert_eq!(take(c, id, &mut draft, false, true, true), Some(Action::Picker(Tab::Sticker))));
         press(&ctx, Key::B, Modifiers::COMMAND, |c| assert_eq!(take(c, id, &mut draft, false, true, true), None));
         assert_eq!(draft, "hello **__brave__** world");
         let upload = Modifiers::COMMAND | Modifiers::SHIFT;
