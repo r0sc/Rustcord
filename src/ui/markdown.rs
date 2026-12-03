@@ -548,9 +548,11 @@ fn flush(ui: &mut Ui, cx: &mut UiCx<'_>, job: &mut LayoutJob, look: Look<'_>) {
             let web = openable(url);
             super::messages::targets::note(ui.ctx(), r.rect, || web.then(|| super::messages::targets::Target::Link(url.to_owned())));
             let inside = inside_target(cx.state, url);
+            // A server template link opens Rustcord's own template dialog.
+            let template = web && crate::api::guild_admin::template_code(url).is_some();
             let tip = if !web {
                 format!("Not opened (unsupported link type): {url}")
-            } else if inside.is_some() {
+            } else if inside.is_some() || template {
                 "Open here".to_owned()
             } else if masked {
                 format!("Leaving to {url}")
@@ -568,6 +570,7 @@ fn flush(ui: &mut Ui, cx: &mut UiCx<'_>, job: &mut LayoutJob, look: Look<'_>) {
                         cx.state.select_channel(ch);
                         cx.view.settings_open = false;
                     }
+                    None if template && super::server_menu::open_template(cx, url) => {}
                     // An add-app link opens the authorize screen: it names the app and sends nothing until Authorize.
                     None if super::app_authorize::open_link(ui.ctx(), url) => {}
                     // A masked link shows a text that is not its address: ask first (a trusted domain skips it).

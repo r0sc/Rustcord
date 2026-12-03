@@ -53,6 +53,7 @@ mod stage;
 mod templates;
 
 pub use join::{Answer, join_application_modal, join_server_modal};
+pub use templates::open_link as open_template;
 pub(super) use join::{check_row, open_application};
 pub use rail_menu::folder_menu;
 pub(in crate::ui) use favorites::favorite_item;

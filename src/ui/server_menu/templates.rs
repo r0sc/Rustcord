@@ -96,6 +96,18 @@ pub(super) fn template_screen(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     }
 }
 
+/// A template link in chat (`discord.new/<code>`, `discord.com/template/<code>`) opens this dialog on that
+/// template instead of the browser, and asks for its preview (the click on the link is the user's own).
+/// False for any other link. Creating the server still waits for Next and Create.
+pub fn open_link(cx: &mut UiCx<'_>, url: &str) -> bool {
+    let Some(code) = template_code(url).map(str::to_owned) else { return false };
+    super::open(cx, Modal::JoinServer);
+    let m = &mut cx.view.server_menu_ui;
+    (m.step, m.text) = (Step::Template, format!("https://discord.new/{code}"));
+    ask(cx, &code);
+    true
+}
+
 /// Continue: one `ResolveTemplate` for `code`, unless it is loading or already answered.
 fn ask(cx: &mut UiCx<'_>, code: &str) {
     if cx.state.account.request_template(code) {
@@ -190,6 +202,16 @@ pub(super) fn demo(cx: &mut UiCx<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_template_links_open_the_dialog() {
+        for link in ["https://discord.new/hTKzmak", "https://discord.com/template/hTKzmak?x=1", "http://www.discordapp.com/template/ab-c_d"] {
+            assert!(template_code(link).is_some(), "{link}");
+        }
+        for other in ["https://discord.gg/hTKzmak", "https://example.com/template/hTKzmak", "https://discord.new.evil.example/hTKzmak", "https://discord.new/"] {
+            assert!(template_code(other).is_none(), "{other}");
+        }
+    }
 
     #[test]
     fn only_starters_with_a_known_code_are_offered() {
