@@ -157,7 +157,7 @@ impl Page {
             Page::Billing => ("Nitro & billing", "billing", "nitro boost subscriptions gift payment"),
             Page::Appearance => ("Appearance", "appearance", "theme dark light gradient font member list music spotify media now playing pause next colours colors density people aura profile colour"),
             Page::Accessibility => {
-                ("Accessibility", "accessibility", "saturation role colours colors font size scaling zoom spacing reduced motion animation gif tts text to speech")
+                ("Accessibility", "accessibility", "saturation role colours colors font size scaling zoom spacing reduced motion animation gif tts text to speech underline links dot profile themes name styles stickers never")
             }
             Page::VoiceVideo => ("Voice & video", "voice", "microphone speaker camera push to talk input output gain qos quality of service attenuation noise suppression rnnoise background noise voice isolation studio profile reset defaults"),
             Page::Clips => ("Clips", "clips", "clips recording record voice"),
