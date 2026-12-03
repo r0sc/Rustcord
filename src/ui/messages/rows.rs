@@ -329,7 +329,6 @@ fn push_demo(cx: &mut UiCx<'_>, ch: Id, rows: Vec<serde_json::Value>) {
     }
 }
 
-
 /// Right-click on a message author's name or avatar (`resp`, a clickable widget): the same user
 /// menu as the member list's, instead of the message menu. A webhook's author has no menu.
 pub(super) fn person_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, resp: &egui::Response, user: Id, webhook: bool) {
