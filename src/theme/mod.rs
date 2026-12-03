@@ -36,6 +36,29 @@ pub fn set_dark_sidebar_default(on: bool) {
     DARK_SIDEBAR.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Appearance > Density as a global like the two above, read by the list renderers.
+static DENSITY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+
+pub fn set_density(d: crate::config::Density) {
+    use crate::config::Density as D;
+    DENSITY.store(match d { D::Compact => 0, D::Default => 1, D::Spacious => 2 }, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn density() -> crate::config::Density {
+    use crate::config::Density as D;
+    match DENSITY.load(std::sync::atomic::Ordering::Relaxed) { 0 => D::Compact, 2 => D::Spacious, _ => D::Default }
+}
+
+/// A list row's height at the chosen density (`base` = the Default height).
+pub fn row_h(base: f32) -> f32 {
+    density().row(base)
+}
+
+/// The space between message groups: the setting plus the density's share, never below 0.
+pub fn group_gap(setting: f32) -> f32 {
+    (setting + density().group_gap()).max(0.0)
+}
+
 /// `c` moved towards its own grey by the saturation setting.
 fn desaturate(c: [u8; 4]) -> [u8; 4] {
     let s = f32::from_bits(SATURATION.load(std::sync::atomic::Ordering::Relaxed));

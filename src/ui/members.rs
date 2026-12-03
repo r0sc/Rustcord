@@ -77,7 +77,7 @@ fn guild_members(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     let flat = flat_fades(ui, cx);
     let moved = super::arrival(ui.ctx(), cx.state, cx.view).guild;
     let out = super::motion::arriving(ui, moved, |ui| {
-        egui::ScrollArea::vertical().id_salt(("members", guild_id)).auto_shrink(false).show_rows(ui, ROW_H, total, |ui, range| {
+        egui::ScrollArea::vertical().id_salt(("members", guild_id)).auto_shrink(false).show_rows(ui, crate::theme::row_h(ROW_H), total, |ui, range| {
             for i in range {
                 // Cloned so rendering can borrow `cx` mutably; only visible rows get here.
                 let Some(item) = cx.state.member_lists.get(&guild_id).and_then(|l| l.items.get(i)).cloned() else { break };
@@ -90,7 +90,7 @@ fn guild_members(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                     MemberListItem::Member { member, status } => match &member.user {
                         Some(user) => member_row(ui, cx, Some(guild_id), user, Some(&member), Some(status)),
                         None => {
-                            ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+                            ui.allocate_exact_size(vec2(ui.available_width(), crate::theme::row_h(ROW_H)), Sense::hover());
                         }
                     },
                 }
@@ -131,7 +131,7 @@ fn group_dm_members(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     let flat = flat_fades(ui, cx);
     let moved = super::arrival(ui.ctx(), cx.state, cx.view).chat;
     let out = super::motion::arriving(ui, moved, |ui| {
-        egui::ScrollArea::vertical().id_salt("group_dm_members").auto_shrink(false).show_rows(ui, ROW_H, users.len() + 1, |ui, range| {
+        egui::ScrollArea::vertical().id_salt("group_dm_members").auto_shrink(false).show_rows(ui, crate::theme::row_h(ROW_H), users.len() + 1, |ui, range| {
             for i in range {
                 match i.checked_sub(1) {
                     None => group_row(ui, cx, "Members", users.len()),
@@ -159,12 +159,12 @@ fn group_label(id: &str, roles: &[Role]) -> String {
 /// Loading state: a few faint avatar + name silhouettes instead of a "Loading…" sentence.
 fn skeleton(ui: &mut egui::Ui, cx: &UiCx<'_>) {
     let tint = cx.theme.colors.text.to_color32().gamma_multiply(0.07);
-    let (area, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H * 7.0), Sense::hover());
+    let (area, resp) = ui.allocate_exact_size(vec2(ui.available_width(), crate::theme::row_h(ROW_H) * 7.0), Sense::hover());
     resp.widget_info(|| WidgetInfo::labeled(A11yRole::Label, true, "Loading members"));
     let p = ui.painter();
-    p.rect_filled(Rect::from_min_size(pos2(area.left() + PAD, area.top() + ROW_H - 16.0), vec2(72.0, 8.0)), 4, tint);
+    p.rect_filled(Rect::from_min_size(pos2(area.left() + PAD, area.top() + crate::theme::row_h(ROW_H) - 16.0), vec2(72.0, 8.0)), 4, tint);
     for (i, w) in [112.0, 84.0, 128.0, 96.0, 72.0, 104.0].into_iter().enumerate() {
-        let cy = area.top() + ROW_H * (i as f32 + 1.5);
+        let cy = area.top() + crate::theme::row_h(ROW_H) * (i as f32 + 1.5);
         p.circle_filled(pos2(area.left() + PAD + AVATAR / 2.0, cy), AVATAR / 2.0, tint);
         p.rect_filled(Rect::from_min_size(pos2(area.left() + PAD + AVATAR + 12.0, cy - 5.0), vec2(w, 10.0)), 5, tint);
     }
@@ -173,7 +173,7 @@ fn skeleton(ui: &mut egui::Ui, cx: &UiCx<'_>) {
 /// Group header: the label role on the left, the count in meta right-aligned, so the counts
 /// of all groups form one column (docs/DESIGN.md §10.4).
 fn group_row(ui: &mut egui::Ui, cx: &UiCx<'_>, label: &str, count: usize) {
-    let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+    let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), crate::theme::row_h(ROW_H)), Sense::hover());
     resp.widget_info(|| WidgetInfo::labeled(A11yRole::Label, true, format!("{label}, {count}")));
     let (color, size) = (cx.theme.colors.text_muted.to_color32(), cx.theme.font.size);
     let n = one_line(ui, count.to_string(), FontId::proportional(size - 3.0), color, row.width());
@@ -201,7 +201,7 @@ fn group_row(ui: &mut egui::Ui, cx: &UiCx<'_>, label: &str, count: usize) {
 /// activity. Offline members are dimmed (avatar faded, muted name that stays readable in High
 /// Contrast) until hovered, without icon or line. `listed`: the member list's status for the row.
 fn member_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, user: &User, member: Option<&Member>, listed: Option<Presence>) {
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::theme::row_h(ROW_H)), Sense::hover());
     let bg_slot = ui.painter().add(Shape::Noop);
     let hot = ui.rect_contains_pointer(row);
     // Mine before the gateway names my status: the list's (my group says I'm online), not offline.

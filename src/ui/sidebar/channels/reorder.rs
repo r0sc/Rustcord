@@ -256,7 +256,7 @@ pub(super) struct Slot {
 
 /// Height of a slot: a category header is 24 px, a channel `ROW_H`.
 fn slot_h(s: &Slot) -> f32 {
-    if s.category { 24.0 } else { ROW_H }
+    if s.category { 24.0 } else { crate::theme::row_h(ROW_H) }
 }
 
 /// The spot under the pointer at `y` and the y of its marker line: on a category's header the

@@ -11,7 +11,7 @@ pub(super) fn listed(cx: &UiCx<'_>, query: &str) -> Vec<Id> {
 
 /// One favourite server channel: its icon, name, and the server under it; a click opens it.
 pub(super) fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, list: &mut Plate) {
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), DM_ROW_H), Sense::hover());
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::theme::row_h(DM_ROW_H)), Sense::hover());
     let Some(ch) = cx.state.channels.get(&id) else { return };
     let guild = ch.guild_id.and_then(|g| cx.state.guild(g)).map(|g| g.name.clone()).unwrap_or_default();
     let name = cx.state.channel_name(id);

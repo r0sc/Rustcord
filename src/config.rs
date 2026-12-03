@@ -84,6 +84,36 @@ pub enum PeopleColors {
     Off,
 }
 
+/// Appearance > Density: the room around list rows and chat lines. Default is today's sizes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Density {
+    Compact,
+    #[default]
+    Default,
+    Spacious,
+}
+
+impl Density {
+    /// A list row of `base` px (the Default height) at this density.
+    pub fn row(self, base: f32) -> f32 {
+        match self {
+            Density::Compact => (base * 0.875).round(),
+            Density::Default => base,
+            Density::Spacious => (base * 1.125).round(),
+        }
+    }
+
+    /// Added to the space between message groups.
+    pub fn group_gap(self) -> f32 {
+        match self {
+            Density::Compact => -4.0,
+            Density::Default => 0.0,
+            Density::Spacious => 4.0,
+        }
+    }
+}
+
 /// Voice & Video > Input profile: presets over the microphone processing switches.
 /// Custom (the default) keeps whatever the switches say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -131,6 +161,10 @@ pub struct Settings {
     pub animate_others: AnimateMode,
     /// Settings > Appearance > People's colours.
     pub people_colors: PeopleColors,
+    /// Appearance > Density (this device).
+    pub density: Density,
+    /// Appearance > Message display: keep avatars when Compact is on (this device).
+    pub compact_avatars: bool,
     /// Optional overrides of the identify/super-properties (see README).
     pub client_build_number: Option<u64>,
     pub system_locale: Option<String>,
@@ -494,6 +528,8 @@ impl Default for Settings {
             music_controls: true,
             animate_others: AnimateMode::Hover,
             people_colors: PeopleColors::default(),
+            density: Density::default(),
+            compact_avatars: false,
             client_build_number: None,
             system_locale: None,
             voice_input: None,
@@ -634,6 +670,7 @@ impl Settings {
         ROLE_COLORS.store(self.role_colors, std::sync::atomic::Ordering::Relaxed);
         crate::theme::set_saturation(self.saturation);
         crate::theme::set_dark_sidebar_default(self.dark_sidebar);
+        crate::theme::set_density(self.density);
         crate::names::publish(&self.custom_names);
         crate::voice::levels::publish(&self.user_audio);
         crate::voice::dave::set_device_key(self.call_device_key);
@@ -749,6 +786,20 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn density_keeps_default_sizes_and_scales_the_others() {
+        use super::Density as D;
+        for base in [32.0, 42.0, 44.0] {
+            assert_eq!(D::Default.row(base), base);
+            assert!(D::Compact.row(base) < base && D::Spacious.row(base) > base);
+        }
+        assert_eq!((D::Compact.row(32.0), D::Spacious.row(32.0)), (28.0, 36.0));
+        assert_eq!(Settings::default().density, D::Default);
+        assert!(!Settings::default().compact_avatars);
+        let s: Settings = toml::from_str("density = \"spacious\"").unwrap();
+        assert_eq!(s.density, D::Spacious);
+    }
+
     #[test]
     fn known_games_are_noted_once_and_hide_by_id_or_name() {
         use crate::model::Id;

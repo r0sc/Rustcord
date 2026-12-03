@@ -182,7 +182,7 @@ impl Page {
     /// shortcut: kept by hand next to the pages' code; move the labels into shared consts if they drift.
     fn local_labels(self) -> &'static [&'static str] {
         match self {
-            Page::Appearance => &["Theme", "Sync with computer", "Gradients", "Dark sidebar", "People's colours", "Message display", "Cozy", "Compact", "Use Discord font (gg sans)", "Show member list", "Show music controls"],
+            Page::Appearance => &["Theme", "Sync with computer", "Gradients", "Dark sidebar", "People's colours", "Message display", "Cozy", "Compact", "Use Discord font (gg sans)", "Density", "Show member list", "Show music controls"],
             Page::Accessibility if cfg!(windows) => &["Use High Contrast when Windows does", "Saturation", "Show role colours in names", "Chat font scaling", "Zoom level", "Space between message groups", "Show a Send button", "Reduced motion", "Play animated avatars, emoji and GIFs"],
             Page::Accessibility => &[
                 "Saturation",
@@ -641,6 +641,19 @@ fn page(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
                 changed = true;
             }
             section(ui, cx.theme, "Layout");
+            use crate::config::Density as D;
+            if choice_row(
+                ui,
+                cx.theme,
+                "density",
+                "Density",
+                Some("The room around the channel list, direct messages, member list and chat. Default is the usual size."),
+                &mut cx.settings.density,
+                &[(D::Compact, "Compact"), (D::Default, "Default"), (D::Spacious, "Spacious")],
+            ) {
+                cx.settings.publish();
+                changed = true;
+            }
             changed |= switch_row(
                 ui,
                 cx.theme,
@@ -1084,6 +1097,7 @@ mod tests {
         assert_eq!(hits("gg sans"), [Page::Appearance]);
         assert_eq!(hits("discord font"), [Page::Appearance]);
         assert!(hits("compact").contains(&Page::Appearance), "Message Display");
+        assert!(hits("spacious").contains(&Page::Appearance) || hits("density").contains(&Page::Appearance), "Density");
         assert!(hits("screen capture").contains(&Page::StreamerMode));
         assert_eq!(hits("primary"), [Page::ThemeEditor]);
         assert!(hits("open inbox").contains(&Page::Keybinds), "a keybind action");

@@ -86,7 +86,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, thread: Id) {
             let guild = cx.state.channels.get(&thread).and_then(|t| t.guild_id);
             let flat = flat_fades(ui, cx);
             let rows: Vec<(User, bool)> = people.iter().map(|p| (user_of(cx, p), manage && Some(p.user_id) != me)).collect();
-            let out = egui::ScrollArea::vertical().id_salt(("thread_members", thread)).auto_shrink(false).show_rows(ui, ROW_H, rows.len() + 1, |ui, range| {
+            let out = egui::ScrollArea::vertical().id_salt(("thread_members", thread)).auto_shrink(false).show_rows(ui, crate::theme::row_h(ROW_H), rows.len() + 1, |ui, range| {
                 for i in range {
                     let Some(i) = i.checked_sub(1) else {
                         group_row(ui, cx, "Thread members", count.map_or(rows.len(), |n| n as usize).max(rows.len()));
@@ -95,7 +95,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, thread: Id) {
                     let (user, can_remove) = &rows[i];
                     let top = ui.cursor().min;
                     member_row(ui, cx, guild, user, None, None);
-                    let row = Rect::from_min_size(top, vec2(ui.min_rect().width().max(ui.available_width()), ROW_H));
+                    let row = Rect::from_min_size(top, vec2(ui.min_rect().width().max(ui.available_width()), crate::theme::row_h(ROW_H)));
                     if *can_remove && ui.rect_contains_pointer(row) && remove_button(ui, &pal, row).clicked() {
                         removed = Some(user.id);
                     }

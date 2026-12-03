@@ -24,7 +24,7 @@ pub(super) fn dm_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>, area: egui::ScrollAr
     let req = usize::from(requests + spam > 0 || cx.view.requests_ui.open);
     let plate_id = egui::Id::unique(("rc_plate", 0u64));
     if ids.is_empty() && favs.is_empty() {
-        let mut plate = Plate::new(ui, plate_id, DM_ROW_H, ui.max_rect().top());
+        let mut plate = Plate::new(ui, plate_id, crate::theme::row_h(DM_ROW_H), ui.max_rect().top());
         friends_row(ui, cx, Home::Friends, &mut plate);
         friends_row(ui, cx, Home::Quests, &mut plate);
         if req == 1 {
@@ -51,10 +51,10 @@ pub(super) fn dm_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>, area: egui::ScrollAr
     }
     rows.push(Row::Head(Head::Dms));
     rows.extend(ids[pins..].iter().map(|id| Row::Dm(*id)));
-    Some(area.show_rows(ui, DM_ROW_H, rows.len(), |ui, range| {
+    Some(area.show_rows(ui, crate::theme::row_h(DM_ROW_H), rows.len(), |ui, range| {
         // The closure's ui starts at the first visible row: the content's top is above it.
-        let origin = ui.max_rect().top() - range.start as f32 * (DM_ROW_H + ui.spacing().item_spacing.y);
-        let mut plate = Plate::new(ui, plate_id, DM_ROW_H, origin);
+        let origin = ui.max_rect().top() - range.start as f32 * (crate::theme::row_h(DM_ROW_H) + ui.spacing().item_spacing.y);
+        let mut plate = Plate::new(ui, plate_id, crate::theme::row_h(DM_ROW_H), origin);
         for row in &rows[range] {
             match *row {
                 Row::Home(h) => friends_row(ui, cx, h, &mut plate),
@@ -112,7 +112,7 @@ enum Home {
 /// badge. "Quests" (quests.rs, rewards to claim as the badge) and "Message requests"
 /// (requests.rs, pending requests as the badge) sit under it.
 fn friends_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, home: Home, plate: &mut Plate) {
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), DM_ROW_H), Sense::hover());
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::theme::row_h(DM_ROW_H)), Sense::hover());
     let bg_slot = ui.painter().add(Shape::Noop);
     let id = match home {
         Home::Friends => "friends_row",
@@ -179,7 +179,7 @@ pub(super) fn dm_listed(state: &AppState, hidden: &HashMap<Id, Option<Id>>, id: 
 /// "Direct messages" with a "+" (Create DM: the group picker in friends.rs); PinDMs' "Pinned"
 /// above the pinned DMs in the same style, without the "+".
 fn dm_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, head: Head) {
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), DM_ROW_H), Sense::hover());
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::theme::row_h(DM_ROW_H)), Sense::hover());
     let color = cx.theme.colors.text_muted.to_color32();
     let title = match head {
         Head::Favorites => "Favorites",
@@ -249,7 +249,7 @@ pub(in crate::ui) fn name_and_status(ui: &egui::Ui, cx: &mut UiCx<'_>, name: Arc
 }
 
 fn dm_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, list: &mut Plate) {
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), DM_ROW_H), Sense::hover());
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::theme::row_h(DM_ROW_H)), Sense::hover());
     let Some(ch) = cx.state.channels.get(&id) else { return };
     let group = ch.kind == ct::GROUP_DM;
     let name = cx.state.channel_name(id);

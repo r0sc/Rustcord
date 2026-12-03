@@ -932,7 +932,7 @@ fn moves_focus(e: &egui::Event) -> bool {
 fn layout_key(ui: &egui::Ui, cx: &UiCx<'_>, width: f32) -> u64 {
     let ctx = ui.ctx();
     let mut h = DefaultHasher::new();
-    (width.to_bits(), ctx.pixels_per_point().to_bits(), cx.settings.message_group_spacing.to_bits()).hash(&mut h);
+    (width.to_bits(), ctx.pixels_per_point().to_bits(), crate::theme::group_gap(cx.settings.message_group_spacing).to_bits()).hash(&mut h);
     ui.style().text_styles.hash(&mut h);
     let s = &cx.state.account.settings;
     ([9, 10, 12, 13].map(|n| s.chat_shows(n)), cx.state.spoilers_open()).hash(&mut h);
@@ -1963,7 +1963,7 @@ fn message_block(
     let mut spaced = false;
     if let rows::Fold::First { count, kind } | rows::Fold::Open { count, kind } = fold {
         if group_start && !date_sep && !new_sep {
-            ui.add_space(if lc.compact { 4.0 } else { cx.settings.message_group_spacing });
+            ui.add_space(if lc.compact { 4.0 } else { crate::theme::group_gap(cx.settings.message_group_spacing) });
             spaced = true;
         }
         let ids: Vec<Id> = shown(cx.state, lc.ch).iter().skip_while(|m| m.id != msg.id).take(count).map(|m| m.id).collect();
@@ -1991,7 +1991,7 @@ fn message_block(
     let system = system_line(cx.state, lc, msg);
     // A separator (or the Hide row above) already spaces the group it opens.
     if group_start && !date_sep && !new_sep && !spaced {
-        ui.add_space(if lc.compact { 4.0 } else { cx.settings.message_group_spacing });
+        ui.add_space(if lc.compact { 4.0 } else { crate::theme::group_gap(cx.settings.message_group_spacing) });
     }
     if collapsed {
         hidden_row(ui, &pal, lc, memo, msg);
@@ -2846,7 +2846,7 @@ fn pending_rows(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, last_author: Opt
         let upload = cx.state.chat.uploads.get(&p.nonce).cloned();
         let header_user = me.as_ref().filter(|_| i == 0 && header);
         if header_user.is_some() {
-            ui.add_space(if lc.compact { 4.0 } else { cx.settings.message_group_spacing });
+            ui.add_space(if lc.compact { 4.0 } else { crate::theme::group_gap(cx.settings.message_group_spacing) });
         }
         Frame::new().inner_margin(Margin { left: 16, right: 16, top: 2, bottom: 2 }).show(ui, |ui| {
             ui.set_width(ui.available_width());

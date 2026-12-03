@@ -182,7 +182,7 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     let mut collapsed = false;
     // Categories fold open and shut (paint only, `motion::Fold`): k is the current one's.
     let (mut fold, mut k, mut moving) = (super::super::motion::Fold::default(), 1.0, false);
-    let mut plate = Plate::new(ui, egui::Id::unique(("rc_plate", guild_id.0)), ROW_H, ui.max_rect().top());
+    let mut plate = Plate::new(ui, egui::Id::unique(("rc_plate", guild_id.0)), crate::theme::row_h(ROW_H), ui.max_rect().top());
     // Rows that may want a "New unreads" pill: (channel, top y, level).
     let mut seen: Vec<(Id, f32, pills::Level)> = Vec::new();
     // Every drawn category header and channel row, for the drop spot of a dragged channel.
@@ -522,7 +522,7 @@ pub(super) fn row_text_color(c: &ThemeColors, dim: bool, bright: bool) -> Color3
 /// text chat); the connected one has a green bar on its left.
 fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, plate: &mut Plate, can_drag: bool) {
     // ShowHiddenChannels: a locked, unselectable row.
-    if crate::plugins::sidebar::hidden_row(ui, cx, id, ROW_H) {
+    if crate::plugins::sidebar::hidden_row(ui, cx, id, crate::theme::row_h(ROW_H)) {
         return;
     }
     let Some(ch) = cx.state.channels.get(&id) else { return };
@@ -536,7 +536,7 @@ fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, plate: &mut Plate, 
     // A voice channel I can't join: a lock, and the reason on hover.
     let block = if voice && !connected { cx.state.join_block(id) } else { None };
 
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::theme::row_h(ROW_H)), Sense::hover());
     if ui.data(|d| d.get_temp::<Id>(reveal_id())) == Some(id) {
         let pad = ui.data_mut(|d| d.remove_temp::<f32>(reveal_pad_id())).unwrap_or(0.0);
         ui.scroll_to_rect(row.expand2(vec2(0.0, pad)), None);
@@ -564,7 +564,7 @@ fn channel_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, plate: &mut Plate, 
         let c = &cx.theme.colors;
         let size = cx.theme.font.size;
         if connected {
-            let bar = Rect::from_min_size(pos2(row.left() + ROW_INSET, row.top() + 6.0), vec2(2.0, ROW_H - 12.0));
+            let bar = Rect::from_min_size(pos2(row.left() + ROW_INSET, row.top() + 6.0), vec2(2.0, crate::theme::row_h(ROW_H) - 12.0));
             ui.painter().rect_filled(bar, 1, presence_color(Presence::Online, c));
         }
         let color = row_text_color(c, !supported || muted, selected || unread || hovered);
@@ -750,7 +750,7 @@ fn voice_users(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, channel_id: I
         voice_user_row(ui, cx, (guild_id, channel_id), p, plate);
     }
     if listening > 0 {
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), VOICE_ROW_H), Sense::hover());
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::theme::row_h(VOICE_ROW_H)), Sense::hover());
         let text = format!("{listening} listening");
         let g = ui.painter().layout_no_wrap(text.clone(), FontId::proportional(cx.theme.font.size - 1.0), cx.theme.colors.text_muted.to_color32());
         ui.painter().galley(pos2(row.left() + 36.0, row.center().y - g.size().y / 2.0), g, cx.theme.colors.text_muted.to_color32());
@@ -759,7 +759,7 @@ fn voice_users(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, channel_id: I
 }
 
 fn voice_user_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, (guild_id, channel_id): (Id, Id), u: &VoiceUser, plate: &Plate) {
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), VOICE_ROW_H), Sense::hover());
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::theme::row_h(VOICE_ROW_H)), Sense::hover());
     let bg_slot = ui.painter().add(Shape::Noop);
     let avatar = Rect::from_min_size(pos2(row.left() + 36.0, row.center().y - 12.0), Vec2::splat(24.0));
     match &u.url {

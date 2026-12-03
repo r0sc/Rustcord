@@ -21,7 +21,7 @@ pub(super) fn rows(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx) {
             // The only thing that moves: the window closing. Nothing redraws once it is over.
             ui.ctx().request_repaint_after(RESPOND_AFTER.saturating_sub(r.since.elapsed()));
         }
-        ui.add_space(if lc.compact { 4.0 } else { cx.settings.message_group_spacing });
+        ui.add_space(if lc.compact { 4.0 } else { crate::theme::group_gap(cx.settings.message_group_spacing) });
         Frame::new().inner_margin(Margin { left: 16, right: 16, top: 2, bottom: 2 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_top(|ui| {

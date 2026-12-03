@@ -54,7 +54,7 @@ pub(super) fn entry(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     if cx.state.events.is_fetched(guild_id) && count == 0 && can_create_events(cx.state, guild_id).is_err() {
         return;
     }
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::theme::row_h(ROW_H)), Sense::hover());
     let resp = ui.interact(row, ui.make_persistent_id(("events_entry", guild_id)), Sense::click());
     ui.add_space(6.0);
     if in_view(ui, row) {

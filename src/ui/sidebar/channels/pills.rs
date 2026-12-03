@@ -40,7 +40,7 @@ type Row = (Id, f32, Level);
 /// a mention beats an unread one that is nearer. `rows` = (channel, top y, level), `ROW_H` tall.
 pub(super) fn out_of_view(rows: &[Row], view: egui::Rangef) -> (Option<Edge>, Option<Edge>) {
     let pick = |above: bool| {
-        let mut side: Vec<&Row> = rows.iter().filter(|r| r.2 > Level::Read && if above { r.1 + ROW_H <= view.min } else { r.1 >= view.max }).collect();
+        let mut side: Vec<&Row> = rows.iter().filter(|r| r.2 > Level::Read && if above { r.1 + crate::theme::row_h(ROW_H) <= view.min } else { r.1 >= view.max }).collect();
         // Nearest first: the lowest of those above, the highest of those below.
         side.sort_by(|a, b| if above { b.1.total_cmp(&a.1) } else { a.1.total_cmp(&b.1) });
         let best = side.iter().find(|r| r.2 == Level::Mention).or(side.first())?;

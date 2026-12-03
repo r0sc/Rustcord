@@ -7,7 +7,7 @@ use crate::ui::onboarding;
 
 /// One row: icon, label, a click opens the dialog. Hidden rows are not drawn at all.
 fn row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: &str, icon: Icon, label: &str) -> egui::Response {
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::theme::row_h(ROW_H)), Sense::hover());
     let resp = ui.interact(row, ui.make_persistent_id(("entry_row", id)), Sense::click());
     ui.add_space(6.0);
     if in_view(ui, row) {
