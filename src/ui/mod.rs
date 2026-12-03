@@ -1289,9 +1289,8 @@ impl eframe::App for RustcordApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.maybe_save_cache(true);
-        if self.view.screen == Screen::Main {
-            self.drafts_saver.flush(&self.view.drafts);
-        }
+        // Also behind the Add account card (an account is open there): its last typing is still its drafts.
+        if self.view.screen == Screen::Main || self.state.me.is_some() { self.drafts_saver.flush(&self.view.drafts); }
         crate::notify::shutdown();
         if let Some(rt) = self.rt.take() {
             rt.shutdown_background();
