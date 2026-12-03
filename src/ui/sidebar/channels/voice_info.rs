@@ -17,6 +17,12 @@ pub(super) fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
+/// The wait to the next wall-clock second: every channel's timer asks for the same moment, so the
+/// repaints merge into one a second however many are listed.
+fn to_next_second(now_ms: i64) -> Duration {
+    Duration::from_millis((1000 - now_ms.rem_euclid(1000)) as u64)
+}
+
 /// The text of the timer row.
 fn active_text(secs: u64) -> String {
     format!("Active {}", crate::model::clock(secs * 1000))
@@ -61,7 +67,7 @@ pub(super) fn rows(ui: &mut egui::Ui, cx: &mut UiCx<'_>, channel_id: Id) {
             ui.painter().galley(pos2(row.left() + 36.0, row.center().y - g.size().y / 2.0), g, muted);
             ui.interact(row, ui.make_persistent_id(("voice_active", channel_id)), Sense::hover())
                 .widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("Channel {}", text.to_lowercase())));
-            ui.ctx().request_repaint_after(Duration::from_secs(1));
+            ui.ctx().request_repaint_after(to_next_second(now_ms()));
         }
     }
     // Running Activities, read-only: the app and how many are in it, the people on hover.
@@ -157,6 +163,8 @@ fn demo(state: &mut AppState) {
 mod tests {
     #[test]
     fn the_timer_row_reads_active_and_the_clock() {
+        assert_eq!(super::to_next_second(5_250), std::time::Duration::from_millis(750));
+        assert_eq!(super::to_next_second(5_000), std::time::Duration::from_millis(1000));
         assert_eq!(super::active_text(65), "Active 1:05");
         assert_eq!(super::active_text(3725), "Active 1:02:05");
     }
