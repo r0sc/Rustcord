@@ -987,7 +987,7 @@ mod tests {
         let slots = VideoFrames::default();
         let key = VideoKey::User(Id(3));
         let writer = slots.writer(key.clone()).unwrap();
-        let mut dec = Decoder::new().unwrap();
+        let mut dec = Decoder::software().unwrap();
         let mut decoded = 0;
         while let Some(frame) = d.next_frame() {
             assert_eq!(dec.decode(&frame, &writer).unwrap(), Some((w, h)));

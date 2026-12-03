@@ -350,6 +350,13 @@ impl Decoder {
         Ok(Decoder { imp: DecoderImp::Soft(SoftDecoder::new()?) })
     }
 
+    /// The openh264 decoder only: a hardware one hands a picture out with the next access unit, which
+    /// tests that look at one picture per call must not depend on (`mf.rs` tests cover that path).
+    #[cfg(test)]
+    pub fn software() -> Result<Decoder, String> {
+        Ok(Decoder { imp: DecoderImp::Soft(SoftDecoder::new()?) })
+    }
+
     /// Decode one access unit (Annex-B, 4-byte start codes, already E2EE-decrypted) and write
     /// the picture as RGBA, downscaled into `MAX_FRAME_SIZE`, to `out`. Ok(Some(size)) = a
     /// picture of that size was written; Ok(None) = none yet; Err = broken stream (the caller
@@ -865,7 +872,7 @@ mod tests {
         let frames = VideoFrames::default();
         let key = VideoKey::User(Id(1));
         let writer = frames.writer(key.clone()).unwrap();
-        let mut dec = Decoder::new().unwrap();
+        let mut dec = Decoder::software().unwrap();
         assert_eq!(dec.decode(&first.annexb, &writer).unwrap(), Some((w as u32, h as u32)));
 
         // P frames follow; a forced keyframe is an IDR again (with the next encoded frame if
@@ -899,7 +906,7 @@ mod tests {
 
         // A slice without its SPS/PPS (joined mid-stream) is an error: the caller asks for a keyframe.
         let idr_at = first.annexb.windows(5).position(|w| w == [0, 0, 0, 1, 0x65]).unwrap();
-        assert!(Decoder::new().unwrap().decode(&first.annexb[idr_at..], &writer).is_err());
+        assert!(Decoder::software().unwrap().decode(&first.annexb[idr_at..], &writer).is_err());
         assert!(make(321, 180, limits, false).is_err());
         assert!(make(4096, 2160, limits, false).is_err());
     }
@@ -916,7 +923,7 @@ mod tests {
 
         let frames = VideoFrames::default();
         let writer = frames.writer(VideoKey::Stream("call:1:2".into())).unwrap();
-        assert_eq!(Decoder::new().unwrap().decode(&idr.annexb, &writer).unwrap(), Some((1920, 1080)));
+        assert_eq!(Decoder::software().unwrap().decode(&idr.annexb, &writer).unwrap(), Some((1920, 1080)));
         let image = frames.latest(&VideoKey::Stream("call:1:2".into())).unwrap().1;
         assert_eq!(image.size, [1920, 1080]);
         let px = image.pixels[200 * 1920 + 240]; // first bar

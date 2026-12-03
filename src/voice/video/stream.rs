@@ -725,25 +725,27 @@ mod tests {
     fn remote_videos_shown_are_bounded_and_ended_ones_forgotten() {
         let (mut v, _ui) = video();
         let rx = v.link_for_call().rx;
-        let (me, user) = (Id(9), |id| VideoKey::User(Id(id)));
-        for id in 1..=crate::voice::video::max_remote_videos() as u64 + 1 {
+        let (me, user) = (Id(1000), |id| VideoKey::User(Id(id)));
+        let cap = crate::voice::video::max_remote_videos() as u64; // 4, or 12 where a hardware decoder is found
+        let refused = user(cap + 1);
+        for id in 1..=cap + 1 {
             v.set_visible(user(id), true, me);
         }
         v.set_visible(VideoKey::Stream(KEY.into()), true, me);
-        v.set_visible(user(9), true, me);
-        assert_eq!(v.shown.len(), crate::voice::video::max_remote_videos() + 1, "the most remote videos and my preview");
-        assert!(v.shown.contains(&user(9)) && !v.shown.contains(&user(5)) && !v.shown.contains(&VideoKey::Stream(KEY.into())));
-        assert!(!rx.is_wanted(&user(5)), "a refused video is not asked for");
+        v.set_visible(user(1000), true, me);
+        assert_eq!(v.shown.len(), cap as usize + 1, "the most remote videos and my preview");
+        assert!(v.shown.contains(&user(1000)) && !v.shown.contains(&refused) && !v.shown.contains(&VideoKey::Stream(KEY.into())));
+        assert!(!rx.is_wanted(&refused), "a refused video is not asked for");
 
         // User 1's camera ended: its place is free again.
         rx.on_remote(crate::voice::video::RemoteVideo { user_id: Id(1), ssrc: 100, rtx_ssrc: 0, active: true });
         rx.on_remote(crate::voice::video::RemoteVideo { user_id: Id(1), ssrc: 0, rtx_ssrc: 0, active: false });
-        v.set_visible(user(5), true, me);
-        assert!(v.shown.contains(&user(5)) && !v.shown.contains(&user(1)) && rx.is_wanted(&user(5)));
+        v.set_visible(refused.clone(), true, me);
+        assert!(v.shown.contains(&refused) && !v.shown.contains(&user(1)) && rx.is_wanted(&refused));
         // Hiding frees a place too.
         v.set_visible(user(2), false, me);
-        v.set_visible(user(6), true, me);
-        assert!(v.shown.contains(&user(6)) && rx.is_wanted(&user(6)));
+        v.set_visible(user(cap + 2), true, me);
+        assert!(v.shown.contains(&user(cap + 2)) && rx.is_wanted(&user(cap + 2)));
     }
 
     /// Sound is part of the share: switching source can turn it on or off without a second stream.
