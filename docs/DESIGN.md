@@ -1964,3 +1964,51 @@ has none.
 | Server | a band under the server name, the icon's aura fading out downward over 150 px, in the card's 12 px corner. |
 | Paint | one shared two-texel ramp texture per direction, tinted per shape: no texture per colour, no new traffic. |
 | Motion | rows wash in at once (members: unfurling, §7) and fade out over FAST. A colour decoded while its card is open appears on the next frame. |
+
+---
+
+## 18. The Rustcord design (Aurora Glass)
+
+A second design next to the one described in §1 to §17 (the "Discord design", which stays as is).
+`settings.design` is `"rustcord"` or `"discord"`; absent means not chosen yet and renders the Discord
+design. The first start asks once (`ui/design_pick.rs`), Appearance switches it at any time.
+The Rustcord design is dark only: glass panes with 10 px gaps over a still aurora backdrop, a floating
+server capsule with a lit lens, search as a pill in the title bar, one Ember colour for what is about you.
+Nothing in the Discord design changes: every gate is `design == Rustcord`.
+
+Tokens (`theme/glass.rs`, one place):
+
+| Token | Value |
+|---|---|
+| Ink / pane tint | `#07060D` / rgb (12, 10, 20), alpha at Glass 0.5: Chat .70, Side .58, Float .54 |
+| Text / muted | `#F3F0F8` / `#A39CB6` |
+| Bloom (accent) / Tide / Ember | `#A42BEA` / `#2CCBB6` / `#FF9A5C` |
+| Raised (menus, tooltips, popovers, modals stay opaque) | `#1E1A29` |
+| Gap and window margin | 10 px |
+| Radii | rows 8, composer and cards 12, server tiles 14, lens 18, panes 22, rail capsule 32, dock 28 |
+| Rim (1 px, 135 deg) | white 128, 31 @.24, 8 @.52, 6 @.78, Tide 41 at the end |
+| Shadows | panes `[0,20]` blur 48 black 150 + `[0,2]` blur 6 89; floats `[0,28]` blur 64 184 + `[0,2]` blur 6 102; none in High Contrast |
+| Widths | rail 84 (Icons) / 220 (Names), channel pane `channels_w`, member pane 264, thread pane 400 |
+
+Settings: `backdrop` (aurora, nightshade, lagoon, dusk), `glass` (0..1, default 0.5), `reduce_transparency`
+(solid panes on Ink), `server_list` (icons or names). Reduce transparency and High Contrast replace glass
+by solid panes; a contrast floor keeps text at WCAG 4.5 at every Glass value.
+
+Where the code lives:
+
+| What | File |
+|---|---|
+| Aurora stats, floor, the Rustcord theme, alpha tokens | `theme/glass.rs` |
+| Backdrop painting (built once per size at 1/8, blurred) | `theme/gradient.rs` `paint_background` |
+| Archivo UI font through variation coordinates (400/500/600/700, 650 at 112 % for place names) | `theme/fonts.rs` |
+| Glass panes, rims, shadows, top glow | `ui/glass.rs` |
+| Rail capsule, lens, Names mode | `ui/sidebar/capsule.rs`, `sidebar/rail.rs`, `sidebar/lift.rs` |
+| Title-bar search pill | `ui/sidebar/jump.rs` |
+| User chip, voice dock | `ui/sidebar/panel.rs`, `panel/stack.rs` |
+| Channel pane header and server band | `ui/sidebar/channels.rs`, `ui/server_menu/header.rs` |
+| Chat: times, weekday dividers, Ember mentions, More menu, composer | `ui/messages.rs`, `messages/header/overflow.rs`, `messages/rows.rs`, `ui/composer.rs` |
+| Member cards (activity grouped by what runs) | `ui/members/cards.rs` |
+| Settings layer as glass panes, Appearance rows, first-start chooser | `ui/layer.rs`, `ui/user_settings/design.rs`, `ui/design_pick.rs` |
+
+Motion follows §7 (`ui/motion.rs`); Reduced motion means no movement. The lens glides 220 ms; panes
+do not move.
