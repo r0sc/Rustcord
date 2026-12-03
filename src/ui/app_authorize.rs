@@ -357,6 +357,24 @@ mod tests {
     }
 
     #[test]
+    fn the_grant_for_a_known_server_is_capped_by_my_own_permissions() {
+        use crate::model::{Guild, Member, Perms, Role};
+        let mut state = AppState::default();
+        state.me = Some(crate::model::User { id: Id(5), ..Default::default() });
+        let role = |id: u64, bits: u64| Role { id: Id(id), permissions: Perms(bits), ..Default::default() };
+        state.guilds.push(Guild { id: Id(9), owner_id: Id(1), roles: vec![role(9, perm::SEND_MESSAGES), role(50, perm::MANAGE_GUILD)], ..Default::default() });
+        state.my_members.insert(Id(9), Member { roles: vec![Id(50)], ..Default::default() });
+        let link = link(&format!("https://discord.com/oauth2/authorize?client_id=1&scope=bot&permissions={}", perm::SEND_MESSAGES | perm::BAN_MEMBERS));
+        let asked = link.permissions;
+        let s = Screen { link, asked: true, slot: Arc::default(), preview: None, kind: GUILD_INSTALL, guild: Some(Id(9)), ticked: u64::MAX, grant: None, outcome: None };
+        assert_eq!(have(&state, &s), perm::SEND_MESSAGES | perm::MANAGE_GUILD, "@everyone and my role");
+        // What the Authorize click sends: ticked, asked and held; Ban Members is asked but I lack it there.
+        assert_eq!(s.ticked & asked & have(&state, &s), perm::SEND_MESSAGES);
+        state.guilds[0].owner_id = Id(5);
+        assert_eq!(s.ticked & asked & have(&state, &s), asked, "the owner holds every bit");
+    }
+
+    #[test]
     fn the_asked_permissions_are_named_in_order() {
         let names: Vec<String> = asked_permissions(perm::SEND_MESSAGES | perm::MANAGE_GUILD | perm::ADMINISTRATOR | 1 << 60).into_iter().map(|(_, n)| n).collect();
         assert_eq!(names, ["Administrator", "Manage Server", "Send Messages", "Permission 60"]);
