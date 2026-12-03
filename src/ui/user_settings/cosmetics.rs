@@ -613,6 +613,15 @@ fn name_style(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, f: &mut Form, nit
             };
             changed |= resp.changed();
         }
+        // Pricedown is a Discord campaign font: it shows while it is mine, but cannot be picked.
+        if s.font_id == 17 {
+            let tip = "A Discord campaign font: it stays while it is yours, it cannot be picked here";
+            let resp = match display::font_face(ui.ctx(), 17) {
+                Some(face) => ui.selectable_label(true, on_ui_baseline(ui, "Pricedown", FontId::new(button.size, face), &button)),
+                None => ui.selectable_label(true, "Pricedown"),
+            };
+            resp.on_hover_text(tip);
+        }
     });
     label(ui, pal, "Effect");
     ui.horizontal_wrapped(|ui| {

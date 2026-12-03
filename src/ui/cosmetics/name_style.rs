@@ -56,7 +56,14 @@ fn style_colors(style: Option<&NameStyle>, dark: bool) -> Vec<Color32> {
 /// toon / pop), a gradient across the letters (gradient, glow, prism), or the colours cycling
 /// per letter (gummy). Without a style (or colours) the name is `fallback` (role colour).
 pub fn name_galley(ui: &egui::Ui, name: &str, font: FontId, style: Option<&NameStyle>, fallback: Color32, max_w: f32) -> Arc<Galley> {
-    let font = FontId::new(font.size, name_family(ui.ctx(), style, font.family));
+    let family = name_family(ui.ctx(), style, font.family);
+    // Discord's letter spacing belongs to its own faces, not to the stand-ins.
+    let spacing = match (&family, style.and_then(|s| s.font_id)) {
+        (FontFamily::Name(_), Some(id)) => name_fonts::spacing_em(id) * font.size,
+        _ => 0.0,
+    };
+    let font = FontId::new(font.size, family);
+    let fmt = |color| TextFormat { extra_letter_spacing: spacing, ..TextFormat::simple(font.clone(), color) };
     let dark = ui.visuals().dark_mode;
     let colors = style_colors(style, dark);
     let mut job = LayoutJob { wrap: TextWrapping::truncate_at_width(max_w.max(0.0)), break_on_newline: false, ..Default::default() };
@@ -64,11 +71,11 @@ pub fn name_galley(ui: &egui::Ui, name: &str, font: FontId, style: Option<&NameS
     let effect = style.and_then(|s| s.effect_id).unwrap_or(1);
     let per_char = |job: &mut LayoutJob, color: &dyn Fn(usize) -> Color32| {
         for (i, (at, ch)) in name.char_indices().enumerate() {
-            crate::theme::append_boxed(job, &name[at..at + ch.len_utf8()], &TextFormat::simple(font.clone(), color(i)));
+            crate::theme::append_boxed(job, &name[at..at + ch.len_utf8()], &fmt(color(i)));
         }
     };
     match (effect, colors.len()) {
-        (_, 0) => crate::theme::append_boxed(&mut job, name, &TextFormat::simple(font, fallback)),
+        (_, 0) => crate::theme::append_boxed(&mut job, name, &fmt(fallback)),
         (2 | 6 | 7, 2..) => per_char(&mut job, &|i| sample(&colors, i as f32 / (n.max(2) - 1) as f32)),
         (8, 2..) => per_char(&mut job, &|i| colors[i % colors.len()]),
         // Neon and pop: a light core over the glow / darker shadow (light themes: neon's core
@@ -79,9 +86,9 @@ pub fn name_galley(ui: &egui::Ui, name: &str, font: FontId, style: Option<&NameS
                 (false, 3) => colors[0].lerp_to_gamma(Color32::BLACK, 0.35),
                 (false, _) => colors[0],
             };
-            crate::theme::append_boxed(&mut job, name, &TextFormat::simple(font, core));
+            crate::theme::append_boxed(&mut job, name, &fmt(core));
         }
-        _ => crate::theme::append_boxed(&mut job, name, &TextFormat::simple(font, colors[0])),
+        _ => crate::theme::append_boxed(&mut job, name, &fmt(colors[0])),
     }
     ui.painter().layout_job(job)
 }
@@ -136,6 +143,7 @@ mod tests {
         // Without the downloaded face the pixel font stands in as monospace, the others as the UI font.
         let ctx = egui::Context::default();
         let family = |id| name_family(&ctx, Some(&NameStyle { font_id: Some(id), ..Default::default() }), FontFamily::Proportional);
+        assert_eq!(family(17), FontFamily::Proportional, "no face: the caller's family");
         assert_eq!((family(8), family(14), family(3), family(11), family(999)), (FontFamily::Monospace, FontFamily::Monospace, FontFamily::Proportional, FontFamily::Proportional, FontFamily::Proportional));
     }
 }

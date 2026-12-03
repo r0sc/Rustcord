@@ -1,4 +1,4 @@
-//! The display-name fonts (docs/COSMETICS_NOTES.md §7): eleven faces besides the default one.
+//! The display-name fonts (docs/COSMETICS_NOTES.md §7): twelve faces besides the default one.
 //! Discord's web app serves them as WOFF2 files named by hash. Rustcord never bundles or commits
 //! one: the first styled name that needs a font starts one background fetch (not offline, not
 //! more than once a week; a failed lookup does not count as one), which finds the faces in the web app's
@@ -7,9 +7,10 @@
 //! start (the way gg sans is handled, `theme/fonts.rs`). Until a face is ready the name draws as
 //! before (8Bit and Mainframe in the monospace face, the others in the UI font).
 //!
-//! UNCONFIRMED: the family names in Discord's stylesheet. `FONTS` matches on the public name of
-//! each font ("Zilla Slab" for Tempo, ...), ignoring case, spaces and accents; a font whose
-//! stylesheet name differs is simply not found and stays on the stand-in.
+//! Discord's stylesheet names the faces with its UI names (Sakura, Jellybean, Modern, Medieval,
+//! 8Bit, Vampyre, Tempo, Monkey Bars, Mainframe, Headbang, Journal, Pricedown; css337, Dec 2026).
+//! They match exactly after normalizing; the public names (Zilla Slab, ...) are only a fallback.
+//! A lookup that finds none does not count as the weekly check.
 //!
 //! The faces reach egui through a `FontProvider`, so they survive `set_fonts` (theme changes) and
 //! need no change in the theme code: `FontFamily::Name("dn<id>")` is only handed out once the
@@ -23,28 +24,41 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-/// One display-name font: its id, the key its stylesheet family name
-/// contains (lowercase letters and digits only) and the weight it is shown in.
+/// One display-name font: its id, its Discord stylesheet family and the public font's name (both
+/// normalized, see `normalized`), the weight it is shown in and Discord's letter spacing in em.
 pub struct NameFont {
     pub id: u32,
-    key: &'static str,
+    family: &'static str,
+    public: &'static str,
     weight: u16,
+    pub spacing: f32,
 }
 
-/// The picker order of COSMETICS_NOTES §7 without the default face (11, the UI font).
-pub const FONTS: [NameFont; 11] = [
-    NameFont { id: 12, key: "zillaslab", weight: 600 },
-    NameFont { id: 3, key: "cherrybomb", weight: 400 },
-    NameFont { id: 4, key: "chicle", weight: 400 },
-    NameFont { id: 6, key: "museomoderno", weight: 500 },
-    NameFont { id: 7, key: "neocastel", weight: 400 },
-    NameFont { id: 8, key: "pixelify", weight: 500 },
-    NameFont { id: 10, key: "sinistre", weight: 548 },
-    NameFont { id: 13, key: "playpen", weight: 700 },
-    NameFont { id: 14, key: "orbitron", weight: 700 },
-    NameFont { id: 15, key: "newrocker", weight: 400 },
-    NameFont { id: 16, key: "kalam", weight: 700 },
+const fn nf(id: u32, family: &'static str, public: &'static str, weight: u16, spacing: f32) -> NameFont {
+    NameFont { id, family, public, weight, spacing }
+}
+
+/// The picker order of COSMETICS_NOTES §7 without the default face (11, the UI font), then 17
+/// (Pricedown, a campaign font the picker does not offer).
+pub const FONTS: [NameFont; 12] = [
+    nf(12, "tempo", "zillaslab", 600, 0.03),
+    nf(3, "sakura", "cherrybomb", 400, 0.04),
+    nf(4, "jellybean", "chicle", 400, 0.0),
+    nf(6, "modern", "museomoderno", 500, 0.01),
+    nf(7, "medieval", "neocastel", 400, 0.02),
+    nf(8, "8bit", "pixelify", 400, 0.02),
+    nf(10, "vampyre", "sinistre", 400, 0.01),
+    nf(13, "monkeybars", "playpen", 700, 0.0),
+    nf(14, "mainframe", "orbitron", 700, 0.03),
+    nf(15, "headbang", "newrocker", 400, 0.0),
+    nf(16, "journal", "kalam", 700, 0.0),
+    nf(17, "pricedown", "pricedown", 700, 0.0),
 ];
+
+/// Discord's letter spacing of a font in em (0 for the default face and unknown ids).
+pub fn spacing_em(id: u32) -> f32 {
+    FONTS.iter().find(|f| f.id == id).map_or(0.0, |f| f.spacing)
+}
 
 const ORIGIN: &str = "https://discord.com";
 /// A name-style font is 20-100 KB as WOFF2.
@@ -164,6 +178,12 @@ fn due(checked: Option<u64>, now: u64) -> bool {
     checked.is_none_or(|t| now.saturating_sub(t) >= RECHECK.as_secs())
 }
 
+/// When the stylesheets were last looked at, if that lookup found fonts: an empty one (or none)
+/// is not a check, so a manifest written by an older build with no fonts is due again.
+fn checked(m: &Manifest) -> Option<u64> {
+    (m.checked > 0 && !m.fonts.is_empty()).then_some(m.checked)
+}
+
 /// `manifest.json`: (font id, asset hash) of what was found, and when the stylesheets were looked at.
 #[derive(Default, Serialize, Deserialize)]
 struct Manifest {
@@ -181,7 +201,7 @@ fn read_manifest(dir: &Path) -> Option<Manifest> {
 fn load_cache(dir: &Path) -> (HashMap<u32, FontData>, Option<u64>) {
     let Some(m) = read_manifest(dir) else { return (HashMap::new(), None) };
     let faces = m.fonts.iter().filter_map(|(id, hash)| Some((*id, decode(&std::fs::read(dir.join(file(hash))).ok()?)?))).collect();
-    (faces, Some(m.checked))
+    (faces, checked(&m))
 }
 
 /// WOFF2 (or a plain sfnt) to a font epaint can parse, with a Latin `A`: nothing else may reach it.
@@ -230,7 +250,7 @@ async fn fetch(dir: &Path) -> Option<(HashMap<u32, FontData>, u64)> {
     }
     let now = now_secs();
     let lacking = FONTS.iter().any(|f| !faces.contains_key(&f.id));
-    if lacking && due(Some(manifest.checked).filter(|t| *t > 0), now) {
+    if lacking && due(checked(&manifest), now) {
         let found = rediscover(&http).await;
         for (id, hash) in found.iter().flatten() {
             if faces.contains_key(id) {
@@ -242,8 +262,8 @@ async fn fetch(dir: &Path) -> Option<(HashMap<u32, FontData>, u64)> {
                 manifest.fonts.push((*id, hash.clone()));
             }
         }
-        // A failed lookup (no network) is not a check: it is tried again at the next start.
-        if found.is_some() {
+        // A failed or empty lookup (no network, no face found) is not a check: it is tried again at the next start.
+        if found.as_ref().is_some_and(|f| !f.is_empty()) {
             manifest.checked = now;
         }
         if let Ok(json) = serde_json::to_vec(&manifest)
@@ -321,21 +341,22 @@ fn covers(range: Option<&str>, c: u32) -> bool {
     })
 }
 
-/// For each font, the hash of its best upright face in `css`: the family name contains the
-/// font's key, the file is `/assets/<hash>.woff2`, the face covers a Latin `A`, and the weight
-/// is the nearest to the one the font is shown in.
+/// For each font, the hash of its best upright face in `css`: the family is the font's Discord
+/// name (else the public name is contained in it), the file is `/assets/<hash>.woff2`, the face
+/// covers a Latin `A`, and the weight is the nearest to the one the font is shown in.
 fn faces_in_css(css: &str) -> Vec<(u32, String)> {
-    let mut best: HashMap<u32, (u16, String)> = HashMap::new();
+    let mut best: HashMap<u32, ((u8, u16), String)> = HashMap::new();
     for face in css_faces(css) {
         if face.style.is_some_and(|s| s.trim() != "normal") || !covers(face.range, 'A' as u32) {
             continue;
         }
         let family = normalized(face.family);
         let weight: u16 = face.weight.and_then(|w| w.split_whitespace().next()?.parse().ok()).unwrap_or(400);
-        for f in FONTS.iter().filter(|f| family.contains(f.key)) {
-            let gap = weight.abs_diff(f.weight);
-            if best.get(&f.id).is_none_or(|(g, _)| gap < *g) {
-                best.insert(f.id, (gap, face.hash.to_owned()));
+        for f in FONTS.iter() {
+            let rank = if family == f.family { 0 } else if family.contains(f.public) { 1 } else { continue };
+            let score = (rank, weight.abs_diff(f.weight));
+            if best.get(&f.id).is_none_or(|(s, _)| score < *s) {
+                best.insert(f.id, (score, face.hash.to_owned()));
             }
         }
     }
@@ -411,5 +432,51 @@ mod tests {
     #[test]
     fn every_font_has_a_safe_key() {
         assert!(FONTS.iter().all(|f| plain_hash(&format!("abcdefgh{}", f.id))));
+    }
+
+    #[test]
+    fn discord_family_names_find_all_twelve() {
+        let rule = |fam: &str, w: u16, h: &str| format!("@font-face{{font-family:{fam};font-style:normal;font-weight:{w};src:url(\"/assets/{h}.woff2\") format(\"woff2\")}}");
+        let real = [
+            ("Sakura", 400, "33d4f12a85e1f736"),
+            ("Jellybean", 400, "e6f5f44abb520735"),
+            ("Modern", 500, "c560709c3470bb66"),
+            ("Medieval", 400, "52b541f86401a5b6"),
+            ("\"8Bit\"", 400, "69c735ca5c604de7"),
+            ("Vampyre", 400, "8f20cb550d739cea"),
+            ("Tempo", 600, "27b34a77ba5d693e"),
+            ("Monkey Bars", 700, "45ef50dce38a931a"),
+            ("Mainframe", 700, "4841dace333e9054"),
+            ("Headbang", 400, "c00df4f25667809b"),
+            ("Journal", 700, "aa59ae54ce7e540a"),
+            ("Pricedown", 700, "a7bafac436428e6c"),
+        ];
+        let mut css = rule("Zilla Slab", 600, "bbbbbbbb22222222");
+        for (f, w, h) in real {
+            css.push_str(&rule(f, w, h));
+        }
+        let got = faces_in_css(&css);
+        let want: Vec<(u32, String)> = [(3, "33d4f12a85e1f736"), (4, "e6f5f44abb520735"), (6, "c560709c3470bb66"), (7, "52b541f86401a5b6"), (8, "69c735ca5c604de7"), (10, "8f20cb550d739cea"), (12, "27b34a77ba5d693e"), (13, "45ef50dce38a931a"), (14, "4841dace333e9054"), (15, "c00df4f25667809b"), (16, "aa59ae54ce7e540a"), (17, "a7bafac436428e6c")]
+            .map(|(i, h)| (i, h.to_owned()))
+            .to_vec();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn an_empty_lookup_is_not_a_check() {
+        assert_eq!(checked(&Manifest { checked: 1000, fonts: vec![] }), None);
+        assert!(due(checked(&Manifest { checked: 1000, fonts: vec![] }), 1001));
+        assert_eq!(checked(&Manifest { checked: 1000, fonts: vec![(3, "abcdefgh12".into())] }), Some(1000));
+        let dir = std::env::temp_dir().join(format!("rc-name-fonts-empty-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("manifest.json"), br#"{"checked":1000,"fonts":[]}"#).unwrap();
+        assert_eq!(load_cache(&dir).1, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn letter_spacing_is_discords() {
+        assert_eq!(spacing_em(3), 0.04);
+        assert_eq!(spacing_em(11), 0.0);
     }
 }
