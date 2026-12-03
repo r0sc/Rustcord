@@ -12,6 +12,7 @@ use crate::state::AppState;
 use egui::{Color32, CornerRadius, FontId, Rect, Role as A11yRole, Sense, Shape, Vec2, WidgetInfo, pos2, vec2};
 use std::borrow::Cow;
 
+mod cards;
 mod thread;
 
 /// The name style a member's gradient or holographic role gives their name (the same gradient the
@@ -74,6 +75,7 @@ fn guild_members(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         return;
     }
     crate::plugins::people::member_count(ui, cx, guild_id);
+    cards::show(ui, cx, guild_id);
     let flat = flat_fades(ui, cx);
     let moved = super::arrival(ui.ctx(), cx.state, cx.view).guild;
     let out = super::motion::arriving(ui, moved, |ui| {
@@ -497,7 +499,12 @@ pub(super) fn demo_presences(state: &mut AppState, items: &[MemberListItem]) {
         MemberListItem::Member { member, status } if *status != Presence::Offline => Some((member.user.as_ref()?.id, *status)),
         _ => None,
     });
-    let list = online.zip(extras.into_iter().chain(std::iter::repeat_with(UserPresence::default))).map(|((id, status), p)| (id, UserPresence { status, ..p })).collect();
+    let online: Vec<_> = online.collect();
+    // The first four are friends, so their activity cards show.
+    for (id, _) in online.iter().take(4) {
+        state.social.relationships.insert(*id, crate::model::Relationship { id: *id, kind: crate::model::relationship_type::FRIEND, ..Default::default() });
+    }
+    let list = online.into_iter().zip(extras.into_iter().chain(std::iter::repeat_with(UserPresence::default))).map(|((id, status), p)| (id, UserPresence { status, ..p })).collect();
     state.apply_gateway(GatewayEvent::PresenceUpdate(list), None);
 }
 
