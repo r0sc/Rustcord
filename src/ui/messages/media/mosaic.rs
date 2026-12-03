@@ -113,7 +113,7 @@ pub(in crate::ui::messages) fn draw(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &L
         // Pixels for the crop: the picture scaled so it fills the cell.
         let want = tile.natural.map_or(rect.size(), |n| n * (rect.width() / n.x).max(rect.height() / n.y)) * ppp;
         let radius = ui.visuals().widgets.noninteractive.corner_radius;
-        let animate = tile.gif && (lc.animate_always || resp.hovered());
+        let animate = tile.gif && lc.anim.plays(resp.hovered());
         match (tile.url)(want.x.ceil() as u32, want.y.ceil() as u32).and_then(|url| cx.images.get(ui.ctx(), &url, want.max_elem().ceil() as u32, animate)) {
             Some(tex) => egui::Image::new(tex).uv(crop(tile.natural, rect.size())).corner_radius(radius).paint_at(ui, rect),
             None => {

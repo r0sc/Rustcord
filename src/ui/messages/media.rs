@@ -282,7 +282,7 @@ fn attachments(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
         let px = shown * ui.ctx().pixels_per_point();
         let url = cdn::attachment_preview_url(a, px.x.round() as u32, px.y.round() as u32);
         // GIFs move like gifv: always with "Play animated GIFs" on, else while hovered.
-        let animate = is_gif(a) && (lc.animate_always || ui.rect_contains_pointer(Rect::from_min_size(ui.cursor().min, shown)));
+        let animate = is_gif(a) && lc.anim.plays(ui.rect_contains_pointer(Rect::from_min_size(ui.cursor().min, shown)));
         let r = images::fit_image(ui, cx.images, &url, max, natural, animate)
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(&a.filename);

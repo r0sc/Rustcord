@@ -19,7 +19,6 @@ use super::messages::Pal;
 use super::{UiCx, bold, one_line, rgb};
 use crate::api::cdn;
 use crate::backend::{Command, SocialCommand};
-use crate::config::AnimateMode;
 use crate::model::*;
 use egui::epaint::{RectShape, TextShape};
 use egui::load::SizedTexture;
@@ -30,7 +29,7 @@ use std::time::Duration;
 
 /// Whether others' animated cosmetics play now (`hovered`: the thing they sit on).
 pub fn animates(cx: &UiCx<'_>, hovered: bool) -> bool {
-    cx.settings.animate_others == AnimateMode::Always || hovered
+    cx.settings.animate_others.plays(hovered)
 }
 
 /// A texture filling `rect` (rounded `radius`, tinted) as a shape, for clipped painters / slots.
@@ -450,7 +449,7 @@ pub fn paint_name(painter: &egui::Painter, pos: Pos2, galley: Arc<Galley>, style
 /// Profile theme `(primary, accent)`: my local pick for me, else the loaded profile's.
 pub fn theme_colors(user_id: Id, profile: Option<&UserProfile>) -> Option<(u32, u32)> {
     let local = crate::overrides::my_cosmetics(user_id).and_then(|c| c.theme_colors);
-    local.map(|[a, b]| (a, b)).or_else(|| profile.and_then(|p| p.theme_colors()))
+    local.map(|[a, b]| (a, b)).or_else(|| profile.filter(|_| crate::config::others_themes() || crate::overrides::is_me(user_id)).and_then(|p| p.theme_colors()))
 }
 
 fn veil(dark: bool) -> Color32 {
@@ -584,7 +583,7 @@ pub fn profile_look(ctx: &egui::Context, cx: &mut UiCx<'_>, user_id: Id, guild_i
     let profile = super::profile_modal::loaded(cx, user_id, guild_id).filter(|_| with_profile);
     let theme = theme_colors(user_id, profile);
     let (effect, frame) = (item_sku(user_id, profile, 1), item_sku(user_id, profile, 3));
-    let aura = theme.is_none().then(|| cx.state.users.get(&user_id).cloned()).flatten().and_then(|u| super::aura::of(ctx, cx, &u, guild_id));
+    let aura = (theme.is_none() && (crate::config::others_themes() || crate::overrides::is_me(user_id))).then(|| cx.state.users.get(&user_id).cloned()).flatten().and_then(|u| super::aura::of(ctx, cx, &u, guild_id));
     let aura = aura.map(|c| super::aura::theme_pair(c, cx.settings.people_colors, cx.theme.tokens().mode));
     ProfileLook { theme: theme.or(aura), aura: aura.is_some(), effect: effect.and_then(|s| product_item(cx, s, 1)), frame: frame.and_then(|s| product_item(cx, s, 3)) }
 }

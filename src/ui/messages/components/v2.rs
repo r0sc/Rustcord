@@ -160,7 +160,7 @@ fn picture(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, m: &Em
         Some(cell) => {
             let (rect, resp) = ui.allocate_exact_size(cell, Sense::click());
             let radius = ui.visuals().widgets.noninteractive.corner_radius;
-            match cx.images.get(ui.ctx(), &url, (px.max_elem().ceil() as u32).max(1), is_gif(m) && (lc.animate_always || resp.hovered())) {
+            match cx.images.get(ui.ctx(), &url, (px.max_elem().ceil() as u32).max(1), is_gif(m) && lc.anim.plays(resp.hovered())) {
                 Some(tex) => Image::new(tex).uv(mosaic::crop(natural, cell)).corner_radius(radius).paint_at(ui, rect),
                 None => {
                     ui.painter().rect_filled(rect, radius, ui.visuals().widgets.inactive.bg_fill);
@@ -169,7 +169,7 @@ fn picture(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, m: &Em
             resp
         }
         // GIFs move as uploads do: always with "Play animated GIFs" on, else while hovered.
-        None => images::fit_image(ui, cx.images, &url, max, natural, is_gif(m) && (lc.animate_always || ui.rect_contains_pointer(Rect::from_min_size(ui.cursor().min, size)))),
+        None => images::fit_image(ui, cx.images, &url, max, natural, is_gif(m) && lc.anim.plays(ui.rect_contains_pointer(Rect::from_min_size(ui.cursor().min, size)))),
     };
     let mut resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     if let Some(a) = alt.filter(|a| !a.is_empty()) {

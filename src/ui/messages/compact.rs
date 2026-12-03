@@ -37,6 +37,7 @@ pub(super) fn compact_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: 
         let style = crate::overrides::effective_for(current_user(cx.state, &msg.author), member.as_ref()).name_style;
         let name_g = crate::ui::cosmetics::name_galley(ui, &format!("{name}:"), FontId::new(pal.size, crate::theme::semibold_family()), style.as_ref(), color, f32::INFINITY);
         let linked = msg.webhook_id.is_none();
+        rows::role_dot(ui, cx, lc.guild_id, member.as_ref(), row_h);
         let r = ui.add(Label::new(name_g).selectable(false).sense(Sense::click())).on_hover_cursor(if linked { CursorIcon::PointingHand } else { CursorIcon::Default });
         let r = match name_tip {
             Some(t) => r.on_hover_text(t),

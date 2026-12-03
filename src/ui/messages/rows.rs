@@ -340,9 +340,36 @@ pub(super) fn person_menu(ui: &egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, resp: &egu
     crate::ui::sidebar::user_context_menu(resp, cx, user, lc.guild_id, at);
 }
 
+/// The highest role with a colour among `mine` (equal positions: the lower id ranks higher), the one a name takes its colour from.
+fn top_color(roles: &[crate::model::Role], mine: &[Id]) -> Option<crate::model::Role> {
+    roles.iter().filter(|r| r.color != 0 && mine.contains(&r.id)).max_by_key(|r| (r.position, std::cmp::Reverse(r.id))).cloned()
+}
+
+/// Accessibility > Role colours > As a dot: a small dot in the top role's colour before an author's name (the name itself stays plain,
+/// `config::role_colors` is off then). Takes its 8 px and the row's item spacing; nothing for a person without a coloured role.
+pub(super) fn role_dot(ui: &mut egui::Ui, cx: &UiCx<'_>, guild_id: Option<Id>, member: Option<&Member>, row_h: f32) {
+    if !crate::config::role_dot() {
+        return;
+    }
+    let Some(role) = guild_id.and_then(|g| cx.state.guild(g)).zip(member).and_then(|(g, m)| top_color(&g.roles, &m.roles)) else { return };
+    let (r, resp) = ui.allocate_exact_size(vec2(8.0, row_h), Sense::hover());
+    ui.painter().circle_filled(r.center(), 4.0, super::rgb(role.color));
+    resp.on_hover_text(role.name);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Role;
+
+    #[test]
+    fn the_dot_takes_the_top_coloured_role() {
+        let role = |id, color, position| Role { id: Id(id), color, position, ..Default::default() };
+        let roles = [role(1, 0x112233, 1), role(2, 0, 5), role(3, 0x445566, 3), role(4, 0x778899, 3)];
+        assert_eq!(top_color(&roles, &[Id(1), Id(2), Id(3), Id(4)]).map(|r| r.id), Some(Id(3)), "uncoloured roles and a higher id lose");
+        assert_eq!(top_color(&roles, &[Id(2)]).map(|r| r.id), None);
+        assert_eq!(top_color(&roles, &[]).map(|r| r.id), None);
+    }
 
     #[test]
     fn command_wording() {

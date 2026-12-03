@@ -41,7 +41,21 @@ pub(super) fn accessibility(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     }
     changed |= released(&r);
     section(ui, cx.theme, "Role colours");
-    changed |= switch_row(ui, cx.theme, "Show role colours in names", None, &mut s.role_colors);
+    let mut mode = role_mode(s.role_colors, s.role_color_dot);
+    ui.horizontal(|ui| {
+        for (m, label) in ROLE_MODES {
+            changed |= ui.selectable_value(&mut mode, m, RichText::new(label).color(pal.text)).changed();
+        }
+    });
+    (s.role_colors, s.role_color_dot) = role_flags(mode);
+    hint(ui, cx.theme, "In names: a name takes its top role's colour. As a dot: a small dot before the name in chat, the name stays plain. Off: plain names.");
+
+    section(ui, cx.theme, "Other people's looks");
+    changed |= switch_row(ui, cx.theme, "Show other people's profile themes", Some("Off: their cards use your theme's colours instead of the Nitro colours they picked."), &mut s.show_others_themes);
+    changed |= switch_row(ui, cx.theme, "Show other people's display name styles", Some("Off: their names are plain. Yours stays as you set it."), &mut s.show_others_name_styles);
+
+    section(ui, cx.theme, "Links");
+    changed |= switch_row(ui, cx.theme, "Always underline links", Some("Links in messages are underlined, not only while the pointer is on them."), &mut s.underline_links);
 
     section(ui, cx.theme, "Chat font scaling");
     let mut size = s.chat_font_size.unwrap_or(theme_size).round();
@@ -91,17 +105,42 @@ pub(super) fn accessibility(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
             s.animate_others = AnimateMode::Hover;
         }
     }
-    let mut always = s.animate_others == AnimateMode::Always;
-    let enabled = !s.reduced_motion;
-    let theme = &*cx.theme;
-    if ui.add_enabled_ui(enabled, |ui| switch_row(ui, theme, "Play animated avatars, emoji and GIFs", Some("Off: they play while hovered."), &mut always)).inner {
-        s.animate_others = if always { AnimateMode::Always } else { AnimateMode::Hover };
-        changed = true;
-    }
+    section(ui, cx.theme, "Play animated avatars, emoji, GIFs and stickers");
+    ui.add_enabled_ui(!s.reduced_motion, |ui| {
+        ui.horizontal(|ui| {
+            for (m, label) in [(AnimateMode::Always, "Always"), (AnimateMode::Hover, "On hover"), (AnimateMode::Never, "Never")] {
+                changed |= ui.selectable_value(&mut s.animate_others, m, RichText::new(label).color(pal.text)).changed();
+            }
+        });
+    });
+    hint(ui, cx.theme, "On hover: they play while the pointer is on them. Never: only their first frame is drawn.");
     if changed {
         s.publish();
     }
     changed
+}
+
+/// Accessibility > Role colours: the two settings (`role_colors`, `role_color_dot`) as one choice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RoleMode {
+    Names,
+    Dot,
+    Off,
+}
+
+const ROLE_MODES: [(RoleMode, &str); 3] = [(RoleMode::Names, "In names"), (RoleMode::Dot, "As a dot"), (RoleMode::Off, "Off")];
+
+fn role_mode(colors: bool, dot: bool) -> RoleMode {
+    match (colors, dot) {
+        (false, _) => RoleMode::Off,
+        (true, true) => RoleMode::Dot,
+        (true, false) => RoleMode::Names,
+    }
+}
+
+/// `(role_colors, role_color_dot)` of a choice.
+fn role_flags(mode: RoleMode) -> (bool, bool) {
+    (mode != RoleMode::Off, mode == RoleMode::Dot)
 }
 
 /// Chat > "Show suggestions for user mentions", then the trusted domains (once there are any).

@@ -124,6 +124,19 @@ pub enum AnimateMode {
     Always,
     #[default]
     Hover,
+    /// Accessibility: the first frame only, also under the pointer.
+    Never,
+}
+
+impl AnimateMode {
+    /// Whether an animated avatar, emoji, GIF or sticker plays now (`hovered`: the pointer is on it).
+    pub fn plays(self, hovered: bool) -> bool {
+        match self {
+            Self::Always => true,
+            Self::Hover => hovered,
+            Self::Never => false,
+        }
+    }
 }
 
 /// Accessibility > Text-to-speech: whose `/tts` messages are read aloud (Discord: all channels,
@@ -229,6 +242,14 @@ pub struct Settings {
     pub saturation: f32,
     /// Accessibility > Show role colours in names.
     pub role_colors: bool,
+    /// Accessibility > Role colours: with them on, a small dot beside the name in chat instead of a coloured name.
+    pub role_color_dot: bool,
+    /// Accessibility > Show other people's profile themes (Nitro colours on their cards); off draws the app's own.
+    pub show_others_themes: bool,
+    /// Accessibility > Show other people's display name styles; off draws plain names.
+    pub show_others_name_styles: bool,
+    /// Accessibility > Always underline links in messages.
+    pub underline_links: bool,
     /// Accessibility > Reduced motion: no UI animations; animated avatars and emoji only on hover.
     pub reduced_motion: bool,
     pub streamer: StreamerMode,
@@ -491,6 +512,23 @@ pub fn role_colors() -> bool {
     ROLE_COLORS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Accessibility switches read deep in renderers (`Settings::publish`): role colours as a dot (then `role_colors()` is false: names stay plain), other people's profile themes and display name styles.
+static ROLE_DOT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static OTHERS_THEMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static OTHERS_STYLES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn role_dot() -> bool {
+    ROLE_DOT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn others_themes() -> bool {
+    OTHERS_THEMES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn others_name_styles() -> bool {
+    OTHERS_STYLES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Bound of `Settings::status_presets`.
 pub const MAX_STATUS_PRESETS: usize = 8;
 
@@ -569,6 +607,10 @@ impl Default for Settings {
             message_group_spacing: 16.0,
             saturation: 1.0,
             role_colors: true,
+            role_color_dot: false,
+            show_others_themes: true,
+            show_others_name_styles: true,
+            underline_links: false,
             reduced_motion: false,
             streamer: StreamerMode::default(),
             rustcord_presence: RustcordPresence::default(),
@@ -672,7 +714,10 @@ impl Settings {
     /// Hands the options read deep in renderers to their globals (role colours, saturation).
     /// Call after loading and after each change.
     pub fn publish(&self) {
-        ROLE_COLORS.store(self.role_colors, std::sync::atomic::Ordering::Relaxed);
+        ROLE_COLORS.store(self.role_colors && !self.role_color_dot, std::sync::atomic::Ordering::Relaxed);
+        ROLE_DOT.store(self.role_colors && self.role_color_dot, std::sync::atomic::Ordering::Relaxed);
+        OTHERS_THEMES.store(self.show_others_themes, std::sync::atomic::Ordering::Relaxed);
+        OTHERS_STYLES.store(self.show_others_name_styles, std::sync::atomic::Ordering::Relaxed);
         crate::theme::set_saturation(self.saturation);
         crate::theme::set_dark_sidebar_default(self.dark_sidebar);
         crate::theme::set_density(self.density);

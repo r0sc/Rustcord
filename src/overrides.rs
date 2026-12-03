@@ -227,6 +227,11 @@ fn active_cosmetics(nitro: bool, c: &LocalCosmetics) -> Option<LocalCosmetics> {
     (c != LocalCosmetics::default()).then_some(c)
 }
 
+/// `user_id` is the signed-in account.
+pub fn is_me(user_id: Id) -> bool {
+    GLOBAL.read().unwrap_or_else(|e| e.into_inner()).me == Some(user_id)
+}
+
 /// My local cosmetics when `user_id` is me and any is set. Renderers use each set field instead
 /// of the real one (precedence: local → guild member → user) and fall through on `None`.
 pub fn my_cosmetics(user_id: Id) -> Option<LocalCosmetics> {
@@ -275,7 +280,8 @@ fn effective_at(local: Option<LocalCosmetics>, user: &User, member: Option<&Memb
     let name_style = match local.name_style {
         // No colours = plain name (also hides a real style).
         Some(s) => (!s.colors.is_empty()).then_some(NameStyle { font_id: Some(s.font_id), effect_id: Some(s.effect_id), colors: s.colors }),
-        None => member.and_then(|m| m.display_name_styles.as_deref()).or(user.display_name_styles.as_deref()).cloned(),
+        // Accessibility > Show other people's display name styles: off draws their names plain (mine stays).
+        None => member.and_then(|m| m.display_name_styles.as_deref()).or(user.display_name_styles.as_deref()).filter(|_| crate::config::others_name_styles() || is_me(user.id)).cloned(),
     };
     Effective { decoration, nameplate, name_style }
 }

@@ -808,7 +808,7 @@ struct Lcx {
     /// The NEW divider goes above the first message after this one (`AppState::unread_marker`).
     unread_after: Option<Id>,
     compact: bool,
-    animate_always: bool,
+    anim: AnimateMode,
     /// Row hovered in the previous pass (drives hover time, toolbar, avatar animation).
     hovered: Option<Id>,
     /// Row shown as hovered by the `RUSTCORD_MSG_DEMO=hover` test hook.
@@ -822,7 +822,7 @@ struct Lcx {
 
 impl Lcx {
     fn animate(&self, user: Id, hovered: bool) -> bool {
-        crate::overrides::my_avatar_animates(user, hovered).unwrap_or(self.animate_always || hovered || self.me == Some(user))
+        crate::overrides::my_avatar_animates(user, hovered).unwrap_or(self.anim.plays(hovered || self.me == Some(user)))
     }
 
     /// A pending scroll-to-bottom: the shell's (open channel) or the thread panel's own.
@@ -1093,7 +1093,7 @@ fn chat(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, panel: bool) {
         detached,
         unread_after: cx.state.unread_marker.filter(|(c, _)| *c == ch).map(|(_, r)| r),
         compact: cx.theme.layout.compact || cx.state.account.settings.compact_messages(),
-        animate_always: cx.settings.animate_others == AnimateMode::Always,
+        anim: cx.settings.animate_others,
         hovered: memo.hovered,
         demo_hover: newest.filter(|_| !panel && (demo("hover") || demo("menu"))),
         menu_target: memo.menu.map(|m| m.id),
@@ -2180,7 +2180,7 @@ fn cozy_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg
             let linked = msg.webhook_id.is_none();
             let r = images::avatar(ui, cx.images, &url, AVATAR, animate, Some((msg.author.id, &name))).on_hover_cursor(if linked { CursorIcon::PointingHand } else { CursorIcon::Default });
             let deco = crate::overrides::effective_for(current_user(cx.state, &msg.author), member.as_ref()).decoration;
-            images::decoration_at(ui, cx.images, r.rect, deco.as_ref(), lc.animate_always || hovered, 1.0);
+            images::decoration_at(ui, cx.images, r.rect, deco.as_ref(), lc.anim.plays(hovered), 1.0);
             if r.clicked() && linked {
                 cx.view.open_profile(msg.author.id, lc.guild_id, r.rect.right_top() + vec2(8.0, 0.0));
             }
@@ -2217,8 +2217,7 @@ fn author_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, user: &User, memb
     let pal = lc.pal;
     let name = cx.state.member_display_name(lc.guild_id, user, member);
     let color = name_color(cx, lc.guild_id, user.id, member, bg).or_else(|| crate::plugins::people::irc_color(lc.guild_id, user.id, pal.dark).map(|c| cx.theme.readable_on_pane(c, bg))).unwrap_or(pal.text);
-    // Painted galleys instead of labels: labels of different sizes are centered, not
-    // baseline-aligned.
+    // Painted galleys instead of labels: labels of different sizes are centered, not baseline-aligned.
     let p = ui.painter().clone();
     // Cosmetics (ui/cosmetics.rs): display-name style, guild tag chip after the name.
     let current = current_user(cx.state, user);
@@ -2235,6 +2234,7 @@ fn author_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, user: &User, memb
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.set_row_height(h);
+        rows::role_dot(ui, cx, lc.guild_id, member, h);
         let (r, resp) = ui.allocate_exact_size(name_g.size(), Sense::click());
         let resp = resp.on_hover_cursor(if profile { CursorIcon::PointingHand } else { CursorIcon::Default });
         let resp = match name_tip {
@@ -2652,7 +2652,7 @@ fn reactions(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, ms
                 continue;
             }
             let name = r.emoji.name.clone().unwrap_or_default();
-            let animate = r.emoji.animated && (lc.animate_always || hovered);
+            let animate = r.emoji.animated && lc.anim.plays(hovered);
             let anim_url = animate.then(|| cdn::reaction_emoji_url(&r.emoji, 48)).flatten();
             let tex = r.emoji.id.and_then(|id| emoji_texture(ui, cx.images, id, anim_url));
             let label = if r.emoji.id.is_some() { format!(":{name}:") } else { name.clone() };

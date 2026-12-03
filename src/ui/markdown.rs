@@ -11,7 +11,6 @@ pub(in crate::ui) mod oneline;
 mod parse;
 
 use super::{ProfileTarget, UiCx};
-use crate::config::AnimateMode;
 use crate::model::{Id, Member, MemberListItem, User};
 use crate::state::AppState;
 use egui::text::{LayoutJob, TextFormat};
@@ -269,7 +268,7 @@ impl Md<'_, '_> {
             color,
             background: look.bg,
             italics: st.italic,
-            underline: line(st.underline),
+            underline: line(st.underline || (look.link.is_some() && self.cx.settings.underline_links)),
             strikethrough: line(st.strike),
             ..Default::default()
         }
@@ -406,7 +405,7 @@ impl Md<'_, '_> {
     fn emoji(&mut self, ui: &mut Ui, name: &str, id: Id, animated: bool, size: f32) {
         let (side, req) = if self.jumbo { (48.0, 96) } else { (22.0 * size / self.pal.size, 48) };
         let (rect, r) = ui.allocate_exact_size(egui::vec2(side, side), Sense::click());
-        let animate = animated && (self.cx.settings.animate_others == AnimateMode::Always || r.hovered());
+        let animate = animated && self.cx.settings.animate_others.plays(r.hovered());
         // Only fetch/decode the animated variant while it actually plays; the static frame covers the rest.
         let anim_tex = if animate { self.cx.images.get(ui.ctx(), &crate::api::cdn::emoji_url(id, true, req), req, true) } else { None };
         let tex = anim_tex.or_else(|| self.cx.images.get(ui.ctx(), &crate::api::cdn::emoji_url(id, false, req), req, false));
