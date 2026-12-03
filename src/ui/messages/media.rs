@@ -356,7 +356,8 @@ fn stickers(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message) {
         match cdn::sticker_url(s.id, s.format_type, 320) {
             Some(url) => {
                 let size = vec2(160.0, 160.0);
-                images::fit_image(ui, cx.images, &url, size, Some(size), true).on_hover_text(&s.name);
+                let animate = lc.anim.plays(ui.rect_contains_pointer(Rect::from_min_size(ui.cursor().min, size)));
+                images::fit_image(ui, cx.images, &url, size, Some(size), animate).on_hover_text(&s.name);
             }
             // Lottie stickers are vector animations; show the name.
             None => {
