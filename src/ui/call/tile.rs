@@ -264,7 +264,7 @@ fn name_pill(ui: &egui::Ui, p: &egui::Painter, t: &Tile, rect: Rect, red: Color3
 /// The person's hang status in a small pill above their name pill, when the tile is wide enough.
 fn hang_pill(ui: &egui::Ui, p: &egui::Painter, t: &Tile, name: Rect, tile: Rect) {
     let text = if t.mine { crate::activity::hang::current().map(|h| h.text) } else { crate::activity::hang::of_user(t.user) };
-    let Some(text) = text else { return };
+    let Some(text) = text.filter(|_| t.stream.is_none()) else { return }; // a stream tile has its own button
     let max = tile.width() - 16.0 - 16.0;
     if max < 60.0 || tile.height() < 90.0 {
         return;
