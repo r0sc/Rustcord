@@ -931,8 +931,7 @@ impl Gateway {
         if !link.ready {
             return None;
         }
-        // A slot taken here is wasted if the connection limit below defers the send; that only
-        // delays a later op 3.
+        // A slot taken here is wasted if the connection limit below defers the send; that only delays a later op 3.
         if let Err(at) = self.presence_limiter.acquire(Instant::now(), false) {
             link.flush_by(at);
             return None;
