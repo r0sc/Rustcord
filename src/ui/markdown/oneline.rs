@@ -81,9 +81,10 @@ fn inlines(ctx: &egui::Context, state: &AppState, g: Option<Id>, items: &[Inline
             Inline::Link { label, .. } => inlines(ctx, state, g, label, look, st, Some(()), out),
             Inline::Spoiler { .. } => out.append("▮▮▮", 0.0, token(look)),
             Inline::UserMention(id) => {
-                let name = state.users.get(id).map_or_else(|| "unknown-user".to_owned(), |u| state.member_display_name(g, u, None));
+                let name = state.users.get(id).map(|u| state.member_display_name(g, u, None)).or_else(|| super::game_name(state, *id)).unwrap_or_else(|| "unknown-user".to_owned());
                 out.append(&format!("@{name}"), 0.0, token(look));
             }
+            Inline::GameMention(id) => out.append(&format!("@{}", super::game_name(state, *id).unwrap_or_else(|| "unknown-game".to_owned())), 0.0, token(look)),
             Inline::RoleMention(id) => {
                 let name = g.and_then(|g| state.guild(g)).and_then(|g| g.roles.iter().find(|r| r.id == *id)).map_or("deleted-role", |r| r.name.trim_start_matches('@'));
                 out.append(&format!("@{name}"), 0.0, token(look));
@@ -150,5 +151,17 @@ mod tests {
         let stamp = line("at <t:1618953630:t>").text;
         assert!(stamp.starts_with("at ") && !stamp.contains("<t:") && stamp.len() == 8, "{stamp}");
         assert_eq!(line("ask <@5> in <#7>").text, "ask @unknown-user in #unknown");
+    }
+
+    #[test]
+    fn a_game_mention_reads_as_the_game_and_a_plain_id_only_when_no_user_has_it() {
+        let table = crate::activity::Table::from_json(br#"[{"id":"5","name":"Factorio","executables":[{"name":"factorio.exe","os":"win32"}]}]"#).unwrap();
+        let mut state = AppState::default();
+        let say = |state: &AppState, text: &str| job(&egui::Context::default(), state, None, text, LOOK).text;
+        assert_eq!(say(&state, "play <@$5> or <@$6>"), "play @unknown-game or @unknown-game");
+        state.activity.table = Some(std::sync::Arc::new(table));
+        assert_eq!(say(&state, "play <@$5> or <@$6> or <@5>"), "play @Factorio or @unknown-game or @Factorio");
+        state.users.insert(Id(5), crate::model::User { id: Id(5), username: "five".into(), ..Default::default() });
+        assert_eq!(say(&state, "<@5>"), "@five");
     }
 }

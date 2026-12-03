@@ -289,12 +289,18 @@ impl Md<'_, '_> {
             Inline::Spoiler { idx, content } => self.spoiler(ui, *idx, content, look),
             Inline::Link { label, url, masked } => self.inlines(ui, label, Look { link: Some((url, *masked)), ..look }),
             Inline::UserMention(id) => {
-                let name = self.user_name(*id).or_else(|| crate::plugins::people::valid_user_name(self.cx.state, *id)).map_or_else(|| "@unknown-user".to_owned(), |n| format!("@{n}"));
+                // An id that is no user but a game of the detectable list is a game mention written the plain way.
+                let name = self.user_name(*id).or_else(|| crate::plugins::people::valid_user_name(self.cx.state, *id)).or_else(|| game_name(self.cx.state, *id));
+                let name = name.map_or_else(|| "@unknown-user".to_owned(), |n| format!("@{n}"));
                 let r = pill(ui, &name, pal.ink, pal.chip, look.size).on_hover_cursor(CursorIcon::PointingHand);
                 if r.clicked() {
                     let anchor = r.rect.left_bottom();
                     self.cx.view.profile_card = Some(ProfileTarget { user_id: *id, guild_id: self.opts.guild_id, anchor, pivot: egui::Align2::LEFT_TOP });
                 }
+            }
+            Inline::GameMention(id) => {
+                let name = game_name(self.cx.state, *id).map_or_else(|| "@unknown-game".to_owned(), |n| format!("@{n}"));
+                pill(ui, &name, pal.ink, pal.chip, look.size).on_hover_text("Game");
             }
             Inline::RoleMention(id) => {
                 let (name, color) = self.role(*id);
@@ -579,6 +585,11 @@ fn flush(ui: &mut Ui, cx: &mut UiCx<'_>, job: &mut LayoutJob, look: Look<'_>) {
 fn inside_target(state: &AppState, url: &str) -> Option<(Id, Option<Id>)> {
     let l = crate::plugins::link_embeds::channel_link(url)?;
     (state.channels.get(&l.channel)?.is_text_chat() && state.can_view(l.channel)).then_some((l.channel, l.message))
+}
+
+/// The name of game `id` in the detectable-games list (once it is loaded).
+pub(super) fn game_name(state: &AppState, id: Id) -> Option<String> {
+    state.activity.table.as_ref()?.app(id).map(|a| a.name.to_string())
 }
 
 /// Mention chip (docs/DESIGN.md §9): `fill` behind the text, flowing inline with the paragraph;

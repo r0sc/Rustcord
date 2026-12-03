@@ -265,7 +265,9 @@ fn mentions_and_tokens() {
     assert_eq!(inl("@everyone @here"), vec![Inline::Everyone, t(" "), Inline::Here]);
     assert_eq!(inl("a<@1>b"), vec![t("a"), Inline::UserMention(Id(1)), t("b")]);
     assert_eq!(inl("**<@1>**"), vec![Inline::UserMention(Id(1))]);
-    literal("<@$1>");
+    assert_eq!(inl("see <@$1>!"), vec![t("see "), Inline::GameMention(Id(1)), t("!")]);
+    literal("<@$>");
+    literal("<@$1x>");
     literal("<@>");
     literal("<@99999999999999999999999>");
     assert_eq!(inl("\\<@1>"), vec![t("<@1>")]);

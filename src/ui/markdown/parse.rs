@@ -39,6 +39,8 @@ pub enum Inline {
     UserMention(Id),
     RoleMention(Id),
     ChannelMention(Id),
+    /// `<@$id>`: a game (live-only: the form is the one Discord's reference shows).
+    GameMention(Id),
     Everyone,
     Here,
     CustomEmoji { name: String, id: Id, animated: bool },
@@ -615,6 +617,9 @@ impl Parser {
         let (inline, len) = if let Some(t) = r.strip_prefix("<@&") {
             let (id, n) = snowflake_gt(t)?;
             (Inline::RoleMention(id), 3 + n)
+        } else if let Some(t) = r.strip_prefix("<@$") {
+            let (id, n) = snowflake_gt(t)?;
+            (Inline::GameMention(id), 3 + n)
         } else if let Some(t) = r.strip_prefix("<@") {
             let bang = usize::from(t.starts_with('!'));
             let (id, n) = snowflake_gt(&t[bang..])?;
