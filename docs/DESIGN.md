@@ -1562,7 +1562,8 @@ it. If it is built later, use Secondary buttons 40 tall with a 20 px icon, in a 
   × per row. Beside the card (24 gap, 300 wide, top-aligned) when the panel is wide enough, so all rows show at
   1000x700; under it on narrow windows. Rows and × are tab stops with the focus ring. "Add account" and "Sign in to
   <name>" start with a muted "Back" text button that returns to the open account. "Forgot your password?" turns to
-  "Sending..." while its request is out; the Sign in button keeps its name.- Footer (login.rs:298-302): two centred meta lines with no middle dots:
+  "Sending..." while its request is out; the Sign in button keeps its name (its fill stays neutral, no spinner). The open account has no x in the list.
+- Footer (login.rs:298-302): two centred meta lines with no middle dots:
   - "Rustcord 0.1.0 is an unofficial client and is not affiliated with Discord."
   - "Third-party clients can break Discord's Terms of Service."
 
