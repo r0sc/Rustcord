@@ -101,17 +101,19 @@ pub(super) fn accessibility(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
     section(ui, cx.theme, "Motion");
     if switch_row(ui, cx.theme, "Reduced motion", Some(if cfg!(windows) { "No UI animations; animated avatars, emoji and effects only while hovered. Also on while Windows' Animation effects are off." } else { "No UI animations; animated avatars, emoji and effects only while hovered." }), &mut s.reduced_motion) {
         changed = true;
-        if s.reduced_motion {
+        if s.reduced_motion && s.animate_others == AnimateMode::Always {
             s.animate_others = AnimateMode::Hover;
         }
     }
     section(ui, cx.theme, "Play animated avatars, emoji, GIFs and stickers");
-    ui.add_enabled_ui(!s.reduced_motion, |ui| {
-        ui.horizontal(|ui| {
-            for (m, label) in [(AnimateMode::Always, "Always"), (AnimateMode::Hover, "On hover"), (AnimateMode::Never, "Never")] {
-                changed |= ui.selectable_value(&mut s.animate_others, m, RichText::new(label).color(pal.text)).changed();
+    ui.horizontal(|ui| {
+        for (m, label) in [(AnimateMode::Always, "Always"), (AnimateMode::Hover, "On hover"), (AnimateMode::Never, "Never")] {
+            // Reduced motion caps it at On hover; Never stays pickable.
+            if m == AnimateMode::Always && s.reduced_motion {
+                continue;
             }
-        });
+            changed |= ui.selectable_value(&mut s.animate_others, m, RichText::new(label).color(pal.text)).changed();
+        }
     });
     hint(ui, cx.theme, "On hover: they play while the pointer is on them. Never: only their first frame is drawn.");
     if changed {
