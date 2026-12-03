@@ -337,6 +337,32 @@ fn opened(what: &'static str) -> impl FnOnce(Result<Channel, String>) -> Option<
     move |r| Some(BackendEvent::Social(SocialEvent::ChannelOpened(r.map_err(|e| format!("{what}: {e}")))))
 }
 
+/// Friend requests being accepted: a second `AcceptFriend` for the same person while the first is out is dropped, so
+/// one click is one PUT (a click that slides under the pointer cannot send two). An entry the answer never
+/// clears (the session ended) expires.
+struct InFlight(std::sync::Mutex<Vec<(Id, Instant)>>);
+
+const IN_FLIGHT_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
+impl InFlight {
+    /// False when one is out for `user` already.
+    fn begin(&self, user: Id, now: Instant) -> bool {
+        let mut out = lock(&self.0);
+        out.retain(|(_, t)| now.duration_since(*t) < IN_FLIGHT_FOR);
+        if out.iter().any(|(u, _)| *u == user) {
+            return false;
+        }
+        out.push((user, now));
+        true
+    }
+
+    fn end(&self, user: Id) {
+        lock(&self.0).retain(|(u, _)| *u != user);
+    }
+}
+
+static ACCEPTING: InFlight = InFlight(std::sync::Mutex::new(Vec::new()));
+
 /// `Command::Social`: every request goes through `rest` (answers + 401 handling); the calls
 /// live in `api/social.rs`.
 pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, sink: &EventSink) {
@@ -407,12 +433,21 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
                 Some(ev(SocialEvent::FriendResult { target: FriendTarget::Username(username), result }))
             });
         }
-        C::AcceptFriend { user_id, confirm_stranger, location } => rest(
-            session,
-            sink,
-            move |api| async move { api.accept_friend(user_id, confirm_stranger, location).await },
-            move |result| Some(ev(SocialEvent::FriendResult { target: FriendTarget::User(user_id), result })),
-        ),
+        C::AcceptFriend { user_id, confirm_stranger, location } => {
+            if session.is_some() && !ACCEPTING.begin(user_id, Instant::now()) {
+                return;
+            }
+            rest(
+                session,
+                sink,
+                move |api| async move {
+                    let result = api.accept_friend(user_id, confirm_stranger, location).await;
+                    ACCEPTING.end(user_id);
+                    result
+                },
+                move |result| Some(ev(SocialEvent::FriendResult { target: FriendTarget::User(user_id), result })),
+            );
+        }
         C::RemoveRelationship { user_id, location } => rest(
             session,
             sink,
@@ -608,5 +643,21 @@ pub(super) fn handle_social(cmd: SocialCommand, session: &mut Option<Session>, s
                 Err(e) => BackendEvent::ActionFailed(format!("Could not remove the connection: {e}")),
             }),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_accept_waits_for_the_first_answer() {
+        let (flight, t0) = (InFlight(Default::default()), Instant::now());
+        assert!(flight.begin(Id(1), t0));
+        assert!(!flight.begin(Id(1), t0), "one click, one request");
+        assert!(flight.begin(Id(2), t0), "another person");
+        flight.end(Id(1));
+        assert!(flight.begin(Id(1), t0), "after the answer");
+        assert!(flight.begin(Id(2), t0 + IN_FLIGHT_FOR), "an answer that never came expires");
     }
 }

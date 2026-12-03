@@ -3,13 +3,15 @@
 //! here only: nothing is sent to Discord for it (the write is unconfirmed).
 
 use crate::model::Notice;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// Items kept.
 const MAX_NOTICES: usize = 200;
 /// Opening the tab again within this long shows what is there; Refresh always asks.
 const REOPEN_AFTER: Duration = Duration::from_secs(30);
+/// An Accept answers within this long, or its button comes back (the click was one request; nothing resends it).
+const ACCEPT_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Default)]
 pub struct NoticeView {
@@ -23,6 +25,11 @@ pub struct NoticeView {
     shown: bool,
     /// Ids marked read on this device (Discord's own flag is `Notice::read`).
     read_here: HashSet<String>,
+    /// When each item that came over the gateway arrived: an answer to the list request that was out
+    /// before keeps only the ones that came after it went out.
+    arrived: HashMap<String, Instant>,
+    /// Accepts clicked and not answered yet (the button shows a pending state meanwhile).
+    accepting: Vec<(crate::model::Id, Instant)>,
 }
 
 impl NoticeView {
@@ -53,13 +60,15 @@ impl NoticeView {
         go
     }
 
-    /// The answer of the list request; a failure keeps what was shown.
+    /// The answer of the list request; a failure keeps what was shown. Discord's answer replaces the list (an
+    /// item it no longer has is gone); only a gateway arrival newer than the request stays.
     pub fn loaded(&mut self, result: Result<Vec<Notice>, String>) {
         self.loading = false;
         match result {
             Ok(mut items) => {
-                // One that came over the gateway while the request was out stays.
-                let newer: Vec<Notice> = self.items.iter().filter(|n| !items.iter().any(|i| i.id == n.id)).cloned().collect();
+                let since = self.asked;
+                let arrived = std::mem::take(&mut self.arrived);
+                let newer: Vec<Notice> = self.items.iter().filter(|n| since.is_some_and(|s| arrived.get(&n.id).is_some_and(|t| *t >= s)) && !items.iter().any(|i| i.id == n.id)).cloned().collect();
                 items.extend(newer);
                 items.sort_by_key(|n| std::cmp::Reverse(n.at_ms));
                 items.truncate(MAX_NOTICES);
@@ -71,6 +80,13 @@ impl NoticeView {
 
     /// A NOTIFICATION_CENTER_ITEM_CREATE.
     pub fn add(&mut self, notice: Notice) {
+        self.add_at(notice, Instant::now());
+    }
+
+    fn add_at(&mut self, notice: Notice, now: Instant) {
+        if self.arrived.len() < MAX_NOTICES * 4 {
+            self.arrived.insert(notice.id.clone(), now);
+        }
         if let Some(known) = self.items.iter_mut().find(|n| n.id == notice.id) {
             *known = notice;
             return;
@@ -78,6 +94,17 @@ impl NoticeView {
         let at = self.items.iter().position(|n| n.at_ms < notice.at_ms).unwrap_or(self.items.len());
         self.items.insert(at, notice);
         self.items.truncate(MAX_NOTICES);
+    }
+
+    /// An Accept of `user` was clicked.
+    pub fn accept_started(&mut self, user: crate::model::Id, now: Instant) {
+        self.accepting.retain(|(u, t)| *u != user && now.duration_since(*t) < ACCEPT_WAIT);
+        self.accepting.push((user, now));
+    }
+
+    /// The time left to wait for the answer to the Accept of `user` (None: none is out).
+    pub fn accepting(&self, user: crate::model::Id, now: Instant) -> Option<Duration> {
+        self.accepting.iter().find(|(u, _)| *u == user).and_then(|(_, t)| ACCEPT_WAIT.checked_sub(now.duration_since(*t))).filter(|d| !d.is_zero())
     }
 
     pub fn is_read(&self, n: &Notice) -> bool {
@@ -122,13 +149,41 @@ mod tests {
     }
 
     #[test]
-    fn a_list_replaces_the_items_keeps_a_gateway_one_and_a_failure_keeps_the_list() {
+    fn a_list_replaces_the_items_keeps_a_newer_gateway_one_and_a_failure_keeps_the_list() {
         let mut v = NoticeView::default();
-        v.add(n("late", 50));
+        let t0 = Instant::now();
+        v.add_at(n("early", 60), t0);
+        assert!(v.open(t0 + Duration::from_secs(1)));
+        v.add_at(n("late", 50), t0 + Duration::from_secs(2));
         v.loaded(Ok(vec![n("a", 10), n("b", 30)]));
-        assert_eq!(ids(&v), ["late", "b", "a"]);
+        assert_eq!(ids(&v), ["late", "b", "a"], "the one from before the request is Discord's to confirm");
         v.loaded(Err("no".into()));
         assert_eq!((ids(&v).len(), v.error.as_deref(), v.loading), (3, Some("no"), false));
+    }
+
+    #[test]
+    fn refresh_drops_an_item_discord_no_longer_lists() {
+        let mut v = NoticeView::default();
+        let t0 = Instant::now();
+        assert!(v.open(t0));
+        v.loaded(Ok(vec![n("x", 20), n("y", 10)]));
+        assert!(v.refresh(t0 + Duration::from_secs(5)));
+        v.loaded(Ok(vec![n("y", 10)]));
+        assert_eq!(ids(&v), ["y"]);
+        assert!(v.refresh(t0 + Duration::from_secs(6)));
+        v.loaded(Ok(vec![]));
+        assert!(v.items.is_empty());
+    }
+
+    #[test]
+    fn an_accept_waits_for_its_answer_then_the_button_returns() {
+        let mut v = NoticeView::default();
+        let (t0, user) = (Instant::now(), crate::model::Id(7));
+        assert!(v.accepting(user, t0).is_none());
+        v.accept_started(user, t0);
+        assert!(v.accepting(user, t0 + Duration::from_secs(9)).is_some());
+        assert!(v.accepting(crate::model::Id(8), t0).is_none());
+        assert!(v.accepting(user, t0 + Duration::from_secs(11)).is_none(), "no answer: the button comes back");
     }
 
     #[test]
