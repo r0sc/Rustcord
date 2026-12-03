@@ -114,7 +114,7 @@ fn button_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
         Image::from_texture(tex).paint_at(ui, at);
     }
     let resp = match (link, premium, waiting.is_some()) {
-        (true, _, _) if add_app => resp.on_hover_text(add_app_tip(msg.author.display_name())),
+        (true, _, _) if add_app => resp.on_hover_text(add_app_tip(c.url.as_deref(), msg)),
         (true, _, _) => resp.on_hover_text(c.url.clone().unwrap_or_default()),
         (_, true, _) => resp.on_hover_text("Opens this app's page on Discord"),
         (_, _, true) => resp.on_hover_text(format!("Waiting for {}", msg.author.display_name())),
@@ -146,8 +146,10 @@ fn button_of(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, c: &
 }
 
 /// The tooltip of an add-app link button: the app, not the address.
-fn add_app_tip(app: &str) -> String {
-    format!("Add {app} to a server or your apps")
+fn add_app_tip(url: Option<&str>, msg: &Message) -> String {
+    // The author's name only when the link is for that very app; a link to another app must not carry its name.
+    let own = url.and_then(crate::api::apps::parse_link).is_some_and(|l| l.client_id == app_of(msg));
+    if own { format!("Add {} to a server or your apps", msg.author.display_name()) } else { "Add this app to a server or your apps".into() }
 }
 
 /// The click goes out once. `values` are a menu's choices.
@@ -391,7 +393,11 @@ mod tests {
 
     #[test]
     fn an_add_app_link_names_the_app_and_other_links_keep_their_address() {
-        assert_eq!(add_app_tip("Tidy"), "Add Tidy to a server or your apps");
+        let mut m = Message::default();
+        m.author.id = Id(123);
+        m.author.username = "Tidy".into();
+        assert_eq!(add_app_tip(Some("https://discord.com/oauth2/authorize?client_id=123&scope=bot"), &m), "Add Tidy to a server or your apps");
+        assert_eq!(add_app_tip(Some("https://discord.com/oauth2/authorize?client_id=99&scope=bot"), &m), "Add this app to a server or your apps");
         let add = |u: &str| crate::api::apps::parse_link(u).is_some();
         assert!(add("https://discord.com/oauth2/authorize?client_id=123&scope=bot"));
         assert!(!add("https://example.com/oauth2/authorize?client_id=123&scope=bot"));
