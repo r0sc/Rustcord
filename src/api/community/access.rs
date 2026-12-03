@@ -261,7 +261,15 @@ pub fn half_save(mode_error: &str, restored: Option<Result<(), String>>) -> Stri
 mod tests {
     use super::*;
 
-#[test]    fn a_failed_mode_says_what_is_saved() {        assert!(half_save("no", Some(Ok(()))).starts_with("Nothing was saved"));        let both = half_save("no", Some(Err("offline".into())));        assert!(both.contains("were saved, but") && both.contains("(no)") && both.contains("(offline)"), "{both}");        let alone = half_save("no", None);        assert!(alone.contains("were saved") && alone.ends_with("no"), "{alone}");    }
+    #[test]
+    fn a_failed_mode_says_what_is_saved() {
+        assert!(half_save("no", Some(Ok(()))).starts_with("Nothing was saved"));
+        let both = half_save("no", Some(Err("offline".into())));
+        assert!(both.contains("were saved, but") && both.contains("(no)") && both.contains("(offline)"), "{both}");
+        let alone = half_save("no", None);
+        assert!(alone.contains("were saved") && alone.ends_with("no"), "{alone}");
+    }
+
     fn sample() -> Value {
         json!({
             "version": "2026-11-01T12:00:00+00:00", "description": "Tell us about you.",

@@ -133,15 +133,11 @@ pub fn valid_hex(s: &str) -> bool {
     s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// What the editor says when the server refuses the read.
-pub const NEEDS_MANAGE: &str = "You need Manage Server to edit the server profile.";
-
-/// The editor's read of a failed `GET /guilds/{g}/profile`: 404 = no profile yet, 403 = no right
-/// to it (a coded error: Discord's own words stay out, the page says what is needed).
+/// The editor's read of a failed `GET /guilds/{g}/profile`: 404 = no profile yet; a refusal (403)
+/// stays an error in Discord's own words, because the page only opens with Manage Server.
 fn editor_error((e, _code): (ApiError, Option<u64>)) -> Result<GuildProfile, ApiError> {
     match e {
         ApiError::NotFound => Ok(GuildProfile::default()),
-        ApiError::Forbidden(_) => Err(text(NEEDS_MANAGE)),
         other => Err(other),
     }
 }
@@ -169,8 +165,14 @@ impl ApiClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-#[test]    fn a_refused_read_names_the_permission_and_a_missing_profile_opens_empty() {        let refused = editor_error((ApiError::Forbidden("Missing Access".into()), Some(50001))).unwrap_err().to_string();        assert_eq!(refused, NEEDS_MANAGE, "Discord's own words stay out");        assert_eq!(editor_error((ApiError::NotFound, None)).unwrap(), GuildProfile::default());        assert!(matches!(editor_error((ApiError::Network("x".into()), None)), Err(ApiError::Network(_))));    }
-    use crate::model::GuildProfile;
+
+    #[test]
+    fn a_refused_read_keeps_discords_words_and_a_missing_profile_opens_empty() {
+        let refused = editor_error((ApiError::Forbidden("Missing Access".into()), Some(50001))).unwrap_err();
+        assert!(matches!(refused, ApiError::Forbidden(m) if m == "Missing Access"));
+        assert_eq!(editor_error((ApiError::NotFound, None)).unwrap(), GuildProfile::default());
+        assert!(matches!(editor_error((ApiError::Network("x".into()), None)), Err(ApiError::Network(_))));
+    }
 
     #[test]
     fn the_profile_reads_the_documented_shape() {
