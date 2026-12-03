@@ -5,6 +5,7 @@ mod boost;
 mod names;
 pub(super) mod events;
 mod pills;
+mod pinned;
 pub(super) mod reorder;
 mod rows;
 mod view_sync;
@@ -161,6 +162,8 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     if cx.view.hide_muted.contains(&guild_id) {
         drop_muted(cx.state, &mut items);
     }
+    pinned::demo(cx, &items);
+    let items = pinned::arrange(items, &cx.settings.pinned_channels);
     banner::show(ui, cx, guild_id);
     boost::bar(ui, cx, guild_id);
     events::entry(ui, cx, guild_id);
@@ -188,9 +191,16 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     let mut seen: Vec<(Id, f32, pills::Level)> = Vec::new();
     // Every drawn category header and channel row, for the drop spot of a dragged channel.
     let (mut slots, can_drag) = (Vec::<reorder::Slot>::new(), reorder::can_reorder(cx.state, guild_id));
+    // The pinned channels at the top are not part of any category: no fold, no drag, no drop spot.
+    let mut in_pins = false;
     for (i, item) in items.into_iter().enumerate() {
         match item {
+            SidebarItem::Category { id, .. } if id == pinned::HEADER => {
+                pinned::header(ui, cx);
+                in_pins = true;
+            }
             SidebarItem::Category { id, name } => {
+                in_pins = false;
                 if i > 0 {
                     ui.add_space(12.0); // + item spacing = 16 between sections
                 }
@@ -215,14 +225,16 @@ fn guild_channels(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                 // Collapsed categories still show the open channel, channels needing attention
                 // and occupied voice channels; the others fold away while k runs down.
                 let occupied = cx.state.voice_states.contains_key(&id);
-                let stays = stays_listed(cx.state, id);
+                let stays = in_pins || stays_listed(cx.state, id);
                 let shown = !collapsed || stays || k > 0.0;
                 if shown {
                     let folds = (!stays).then(|| (egui::Id::unique(("rc_fold", id)), k));
                     fold.row(ui, folds, |ui| {
                         let top = ui.cursor().top();
-                        channel_row(ui, cx, id, &mut plate, can_drag);
-                        slots.push(reorder::Slot { id, top, category: false });
+                        channel_row(ui, cx, id, &mut plate, can_drag && !in_pins);
+                        if !in_pins {
+                            slots.push(reorder::Slot { id, top, category: false });
+                        }
                         seen.push((id, top, pills::level(cx.state, id)));
                         if occupied {
                             voice_info::rows(ui, cx, id);
@@ -682,6 +694,9 @@ fn channel_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, guild_id: Option<I
             cx.view.call_ui.chat |= connected;
         }
         names::menu_entry(ui, cx, id, text);
+    }
+    if guild_id.is_some() {
+        pinned::menu_entry(ui, cx, id, text);
     }
     super::super::tabs::menu_items(ui, cx, id);
     server_menu::channel_menu_items(ui, cx, id);
