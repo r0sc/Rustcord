@@ -29,6 +29,8 @@ pub use linked::LinkedSlot;
 mod onboarding;
 pub use onboarding::{OnboardingEditSlot, OnboardingSlot};
 mod command_perms;
+mod enable;
+pub use enable::CommunitySlot;
 pub use command_perms::CommandPermsSlot;
 mod welcome;
 pub use welcome::WelcomeSlot;
@@ -164,6 +166,11 @@ pub enum CommunityCommand {
     /// Save one entry (`entry`: a command, or the app itself for the app-wide one) on the click
     /// of its Save; `reply` says how it ended.
     CommandPermsSave { guild_id: Id, app: Id, entry: Id, overrides: Vec<crate::api::apps::permissions::Override>, reply: Reply },
+    /// Load the Community page's settings (the page opening). Manage Server.
+    CommunityGet { guild_id: Id, slot: CommunitySlot },
+    /// One change from the Community page (a click on Finish, Save changes or Disable Community);
+    /// `reply` says how it ended.
+    CommunitySave { guild_id: Id, change: Box<crate::api::community::CommunityChange>, reply: Reply },
     /// One stage action in a stage channel (a click on the stage page or a member's menu).
     Stage { guild_id: Id, channel_id: Id, action: StageAction },
 }
@@ -188,6 +195,7 @@ impl CommunityCommand {
             C::AlertsChannel { guild_id, channel_id, reply } => Some(C::AlertsChannel { guild_id: *guild_id, channel_id: *channel_id, reply: reply.clone() }),
             C::VerificationSave { guild_id, form, apply, visibility, reply } => Some(C::VerificationSave { guild_id: *guild_id, form: form.clone(), apply: *apply, visibility: *visibility, reply: reply.clone() }),
             C::WebSave { guild_id, presence, reply } => Some(C::WebSave { guild_id: *guild_id, presence: *presence, reply: reply.clone() }),
+            C::CommunitySave { guild_id, change, reply } => Some(C::CommunitySave { guild_id: *guild_id, change: change.clone(), reply: reply.clone() }),
             C::ProfileSave { guild_id, patch, reply } => Some(C::ProfileSave { guild_id: *guild_id, patch: patch.clone(), reply: reply.clone() }),
             C::OnboardingSave { guild_id, onboarding, reply } => Some(C::OnboardingSave { guild_id: *guild_id, onboarding: onboarding.clone(), reply: reply.clone() }),
             C::WelcomeSave { guild_id, screen, reply } => Some(C::WelcomeSave { guild_id: *guild_id, screen: screen.clone(), reply: reply.clone() }),
@@ -341,6 +349,22 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
             let wake = sink.clone();
             rest(session, sink, move |api| async move { api.audit_log(guild_id, filter, before).await }, move |r| {
                 put(&slot, |v| *v = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::CommunityGet { guild_id, slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.community_info(guild_id).await }, move |r| {
+                put(&slot, |v| *v = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::CommunitySave { guild_id, change, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.save_community(guild_id, &change).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r));
                 wake.wake();
                 None
             });
@@ -610,6 +634,8 @@ impl CommunityCommand {
             C::VerificationGet { guild_id, .. } | C::VerificationSave { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::MANAGE_GUILD != 0, MANAGE_SERVER),
             C::WebGet { guild_id, .. } | C::WebSave { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::ADMINISTRATOR != 0, ADMIN_ONLY),
             C::AuditLog { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::VIEW_AUDIT_LOG != 0, AUDIT),
+            C::CommunityGet { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::MANAGE_GUILD != 0, MANAGE_SERVER),
+            C::CommunitySave { guild_id, change, .. } => enable::check(s, *guild_id, change),
             C::CommandPermsGet { guild_id, .. } => command_perms::check_read(s, *guild_id),
             C::CommandPermsSave { guild_id, .. } => command_perms::check_write(s, *guild_id),
             C::OnboardingSave { guild_id, .. } => can_edit_onboarding(s, *guild_id),

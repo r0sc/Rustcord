@@ -57,6 +57,8 @@ pub enum Page {
     Template,
     /// The public web page of a discoverable server.
     Web,
+    /// Turn Community on, its overview, turn it off.
+    Community,
     /// The questions new members answer and the default channels (Community).
     Onboarding,
     /// The description and recommended channels shown when someone joins (Community).
@@ -87,7 +89,7 @@ pub enum Page {
 impl Page {
     /// Nav groups: the server's own pages, Apps, Community, User management, Moderation.
     const SERVER: [Page; 10] = [Page::Overview, Page::Boost, Page::Profile, Page::Tag, Page::Roles, Page::Emoji, Page::Stickers, Page::Soundboard, Page::Widget, Page::Template];
-    const COMMUNITY: [Page; 3] = [Page::Onboarding, Page::Welcome, Page::Web];
+    const COMMUNITY: [Page; 4] = [Page::Community, Page::Onboarding, Page::Welcome, Page::Web];
     const PEOPLE: [Page; 5] = [Page::Members, Page::Applications, Page::Invites, Page::Access, Page::Bans];
     const MODERATION: [Page; 3] = [Page::Safety, Page::AutoMod, Page::AuditLog];
     const APPS: [Page; 2] = [Page::Integrations, Page::Webhooks];
@@ -104,6 +106,7 @@ impl Page {
             Page::Soundboard => "Soundboard",
             Page::Widget => "Widget",
             Page::Template => "Server template",
+            Page::Community => "Community",
             Page::Web => "Web presence",
             Page::Onboarding => "Onboarding",
             Page::Welcome => "Welcome screen",
@@ -133,6 +136,7 @@ impl Page {
             Page::Soundboard => Icon::Soundboard,
             Page::Widget => Icon::Puzzle,
             Page::Template => Icon::Copy,
+            Page::Community => Icon::Flag,
             Page::Web => Icon::Globe,
             Page::Onboarding => Icon::Poll,
             Page::Welcome => Icon::Info,
@@ -172,6 +176,7 @@ impl Page {
             Page::Soundboard => soundboard::allowed(state, guild_id).is_ok(),
             Page::Widget => ok(AccountCommand::SetWidget { guild_id, enabled: false, channel_id: None }),
             Page::Template => ok(AccountCommand::CreateTemplate { guild_id, name: String::new(), description: String::new() }),
+            Page::Community => community::allowed(state, guild_id).is_ok(),
             Page::Integrations => integrations::allowed(state, guild_id).is_ok(),
             Page::Webhooks => webhooks::allowed(state, guild_id).is_ok(),
             Page::AutoMod => automod::allowed(state, guild_id).is_ok(),
@@ -249,6 +254,8 @@ pub struct ServerSettingsUi {
     access: access::State,
     /// Web presence: the edits and the settings as read.
     web: web::State,
+    /// Community: the walk-through, the overview's edits and the settings as read.
+    community: community::State,
     /// Onboarding: the edits and the questions as read.
     onboarding: onboarding::State,
     /// Welcome screen: the edits and the screen as read.
@@ -373,6 +380,7 @@ fn enter(cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
         Page::AutoMod => automod::fetch(cx, guild_id),
         Page::AuditLog => audit_log::fetch(cx, guild_id),
         Page::Access => access::fetch(cx, guild_id),
+        Page::Community => community::fetch(cx, guild_id),
         Page::Web => web::fetch(cx, guild_id),
         Page::Onboarding => onboarding::fetch(cx, guild_id),
         Page::Welcome => welcome::fetch(cx, guild_id),
@@ -552,6 +560,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, page: Page) {
             Page::Applications => members::applications::applications(ui, cx, guild_id),
             Page::Invites => invites(ui, cx, guild_id),
             Page::Access => access::access(ui, cx, guild_id),
+            Page::Community => community::community(ui, cx, guild_id),
             Page::Web => web::web(ui, cx, guild_id),
             Page::Onboarding => onboarding::onboarding(ui, cx, guild_id),
             Page::Welcome => welcome::welcome(ui, cx, guild_id),
@@ -751,6 +760,7 @@ mod audit_log;
 mod automod;
 mod boost;
 mod channel;
+mod community;
 mod integrations;
 mod members;
 mod onboarding;
@@ -800,6 +810,7 @@ mod tests {
         assert_eq!(Page::from_name("audit log"), Some(Page::AuditLog));
         assert_eq!(Page::from_name("access"), Some(Page::Access));
         assert_eq!(Page::from_name("web presence"), Some(Page::Web));
+        assert_eq!(Page::from_name("community"), Some(Page::Community));
         assert_eq!(Page::from_name("onboarding"), Some(Page::Onboarding));
         assert_eq!(Page::from_name("welcome screen"), Some(Page::Welcome));
         assert_eq!(Page::from_name("role-42"), Some(Page::Role(Id(42))));

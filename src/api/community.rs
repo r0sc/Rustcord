@@ -15,6 +15,8 @@ use serde::Deserialize;
 use serde_json::Map;
 use serde_json::{Value, json};
 
+mod enable;
+pub use enable::{CommunityChange, CommunityEdit, CommunityInfo, FILTER_ALL, MAX_DESCRIPTION as MAX_COMMUNITY_DESCRIPTION, VERIFICATION_LOW, problem as community_problem};
 mod web;
 pub use web::{WebInfo, WebPresence};
 mod access;
