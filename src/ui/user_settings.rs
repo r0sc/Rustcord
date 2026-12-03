@@ -27,6 +27,7 @@ mod app_lock;
 mod app;
 mod connections;
 mod cosmetics;
+mod design;
 mod diagnostics;
 mod games;
 mod keybinds;
@@ -43,6 +44,7 @@ pub mod theme_editor;
 mod voice;
 
 pub(super) use app::{frame, in_tray, logic};
+pub(super) use design::cards as design_cards;
 pub(super) use account::security::{mfa_demo, mfa_dialog};
 pub(super) use alerts::time_combo;
 pub(super) use keybinds::{Bind, parse, recording as recording_shortcut, shortcut};
@@ -155,7 +157,7 @@ impl Page {
             Page::Connections => ("Connections", "connections", "accounts spotify steam github twitch xbox"),
             Page::FriendRequests => ("Friend requests", "friend-requests", "friends"),
             Page::Billing => ("Nitro & billing", "billing", "nitro boost subscriptions gift payment"),
-            Page::Appearance => ("Appearance", "appearance", "theme dark light gradient font member list music spotify media now playing pause next colours colors density people aura profile colour"),
+            Page::Appearance => ("Appearance", "appearance", "design glass backdrop aurora transparency server list names theme dark light gradient font member list music spotify media now playing pause next colours colors density people aura profile colour"),
             Page::Accessibility => {
                 ("Accessibility", "accessibility", "saturation role colours colors font size scaling zoom spacing reduced motion animation gif tts text to speech underline links dot profile themes name styles stickers never")
             }
@@ -182,7 +184,7 @@ impl Page {
     /// shortcut: kept by hand next to the pages' code; move the labels into shared consts if they drift.
     fn local_labels(self) -> &'static [&'static str] {
         match self {
-            Page::Appearance => &["Theme", "Sync with computer", "Gradients", "Dark sidebar", "People's colours", "Message display", "Cozy", "Compact", "Show avatars in Compact mode", "Use Discord font (gg sans)", "Density", "Show member list", "Show music controls"],
+            Page::Appearance => &["Design", "Rustcord design", "Discord design", "Backdrop", "Glass", "Reduce transparency", "Server list", "Theme", "Sync with computer", "Gradients", "Dark sidebar", "People's colours", "Message display", "Cozy", "Compact", "Show avatars in Compact mode", "Use Discord font (gg sans)", "Density", "Show member list", "Show music controls"],
             Page::Accessibility if cfg!(windows) => &["Use High Contrast when Windows does", "Saturation", "Show role colours in names", "Chat font scaling", "Zoom level", "Space between message groups", "Show a Send button", "Reduced motion", "Play animated avatars, emoji and GIFs"],
             Page::Accessibility => &[
                 "Saturation",
@@ -615,7 +617,12 @@ fn page(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
         Page::Plugins => plugins::show(ui, cx),
         Page::ThemeEditor => changed |= theme_editor::show(ui, cx),
         Page::Appearance => {
-            changed |= appearance(ui, cx);
+            changed |= design::show(ui, cx);
+            // The Rustcord design has one theme of its own: no theme, gradients, sidebar or font rows.
+            let rustcord = crate::theme::is_rustcord();
+            if !rustcord {
+                changed |= appearance(ui, cx);
+            }
             section(ui, cx.theme, "People's colours");
             use crate::config::PeopleColors as P;
             changed |= choice_row(
@@ -632,8 +639,10 @@ fn page(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
             if cx.theme.layout.compact || cx.state.account.settings.compact_messages() {
                 changed |= switch_row(ui, cx.theme, "Show avatars in Compact mode", Some("Compact keeps its one-line messages and puts a small avatar before each name."), &mut cx.settings.compact_avatars);
             }
-            section(ui, cx.theme, "Font");
-            if switch_row(
+            if !rustcord {
+                section(ui, cx.theme, "Font");
+            }
+            if !rustcord && switch_row(
                 ui,
                 cx.theme,
                 "Use Discord font (gg sans)",
@@ -1097,6 +1106,8 @@ mod tests {
         assert_eq!(hits("discord font"), [Page::Appearance]);
         assert!(hits("compact").contains(&Page::Appearance), "Message Display");
         assert!(hits("density").contains(&Page::Appearance), "Density");
+        assert_eq!(hits("backdrop"), [Page::Appearance]);
+        assert_eq!(hits("reduce transparency"), [Page::Appearance]);
         assert!(hits("screen capture").contains(&Page::StreamerMode));
         assert_eq!(hits("primary"), [Page::ThemeEditor]);
         assert!(hits("open inbox").contains(&Page::Keybinds), "a keybind action");

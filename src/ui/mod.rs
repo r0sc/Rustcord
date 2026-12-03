@@ -21,6 +21,7 @@ pub mod dialogs;
 pub mod discover;
 pub mod dm_call;
 mod demo_modal;
+mod design_pick;
 use demo_modal::demo_modal;
 mod focus_ring;
 pub mod forum;
@@ -888,7 +889,7 @@ impl RustcordApp {
             // `modal:<name>` (`demo_modal`), `confirm` (Leave Server question for the open guild).
             // DM calls (dm_call.rs `demo`): `call:<dm id>` (a call going on there), `ring:<dm id>` (it rings me).
             // `switcher[:<query>]` (the quick switcher with that text typed in; no comma in it).
-            // None of them sends a request.
+            // `design-pick` (the first-start design chooser, even offline). None of them sends a request.
             if sidebar::nav_demo("keywords") {
                 inbox::demo(&self.state, &mut self.view, &mut self.settings);
             }
@@ -911,6 +912,7 @@ impl RustcordApp {
                         self.view.server_settings = Some((g, page));
                     }
                     s if let Some(q) = s.strip_prefix("switcher").map(|q| q.trim_start_matches(':')) => switcher::open(&mut self.view, q),
+                    "design-pick" => design_pick::demo(ctx),
                     "mfa" => user_settings::mfa_demo(&mut self.state),
                     "friends" => friends::demo(&mut self.state),
                     s if let Some(id) = s.strip_prefix("tab:").and_then(|id| id.parse().ok()).map(Id) => tabs::demo_tab(&mut self.view, &self.state, id),
@@ -1696,6 +1698,7 @@ pub fn show_modals(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     }
     discover::show(ctx, cx);
     onboarding::show(ctx, cx);
+    design_pick::show(ctx, cx);
     app_modal::show(ctx, cx);
     app_authorize::show(ctx, cx);
     game_invite::show(ctx, cx);

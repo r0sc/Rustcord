@@ -8,6 +8,8 @@ use super::*;
 const PANEL_MAX_W: f32 = 1180.0;
 const PANEL_NAV_W: f32 = 248.0;
 const PANEL_NAV_W_NARROW: f32 = 208.0;
+/// Nav pane of the Rustcord design.
+const PANE_NAV_W: f32 = 280.0;
 /// Page column of the settings panel.
 const LAYER_PAGE_W: f32 = 740.0;
 const NARROW_W: f32 = 960.0;
@@ -41,7 +43,8 @@ pub(super) fn scroll_fades<R>(ui: &egui::Ui, out: &egui::scroll_area::ScrollArea
 /// Settings layer (user and server settings, FEATURES_NOTES §4.9, DESIGN §7): a floating panel
 /// (at most 1180 wide, inset from the window, radius 2.5r, E3) over the frozen picture
 /// `main_layout` draws: `nav` in the left column (sidebar colour), `page` in a ≤ 740 px scrolling
-/// column, a ghost × at the panel's top right. True when it should close: the ×, or Esc while no
+/// column, a ghost × at the panel's top right. In the Rustcord design the two are glass panes on
+/// the aurora (10 px apart, no picture or outline of their own). True when it should close: the ×, or Esc while no
 /// popup, profile card or dialog is above it; a click on the dim does nothing. `salt` keeps the
 /// two layers' scroll states apart.
 pub fn settings_layer(
@@ -60,18 +63,33 @@ pub fn settings_layer(
     let avail = Rect::from_min_max(full.min + vec2(side, top), full.max - vec2(side, side));
     let half = avail.width().min(PANEL_MAX_W) / 2.0;
     let panel = Rect::from_min_max(pos2(avail.center().x - half, avail.top()), pos2(avail.center().x + half, avail.bottom()));
-    let r = pal.modal_radius();
-    let nav_rect = Rect::from_min_max(panel.min, pos2(panel.left() + if narrow { PANEL_NAV_W_NARROW } else { PANEL_NAV_W }, panel.bottom()));
-    let page_rect = Rect::from_min_max(pos2(nav_rect.right(), panel.top()), panel.max);
+    let rc = crate::theme::is_rustcord();
+    let r = if rc { glass::PANE_R } else { pal.modal_radius() };
+    let (nav_rect, page_rect, panel) = if rc {
+        let pane = full.shrink(glass::gap());
+        let nav = Rect::from_min_size(pane.min, vec2(PANE_NAV_W, pane.height()));
+        (nav, Rect::from_min_max(pos2(nav.right() + glass::gap(), pane.top()), pane.max), pane)
+    } else {
+        let nav = Rect::from_min_max(panel.min, pos2(panel.left() + if narrow { PANEL_NAV_W_NARROW } else { PANEL_NAV_W }, panel.bottom()));
+        (nav, Rect::from_min_max(pos2(nav.right(), panel.top()), panel.max), panel)
+    };
     let p = ui.painter().clone();
-    // Softer and shorter than a modal's E3, so the picture behind the panel stays visible.
-    let shadow_a = if pal.tk.mode == crate::theme::Mode::Light { 46 } else { 115 };
-    p.add(egui::Shadow { offset: [0, 16], blur: 48, spread: 0, color: egui::Color32::from_black_alpha(shadow_a) }.as_shape(panel, r));
-    p.rect_filled(nav_rect, CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, sidebar);
-    p.rect_filled(page_rect, CornerRadius { ne: r, se: r, nw: 0, sw: 0 }, background);
+    if rc {
+        glass::pane_at(ui.ctx(), &p, nav_rect, r, glass::Level::Side);
+        glass::pane_at(ui.ctx(), &p, page_rect, r, glass::Level::Chat);
+    } else {
+        // Softer and shorter than a modal's E3, so the picture behind the panel stays visible.
+        let shadow_a = if pal.tk.mode == crate::theme::Mode::Light { 46 } else { 115 };
+        p.add(egui::Shadow { offset: [0, 16], blur: 48, spread: 0, color: egui::Color32::from_black_alpha(shadow_a) }.as_shape(panel, r));
+        p.rect_filled(nav_rect, CornerRadius { nw: r, sw: r, ne: 0, se: 0 }, sidebar);
+        p.rect_filled(page_rect, CornerRadius { ne: r, se: r, nw: 0, sw: 0 }, background);
+    }
 
     let nav_out = ui.scope_builder(UiBuilder::new().max_rect(nav_rect), |ui| {
-        ui.spacing_mut().scroll.fade.strength = 0.0;
+        // Glass keeps egui's alpha fade at the ends of a scrolled column; the flat panel paints its own.
+        if !rc {
+            ui.spacing_mut().scroll.fade.strength = 0.0;
+        }
         ScrollArea::vertical().id_salt((salt, "nav")).auto_shrink(false).show(ui, |ui| {
             egui::Frame::new().inner_margin(Margin { left: 12, right: 12, top: 16, bottom: 24 }).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -80,10 +98,16 @@ pub fn settings_layer(
             });
         })
     });
-    let col_w = (page_rect.width() - 80.0).clamp(160.0, LAYER_PAGE_W);
-    let pad = ((page_rect.width() - col_w) / 2.0).max(40.0);
+    let (col_w, pad) = if rc {
+        ((page_rect.width() - 112.0).clamp(160.0, LAYER_PAGE_W), 56.0)
+    } else {
+        let col_w = (page_rect.width() - 80.0).clamp(160.0, LAYER_PAGE_W);
+        (col_w, ((page_rect.width() - col_w) / 2.0).max(40.0))
+    };
     let page_out = ui.scope_builder(UiBuilder::new().max_rect(page_rect), |ui| {
-        ui.spacing_mut().scroll.fade.strength = 0.0;
+        if !rc {
+            ui.spacing_mut().scroll.fade.strength = 0.0;
+        }
         ScrollArea::vertical().id_salt((salt, "page")).auto_shrink(false).show(ui, |ui| {
             egui::Frame::new().inner_margin(Margin { left: pad as i8, right: 0, top: 40, bottom: 64 }).show(ui, |ui| {
                 ui.set_width(col_w);
@@ -91,16 +115,19 @@ pub fn settings_layer(
             });
         })
     });
-    let rf = f32::from(r);
-    scroll_fades(ui, &nav_out.inner, nav_rect, (nav_rect.left() + rf, nav_rect.right()), (sidebar, sidebar));
-    scroll_fades(ui, &page_out.inner, page_rect, (page_rect.left(), page_rect.right() - rf), (background, background));
-    // Edges over the content: the outline (heavier in high contrast), the nav / page line, the lit top edge.
-    let outline = if crate::theme::is_high_contrast(&cx.theme.colors) { Stroke::new(1.5, pal.muted) } else { Stroke::new(1.0, pal.tk.rule) };
-    p.rect_stroke(panel, r, outline, egui::StrokeKind::Inside);
-    p.vline(nav_rect.right() - 0.5, panel.y_range(), Stroke::new(1.0, pal.tk.rule));
-    messages::sheen(&p, panel, rf, &pal.tk);
+    if !rc {
+        let rf = f32::from(r);
+        scroll_fades(ui, &nav_out.inner, nav_rect, (nav_rect.left() + rf, nav_rect.right()), (sidebar, sidebar));
+        scroll_fades(ui, &page_out.inner, page_rect, (page_rect.left(), page_rect.right() - rf), (background, background));
+        // Edges over the content: the outline (heavier in high contrast), the nav / page line, the lit top edge.
+        let outline = if crate::theme::is_high_contrast(&cx.theme.colors) { Stroke::new(1.5, pal.muted) } else { Stroke::new(1.0, pal.tk.rule) };
+        p.rect_stroke(panel, r, outline, egui::StrokeKind::Inside);
+        p.vline(nav_rect.right() - 0.5, panel.y_range(), Stroke::new(1.0, pal.tk.rule));
+        messages::sheen(&p, panel, rf, &pal.tk);
+    }
 
-    let x = Rect::from_min_size(pos2(panel.right() - 48.0, panel.top() + 16.0), vec2(32.0, 32.0));
+    let corner = if rc { pos2(page_rect.right() - 50.0, page_rect.top() + 18.0) } else { pos2(panel.right() - 48.0, panel.top() + 16.0) };
+    let x = Rect::from_min_size(corner, vec2(32.0, 32.0));
     let close = messages::vector_button(&mut ui.new_child(UiBuilder::new().id_salt((salt, "close")).max_rect(x)), &pal, icons::Icon::Close, "Close settings (Esc)", 32.0, false, pal.text);
     let esc = ui.input(|i| i.key_pressed(egui::Key::Escape))
         && !egui::Popup::is_any_open(ui.ctx())
@@ -142,7 +169,9 @@ pub fn nav_item(ui: &mut egui::Ui, theme: &Theme, icon: icons::Icon, label: &str
 /// Page title at the top of a settings page (the title role).
 pub fn page_title(ui: &mut egui::Ui, theme: &Theme, text: &str) {
     let pal = messages::Pal::new(theme);
-    ui.label(pal.title_text(text));
+    let title = pal.title_text(text);
+    // Place names are wide in the Rustcord design (place_family is the semibold chain in the other).
+    ui.label(if crate::theme::is_rustcord() { title.font(egui::FontId::new(pal.title(), crate::theme::place_family())) } else { title });
     ui.add_space(8.0);
 }
 
