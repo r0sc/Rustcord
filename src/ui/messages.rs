@@ -2208,54 +2208,6 @@ fn cozy_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg
     });
 }
 
-fn compact_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg: &Message, hovered: bool) {
-    let pal = lc.pal;
-    let member = message_member(cx.state, lc.guild_id, msg);
-    reply_line(ui, cx, lc, msg);
-    rows::command_line(ui, cx, lc, msg);
-    rows::source_deleted_line(ui, lc, msg);
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let row_h = ui.text_style_height(&egui::TextStyle::Body);
-        let (r, resp) = ui.allocate_exact_size(vec2(COMPACT_GUTTER, row_h), Sense::hover());
-        let t = time_labels(ui.ctx(), &msg.timestamp);
-        ui.painter().text(r.left_center(), Align2::LEFT_CENTER, &t.short, FontId::proportional(pal.meta()), pal.muted);
-        resp.on_hover_text(t.full.as_str());
-        // Compact puts the tag before the name.
-        if let Some((chip, check)) = rows::author_chip(msg) {
-            // The app tag: `chip` fill, `link` badge text, chip radius.
-            let g = chip::galley(ui.painter(), &pal, chip);
-            let (r, resp) = ui.allocate_exact_size(vec2(chip::width(&g, check), row_h), Sense::hover());
-            chip::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(r.width(), g.size().y + 2.0)), g, check, pal.tk.chip, pal.link, pal.radius / 2);
-            check.then(|| resp.on_hover_text(chip::VERIFIED_TIP));
-            ui.add_space(6.0);
-        }
-        if let Some(t) = crate::names::tag(msg.author.id) {
-            custom_tag(ui, &pal, &t, row_h, None);
-            ui.add_space(6.0);
-        }
-        let name = cx.state.member_display_name(lc.guild_id, &msg.author, member.as_ref());
-        let name_tip = real_name_tip(cx, lc.guild_id, &msg.author, member.as_ref(), &name);
-        let color = name_color(cx, lc.guild_id, msg.author.id, member.as_ref(), row_bg(cx, &pal, msg)).unwrap_or(pal.text);
-        let style = crate::overrides::effective_for(current_user(cx.state, &msg.author), member.as_ref()).name_style;
-        let name_g = super::cosmetics::name_galley(ui, &format!("{name}:"), FontId::new(pal.size, crate::theme::semibold_family()), style.as_ref(), color, f32::INFINITY);
-        let linked = msg.webhook_id.is_none();
-        let r = ui.add(Label::new(name_g).selectable(false).sense(Sense::click())).on_hover_cursor(if linked { CursorIcon::PointingHand } else { CursorIcon::Default });
-        let r = match name_tip {
-            Some(t) => r.on_hover_text(t),
-            None => r,
-        };
-        if r.clicked() && linked {
-            cx.view.open_profile(msg.author.id, lc.guild_id, r.rect.right_top() + vec2(8.0, 0.0));
-        }
-        ui.add_space(6.0);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
-            body(ui, cx, lc, memo, msg, hovered);
-        });
-    });
-}
-
 /// `bg`: the colour under the line (`row_bg`).
 /// `profile`: a click on the name opens the profile (a webhook has none); `chip`: the tag after
 /// the name ("Bot", "Server"; `rows::author_chip`).
@@ -3345,6 +3297,7 @@ fn local_format(iso: &str, fmt: &str) -> String {
 mod app_reply;
 mod automod;
 pub(super) mod chip;
+mod compact;
 mod components;
 mod edit_mentions;
 mod follow;
@@ -3358,6 +3311,7 @@ mod rows;
 mod runs;
 
 pub use header::chat_header;
+use compact::compact_row;
 use media::media_parts;
 use menu::{delete_modal, hover_toolbar, message_menu, reaction_picker, toolbar_in_id};
 pub(in crate::ui) use menu::targets;
