@@ -1,5 +1,5 @@
-//! Zoom and pan of a watched stream, in the focused stream view only (in the grid the wheel scrolls
-//! the grid and a drag does nothing): the wheel zooms about the pointer (up to `MAX` times the fitted
+//! Zoom and pan of a watched stream (in the grid the plain wheel scrolls the grid, Ctrl+wheel zooms there
+//! and a drag does nothing): in the focused view the wheel zooms about the pointer (up to `MAX` times the fitted
 //! picture), a drag pans, + and - zoom, the arrow keys pan. A double-click, Esc or 0 puts it back
 //! (also from the grid). Wheel and drag follow the pointer at once; reset and the keys glide
 //! (ease-in-out, `BASE` / `FAST`, none with Reduced motion). Local only, per stream, forgotten with
@@ -89,7 +89,7 @@ fn pressed(ui: &mut egui::Ui, k: Key) -> bool {
 }
 
 /// The wheel, drag, double-click, Esc and keys of the stream tile `resp` that shows `key` in `rect`;
-/// `focused`: it is the expanded tile (the only place that zooms and pans).
+/// `focused`: it is the expanded tile (the only place that zooms with the plain wheel and pans; the grid zooms on Ctrl+wheel).
 pub(super) fn interact(ui: &mut egui::Ui, cx: &mut UiCx<'_>, key: &VideoKey, resp: &egui::Response, rect: Rect, focused: bool) {
     let Some(size) = cx.view.call_ui.textures.get(key).map(|t| t.1.size_vec2()) else { return };
     let (fit, room) = (super::fit(rect, size).size(), rect.size());
@@ -126,6 +126,13 @@ pub(super) fn interact(ui: &mut egui::Ui, cx: &mut UiCx<'_>, key: &VideoKey, res
                     }
                 }
             }
+        }
+    } else if resp.hovered() {
+        // In the grid the plain wheel scrolls the grid; Ctrl+wheel zooms about the pointer.
+        let by = ui.input(|i| i.zoom_delta());
+        if by != 1.0 {
+            let at = resp.hover_pos().map_or(Vec2::ZERO, |p| p - rect.center());
+            next = rescale(cur, cur.map_or(1.0, |z| z.scale) * by, at, fit, room);
         }
     }
     if next != cur {
