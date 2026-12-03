@@ -89,7 +89,7 @@ impl Notice {
             text,
             at_ms,
             read: first(o, &["acked", "read", "seen"]).and_then(Value::as_bool).unwrap_or(false),
-            channel_id: id_of(o, &["channel_id"]),
+            channel_id: id_of(o, &["channel_id", "message_channel_id"]),
             message_id: id_of(o, &["message_id"]),
         })
     }
@@ -140,6 +140,8 @@ mod tests {
         let r = Notice::parse(&json!({"id": 4, "type": "message_reaction", "channel_id": "7", "message_id": 8, "body": "zed reacted with a heart"})).unwrap();
         assert_eq!((r.kind, r.channel_id, r.message_id), (NoticeKind::Reaction, Some(Id(7)), Some(Id(8))));
         assert_eq!(r.line(None), "zed reacted with a heart");
+        let m = Notice::parse(&json!({"id": 5, "message_channel_id": "7", "message_id": "8"})).unwrap();
+        assert_eq!((m.channel_id, m.message_id), (Some(Id(7)), Some(Id(8))), "the name Discord's client uses for the channel");
         let f = Notice::parse(&json!({"id": "3", "type": "incoming_friend_request"})).unwrap();
         assert_eq!((f.kind, f.line(Some("zed")).as_str()), (NoticeKind::FriendRequest, "zed sent you a friend request"));
         let o = Notice::parse(&json!({"id": "x", "type": 3, "acked": true})).unwrap();
