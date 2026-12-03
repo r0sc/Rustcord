@@ -182,7 +182,7 @@ impl Page {
     /// shortcut: kept by hand next to the pages' code; move the labels into shared consts if they drift.
     fn local_labels(self) -> &'static [&'static str] {
         match self {
-            Page::Appearance => &["Theme", "Sync with computer", "Gradients", "Dark sidebar", "People's colours", "Message display", "Cozy", "Compact", "Use Discord font (gg sans)", "Density", "Show member list", "Show music controls"],
+            Page::Appearance => &["Theme", "Sync with computer", "Gradients", "Dark sidebar", "People's colours", "Message display", "Cozy", "Compact", "Show avatars in Compact mode", "Use Discord font (gg sans)", "Density", "Show member list", "Show music controls"],
             Page::Accessibility if cfg!(windows) => &["Use High Contrast when Windows does", "Saturation", "Show role colours in names", "Chat font scaling", "Zoom level", "Space between message groups", "Show a Send button", "Reduced motion", "Play animated avatars, emoji and GIFs"],
             Page::Accessibility => &[
                 "Saturation",
@@ -629,6 +629,7 @@ fn page(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
             );
             section(ui, cx.theme, "Message display");
             synced::message_display(ui, cx);
+            changed |= switch_row(ui, cx.theme, "Show avatars in Compact mode", Some("Compact keeps its one-line messages and puts a small avatar before each name."), &mut cx.settings.compact_avatars);
             section(ui, cx.theme, "Font");
             if switch_row(
                 ui,

@@ -1589,7 +1589,7 @@ fn list_contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo
             // First unread message; at the list top only if nothing older can be paged in.
             let new_sep = lc.unread_after.is_some_and(|b| m.id > b && prev.map_or(!more_before, |p| p.id <= b));
             let revealed = cx.view.revealed_spoilers.iter().filter(|(mid, _)| *mid == m.id).count();
-            let layout = (lc.compact, lc.pal.size.to_bits(), group_start, date_sep, new_sep, revealed, editing == Some(m.id), collapsed, fold, super::threads::card_lines(cx.state, m));
+            let layout = (lc.compact, cx.settings.compact_avatars, lc.pal.size.to_bits(), group_start, date_sep, new_sep, revealed, editing == Some(m.id), collapsed, fold, super::threads::card_lines(cx.state, m));
             last_author = Some(m.author.id);
             (m.id, group_start, (date_sep, new_sep, collapsed, fold), fingerprint(m, layout))
         };

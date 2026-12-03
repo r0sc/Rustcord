@@ -15,6 +15,9 @@ pub(super) fn compact_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: 
         let t = time_labels(ui.ctx(), &msg.timestamp);
         ui.painter().text(r.left_center(), Align2::LEFT_CENTER, &t.short, FontId::proportional(pal.meta()), pal.muted);
         resp.on_hover_text(t.full.as_str());
+        if cx.settings.compact_avatars {
+            avatar(ui, cx, lc, msg, member.as_ref(), hovered);
+        }
         // Compact puts the tag before the name.
         if let Some((chip, check)) = rows::author_chip(msg) {
             // The app tag: `chip` fill, `link` badge text, chip radius.
@@ -48,4 +51,25 @@ pub(super) fn compact_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: 
             body(ui, cx, lc, memo, msg, hovered);
         });
     });
+}
+
+/// Settings > Appearance > Show avatars in Compact mode: a 16 px avatar before the name; a click
+/// opens the profile like the Cozy one (a webhook has none).
+fn avatar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, msg: &Message, member: Option<&Member>, hovered: bool) {
+    const SIZE: f32 = 16.0;
+    let animate = lc.animate(msg.author.id, hovered);
+    let url = images::user_avatar_url(lc.guild_id, &msg.author, member, 32, animate);
+    let name = cx.state.member_display_name(lc.guild_id, &msg.author, member);
+    let linked = msg.webhook_id.is_none();
+    let r = ui
+        .vertical(|ui| {
+            // The name's line is taller than the avatar: sit it on the line's middle.
+            ui.add_space((ui.text_style_height(&egui::TextStyle::Body) - SIZE) / 2.0 + 1.0);
+            images::avatar(ui, cx.images, &url, SIZE, animate, Some((msg.author.id, &name))).on_hover_cursor(if linked { CursorIcon::PointingHand } else { CursorIcon::Default })
+        })
+        .inner;
+    if r.clicked() && linked {
+        cx.view.open_profile(msg.author.id, lc.guild_id, r.rect.right_top() + vec2(8.0, 0.0));
+    }
+    ui.add_space(6.0);
 }

@@ -1003,3 +1003,19 @@ fn hides_content_that_is_only_a_media_link() {
     m.embeds[0].kind = Some("rich".into());
     assert!(!content_is_media_link(&m));
 }
+
+#[test]
+fn compact_avatars_push_the_name_right_and_default_to_off() {
+    let mut h = Harness::new();
+    assert!(!h.settings.compact_avatars);
+    h.theme.layout.compact = true;
+    let name_x = |h: &mut Harness| {
+        h.frame();
+        let out = h.frame_with(Vec::new());
+        out.shapes.iter().filter_map(|s| if let Shape::Text(t) = &s.shape { Some((t.galley.text().to_owned(), t.pos.x)) } else { None }).find(|(text, _)| text.ends_with(':')).map(|(_, x)| x)
+    };
+    let without = name_x(&mut h).expect("a compact name");
+    h.settings.compact_avatars = true;
+    let with = name_x(&mut h).expect("a compact name");
+    assert!(with >= without + 16.0, "{without} -> {with}");
+}
