@@ -227,6 +227,12 @@ pub async fn with_mfa<F: std::future::Future>(jwt: &crate::auth::Secret, fut: F)
     MFA_AUTH.scope(std::cell::RefCell::new(value), fut).await
 }
 
+/// The 2FA header of the action running now, if any. Reads, never takes: every request of the
+/// action carries it (`with_mfa`).
+pub(crate) fn mfa_header() -> Option<HeaderValue> {
+    MFA_AUTH.try_with(|m| m.borrow().clone()).ok().flatten()
+}
+
 /// Shows Discord's captcha to the user and gives back the answer they solved, `Some(None)` when they
 /// gave up, or `None` when the app cannot show one (the request then fails as the official app's
 /// sentence says). The backend makes one per session (`backend::CaptchaDesk`).
@@ -386,7 +392,7 @@ impl ApiClient {
             Some(a) if url.as_str().starts_with(API_BASE) && url.as_str()[API_BASE.len()..].starts_with('/') => a,
             _ => return Err(fail(ApiError::Http { status: 0, message: "Internal error: refused a non-API URL.".into() })),
         };
-        let mfa = MFA_AUTH.try_with(|m| m.borrow().clone()).ok().flatten();
+        let mfa = mfa_header();
         let captcha = answer.map(auth::captcha_headers).unwrap_or_default();
         let key = ratelimit::route_key(method.as_str(), url.path());
         let resp = self
@@ -756,15 +762,14 @@ mod tests {
     async fn mfa_header_goes_to_every_request_of_the_action() {
         let jwt = crate::auth::Secret::new("JWT".into());
         let seen = with_mfa(&jwt, async {
-            let first = MFA_AUTH.try_with(|m| m.borrow().clone()).ok().flatten();
-            let second = MFA_AUTH.try_with(|m| m.borrow().clone()).ok().flatten();
+            let (first, second) = (mfa_header(), mfa_header());
             (first, second)
         })
         .await;
         assert!(matches!(&seen, (Some(a), Some(b)) if a == "JWT" && b == "JWT" && a.is_sensitive() && b.is_sensitive()), "the form and the mode both carry it");
         assert!(MFA_AUTH.try_with(|_| ()).is_err(), "outside the action there is none");
         // The next action starts without it again.
-        assert!(MFA_AUTH.try_with(|m| m.borrow().clone()).ok().flatten().is_none());
+        assert!(mfa_header().is_none());
     }
 
     #[test]
