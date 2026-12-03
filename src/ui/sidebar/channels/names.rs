@@ -69,9 +69,11 @@ pub(super) fn folded(ui: &mut egui::Ui, cx: &mut UiCx<'_>, (_, channel_id): (Id,
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
             super::super::super::images::avatar(&mut child, cx.images, url, AVATAR_SIDE, false, None);
         }
-        if cx.state.voice.speaking.contains(&p.id) {
-            ui.painter().circle_stroke(at.center(), AVATAR_SIDE / 2.0 + 1.5, Stroke::new(2.0, presence_color(Presence::Online, c)));
-        }
+    }
+    // The speaking rings last, so the next avatar's backing circle never cuts into one.
+    for (i, _) in people.iter().take(shown).enumerate().filter(|(_, p)| cx.state.voice.speaking.contains(&p.id)) {
+        let centre = pos2(row.left() + 36.0 + i as f32 * STEP + AVATAR_SIDE / 2.0, cy);
+        ui.painter().circle_stroke(centre, AVATAR_SIDE / 2.0 + 1.5, Stroke::new(2.0, presence_color(Presence::Online, c)));
     }
     if more > 0 {
         let left = row.left() + 36.0 + (shown - 1) as f32 * STEP + AVATAR_SIDE + 8.0;
