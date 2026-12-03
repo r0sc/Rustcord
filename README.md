@@ -77,8 +77,8 @@ retakes the screenshots.</sub>
   headings, lists, timestamps), mentions, custom and Unicode emoji, image and GIF attachments,
   stickers, basic embeds and forwarded messages. A Stickers tab beside GIFs and Emoji in the picker lists your
   servers' stickers and Discord's standard packs and sends one per click (another server's needs Nitro).
-- Send, edit and delete your messages, reply with or without a ping, react (Super Reactions with Nitro), and forward a
-  message to one channel.
+- Send, edit and delete your messages, reply with or without a ping, react (Super Reactions with
+  Nitro), and forward a message to one channel.
 - Polls: vote, remove your vote, see who voted and create one.
 - File uploads by button, drag and drop or paste. Emoji and GIF pickers and `@ # :`
   autocomplete.
@@ -129,8 +129,8 @@ retakes the screenshots.</sub>
 - Rules screening, captchas, onboarding questions, the server guide and the welcome screen show
   inside Rustcord when you join.
 - Discover, the tile at the bottom of the server list, finds public servers by category or search.
-- Pinned DMs, a Favorites list of channels and DMs, and channels pinned to the top that only you see.
-- New servers from a template or a template link.
+- Pinned DMs, a Favorites list of channels and DMs, and pinned channels, all kept on this device.
+- New servers from a template link.
 - Verified and partnered marks and the boost level show before the server name in the server
   bar tooltip and the server header ("Boost level 2, 9 boosts").
 
@@ -151,8 +151,8 @@ retakes the screenshots.</sub>
 - Hardware video encode and decode on Windows (Media Foundation), with openh264 as the fallback.
 - Pop out the call into its own window with Stay on top and Full screen. Leaving the call view keeps
   a small movable video. Scroll zooms and drag pans a watched stream.
-- Voice channel status, how long a channel has been active, and a hang status of your own that
-  others see in the voice channel list. Voice connected shows ping, packet loss, the E2EE lock and
+- Voice channel status, how long a channel has been active, and a hang status of your own for the
+  voice channel list. Voice connected shows ping, packet loss, the E2EE lock and
   verification codes.
 - Mute and deafen keys that work while Rustcord is in the background (Windows).
 
@@ -163,8 +163,8 @@ retakes the screenshots.</sub>
 - Idle, Do not disturb and Invisible for a set time.
 - Server profiles with Nitro: avatar, banner, About me and pronouns per server. Pick which server
   tag you wear.
-- Spotify shows as your activity while your Spotify connection is set to show it. Listen along on
-  a friend's song needs Spotify Premium.
+- Spotify shows as your activity while your Spotify connection is set to show it. Listen along
+  starts a friend's current song on your Spotify (Premium only).
 - Activity cards above the member list for friends who are playing or listening right now.
 - Profile cosmetics from Discord: avatar decorations, nameplates, profile effects and frames,
   display-name styles, profile themes, clan tags, badges, connections and games. An uploaded
@@ -200,15 +200,15 @@ retakes the screenshots.</sub>
 
 ### Account and settings
 
+- Log in by QR code, with an email or phone number and password (with 2FA), or with a pasted
+  token. The session token is kept in the OS credential store, and logging out clears it (see
+  [Logging in](#logging-in)).
 - Up to five accounts, switched from the account popout. Each saved token is kept in the OS
-  credential store, and the uninstaller removes them.
+  credential store. The Windows uninstaller removes them when you also delete your local data.
 - Change your email with a code, add, change or remove your phone number, and request a copy of
   your data.
 - Compact, default or spacious lists, accessibility options (role colour as a dot, always underlined
   links) and Sync with computer for light and dark themes.
-- Log in by QR code, with an email or phone number and password (with 2FA), or with a pasted
-  token. The session token is kept in the OS credential store, and logging out clears it (see
-  [Logging in](#logging-in)).
 - User settings follow Discord's pages and order and can be searched. The pages include My
   Account, Profiles, Content & Social, Data & Privacy, Devices, Authorized Apps, Connections,
   Friend Requests, Appearance, Accessibility, Voice & Video, Chat, Notifications, Keybinds,
@@ -240,11 +240,11 @@ retakes the screenshots.</sub>
 
 ### Desktop
 
+- A tray icon (notification area on Windows, system tray on Linux, menu bar on macOS), close to
+  tray and open at login.
 - An unread count on the taskbar button (Windows), the Dock (macOS) or the launcher (Linux), and in
   the tray tooltip.
 - Streamer mode can turn on while OBS or XSplit runs, if you allow it.
-- A tray icon (notification area on Windows, system tray on Linux, menu bar on macOS), close to
-  tray and open at login.
 - An installer for each system, and automatic updates (see [Install](#install) and
   [Updates](#updates)).
 - Desktop notifications for mentions and DMs, also while minimized. They use Windows
@@ -259,8 +259,9 @@ retakes the screenshots.</sub>
   channels.
 - Quiet hours, with a pause from the tray or the account menu. Keyword alerts and quiet hours
   stay on this device.
-- Game overlay on Windows (Settings → Game overlay). While a detected game is in front, two
-  small click-through windows show who is talking in your voice channel and notification cards.
+- Game overlay on Windows (Settings → Game overlay). While a detected game is in front, small
+  click-through windows show who is talking in your voice channel, up to three cameras or streams,
+  and notification cards.
   Nothing is injected into the game, and only borderless or windowed games are supported.
 - Crash reports: after a panic, Rustcord saves a small text report in the config folder
   (`crash/`, the newest 5). It holds the version, the system, the panic's message and place,
@@ -293,8 +294,8 @@ TextReplace, Translate (in the chat: Google, or DeepL with your key), TypingIndi
 
 </details>
 
-Not included: buying anything (Nitro, boosts, gifts, the Shop), joining Activities, clips, video
-backgrounds, spell check, reporting messages, entrance sounds, animated (Lottie) stickers, account
+Not included: buying anything (Nitro, boosts, gifts, the Shop), joining Activities in calls, clips,
+video backgrounds, spell check, reporting messages, entrance sounds, animated (Lottie) stickers, account
 creation, and completing quests automatically.
 
 ## Download
@@ -489,7 +490,7 @@ Limits:
 - Every login attempt is one click. Rate limits are shown ("Wait N s") and never retried
   automatically.
 
-What is stored: only the resulting session token, and only with *Remember on this device*
+What is stored: only the resulting session token, and only with *Stay signed in*
 checked (in the OS credential store, see [Files and settings](#files-and-settings)). The password
 and 2FA code are never written to disk or logs and are not shown in error messages. Rustcord
 wipes its own copies from memory after sending them. The QR login uses a new RSA key per code
@@ -560,10 +561,11 @@ cargo run --example export_icons
 | Themes (`*.toml`) | `…\config\themes\` | `…/themes/` | `…/themes/` |
 | Local profile overrides | `…\config\overrides\` (`overrides.toml` and image copies) | `…/overrides/` | `…/overrides/` |
 | Cache (snapshot, images) | `%LOCALAPPDATA%\Rustcord\cache\` | `~/.cache/rustcord/` | `~/Library/Caches/Rustcord/` |
-| Unsent message drafts (`drafts.json`, text only; deleted on logout with the cache) | `…\cache\drafts.json` | `~/.cache/rustcord/drafts.json` | `~/Library/Caches/Rustcord/drafts.json` |
+| Unsent message drafts (`drafts-<user id>.json`, text only; deleted on logout) | `…\cache\drafts-<id>.json` | `~/.cache/rustcord/drafts-<id>.json` | `~/Library/Caches/Rustcord/drafts-<id>.json` |
 | Updates (downloads, `state.toml`) | `%LOCALAPPDATA%\Rustcord\cache\update\` | `~/.cache/rustcord/update/` | `~/Library/Caches/Rustcord/update/` |
 | Discord's device cookies and the logged-out fingerprint (`device.json`, kept across restarts and logouts; owner-only on Linux and macOS) | `…\config\device.json` | `…/device.json` | `…/device.json` |
-| Login token | Windows Credential Manager (generic credential `user-token.Rustcord`) | Secret Service | Keychain |
+| Login tokens | Windows Credential Manager (`user-token.Rustcord` for the open account, `account-token-<user id>.Rustcord` per saved account) | Secret Service | Keychain |
+| Saved accounts (`accounts.json`, names and avatars, no tokens) | `…\config\accounts.json` | `…/accounts.json` | `…/accounts.json` |
 | DeepL key (Translate plugin) | Windows Credential Manager (generic credential `deepl-api-key.Rustcord`) | Secret Service | Keychain |
 | Added games, saved games list | `…\config\games.json`, `…\cache\detectable.tsv` | `…/games.json`, `~/.cache/rustcord/detectable.tsv` | `…/games.json`, `~/Library/Caches/Rustcord/detectable.tsv` |
 | Installed app (setup) | `%LOCALAPPDATA%\Programs\Rustcord\` | `/usr/bin/rustcord` (.deb), `~/.local/bin/rustcord` (install.sh) | `/Applications/Rustcord.app` |
