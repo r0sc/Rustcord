@@ -16,6 +16,8 @@ mod web;
 pub use web::WebSlot;
 mod audit;
 pub use audit::AuditSlot;
+mod discover;
+pub use discover::{CategoriesSlot, ListSlot, PreviewSlot};
 mod events;
 pub use events::{EventChange, EventsSlot, can_create_events, can_manage_event};
 mod applicant;
@@ -173,6 +175,13 @@ pub enum CommunityCommand {
     /// One change from the Community page (a click on Finish, Save changes or Disable Community);
     /// `reply` says how it ended.
     CommunitySave { guild_id: Id, now: Box<crate::api::community::CommunityInfo>, change: Box<crate::api::community::CommunityChange>, reply: Reply },
+    /// Load Discover's categories (the Discover window opening, or Try again).
+    DiscoverCategories { slot: CategoriesSlot },
+    /// One page of Discover's list or of a search (opening, a category click, Enter in the search
+    /// field, Load more): `offset` = cards already shown.
+    DiscoverList { query: String, category: Option<u32>, offset: u32, slot: ListSlot },
+    /// A server's read-only preview (a click on its card).
+    DiscoverPreview { guild_id: Id, slot: PreviewSlot },
     /// One stage action in a stage channel (a click on the stage page or a member's menu).
     Stage { guild_id: Id, channel_id: Id, action: StageAction },
 }
@@ -389,6 +398,30 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
             let wake = sink.clone();
             rest(session, sink, move |api| async move { api.set_command_permissions(app, guild_id, entry, &overrides).await }, move |r| {
                 put(&reply, |slot| *slot = Some(r));
+                wake.wake();
+                None
+            });
+        }
+        C::DiscoverCategories { slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.discover_categories().await }, move |r| {
+                put(&slot, |v| *v = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::DiscoverList { query, category, offset, slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.discover_guilds(&query, category, offset).await }, move |r| {
+                put(&slot, |v| *v = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::DiscoverPreview { guild_id, slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.discover_preview(guild_id).await }, move |r| {
+                put(&slot, |v| *v = r.into());
                 wake.wake();
                 None
             });
@@ -654,7 +687,7 @@ impl CommunityCommand {
             C::GroupInvites { channel_id, .. } => group_invite::check(s, *channel_id, false),
             C::GroupInviteCreate { channel_id, .. } => group_invite::check(s, *channel_id, true),
             C::GroupInviteRevoke { channel_id, .. } => group_invite::check_revoke(s, *channel_id),
-            C::InviteFriend { .. } | C::Events { .. } | C::Interested { .. } | C::Onboarding { .. } | C::OnboardingLoad { .. } | C::WelcomeGet { .. } | C::SaveOnboarding { .. } | C::Guide { .. } | C::JoinStatus { .. } | C::WithdrawJoin { .. } | C::LinkedRole { .. } | C::AppVerifyUrl { .. } | C::ClaimLinkedRole { .. } => Ok(()),
+            C::InviteFriend { .. } | C::DiscoverCategories { .. } | C::DiscoverList { .. } | C::DiscoverPreview { .. } | C::Events { .. } | C::Interested { .. } | C::Onboarding { .. } | C::OnboardingLoad { .. } | C::WelcomeGet { .. } | C::SaveOnboarding { .. } | C::Guide { .. } | C::JoinStatus { .. } | C::WithdrawJoin { .. } | C::LinkedRole { .. } | C::AppVerifyUrl { .. } | C::ClaimLinkedRole { .. } => Ok(()),
         }
     }
 }

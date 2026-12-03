@@ -103,6 +103,7 @@ fn guild_bar_in(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
                 }
             }
             fold.row(ui, None, |ui| add_server_button(ui, cx));
+            fold.row(ui, None, |ui| rail::discover_button(ui, cx));
             travelling_pill(ui, &halo, light, top, cx.theme);
             ui.add_space(16.0);
             finish_drag(ui, cx, target);
@@ -645,20 +646,26 @@ fn guild_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, badges: &HashMap<I
 
 /// "Add a server" (+) under the servers: opens the join / create dialog (server_menu.rs).
 fn add_server_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    if utility_tile(ui, cx, "add_server", Icon::Plus, "Add a server") {
+        server_menu::open(cx, super::Modal::JoinServer);
+    }
+}
+
+/// A round-cornered tile under the servers that turns green on hover (Add a server, Discover):
+/// the icon in muted text, a focus ring, a tooltip. True when clicked.
+fn utility_tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, salt: &str, glyph: Icon, label: &str) -> bool {
     let c = cx.theme.colors.clone();
-    let (_, icon, resp, morph, ..) = icon_slot(ui, "add_server", (false, false));
+    let (_, icon, resp, morph, ..) = icon_slot(ui, salt, (false, false));
     let fill = tile_fill(ui, &c, morph);
     ui.painter().rect_filled(icon, ICON_R, fill);
     let fg = c.text_muted.to_color32().lerp_to_gamma(crate::theme::applied_tokens(ui.ctx()).positive, morph);
-    icons::paint(ui.painter(), Icon::Plus, Rect::from_center_size(icon.center(), Vec2::splat(20.0)), fg, fill);
+    icons::paint(ui.painter(), glyph, Rect::from_center_size(icon.center(), Vec2::splat(20.0)), fg, fill);
     if resp.has_focus() {
         ui.painter().rect_stroke(icon.expand(2.0), ICON_R + 2.0, Stroke::new(2.0, crate::theme::applied_tokens(ui.ctx()).focus), egui::StrokeKind::Outside);
     }
-    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Add a server"));
-    side_tooltip(&resp, "Add a server", None);
-    if resp.clicked() {
-        server_menu::open(cx, super::Modal::JoinServer);
-    }
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+    side_tooltip(&resp, label, None);
+    resp.clicked()
 }
 
 /// Marks channels read here and queues their acks (the shell sends them, debounced, when read

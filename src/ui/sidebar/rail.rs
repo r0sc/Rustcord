@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// The Discover tile under "Add a server": opens the Discover window (discover.rs).
+pub(super) fn discover_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+    if super::utility_tile(ui, cx, "discover", Icon::Globe, "Discover") {
+        crate::ui::discover::open(ui.ctx(), cx);
+    }
+}
+
 /// DMs that want attention, newest first, with the count their badge shows (the mentions; a
 /// DM that is only unread counts 1, as Home's own badge does). Not message requests, not DMs
 /// closed in the list that nothing has written to since, not the muted ones without a mention.

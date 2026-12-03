@@ -18,6 +18,7 @@ pub mod composer;
 pub mod cosmetics;
 pub mod crash_card;
 pub mod dialogs;
+pub mod discover;
 pub mod dm_call;
 mod demo_modal;
 use demo_modal::demo_modal;
@@ -1680,6 +1681,7 @@ pub fn show_modals(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             }
         }
     }
+    discover::show(ctx, cx);
     onboarding::show(ctx, cx);
     app_modal::show(ctx, cx);
     app_authorize::show(ctx, cx);
