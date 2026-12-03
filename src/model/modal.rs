@@ -81,6 +81,9 @@ pub struct ModalField {
     pub channel_types: Vec<u8>,
     /// What is chosen from the start (option values, or entity ids), or a checkbox's `["true"]`.
     pub defaults: Vec<String>,
+    /// File uploads: what the field takes (`image`, `video`, `audio` or dotted extensions, as a
+    /// command's file option); empty = any file. Live-only: the field is not in Discord's docs.
+    pub file_types: Vec<String>,
 }
 
 impl ModalField {
@@ -200,6 +203,7 @@ fn field(c: &Value, label: String, description: Option<String>, legacy: bool) ->
             }
         }
         mk::FILE_UPLOAD => {
+            f.file_types = c.get("file_types").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).filter(|t| !t.is_empty()).map(str::to_owned).take(10).collect();
             f.max = count(c, "max_values").unwrap_or(1).clamp(1, MAX_FILES);
             f.min = count(c, "min_values").unwrap_or(1).min(f.max);
             if required == Some(false) {
@@ -294,12 +298,14 @@ mod tests {
             {"type": 18, "label": "a", "component": {"type": 5, "custom_id": "u", "min_values": 0, "max_values": 3, "required": false, "default_values": [{"id": "42", "type": "user"}]}},
             {"type": 18, "label": "b", "component": {"type": 22, "custom_id": "g", "min_values": 2, "options": [{"label": "A", "value": "a"}, {"label": "B", "value": "b"}, {"label": "C", "value": "c"}]}},
             {"type": 18, "label": "c", "component": {"type": 23, "custom_id": "c", "default": true}},
-            {"type": 18, "label": "d", "component": {"type": 19, "custom_id": "f", "max_values": 99}},
+            {"type": 18, "label": "d", "component": {"type": 19, "custom_id": "f", "max_values": 99, "file_types": ["image", ".TXT", ""]}},
         ]})).unwrap();
         let f: Vec<_> = m.fields().collect();
         assert_eq!((f[0].min, f[0].max, f[0].defaults.clone()), (0, 3, vec!["42".to_string()]));
         assert_eq!((f[1].min, f[1].max), (2, 3));
         assert!(!f[2].required && f[2].defaults == ["true"]);
         assert_eq!((f[3].min, f[3].max), (1, MAX_FILES));
+        assert_eq!(f[3].file_types, ["image", ".TXT"], "empty entries are dropped");
+        assert!(f[0].file_types.is_empty());
     }
 }

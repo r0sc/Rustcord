@@ -192,22 +192,59 @@ fn files_field(ui: &mut egui::Ui, pal: &Pal, f: &ModalField, files: &mut Vec<Pic
         files.remove(i);
     }
     let room = f.max.saturating_sub(files.len());
+    let note_id = ui.scope_id().with(("rc_modal_file_note", &f.custom_id));
     ui.horizontal(|ui| {
         let r = button(ui, pal, Btn::Secondary, if files.is_empty() { "Choose files" } else { "Add files" }, room > 0);
         let r = if room == 0 { r.on_hover_text("That is the most this field takes") } else { r };
-        if r.clicked()
-            && let Some(paths) = rfd::FileDialog::new().set_title("Choose files").pick_files()
-        {
-            for path in paths.into_iter().take(room) {
+        let exts = extensions(&f.file_types);
+        if r.clicked() {
+            let mut dialog = rfd::FileDialog::new().set_title("Choose files");
+            if !exts.is_empty() {
+                dialog = dialog.add_filter("Allowed files", &exts);
+            }
+            let picked = dialog.pick_files();
+            let mut refused = Vec::new();
+            for path in picked.into_iter().flatten().take(room) {
                 let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-                if !name.is_empty() && !files.iter().any(|p| p.path == path) {
+                // The dialog's filter can be switched off by the user: check the pick too.
+                if !takes(&exts, &name) {
+                    refused.push(name);
+                } else if !name.is_empty() && !files.iter().any(|p| p.path == path) {
                     let size = std::fs::metadata(&path).map_or(0, |m| m.len());
                     files.push(PickedFile { path, name, size });
                 }
             }
+            let note = (!refused.is_empty()).then(|| format!("{} not added: this field takes {}", refused.join(", "), taken_words(&f.file_types)));
+            ui.data_mut(|d| d.insert_temp(note_id, note));
         }
         ui.label(RichText::new(format!("{} of {} files, up to {}", files.len(), f.max, human_size(limit))).size(pal.meta()).color(pal.muted));
     });
+    if let Some(Some(note)) = ui.data(|d| d.get_temp::<Option<String>>(note_id)) {
+        ui.add(egui::Label::new(RichText::new(note).size(pal.meta()).color(pal.danger)).wrap());
+    }
+}
+
+/// The extensions (lowercase, no dot) a File Upload takes, as a command's file option reads its
+/// `file_types`; empty = any file.
+fn extensions(file_types: &[String]) -> Vec<String> {
+    crate::api::apps::CommandOption { file_types: file_types.to_vec(), ..Default::default() }.file_exts()
+}
+
+/// Whether a file named `name` is one the field takes (`exts` empty = any).
+fn takes(exts: &[String], name: &str) -> bool {
+    let ext = std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    exts.is_empty() || exts.contains(&ext)
+}
+
+/// "images, .txt": what the field takes, in words.
+fn taken_words(file_types: &[String]) -> String {
+    let word = |t: &String| match t.as_str() {
+        "image" => "images".to_owned(),
+        "video" => "videos".to_owned(),
+        "audio" => "audio files".to_owned(),
+        other => other.to_lowercase(),
+    };
+    file_types.iter().map(word).collect::<Vec<_>>().join(", ")
 }
 
 /// A radio button or a check box with its text: 32 px (44 with a description), the whole row clicks.
@@ -340,5 +377,18 @@ pub fn demo(state: &mut AppState, name: &str) {
             d.values[1] = FieldValue::Files(vec![picked("crash-log.txt", 48_213), picked("recording-of-the-crash-with-a-long-name.mp4", 64 << 20)]);
         }
         state.chat.components.modal.draft = Some(d);
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    #[test]
+    fn a_file_field_takes_what_its_file_types_say() {
+        let exts = extensions(&["image".to_owned(), ".TXT".to_owned()]);
+        assert!(takes(&exts, "photo.PNG") && takes(&exts, "notes.txt") && !takes(&exts, "clip.mp4") && !takes(&exts, "noext"));
+        assert!(takes(&extensions(&[]), "anything.bin"), "no file_types: any file");
+        assert_eq!(taken_words(&["image".to_owned(), ".TXT".to_owned(), "audio".to_owned()]), "images, .txt, audio files");
     }
 }
