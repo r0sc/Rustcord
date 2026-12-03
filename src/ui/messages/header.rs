@@ -1,4 +1,5 @@
 use super::*;
+mod overflow;
 mod safety;
 
 /// Chat header over the message area and the member list (the shell adds it before both): type
@@ -129,6 +130,7 @@ pub fn chat_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         cx.state.chat.search = None;
     }
     let pressed = |b| super::super::user_settings::shortcut(cx.settings, b).is_some_and(|k| ui.input_mut(|i| i.consume_shortcut(&k)));
+    let rustcord = crate::theme::is_rustcord();
     let (find, pins_key) = (pressed(super::super::user_settings::Bind::Search), pressed(super::super::user_settings::Bind::Pins));
     // 49 px incl. the bottom hairline, level with the channel list's header.
     let panel = egui::Panel::top("rc_chat_header")
@@ -161,11 +163,11 @@ pub fn chat_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
                 let toggle = super::super::members::available(cx.state) && ui.ctx().content_rect().width() >= super::super::MEMBER_LIST_MIN_WINDOW_W;
                 let threads = super::super::threads::has_threads(kind);
                 // Pins always; threads and the member toggle when shown.
-                let tools_w = search_w + 48.0 + if toggle { 40.0 } else { 0.0 } + if threads { 40.0 } else { 0.0 } + if crate::ui::server_menu::bell_guild(cx.state, ch).is_some() { 40.0 } else { 0.0 } + super::super::dm_call::header_w(cx.state, ch) + super::super::friends::wave_w(ui.ctx(), cx.state, ch) + super::super::friends::add_to_dm_w(cx.state, ch) + if super::follow::is_announcement(cx.state, ch) { super::follow::BUTTON_W } else { 0.0 };
+                let tools_w = search_w + 48.0 + if toggle { 40.0 } else { 0.0 } + if threads && !rustcord { 40.0 } else { 0.0 } + if crate::ui::server_menu::bell_guild(cx.state, ch).is_some() { 40.0 } else { 0.0 } + super::super::dm_call::header_w(cx.state, ch) + super::super::friends::wave_w(ui.ctx(), cx.state, ch) + super::super::friends::add_to_dm_w(cx.state, ch) + if super::follow::is_announcement(cx.state, ch) { super::follow::BUTTON_W } else { 0.0 };
                 // Heading 16/600, a 1x20 rule, the topic in the ui role (docs/DESIGN.md §10.3).
                 // The split pane holds the focus: this header dims (and the split's lights up).
                 let tint = if cx.state.split_channel.is_some() && cx.view.tabs_ui.split_focus { pal.muted } else { pal.text };
-                let title = RichText::new(name).font(FontId::new(pal.heading(), crate::theme::semibold_family())).color(tint);
+                let title = RichText::new(name).font(FontId::new(pal.heading(), if rustcord { crate::theme::place_family() } else { crate::theme::semibold_family() })).color(tint);
                 ui.scope(|ui| {
                     ui.set_max_width((ui.available_width() - tools_w).max(40.0));
                     ui.add(Label::new(title).selectable(false).truncate());
@@ -208,20 +210,27 @@ pub fn chat_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
                             ui.ctx().request_repaint();
                         }
                     }
-                    pins::button(ui, cx, pal, ch, pins_key);
+                    // Rustcord: pins and threads sit in the More menu, between the people toggle and the bell.
+                    if rustcord {
+                        overflow::button(ui, cx, pal, ch, pins_key, threads);
+                    } else {
+                        pins::button(ui, cx, pal, ch, pins_key);
+                    }
                     crate::ui::server_menu::bell(ui, cx, pal, ch);
                     super::follow::header_button(ui, cx, pal, ch);
                     super::super::dm_call::header_buttons(ui, cx, pal, ch);
                     super::super::friends::add_to_dm_button(ui, cx, pal, ch);
                     super::super::friends::wave_button(ui, cx, pal, ch);
-                    if threads {
+                    if threads && !rustcord {
                         super::super::threads::header_button(ui, cx, pal, ch);
                     }
                 });
             });
         });
     let r = panel.response.rect;
-    ui.painter().hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, pal.tk.rule));
+    if !rustcord {
+        ui.painter().hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, pal.tk.rule));
+    }
     safety::bar(ui, cx, ch);
     topic_dialog(ui.ctx(), cx, ch, name, topic);
     super::follow::dialog(ui.ctx(), cx);

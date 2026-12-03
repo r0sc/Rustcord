@@ -165,7 +165,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
     // E1: `surface`, the container radius, ~56 px tall at one row; no border (High Contrast
     // keeps one: its `surface` sits close to the chat).
     let edge = if pal.tk.mode == crate::theme::Mode::HighContrast { Stroke::new(1.0, pal.tk.rule) } else { Stroke::NONE };
-    let card = Frame::new().fill(pal.surface).stroke(edge).corner_radius(r);
+    // Rustcord: a faint white lift on the glass instead of the opaque `surface`.
+    let lift = if crate::theme::is_rustcord() && pal.tk.mode != crate::theme::Mode::HighContrast { Color32::from_white_alpha(13) } else { pal.surface };
+    let card = Frame::new().fill(lift).stroke(edge).corner_radius(r);
     let input_margin = Margin { left: 16, right: 12, top: 17, bottom: 17 };
     // A server's verification level (composer/gate.rs): what is still needed, and the email banner.
     let gate = gate::blocker(cx, ch, unix_ms());
@@ -362,16 +364,20 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
                         send_click = send.clicked();
                     }
                     let emoji = slot_button(ui, row_h, |ui| icon_button(ui, &pal, "☺", "Emoji", 24.0, picker_tab == Some(Tab::Emoji), pal.text));
-                    let sticker = slot_button(ui, row_h, |ui| painted_button(ui, &pal, "Stickers", picker_tab == Some(Tab::Sticker), paint_sticker_badge));
-                    let gif = slot_button(ui, row_h, |ui| painted_button(ui, &pal, "GIF", picker_tab == Some(Tab::Gif), paint_gif_badge));
-                    let apps = slot_button(ui, row_h, |ui| painted_button(ui, &pal, "Apps", launcher::is_open(&ctx), launcher::paint_apps));
-                    launcher::show(&ctx, cx, &pal, &apps, ch, edit_id, apps.rect.top() - card_top + 8.0);
+                    // Rustcord keeps `+` and emoji: GIFs and stickers are tabs of the picker, apps come with `/`.
+                    let full = !crate::theme::is_rustcord();
+                    let sticker = full.then(|| slot_button(ui, row_h, |ui| painted_button(ui, &pal, "Stickers", picker_tab == Some(Tab::Sticker), paint_sticker_badge)));
+                    let gif = full.then(|| slot_button(ui, row_h, |ui| painted_button(ui, &pal, "GIF", picker_tab == Some(Tab::Gif), paint_gif_badge)));
+                    if full {
+                        let apps = slot_button(ui, row_h, |ui| painted_button(ui, &pal, "Apps", launcher::is_open(&ctx), launcher::paint_apps));
+                        launcher::show(&ctx, cx, &pal, &apps, ch, edit_id, apps.rect.top() - card_top + 8.0);
+                    }
                     crate::plugins::chat::silent_button(ui, row_h, (pal.text, pal.muted, pal.tint()));
                     if emoji.clicked() {
                         toggle = Some(Tab::Emoji);
-                    } else if sticker.clicked() {
+                    } else if sticker.is_some_and(|r| r.clicked()) {
                         toggle = Some(Tab::Sticker);
-                    } else if gif.clicked() {
+                    } else if gif.is_some_and(|r| r.clicked()) {
                         toggle = Some(Tab::Gif);
                     }
                     let counter = crate::plugins::compose::counter(shown_len, max_len).filter(|_| counting || shown_len > COUNTER_FROM);

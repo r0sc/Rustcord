@@ -316,17 +316,22 @@ pub(super) fn open_in_panel(cx: &mut UiCx<'_>, id: Id) {
 
 /// The header's Threads button and its popout under it.
 pub(super) fn header_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id) {
+    let resp = icon_button(ui, pal, "🧵", "Threads", 32.0, egui::Popup::is_id_open(ui.ctx(), popup_id()), pal.text);
+    popout_at(ui, cx, pal, ch, &resp, resp.clicked());
+}
+
+/// The Threads popout under `anchor`; `toggle` opens or closes it (the More menu opens it with `Popup::open_id` instead).
+pub(super) fn popout_at(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, anchor: &egui::Response, toggle: bool) {
     let ctx = ui.ctx().clone();
     let id = popup_id();
     let open = egui::Popup::is_id_open(&ctx, id);
-    let resp = icon_button(ui, pal, "🧵", "Threads", 32.0, open, pal.text);
-    if !open && !resp.clicked() && cx.state.social.threads.as_ref().is_some_and(|v| !matches!(v.list, ThreadList::Forum(_))) {
+    if !open && !toggle && cx.state.social.threads.as_ref().is_some_and(|v| !matches!(v.list, ThreadList::Forum(_))) {
         // Closed: its list goes (memory).
         cx.state.social.threads = None;
     }
     let frame = Frame::popup(ui.style()).fill(pal.surface).corner_radius(pal.card_radius()).inner_margin(Margin::ZERO);
-    egui::Popup::new(id, ctx, &resp, ui.layer_id())
-        .open_memory(resp.clicked().then_some(egui::SetOpenCommand::Toggle))
+    egui::Popup::new(id, ctx, anchor, ui.layer_id())
+        .open_memory(toggle.then_some(egui::SetOpenCommand::Toggle))
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .align(egui::RectAlign::BOTTOM_END)
         .gap(8.0)

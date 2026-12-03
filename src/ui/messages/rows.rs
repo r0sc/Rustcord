@@ -359,6 +359,42 @@ pub(super) fn role_dot(ui: &mut egui::Ui, cx: &UiCx<'_>, guild_id: Option<Id>, m
     resp.on_hover_text(role.name);
 }
 
+/// The time a message header shows: the clock time alone in the Rustcord design (the day divider carries the date).
+pub(super) fn header_time(t: &TimeLabels) -> &str {
+    header_time_for(crate::theme::is_rustcord(), t)
+}
+
+pub(super) fn header_time_for(rustcord: bool, t: &TimeLabels) -> &str {
+    if rustcord { &t.short } else { &t.header }
+}
+
+/// The day divider's text: weekday and date in the Rustcord design, the date alone otherwise.
+pub(super) fn day_text(ctx: &egui::Context, id: Id) -> String {
+    if crate::theme::is_rustcord() { day_text_at(local_at(ctx, id.timestamp_ms() as i64)) } else { day_label(ctx, id) }
+}
+
+pub(super) fn day_text_at(t: Option<chrono::DateTime<chrono::FixedOffset>>) -> String {
+    t.map(|t| t.format("%A, %-d %B %Y").to_string()).unwrap_or_default()
+}
+
+/// A mention row: inset 8 px with rounded corners in the Rustcord design (a card in the glass), the full-width strip otherwise.
+pub(super) fn mention_rect(rect: Rect) -> Rect {
+    mention_rect_for(crate::theme::is_rustcord(), rect)
+}
+
+pub(super) fn mention_rect_for(rustcord: bool, rect: Rect) -> Rect {
+    if rustcord { rect.shrink2(vec2(8.0, 0.0)) } else { rect }
+}
+
+pub(super) fn mention_r() -> f32 {
+    if crate::theme::is_rustcord() { 8.0 } else { 0.0 }
+}
+
+/// The mention bar's (width, corner radius).
+pub(super) fn mention_bar() -> (f32, f32) {
+    if crate::theme::is_rustcord() { (3.0, 2.0) } else { (2.0, 0.0) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

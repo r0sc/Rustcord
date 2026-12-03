@@ -60,6 +60,35 @@ fn card_line(a: &crate::model::Activity) -> String {
     if a.is_spotify() { art_tooltip(a, 0) } else { a.label() }
 }
 
+/// Who runs each thing, as (line, people) in first-seen order: equal lines share one card, so a track two
+/// people hear is one "Listening to ..." card. The Rustcord design draws these; the Discord design a card per person.
+fn groups(entries: &[(Id, String)]) -> Vec<(String, Vec<Id>)> {
+    let mut out: Vec<(String, Vec<Id>)> = Vec::new();
+    for (id, line) in entries {
+        match out.iter_mut().find(|(l, _)| l == line) {
+            Some((_, ids)) => ids.push(*id),
+            None => out.push((line.clone(), vec![*id])),
+        }
+    }
+    out
+}
+
+/// "Alice", "Alice and you", "Alice, Bob and you", "Alice, Bob and 2 more"; "You" alone. `me` comes last.
+fn who(names: &[String], me: bool) -> String {
+    let mut all: Vec<&str> = names.iter().map(String::as_str).collect();
+    if me {
+        all.push("you");
+    }
+    let text = match all.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [a, b] => format!("{a} and {b}"),
+        [a, b, c] => format!("{a}, {b} and {c}"),
+        [a, b, ..] => format!("{a}, {b} and {} more", all.len() - 2),
+    };
+    if names.is_empty() && me { "You".to_owned() } else { text }
+}
+
 /// The cards (or the "Show" row while they are hidden) above a server's member list. The block
 /// folds its height when the cards are hidden or their number changes, and arrives with the list.
 pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, moved: (f32, f32)) {
@@ -68,11 +97,21 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, moved: (f
     if friends.is_empty() {
         return;
     }
-    let more = if friends.len() > MAX_CARDS { MORE_H } else { 0.0 };
+    // One entry per person with their line; in the Rustcord design I join them last, and equal lines share a card.
+    let rustcord = crate::theme::is_rustcord();
+    let me = cx.state.me.as_ref().map(|m| m.id).filter(|_| rustcord);
+    let mut entries: Vec<(Id, String)> = friends.iter().filter_map(|&id| Some((id, card_line(crate::activity::activity_of(cx.state, id)?.as_ref())))).collect();
+    if let Some(me) = me.filter(|&me| cx.state.presence(me) != Presence::Offline)
+        && let Some(a) = crate::activity::activity_of(cx.state, me)
+    {
+        entries.push((me, card_line(&a)));
+    }
+    let groups = if rustcord { groups(&entries) } else { entries.into_iter().map(|(id, line)| (line, vec![id])).collect() };
+    let more = if groups.len() > MAX_CARDS { MORE_H } else { 0.0 };
     let ctx = ui.ctx().clone();
     let m = super::super::motion::BASE;
     // A changed number of cards slides; the fold eases like every fold: out when opening, back in over half the time.
-    let cards_h = super::super::motion::value(&ctx, ui.make_persistent_id("activity_cards_h"), friends.len().min(MAX_CARDS) as f32 * (CARD_H + 6.0) + more, m);
+    let cards_h = super::super::motion::value(&ctx, ui.make_persistent_id("activity_cards_h"), groups.len().min(MAX_CARDS) as f32 * (CARD_H + 6.0) + more, m);
     let fade = super::super::motion::anim(&ctx, ui.make_persistent_id("activity_cards_open"), !hidden, m, m * super::super::motion::OUT);
     let h = HEAD_H + fade * cards_h;
     let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
@@ -80,11 +119,11 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, moved: (f
     inner.set_clip_rect(area.intersect(ui.clip_rect()));
     inner.spacing_mut().item_spacing.y = 0.0;
     super::super::motion::arriving(&mut inner, moved, |ui| {
-        header(ui, cx, friends.len(), hidden);
+        header(ui, cx, groups.len(), hidden);
         if !hidden || fade > 0.0 {
             ui.scope(|ui| {
                 ui.multiply_opacity(fade);
-                body(ui, cx, guild_id, &friends);
+                body(ui, cx, guild_id, &groups, me);
             });
         }
     });
@@ -122,17 +161,19 @@ fn header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, count: usize, hidden: bool) {
     }
 }
 
-fn body(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, friends: &[Id]) {
+fn body(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, groups: &[(String, Vec<Id>)], me: Option<Id>) {
     let (c, size) = (cx.theme.colors.text_muted.to_color32(), cx.theme.font.size);
     let pal = super::super::messages::Pal::new(cx.theme);
     let radius = cx.theme.layout.corner_radius.round() as u8;
-    for &id in friends.iter().take(MAX_CARDS) {
+    for (line, ids) in groups.iter().take(MAX_CARDS) {
+        let id = ids[0];
         let Some(a) = crate::activity::activity_of(cx.state, id).map(std::borrow::Cow::into_owned) else { continue };
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), CARD_H + 6.0), Sense::hover());
         let card = row.shrink2(vec2(8.0, 3.0));
         let resp = ui.interact(card, ui.make_persistent_id(("activity_card", id)), Sense::click());
-        let name = cx.state.friend_name(id);
-        let line = card_line(&a);
+        let names: Vec<String> = ids.iter().filter(|&&i| Some(i) != me).map(|&i| cx.state.friend_name(i)).collect();
+        let name = who(&names, me.is_some_and(|m| ids.contains(&m)));
+        let line = line.clone();
         resp.widget_info(|| WidgetInfo::labeled(A11yRole::Button, true, format!("{name}, {line}")));
         // A neutral container like the Active now card: a hairline, the tint on hover.
         let fill = if resp.hovered() { pal.tint() } else { egui::Color32::TRANSPARENT };
@@ -159,9 +200,9 @@ fn body(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, friends: &[Id]) {
             cx.view.open_profile_at(id, Some(guild_id), (pos2(row.left() - 8.0, row.top()), egui::Align2::RIGHT_TOP));
         }
     }
-    if friends.len() > MAX_CARDS {
+    if groups.len() > MAX_CARDS {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), MORE_H), Sense::hover());
-        let g = one_line(ui, format!("+{} more in the list below", friends.len() - MAX_CARDS), egui::FontId::proportional(size - 3.0), c, r.width() - 2.0 * super::PAD);
+        let g = one_line(ui, format!("+{} more in the list below", groups.len() - MAX_CARDS), egui::FontId::proportional(size - 3.0), c, r.width() - 2.0 * super::PAD);
         ui.painter().galley(pos2(r.left() + super::PAD, r.center().y - g.size().y / 2.0), g, c);
     }
 }
@@ -187,6 +228,27 @@ mod tests {
         }
         let items: Vec<_> = (1..=6).map(item).collect();
         assert_eq!(friends_in_activity(&s, &items), [Id(1)]);
+    }
+
+    #[test]
+    fn equal_lines_share_a_card_in_first_seen_order() {
+        let e = |id, l: &str| (Id(id), l.to_owned());
+        let g = groups(&[e(1, "Playing Factorio"), e(2, "Playing Celeste"), e(3, "Playing Factorio"), e(9, "Playing Factorio")]);
+        assert_eq!(g, [("Playing Factorio".to_owned(), vec![Id(1), Id(3), Id(9)]), ("Playing Celeste".to_owned(), vec![Id(2)])]);
+        assert!(groups(&[]).is_empty());
+    }
+
+    #[test]
+    fn who_phrases_one_two_and_many() {
+        let n = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(who(&n(&["Alice"]), true), "Alice and you");
+        assert_eq!(who(&n(&["Alice", "Bob"]), true), "Alice, Bob and you");
+        assert_eq!(who(&n(&["Alice", "Bob", "Cy"]), true), "Alice, Bob and 2 more");
+        assert_eq!(who(&n(&[]), true), "You");
+        assert_eq!(who(&n(&["Alice"]), false), "Alice");
+        assert_eq!(who(&n(&["Alice", "Bob"]), false), "Alice and Bob");
+        assert_eq!(who(&n(&["A", "B", "C"]), false), "A, B and C");
+        assert_eq!(who(&n(&["A", "B", "C", "D"]), false), "A, B and 2 more");
     }
 
     #[test]

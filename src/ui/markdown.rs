@@ -292,7 +292,8 @@ impl Md<'_, '_> {
                 // An id that is no user but a game of the detectable list is a game mention written the plain way.
                 let name = self.user_name(*id).or_else(|| crate::plugins::people::valid_user_name(self.cx.state, *id)).or_else(|| game_name(self.cx.state, *id));
                 let name = name.map_or_else(|| "@unknown-user".to_owned(), |n| format!("@{n}"));
-                let r = pill(ui, &name, pal.ink, pal.chip, look.size).on_hover_cursor(CursorIcon::PointingHand);
+                let (ink, fill) = my_pill(crate::theme::is_rustcord() && self.cx.state.me.as_ref().is_some_and(|m| m.id == *id), pal.ink, pal.chip);
+                let r = pill(ui, &name, ink, fill, look.size).on_hover_cursor(CursorIcon::PointingHand);
                 if r.clicked() {
                     let anchor = r.rect.left_bottom();
                     self.cx.view.profile_card = Some(ProfileTarget { user_id: *id, guild_id: self.opts.guild_id, anchor, pivot: egui::Align2::LEFT_TOP });
@@ -595,6 +596,11 @@ pub(super) fn game_name(state: &AppState, id: Id) -> Option<String> {
     state.activity.table.as_ref()?.app(id).map(|a| a.name.to_string())
 }
 
+/// A mention of me in the Rustcord design wears Ember (text #FFDCC6 on rgba(255,154,92,.24)); everyone else's pill stays.
+fn my_pill(me: bool, ink: Color32, chip: Color32) -> (Color32, Color32) {
+    if me { (Color32::from_rgb(0xff, 0xdc, 0xc6), Color32::from_rgba_unmultiplied(255, 154, 92, 61)) } else { (ink, chip) }
+}
+
 /// Mention chip (docs/DESIGN.md §9): `fill` behind the text, flowing inline with the paragraph;
 /// on hover the text colour at 28 %.
 fn pill(ui: &mut Ui, text: &str, fg: Color32, fill: Color32, size: f32) -> egui::Response {
@@ -774,6 +780,14 @@ mod tests {
         assert_eq!(emoji_run("❤️ ⚡"), Some(0..6));
         assert_eq!(emoji_run("x👍🏽"), Some(1..9), "tone");
         assert_eq!(emoji_run("© ↔️ 1️⃣ ♥ text"), None, "text symbols and keycaps stay text");
+    }
+
+    #[test]
+    fn only_my_own_mention_turns_ember() {
+        let (ink, chip) = (Color32::WHITE, Color32::BLACK);
+        assert_eq!(my_pill(false, ink, chip), (ink, chip));
+        let (i, f) = my_pill(true, ink, chip);
+        assert!(i.r() > i.b() && f.r() > f.b());
     }
 
     #[test]

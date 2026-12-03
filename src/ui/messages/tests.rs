@@ -1019,3 +1019,20 @@ fn compact_avatars_push_the_name_right_and_default_to_off() {
     let with = name_x(&mut h).expect("a compact name");
     assert!(with >= without + 16.0, "{without} -> {with}");
 }
+
+#[test]
+fn the_rustcord_design_shows_the_time_alone_and_the_weekday_on_the_divider() {
+    let t = TimeLabels { header: "Today at 14:12".into(), full: "full".into(), short: "14:12".into() };
+    assert_eq!(rows::header_time_for(true, &t), "14:12");
+    assert_eq!(rows::header_time_for(false, &t), "Today at 14:12");
+    let at = chrono::DateTime::parse_from_rfc3339("2026-11-10T14:12:00+00:00").ok();
+    assert_eq!(rows::day_text_at(at), "Tuesday, 10 November 2026");
+    assert_eq!(rows::day_text_at(None), "");
+}
+
+#[test]
+fn a_mention_row_is_inset_only_in_the_rustcord_design() {
+    let r = Rect::from_min_size(pos2(0.0, 10.0), vec2(300.0, 40.0));
+    assert_eq!(rows::mention_rect_for(false, r), r);
+    assert_eq!(rows::mention_rect_for(true, r), Rect::from_min_size(pos2(8.0, 10.0), vec2(284.0, 40.0)));
+}

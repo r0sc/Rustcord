@@ -1922,7 +1922,7 @@ fn separator(ui: &mut egui::Ui, pal: &Pal, id: Id, date: bool, new: bool) {
         right = new_tag(p, pal, pos2(right, y), Align2::RIGHT_CENTER).left();
     }
     if date {
-        let galley = p.layout_no_wrap(day_label(ui.ctx(), id), FontId::new(pal.meta(), crate::theme::semibold_family()), color);
+        let galley = p.layout_no_wrap(rows::day_text(ui.ctx(), id), FontId::new(pal.meta(), crate::theme::semibold_family()), color);
         let (mid, half) = (rect.center().x, galley.size().x / 2.0);
         p.hline(rect.left() + 16.0..=mid - half - 12.0, y, stroke);
         p.hline(mid + half + 12.0..=right, y, stroke);
@@ -2050,7 +2050,7 @@ fn message_block(
     } else if system.is_none() && for_me(cx, msg) {
         // Mentions me or a keyword alert: the `mention_highlight` row and a 2 px `accent_ink` bar.
         let tint = if h > 0.0 { pal.mention.blend(pal.tk.hover.gamma_multiply(h)) } else { pal.mention };
-        shapes.push(Shape::rect_filled(rect, 0.0, tint));
+        shapes.push(Shape::rect_filled(rows::mention_rect(rect), rows::mention_r(), tint));
         // A live arrival draws its bar top down over BASE and, on dark themes, flashes once.
         let ctx = ui.ctx();
         let at = memo.mark.filter(|m| m.0 == msg.id).map(|m| m.1);
@@ -2065,11 +2065,11 @@ fn message_block(
                 ctx.request_repaint();
             }
         }
-        let bar = Rect::from_min_size(rect.min, vec2(2.0, rect.height() * draw));
+        let bar = Rect::from_min_size(rows::mention_rect(rect).min, vec2(rows::mention_bar().0, rect.height() * draw));
         if lin < 1.0 && super::light::lit(&pal.tk) {
-            shapes.push(super::light::glow(bar.expand2(vec2(4.0, 6.0)), 3.0, pal.tk.accent_ink.gamma_multiply(0.8 * (1.0 - lin.powi(3))).additive(), 14.0));
+            shapes.push(super::light::glow(bar.expand2(vec2(4.0, 6.0)), 3.0, pal.tk.mention_ink.gamma_multiply(0.8 * (1.0 - lin.powi(3))).additive(), 14.0));
         }
-        shapes.push(Shape::rect_filled(bar, 0.0, pal.tk.accent_ink));
+        shapes.push(Shape::rect_filled(bar, rows::mention_bar().1, pal.tk.mention_ink));
     } else if h > 0.0 {
         shapes.push(Shape::rect_filled(rect, 0.0, pal.hover.gamma_multiply(h)));
     }
@@ -2161,7 +2161,7 @@ fn system_row(ui: &mut egui::Ui, cx: &UiCx<'_>, lc: &Lcx, msg: &Message, text: &
                 None => job.append(text, 0.0, muted),
             }
             ui.label(job);
-            ui.label(RichText::new(time_labels(ui.ctx(), &msg.timestamp).header.as_str()).size(pal.meta()).color(pal.muted));
+            ui.label(RichText::new(rows::header_time(&time_labels(ui.ctx(), &msg.timestamp))).size(pal.meta()).color(pal.muted));
         });
     });
 }
@@ -2202,7 +2202,7 @@ fn cozy_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lc: &Lcx, memo: &mut Memo, msg
             if group_start {
                 let bg = row_bg(cx, &lc.pal, msg);
                 let t = time_labels(ui.ctx(), &msg.timestamp);
-                author_line(ui, cx, lc, &msg.author, member.as_ref(), (&t.header, &t.full), bg, (msg.webhook_id.is_none(), rows::author_chip(msg)));
+                author_line(ui, cx, lc, &msg.author, member.as_ref(), (rows::header_time(&t), &t.full), bg, (msg.webhook_id.is_none(), rows::author_chip(msg)));
             }
             body(ui, cx, lc, memo, msg, hovered);
         });

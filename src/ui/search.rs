@@ -11,7 +11,7 @@ mod recent;
 mod suggest;
 
 use super::messages::{channel_prefix, icon_button, jump_to, menu_item, menu_setup, message_card, small_button, MenuIcon, Pal};
-use super::{UiCx, MEMBER_LIST_MIN_WINDOW_W};
+use super::{glass, UiCx, MEMBER_LIST_MIN_WINDOW_W};
 use crate::backend::{ChatCommand, Command, SearchOutcome, SearchQuery, SearchScope, SearchSort};
 use crate::model::{Id, Message, SearchPage};
 use crate::state::chat::SearchView;
@@ -207,14 +207,17 @@ pub fn side_panel(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     }
     let c = cx.theme.colors.clone();
     let r = egui::Panel::right("rc_search_results")
-        .exact_size(PANEL_W)
+        .exact_size(PANEL_W + glass::gap())
         .resizable(false)
         .show_separator_line(false)
-        .frame(Frame::new().fill(c.sidebar.to_color32()))
-        .show(ui, |ui| results(ui, cx))
+        .frame(glass::frame(c.sidebar, glass::Gap::Right, 1.0))
+        .show(ui, |ui| {
+            glass::pane(ui, glass::Level::Side);
+            results(ui, cx)
+        })
         .response
         .rect;
-    ui.painter().vline(r.left() + 0.5, r.y_range(), super::sidebar::line(&c));
+    ui.painter().vline(r.left() + 0.5, r.y_range(), glass::edge(&c));
 }
 
 /// Header (count, sort, close) and the hits, or the loading / indexing / error state.
@@ -234,7 +237,10 @@ pub fn results(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         Some(SearchOutcome::Failed(e)) => Some(Err(e.clone())),
     };
     // The side panel's fill also in place of the chat (narrow windows): the cards stay raised.
-    ui.painter().rect_filled(ui.max_rect(), 0, cx.theme.colors.sidebar.to_color32());
+    // In the Rustcord design the pane or the chat's glass is under it already.
+    if !crate::theme::is_rustcord() {
+        ui.painter().rect_filled(ui.max_rect(), 0, cx.theme.colors.sidebar.to_color32());
+    }
     ui.spacing_mut().item_spacing.y = 0.0;
     let title = match (&v.outcome, page.as_ref().map(|p| p.total_results)) {
         (_, Some(1)) => "1 Result".to_owned(),

@@ -17,23 +17,32 @@ pub(super) fn popup_id() -> egui::Id {
 
 /// The header's pin button and its popout; `toggle_key` = Ctrl+P was pressed.
 pub(super) fn button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, toggle_key: bool) {
-    let ctx = ui.ctx().clone();
-    let id = popup_id();
-    // Another channel's list closes with the switch.
-    if cx.state.chat.pins.as_ref().is_some_and(|v| v.channel_id != ch) {
-        cx.state.chat.pins = None;
-        egui::Popup::close_id(&ctx, id);
-    }
-    let open = egui::Popup::is_id_open(&ctx, id);
+    drop_stale(ui.ctx(), cx, ch);
+    let open = egui::Popup::is_id_open(ui.ctx(), popup_id());
     // Selected while its popout is open: bright glyph on the hover tint.
     let fill = ui.painter().add(egui::Shape::Noop);
     let resp = icon_button(ui, pal, "📌", "Pinned messages", 32.0, open, pal.text);
     if open {
         ui.painter().set(fill, egui::Shape::rect_filled(resp.rect, pal.radius, pal.tint()));
     }
-    let toggle = resp.clicked() || toggle_key;
+    popout(ui, cx, pal, ch, &resp, resp.clicked() || toggle_key);
+}
+
+/// Another channel's list closes with the switch.
+fn drop_stale(ctx: &egui::Context, cx: &mut UiCx<'_>, ch: Id) {
+    if cx.state.chat.pins.as_ref().is_some_and(|v| v.channel_id != ch) {
+        cx.state.chat.pins = None;
+        egui::Popup::close_id(ctx, popup_id());
+    }
+}
+
+/// The popout under `anchor` (the pin button, or the More menu's button); `toggle` opens or closes it.
+pub(super) fn popout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, anchor: &egui::Response, toggle: bool) {
+    let ctx = ui.ctx().clone();
+    let id = popup_id();
+    drop_stale(&ctx, cx, ch);
     let frame = Frame::popup(ui.style()).fill(pal.surface).corner_radius(pal.float_radius()).inner_margin(Margin::ZERO);
-    egui::Popup::new(id, ctx.clone(), &resp, ui.layer_id())
+    egui::Popup::new(id, ctx.clone(), anchor, ui.layer_id())
         .open_memory(toggle.then_some(egui::SetOpenCommand::Toggle))
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .align(egui::RectAlign::BOTTOM_END)
