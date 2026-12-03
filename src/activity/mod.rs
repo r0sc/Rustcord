@@ -12,6 +12,7 @@
 //!
 //! OWNERSHIP: activities engineer.
 
+pub mod hang;
 mod detect;
 mod scan;
 

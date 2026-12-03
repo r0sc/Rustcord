@@ -25,8 +25,7 @@ pub(super) fn header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
         ui.interact(pill, ui.make_persistent_id("call_live"), Sense::hover()).on_hover_text("You are sharing your screen");
         x += w + 8.0;
     }
-    let x = status::chip(ui, cx, ch, x, cy, edge - 8.0);
-    activity::chip(ui, cx, ch, x, cy, edge - 8.0);
+    hang::chips(ui, cx, ch, x, cy, edge - 8.0);
     let more = stage_button(ui, more_at, "call_more", Icon::More, "More options", false);
     view_menu(cx, &more);
     popout::buttons(ui, cx, more_at);

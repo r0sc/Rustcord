@@ -258,5 +258,20 @@ fn name_pill(ui: &egui::Ui, p: &egui::Painter, t: &Tile, rect: Rect, red: Color3
     if let Some(r) = ringing {
         p.galley(pos2(x + g.size().x + 6.0, pill.center().y - r.size().y / 2.0), r, FG_MUTED);
     }
+    hang_pill(ui, p, t, pill, rect);
+}
+
+/// The person's hang status in a small pill above their name pill, when the tile is wide enough.
+fn hang_pill(ui: &egui::Ui, p: &egui::Painter, t: &Tile, name: Rect, tile: Rect) {
+    let text = if t.mine { crate::activity::hang::current().map(|h| h.text) } else { crate::activity::hang::of_user(t.user) };
+    let Some(text) = text else { return };
+    let max = tile.width() - 16.0 - 16.0;
+    if max < 60.0 || tile.height() < 90.0 {
+        return;
+    }
+    let g = one_line(ui, text.as_str(), FontId::proportional(12.0), FG, max);
+    let pill = Rect::from_min_size(pos2(name.left(), name.top() - 26.0), vec2(g.size().x + 16.0, 22.0));
+    p.rect_filled(pill, 4, Color32::from_black_alpha(170));
+    p.galley(pos2(pill.left() + 8.0, pill.center().y - g.size().y / 2.0), g, FG);
 }
 

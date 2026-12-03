@@ -105,6 +105,12 @@ impl PresenceWire {
         self.user_id.or(self.user.as_ref().map(|u| u.id)).unwrap_or_default()
     }
 
+    /// A type 6 activity's text (`activity::hang`); it is kept apart from `UserPresence::activity`, which the other
+    /// presence lines would print as "Playing …".
+    pub(super) fn hang(&self) -> Option<String> {
+        self.activities.iter().find(|a| a.kind == crate::activity::hang::KIND).and_then(|a| crate::activity::hang::text_of(a.state.as_deref(), a.details.as_str(), &a.name))
+    }
+
     fn into_presence(self) -> UserPresence {
         let mobile = matches!(&self.client_status, serde_json::Value::Object(m) if m.len() == 1 && m.contains_key("mobile"));
         // Offline (or invisible) shows no platform, whatever client_status still lists.
@@ -642,6 +648,7 @@ pub(super) struct Ready {
 }
 
 pub(super) fn ready(bytes: &[u8]) -> serde_json::Result<Ready> {
+    crate::activity::hang::forget_all();
     let w: ReadyWire = data(bytes)?;
     let me = w.user.id;
 
@@ -757,7 +764,10 @@ fn presences(list: impl IntoIterator<Item = PresenceWire>) -> Vec<(Id, UserPrese
     list.into_iter()
         .filter_map(|p| {
             let id = p.user_id();
-            (!id.is_zero()).then(|| (id, p.into_presence()))
+            (!id.is_zero()).then(|| {
+                crate::activity::hang::note(id, p.hang());
+                (id, p.into_presence())
+            })
         })
         .collect()
 }
@@ -1240,6 +1250,23 @@ mod tests {
         let r = ev("CHANNEL_PINS_UPDATE", r#"{"channel_id":"20","last_pin_timestamp":null}"#);
         assert!(matches!(&r[..], [GatewayEvent::ChannelPinsUpdate { guild_id: None, last_pin_timestamp: None, .. }]));
     }
+
+    #[test]
+    fn a_hang_status_is_read_apart_from_the_activity() {
+        // User ids no other test uses: the hang table is process-wide.
+        let seen = |id: u64, activities: &str| {
+            let r = ev("PRESENCE_UPDATE", &format!(r#"{{"user":{{"id":"{id}"}},"status":"online","activities":{activities}}}"#));
+            let [GatewayEvent::PresenceUpdate(list)] = &r[..] else { panic!("{r:?}") };
+            (crate::activity::hang::of_user(Id(id)), list[0].1.activity.as_ref().map(|a| a.name.clone()))
+        };
+        let hang = r#"{"type":6,"name":"Hang Status","state":"Chilling"}"#;
+        assert_eq!(seen(9_200_001, &format!("[{hang}]")), (Some("Chilling".into()), None), "never the 'Playing' activity");
+        assert_eq!(seen(9_200_002, &format!(r#"[{hang},{{"type":0,"name":"Chess"}}]"#)), (Some("Chilling".into()), Some("Chess".into())), "next to a game");
+        assert_eq!(seen(9_200_003, r#"[{"type":6,"name":"Hang Status","details":"Eating"}]"#).0.as_deref(), Some("Eating"), "text from details when there is no state");
+        // The next presence without one withdraws it.
+        assert_eq!(seen(9_200_001, "[]").0, None);
+    }
+
 
     #[test]
     fn presences() {

@@ -96,7 +96,9 @@ fn list_item(w: ItemWire, presences: &mut Vec<(Id, UserPresence)>) -> MemberList
     match w {
         ItemWire::Group(g) => MemberListItem::Group { id: g.id, count: g.count.unwrap_or(0) },
         ItemWire::Member(mut m) => {
-            let p = m.presence.take().map(PresenceWire::into_presence).unwrap_or_default();
+            let wire = m.presence.take();
+            crate::activity::hang::note(m.user_id(), wire.as_ref().and_then(PresenceWire::hang));
+            let p = wire.map(PresenceWire::into_presence).unwrap_or_default();
             let status = p.status;
             let id = m.user_id();
             if !id.is_zero() {

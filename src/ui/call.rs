@@ -16,6 +16,7 @@
 
 pub(in crate::ui) mod menus;
 mod demo;
+mod hang;
 mod head;
 use head::{header, view_menu};
 mod pip;
@@ -205,6 +206,7 @@ pub fn sync(ctx: &egui::Context, view: &mut ViewState, state: &mut AppState, cmd
     crate::voice::audio::set_bitrate(bitrate);
     crate::voice::video::set_camera_quality(quality);
     let here = state.voice.channel_id.filter(|_| state.voice.connected);
+    crate::activity::hang::in_call(here.is_some());
     crate::voice::audio::set_input_permissions(here.is_none_or(|c| state.can_use_vad(c)), here.is_none_or(|c| state.can_speak(c)) && !in_audience(state));
     popout::keep_painting(ctx, view.call_ui.popout.on);
     let ui = &mut view.call_ui;

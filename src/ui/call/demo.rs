@@ -20,7 +20,7 @@ use std::time::Instant;
 /// `people`: the first person speaks from 2 s to 4 s, `demo_speak`), `verify` (everyone has keys:
 /// View verification code in their menus; `verify-open` also opens the first person's dialog), `preview` (half a second
 /// in, two messages arrive in the call's channel: the new message previews), `details` (made-up ping, loss and privacy codes for the user panel's Voice connected popout; with `people`).
-/// `silence` (the silence notice after 0.4 s instead of 15 s), `rooms` (two more voice rooms: one locked, one
+/// `hang` (with `people`: hang statuses for me and the first three; my chip shows mine), `silence` (the silence notice after 0.4 s instead of 15 s), `rooms` (two more voice rooms: one locked, one
 /// full), `denied` (the connected channel takes Speak, Video and Use Voice Activity from everyone).
 /// `RUSTCORD_CALL_DEMO` lists `flag` (offline demos only).
 pub(in crate::ui) fn demo_wants(flag: &str) -> bool {
@@ -69,6 +69,14 @@ pub(in crate::ui) fn demo(cx: &mut UiCx<'_>) {
                         _ => vs.self_video = true,
                     }
                     states.insert(user_id, vs);
+                }
+            }
+            // Hang statuses: mine (a preset, as if picked) and the first three people's; I am online.
+            "hang" => {
+                crate::activity::hang::set(crate::activity::hang::Hang::preset(crate::activity::hang::Preset::Focusing));
+                cx.state.chat.my_status.get_or_insert(crate::model::UserStatus::Online);
+                for (&u, t) in others.iter().zip(["Gaming", "Brb", "touching grass"]) {
+                    crate::activity::hang::note(u, Some(t.to_owned()));
                 }
             }
             // The channel is a stage: two speakers and an audience of three, one with a hand up,

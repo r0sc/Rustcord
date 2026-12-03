@@ -434,6 +434,7 @@ impl Gateway {
                 true
             }
             Some(GatewayCommand::UpdateVoiceState { guild_id, channel_id, self_mute, self_deaf, self_video }) => {
+                if channel_id.is_none() { crate::activity::hang::on_leave(&mut self.want_presence, self.my_status); }
                 self.want_voice = Some(voice_state_payload(guild_id, channel_id, self_mute, self_deaf, self_video));
                 true
             }
@@ -939,7 +940,7 @@ impl Gateway {
         // The UI hears of a dropped custom status with the `emit_status` after the send.
         self.drop_expired_custom(chrono::Utc::now());
         let spotify = crate::now_playing::spotify::own_activity().filter(|_| status != UserStatus::Invisible);
-        match link.send(presence_payload(status, self.afk, self.my_custom.as_ref(), self.my_rpc.as_ref(), self.my_game.as_ref(), self.my_app.as_ref(), spotify.as_ref(), unix_ms()), false).await {
+        match link.send(presence_payload(status, self.afk, self.my_custom.as_ref(), crate::activity::hang::current().as_ref(), self.my_rpc.as_ref(), self.my_game.as_ref(), self.my_app.as_ref(), spotify.as_ref(), unix_ms()), false).await {
             Ok(()) => {
                 if self.spotify_sent.as_ref().map(|(v, _)| v) != Some(&spotify) {
                     self.spotify_sent = Some((spotify, Instant::now()));

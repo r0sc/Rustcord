@@ -831,6 +831,13 @@ fn voice_user_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, (guild_id, channel_id): 
     let color = if hovered { c.text } else { c.text_muted }.to_color32();
     let text_left = avatar.right() + 8.0;
     let g = one_line(ui, u.name.as_str(), FontId::proportional(size - 1.0), color, right - 4.0 - text_left);
+    // Their hang status, in what room the name leaves.
+    let hang = crate::activity::hang::of_user(u.id).filter(|_| u.id != cx.state.me.as_ref().map_or(Id(0), |m| m.id)).or_else(|| cx.state.me.as_ref().filter(|m| m.id == u.id).and_then(|_| crate::activity::hang::current()).map(|h| h.text));
+    let after = text_left + g.size().x + 8.0;
+    if let Some(h) = hang.as_deref().filter(|_| right - 4.0 - after >= 40.0) {
+        let hg = one_line(ui, h, FontId::proportional(size - 2.0), muted.gamma_multiply(0.8), right - 4.0 - after);
+        ui.painter().galley(pos2(after, cy - hg.size().y / 2.0), hg, muted);
+    }
     ui.painter().galley(pos2(text_left, cy - g.size().y / 2.0), g, color);
 
     let state = match (u.deaf, u.muted) {
@@ -839,7 +846,7 @@ fn voice_user_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, (guild_id, channel_id): 
         _ => "",
     };
     let (live, video) = (if u.live { ", live" } else { "" }, if u.video { ", camera on" } else { "" });
-    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{}{state}{live}{video}", u.name)));
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{}{state}{live}{video}{}", u.name, hang.as_deref().map_or(String::new(), |h| format!(", {h}")))));
     let at = (pos2(row.right() + 8.0, row.top()), Align2::LEFT_TOP);
     user_context_menu(&resp, cx, u.id, Some(guild_id), at);
     // A streamer: after the tooltip delay a thumbnail card (`voice_info::stream_card`).
