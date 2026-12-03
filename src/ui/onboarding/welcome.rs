@@ -38,13 +38,14 @@ pub(super) fn on_join(ctx: &egui::Context, cx: &mut UiCx<'_>, guild_id: Id) {
     if has_feature(cx, guild_id, "GUILD_SERVER_GUIDE") {
         return;
     }
-    // The join answer's screen, when it came with one: no request.
+    // Always taken, so a screen of a server without the feature does not wait for a later join.
     let kept = crate::api::community::take_join_screen(guild_id);
-    if let Some(screen) = kept {
-        ctx.data_mut(|m| m.insert_temp(dialog_id(), Dialog { guild_id, slot: WelcomeSlot::default(), screen: Some(screen) }));
+    if !has_feature(cx, guild_id, FEATURE) {
         return;
     }
-    if !has_feature(cx, guild_id, FEATURE) {
+    // The join answer's screen, when it came with one: no request.
+    if let Some(screen) = kept {
+        ctx.data_mut(|m| m.insert_temp(dialog_id(), Dialog { guild_id, slot: WelcomeSlot::default(), screen: Some(screen) }));
         return;
     }
     let slot = WelcomeSlot::default();
