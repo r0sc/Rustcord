@@ -5,6 +5,10 @@
 
 use super::*;
 use crate::api::guild_admin::{Extra, ExtraKind, Integration, MAX_INTEGRATIONS};
+use crate::backend::ChatCommand;
+
+mod permissions;
+pub(super) use permissions::State;
 
 /// Icon texture size (a 40 px icon at up to 2x).
 const ICON_PX: u32 = 80;
@@ -35,6 +39,30 @@ pub(super) fn fetch(cx: &mut UiCx<'_>, guild_id: Id) {
     }
     cx.state.account.extras.start(guild_id, ExtraKind::Integrations);
     cx.cmd.send(Command::Account(AccountCommand::FetchServerExtra { guild_id, kind: ExtraKind::Integrations }));
+}
+
+/// The name of an app on its permissions page: the integration's, else its id.
+fn integration_title(state: &AppState, app: Id) -> String {
+    let named = state.account.extras.integrations.as_ref().and_then(|r| r.as_ref().ok()).and_then(|l| l.iter().find(|i| i.application.as_ref().is_some_and(|a| a.id == app)));
+    named.map_or_else(|| format!("App {app}"), |i| i.title().to_owned())
+}
+
+/// Test hook (offline only): `RUSTCORD_PERMS_DEMO=<app id>[,<command id>]` opens that app's
+/// permissions page once, with the command's card open.
+fn demo_hook(cx: &mut UiCx<'_>, guild_id: Id) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static DONE: AtomicBool = AtomicBool::new(false);
+    let Ok(v) = std::env::var("RUSTCORD_PERMS_DEMO") else { return };
+    if !crate::config::offline_mode() || DONE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let mut parts = v.split(',').map(|p| p.trim().parse::<u64>().map(Id));
+    if let Some(Ok(app)) = parts.next() {
+        permissions::open(cx, guild_id, app);
+        if let Some(Ok(cmd)) = parts.next() {
+            permissions::open_card(cx, cmd);
+        }
+    }
 }
 
 /// Offline sample: two apps, a Twitch link and a YouTube link.
@@ -68,6 +96,14 @@ fn subtitle(i: &Integration) -> String {
 }
 
 pub(super) fn integrations(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
+    if let Some(app) = cx.view.server_settings_ui.integrations.app {
+        let title = integration_title(cx.state, app);
+        if !permissions::page(ui, cx, guild_id, app, &title) {
+            cx.view.server_settings_ui.integrations = State::default();
+        }
+        return;
+    }
+    demo_hook(cx, guild_id);
     if settled(cx).is_some() {
         fetch(cx, guild_id);
     }
@@ -82,7 +118,7 @@ pub(super) fn integrations(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
         _ => None,
     };
     let images = &mut *cx.images;
-    let (mut acts, mut retry) = (Vec::new(), false);
+    let (mut acts, mut retry, mut open_app) = (Vec::new(), false, None);
     page_title(ui, theme, "Integrations");
     hint(ui, theme, "Apps added to this server and the Twitch or YouTube accounts linked to it. Removing an app takes it out of the server.");
     if let Err(why) = check {
@@ -141,6 +177,13 @@ pub(super) fn integrations(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                                 b = b.on_disabled_hover_text(why);
                             }
                             clicked = b.on_hover_text(format!("Remove {}", i.title())).clicked();
+                            if let Some(app) = i.application.as_ref().filter(|_| i.is_app()) {
+                                let mut p = button(ui, &pal, Btn::Secondary, "Permissions", true);
+                                p = p.on_hover_text(format!("Who can use the commands of {}", i.title()));
+                                if p.clicked() {
+                                    open_app = Some(app.id);
+                                }
+                            }
                         },
                     );
                     if clicked {
@@ -151,6 +194,9 @@ pub(super) fn integrations(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
                 }
             }
         }
+    }
+    if let Some(app) = open_app {
+        permissions::open(cx, guild_id, app);
     }
     apply(cx, guild_id, acts);
     if retry {

@@ -28,6 +28,8 @@ mod linked;
 pub use linked::LinkedSlot;
 mod onboarding;
 pub use onboarding::{OnboardingEditSlot, OnboardingSlot};
+mod command_perms;
+pub use command_perms::CommandPermsSlot;
 mod welcome;
 pub use welcome::WelcomeSlot;
 mod stage;
@@ -157,6 +159,11 @@ pub enum CommunityCommand {
     GroupInviteCreate { channel_id: Id, slot: GroupInviteMade },
     /// Revoke a group DM's link (a click on Revoke); the owner only. `reply` says how it ended.
     GroupInviteRevoke { channel_id: Id, code: String, reply: Reply },
+    /// Load every command permission of an app in the server (an app opening in Integrations).
+    CommandPermsGet { guild_id: Id, app: Id, slot: CommandPermsSlot },
+    /// Save one entry (`entry`: a command, or the app itself for the app-wide one) on the click
+    /// of its Save; `reply` says how it ended.
+    CommandPermsSave { guild_id: Id, app: Id, entry: Id, overrides: Vec<crate::api::apps::permissions::Override>, reply: Reply },
     /// One stage action in a stage channel (a click on the stage page or a member's menu).
     Stage { guild_id: Id, channel_id: Id, action: StageAction },
 }
@@ -334,6 +341,22 @@ fn handle_community_cmd(cmd: CommunityCommand, session: &mut Option<Session>, si
             let wake = sink.clone();
             rest(session, sink, move |api| async move { api.audit_log(guild_id, filter, before).await }, move |r| {
                 put(&slot, |v| *v = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::CommandPermsGet { guild_id, app, slot } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.command_permissions(app, guild_id).await }, move |r| {
+                put(&slot, |v| *v = r.into());
+                wake.wake();
+                None
+            });
+        }
+        C::CommandPermsSave { guild_id, app, entry, overrides, reply } => {
+            let wake = sink.clone();
+            rest(session, sink, move |api| async move { api.set_command_permissions(app, guild_id, entry, &overrides).await }, move |r| {
+                put(&reply, |slot| *slot = Some(r));
                 wake.wake();
                 None
             });
@@ -587,6 +610,8 @@ impl CommunityCommand {
             C::VerificationGet { guild_id, .. } | C::VerificationSave { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::MANAGE_GUILD != 0, MANAGE_SERVER),
             C::WebGet { guild_id, .. } | C::WebSave { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::ADMINISTRATOR != 0, ADMIN_ONLY),
             C::AuditLog { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::VIEW_AUDIT_LOG != 0, AUDIT),
+            C::CommandPermsGet { guild_id, .. } => command_perms::check_read(s, *guild_id),
+            C::CommandPermsSave { guild_id, .. } => command_perms::check_write(s, *guild_id),
             C::OnboardingSave { guild_id, .. } => can_edit_onboarding(s, *guild_id),
             C::WelcomeSave { guild_id, .. } => ok(s.guild_permissions(*guild_id) & perm::MANAGE_GUILD != 0, MANAGE_SERVER),
             C::SaveEvent { guild_id, old, .. } => events::can_save(s, *guild_id, old.as_ref().map(|e| e.id)),

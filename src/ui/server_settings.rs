@@ -235,6 +235,8 @@ pub struct ServerSettingsUi {
     template: template::Draft,
     /// Webhooks: the form of a new webhook or the one being edited.
     webhook: webhooks::Draft,
+    /// Integrations: the app whose command permissions are open and their edits.
+    integrations: integrations::State,
     /// AutoMod: the rule being made or changed.
     automod: automod::Draft,
     /// Server profile: the edits and the profile as read.
