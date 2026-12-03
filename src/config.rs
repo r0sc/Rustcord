@@ -84,7 +84,7 @@ pub enum PeopleColors {
     Off,
 }
 
-/// Appearance > Density: the room around list rows and chat lines. Default is today's sizes.
+/// Appearance > Density: the room around list rows. Default is today's sizes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Density {
@@ -101,15 +101,6 @@ impl Density {
             Density::Compact => (base * 0.875).round(),
             Density::Default => base,
             Density::Spacious => (base * 1.125).round(),
-        }
-    }
-
-    /// Added to the space between message groups.
-    pub fn group_gap(self) -> f32 {
-        match self {
-            Density::Compact => -4.0,
-            Density::Default => 0.0,
-            Density::Spacious => 4.0,
         }
     }
 }

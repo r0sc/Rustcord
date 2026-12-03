@@ -54,9 +54,9 @@ pub fn row_h(base: f32) -> f32 {
     density().row(base)
 }
 
-/// The space between message groups: the setting plus the density's share, never below 0.
+/// The space between message groups: the Accessibility setting alone (density only sizes list rows).
 pub fn group_gap(setting: f32) -> f32 {
-    (setting + density().group_gap()).max(0.0)
+    setting.max(0.0)
 }
 
 /// `c` moved towards its own grey by the saturation setting.

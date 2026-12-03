@@ -629,7 +629,9 @@ fn page(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
             );
             section(ui, cx.theme, "Message display");
             synced::message_display(ui, cx);
-            changed |= switch_row(ui, cx.theme, "Show avatars in Compact mode", Some("Compact keeps its one-line messages and puts a small avatar before each name."), &mut cx.settings.compact_avatars);
+            if cx.theme.layout.compact || cx.state.account.settings.compact_messages() {
+                changed |= switch_row(ui, cx.theme, "Show avatars in Compact mode", Some("Compact keeps its one-line messages and puts a small avatar before each name."), &mut cx.settings.compact_avatars);
+            }
             section(ui, cx.theme, "Font");
             if switch_row(
                 ui,
@@ -648,7 +650,7 @@ fn page(ui: &mut egui::Ui, cx: &mut UiCx<'_>) -> bool {
                 cx.theme,
                 "density",
                 "Density",
-                Some("The room around the channel list, direct messages, member list and chat. Default is the usual size."),
+                Some("The room around rows in the channel list, direct messages and member list. Default is the usual size."),
                 &mut cx.settings.density,
                 &[(D::Compact, "Compact"), (D::Default, "Default"), (D::Spacious, "Spacious")],
             ) {
@@ -1098,7 +1100,7 @@ mod tests {
         assert_eq!(hits("gg sans"), [Page::Appearance]);
         assert_eq!(hits("discord font"), [Page::Appearance]);
         assert!(hits("compact").contains(&Page::Appearance), "Message Display");
-        assert!(hits("spacious").contains(&Page::Appearance) || hits("density").contains(&Page::Appearance), "Density");
+        assert!(hits("density").contains(&Page::Appearance), "Density");
         assert!(hits("screen capture").contains(&Page::StreamerMode));
         assert_eq!(hits("primary"), [Page::ThemeEditor]);
         assert!(hits("open inbox").contains(&Page::Keybinds), "a keybind action");
