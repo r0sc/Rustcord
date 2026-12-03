@@ -1,19 +1,25 @@
 use super::*;
 
 mod details;
+mod stack;
 
 // ---------------------------------------------------------------------------
 // User panel
 // ---------------------------------------------------------------------------
 
-/// Background of the user panel: `surface`, one step up from the panes (E1).
+/// Background of the user panel: `surface`, one step up from the panes (E1); the chip's opaque stand-in on glass.
 fn user_panel_fill(c: &ThemeColors) -> Color32 {
-    c.surface.to_color32()
+    if crate::theme::is_rustcord() { c.guild_bar } else { c.surface }.to_color32()
 }
 
-/// Corner radius of the floating user panel: the container tier (1.5r).
+/// Corner radius of the floating user panel: the container tier (1.5r), a pane's on glass.
 fn panel_r(theme: &Theme) -> u8 {
-    Pal::new(theme).card_radius()
+    if crate::theme::is_rustcord() { super::super::glass::PANE_R } else { Pal::new(theme).card_radius() }
+}
+
+/// Gap between the floating user panel and the window's left / bottom edges.
+fn margin() -> f32 {
+    if crate::theme::is_rustcord() { 10.0 } else { PANEL_MARGIN }
 }
 
 /// Height of the floating user panel: the account row (two text lines grow with the font
@@ -64,12 +70,18 @@ fn music(ctx: &egui::Context, cx: &UiCx<'_>) -> (f32, Option<(crate::now_playing
 /// `user_panel_h` without a `UiCx` (startup hooks).
 // shortcut: the startup profile hook ignores the music row; pass ctx if RUSTCORD_OPEN=profile is ever combined with music.
 pub(in crate::ui) fn user_panel_height(state: &AppState, view: &ViewState, theme: &Theme) -> f32 {
+    if crate::theme::is_rustcord() {
+        return stack::stack_h(theme.font.size, state.voice.channel_id.is_some()) + quest_h(view);
+    }
     account_h(theme) + voice_target(state) + quest_h(view)
 }
 
 /// The voice section's final height with its hairline: 0 outside a call, the connection row alone
-/// while connecting, with the camera / share row once connected.
+/// while connecting, with the camera / share row once connected. Glass: the dock and its gap.
 fn voice_target(state: &AppState) -> f32 {
+    if crate::theme::is_rustcord() {
+        return stack::dock_h(state.voice.channel_id.is_some());
+    }
     let buttons = if state.voice.connected { VOICE_BUTTONS_H } else { 0.0 };
     if state.voice.channel_id.is_some() { VOICE_PANEL_H + buttons + 1.0 } else { 0.0 }
 }
@@ -87,7 +99,7 @@ fn account_h(theme: &Theme) -> f32 {
 
 /// The height `user_panel_space` reserves under a column's content.
 pub(in crate::ui) fn user_panel_reserve(ctx: &egui::Context, cx: &UiCx<'_>) -> f32 {
-    user_panel_h(ctx, cx) + 2.0 * PANEL_MARGIN
+    user_panel_h(ctx, cx) + 2.0 * margin()
 }
 
 /// Empty bottom panel that keeps a column's content above the floating user panel.
@@ -102,6 +114,7 @@ pub(super) fn user_panel_space(ui: &mut egui::Ui, cx: &UiCx<'_>, salt: &str) {
 
 /// The floating user panel, 8 px from the window's bottom-left corner over the server bar and
 /// the channel list (`width` = both): the voice connection while in a call, then my account.
+/// Glass: the chip (my account, 10 px in) with the voice dock above it (`stack.rs`).
 pub fn user_panel(ctx: &egui::Context, cx: &mut UiCx<'_>, width: f32, shift: f32) {
     // Focus mode slides the panel left with the lists (`shift` px); gone once it is out.
     if shift >= width {
@@ -113,11 +126,20 @@ pub fn user_panel(ctx: &egui::Context, cx: &mut UiCx<'_>, width: f32, shift: f32
     let voice_now = voice_h(ctx, cx.state);
     let h = user_panel_height(cx.state, cx.view, cx.theme) - voice_target(cx.state) + voice_now + music_h;
     let screen = ctx.content_rect();
-    let pos = pos2(screen.left() + PANEL_MARGIN - shift, screen.bottom() - PANEL_MARGIN - h);
+    let m = margin();
+    let rc = crate::theme::is_rustcord();
+    let pos = pos2(screen.left() + m - shift, screen.bottom() - m - h);
     egui::Area::new(egui::Id::unique("user_panel")).order(egui::Order::Middle).fixed_pos(pos).fade_in(false).show(ctx, |ui| {
         super::dark::restyle(ui, cx);
-        let (rect, _) = ui.allocate_exact_size(vec2(width - 2.0 * PANEL_MARGIN, h), Sense::hover());
-        ui.painter().rect_filled(rect, panel_r(cx.theme), user_panel_fill(&c));
+        let (all, _) = ui.allocate_exact_size(vec2(width - 2.0 * m, h), Sense::hover());
+        // Glass: the chip keeps the part under the dock's reserve (`voice_now`), which the dock is drawn into.
+        let rect = if rc { all.with_min_y(all.top() + voice_now) } else { all };
+        if rc {
+            stack::dock(ui, cx, rect, all.with_max_y(rect.top()));
+            super::super::glass::pane_at(ctx, ui.painter(), rect, panel_r(cx.theme), super::super::glass::Level::Float);
+        } else {
+            ui.painter().rect_filled(rect, panel_r(cx.theme), user_panel_fill(&c));
+        }
         // My aura from the left, fading out at 75 % (ui/aura.rs); not with my nameplate: one personal effect per panel.
         let plate = cx.state.me.as_ref().is_some_and(|u| crate::overrides::effective_for(u, None).nameplate.is_some());
         if let Some(a) = cx.state.me.clone().filter(|_| !plate).and_then(|me| super::super::aura::of(ctx, cx, &me, None)) {
@@ -140,16 +162,17 @@ pub fn user_panel(ctx: &egui::Context, cx: &mut UiCx<'_>, width: f32, shift: f32
             super::super::quests::panel(ui, cx, Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), top + quest_h - 1.0)));
             ui.painter().hline(rect.x_range(), top + quest_h - 0.5, line(&c));
         }
-        if voice_now > 0.0 {
-            let split = top + quest_h + voice_now;
+        let voice_in = if rc { 0.0 } else { voice_now };
+        if voice_in > 0.0 {
+            let split = top + quest_h + voice_in;
             // Laid out against the account row at its final size and clipped to the part that is
             // open (the rising top edge reveals it); the camera row joining it moves the rest up.
             // Fades only on the first entry and the last exit: a target change (the camera row
             // joining) keeps full opacity.
             ui.scope(|ui| {
-                ui.set_clip_rect(ui.clip_rect().intersect(Rect::from_min_max(pos2(rect.left(), split - voice_now), pos2(rect.right(), split))));
-                ui.multiply_opacity((voice_now / (VOICE_PANEL_H + 1.0)).min(1.0));
-                let full = (voice_now - 1.0).max(VOICE_PANEL_H);
+                ui.set_clip_rect(ui.clip_rect().intersect(Rect::from_min_max(pos2(rect.left(), split - voice_in), pos2(rect.right(), split))));
+                ui.multiply_opacity((voice_in / (VOICE_PANEL_H + 1.0)).min(1.0));
+                let full = (voice_in - 1.0).max(VOICE_PANEL_H);
                 let at = Rect::from_min_max(pos2(rect.left(), split - 1.0 - full), pos2(rect.right(), split - 1.0));
                 if voice_target(cx.state) > 0.0 {
                     voice_panel(ui, cx, at);
@@ -159,11 +182,13 @@ pub fn user_panel(ctx: &egui::Context, cx: &mut UiCx<'_>, width: f32, shift: f32
             });
             ui.painter().hline(rect.x_range(), split - 0.5, line(&c));
         }
-        account_row(ui, cx, rect.with_min_y(top + quest_h + voice_now), rect.left_top());
-        // Last: the outline and the lit top edge stay over the nameplate.
-        ui.painter().rect_stroke(rect, panel_r(cx.theme), line(&c), egui::StrokeKind::Inside);
-        // The top edge catches the pointer (§6.2).
-        ui.painter().add(super::super::light::rim(ctx, rect, f32::from(panel_r(cx.theme)), &cx.theme.tokens()));
+        account_row(ui, cx, rect.with_min_y(top + quest_h + voice_in), rect.left_top());
+        // Last: the outline and the lit top edge stay over the nameplate (the glass rim is the pane's).
+        if !rc {
+            ui.painter().rect_stroke(rect, panel_r(cx.theme), line(&c), egui::StrokeKind::Inside);
+            // The top edge catches the pointer (§6.2).
+            ui.painter().add(super::super::light::rim(ctx, rect, f32::from(panel_r(cx.theme)), &cx.theme.tokens()));
+        }
     });
 }
 
@@ -241,6 +266,38 @@ fn music_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, track: &crate::no
     resp.on_hover_text(tip);
 }
 
+/// What the voice section (and the dock) says: the word with its colour (connected in green text, connecting
+/// in amber, both readable on light panels too) and "channel / server".
+fn voice_line(ui: &egui::Ui, cx: &mut UiCx<'_>, ch: Id) -> (String, Color32, String) {
+    let tk = cx.theme.tokens();
+    let base = user_panel_fill(&cx.theme.colors);
+    let silent = cx.state.voice.connected && super::super::call::silent(ui.ctx(), cx);
+    let (word, color) = if silent {
+        ("No input detected", crate::theme::readable_on(tk.attention, base))
+    } else if cx.state.voice.connected {
+        ("Voice connected", tk.positive_text)
+    } else { ("Connecting…", crate::theme::readable_on(tk.attention, base)) };
+    let word = crate::plugins::sidebar::call_timer(ui.ctx(), cx.state, word);
+    let guild = cx.state.channels.get(&ch).and_then(|x| x.guild_id).and_then(|g| cx.state.guild(g)).map(|g| g.name.clone());
+    let place = match guild {
+        Some(g) => format!("{} / {g}", cx.state.channel_name(ch)),
+        None => cx.state.channel_name(ch),
+    };
+    (word, color, place)
+}
+
+/// The camera and screen-share buttons (voice section and dock): the same tips and enabled rules.
+fn media_buttons(state: &AppState) -> (super::super::call::MediaButton<'static>, super::super::call::MediaButton<'static>) {
+    use super::super::call::{MediaButton, no_video, video_allowed};
+    use crate::voice::video::capture::{NO_CAMERA, NO_SHARE, SUPPORTED};
+    let (cam, share) = (state.voice.video.camera_on, state.voice.video.sharing());
+    let video_ok = video_allowed(state);
+    // Linux / macOS: no camera or screen capture yet (disabled with the reason). The share lights from the Go Live click on.
+    let camera = MediaButton { icon: Icon::Camera, tip: if !video_ok { no_video(state) } else if !SUPPORTED { NO_CAMERA } else if cam { "Turn off camera" } else { "Turn on camera" }, on: cam, red: false, slashed: false, enabled: SUPPORTED && video_ok };
+    let screen = MediaButton { icon: Icon::Screen, tip: if !video_ok { no_video(state) } else if !SUPPORTED { NO_SHARE } else if share { "Stop streaming" } else { "Share your screen" }, on: share, red: false, slashed: false, enabled: SUPPORTED && video_ok };
+    (camera, screen)
+}
+
 /// "Voice connected" (or "Connecting…", "Live" while I share) over "channel / server" (opens the
 /// call view), and the disconnect button; once connected, Camera, Screen Share and Soundboard buttons
 /// under them (the first two lit while on: a click stops it; the third opens the sound picker).
@@ -249,20 +306,8 @@ fn voice_panel(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
     let c = cx.theme.colors.clone();
     let row = Rect::from_min_size(rect.min + Vec2::splat(12.0), vec2(rect.width() - 24.0, 32.0));
     let sharing = cx.state.voice.video.screen_share.is_some();
-    // Connected in green text, connecting in amber (both readable on light panels too).
-    let tk = cx.theme.tokens();
-    let silent = cx.state.voice.connected && super::super::call::silent(ui.ctx(), cx);
-    let (word, color) = if silent {
-        ("No input detected", crate::theme::readable_on(tk.attention, user_panel_fill(&c)))
-    } else if cx.state.voice.connected {
-        ("Voice connected", tk.positive_text)
-    } else { ("Connecting…", crate::theme::readable_on(tk.attention, user_panel_fill(&c))) };
-    let word = &crate::plugins::sidebar::call_timer(ui.ctx(), cx.state, word);
-    let guild = cx.state.channels.get(&ch).and_then(|x| x.guild_id).and_then(|g| cx.state.guild(g)).map(|g| g.name.clone());
-    let place = match guild {
-        Some(g) => format!("{} / {g}", cx.state.channel_name(ch)),
-        None => cx.state.channel_name(ch),
-    };
+    let (word, color, place) = voice_line(ui, cx, ch);
+    let word = &word;
     let button = Rect::from_min_size(pos2(row.right() - 32.0, row.center().y - 16.0), Vec2::splat(32.0));
     let noise = button.translate(vec2(-36.0, 0.0));
     let max_w = noise.left() - 8.0 - row.left();
@@ -309,14 +354,7 @@ fn voice_panel(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
     // Three equal buttons, 8 px apart, on a resting tint so they read as buttons.
     let w = (row.width() - 16.0) / 3.0;
     let colors = (base.blend(c.text.to_color32().gamma_multiply(0.06)), c.text.to_color32(), c.danger.to_color32(), (Color32::TRANSPARENT, Color32::TRANSPARENT));
-    let cam = cx.state.voice.video.camera_on;
-    // Linux / macOS: no camera or screen capture yet (disabled with the reason).
-    use crate::voice::video::capture::{NO_CAMERA, NO_SHARE, SUPPORTED};
-    let video_ok = super::super::call::video_allowed(cx.state);
-    let camera = super::super::call::MediaButton { icon: Icon::Camera, tip: if !video_ok { super::super::call::no_video(cx.state) } else if !SUPPORTED { NO_CAMERA } else if cam { "Turn off camera" } else { "Turn on camera" }, on: cam, red: false, slashed: false, enabled: SUPPORTED && video_ok };
-    // Lit from the Go Live click on (still connecting): a click cancels it.
-    let share = cx.state.voice.video.sharing();
-    let screen = super::super::call::MediaButton { icon: Icon::Screen, tip: if !video_ok { super::super::call::no_video(cx.state) } else if !SUPPORTED { NO_SHARE } else if share { "Stop streaming" } else { "Share your screen" }, on: share, red: false, slashed: false, enabled: SUPPORTED && video_ok };
+    let (camera, screen) = media_buttons(cx.state);
     let radius = cx.theme.layout.corner_radius;
     let sound_tip = super::super::call::soundboard::tip(cx, ui.ctx());
     let sound = super::super::call::MediaButton { icon: Icon::Soundboard, tip: &sound_tip, on: false, red: false, slashed: false, enabled: true };
@@ -416,23 +454,26 @@ const GROUP_W: f32 = 50.0;
 /// name and a second line (an activity's icon • my custom status, else my status or "Playing X";
 /// the connection while not connected; my username while hovered). A click opens the account
 /// popout (my card with the status picker, profile.rs) above the panel, whose top-left is
-/// `panel`. Then microphone and headphones, each with its device menu, and settings.
+/// `panel`. Then microphone and headphones, each with its device menu, and settings. Glass: two rows
+/// (`stack::rows`), the name over my whole status, and under them my activity and the buttons.
 fn account_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, panel: egui::Pos2) {
     let c = cx.theme.colors.clone();
     let size = cx.theme.font.size;
     let me = cx.state.me.clone();
-    let cy = rect.center().y;
+    let two = crate::theme::is_rustcord();
+    let r = stack::rows(rect, two);
+    let cy = r.cy;
     // From the right, 8 px in and 4 px apart: settings, headphones, microphone.
-    let gear = Rect::from_min_size(pos2(rect.right() - 8.0 - 32.0, cy - 16.0), Vec2::splat(32.0));
+    let gear = Rect::from_min_size(pos2(rect.right() - r.inset - 32.0, cy - 16.0), Vec2::splat(32.0));
     let phones = Rect::from_min_size(pos2(gear.left() - 4.0 - GROUP_W, cy - 16.0), vec2(GROUP_W, 32.0));
     let mic = phones.translate(vec2(-GROUP_W - 4.0, 0.0));
     // Plugins: GameActivityToggle's button left of the microphone; AccountPanelServerProfile's
     // server (my server name, avatar and profile there).
-    let plug_w = crate::plugins::panel::buttons_width(mic.left() - 4.0 - (rect.left() + 52.0));
+    let plug_w = crate::plugins::panel::buttons_width(mic.left() - 4.0 - r.activity.map_or(r.text_x, |a| a.left()));
     let guild = crate::plugins::panel::profile_guild(cx.state);
-    let avatar = Rect::from_min_size(pos2(rect.left() + 12.0, cy - 16.0), Vec2::splat(32.0));
+    let avatar = r.avatar;
     // Avatar and name: one button with a hover tint.
-    let area = Rect::from_min_max(avatar.min - Vec2::splat(4.0), pos2(mic.left() - 4.0 - plug_w, avatar.bottom() + 4.0));
+    let area = Rect::from_min_max(avatar.min - Vec2::splat(4.0), pos2(if two { rect.right() - 8.0 } else { mic.left() - 4.0 - plug_w }, avatar.bottom() + 4.0));
     let hot = me.is_some() && ui.rect_contains_pointer(area);
     let base = user_panel_fill(&c);
     let tint = c.text.to_color32().gamma_multiply(0.08);
@@ -478,6 +519,7 @@ fn account_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, panel: egui::Po
     let (mute, deaf) = (cx.view.self_mute, cx.view.self_deaf);
     crate::plugins::panel::game_button(ui, cx, mic.translate(vec2(-plug_w, 0.0)).with_max_x(mic.left() - 4.0), base);
     let block = super::super::call::speak_block(cx.state);
+    let mic_left = mic.left();
     let mic = voice_button(ui, cx, mic, false, block.unwrap_or(if mute || deaf { "Unmute" } else { "Mute" }), mute || deaf || block.is_some());
     let phones = voice_button(ui, cx, phones, true, if deaf { "Undeafen" } else { "Deafen" }, deaf);
     let open = cx.view.settings_open;
@@ -495,7 +537,7 @@ fn account_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, panel: egui::Po
         }
     }
 
-    let text_left = avatar.right() + 8.0;
+    let text_left = r.text_x;
     let max_w = area.right() - 4.0 - text_left;
     let name = me.as_ref().map_or_else(|| "Rustcord".to_owned(), |u| cx.state.member_display_name(guild, u, None));
     let label = format!("{name}, {}", line.1);
@@ -506,58 +548,76 @@ fn account_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, panel: egui::Po
     let activity = me.as_ref().and_then(|u| crate::activity::activity_of(cx.state, u.id)).map(std::borrow::Cow::into_owned).filter(|a| !crate::activity::is_rustcord(a));
     let connecting = matches!(cx.state.conn, ConnState::Connecting | ConnState::Reconnecting { .. }) && !crate::config::offline_mode();
     let shown = activity.as_ref().filter(|_| cx.state.chat.my_status.is_some() && !connecting);
-    let username = me.as_ref().filter(|_| hot && !cx.settings.streamer.hides_personal()).map(|u| (None, u.username.clone()));
+    let username = me.as_ref().filter(|_| hot && !two && !cx.settings.streamer.hides_personal()).map(|u| (None, u.username.clone()));
     let (lead, line) = match (username, shown) {
+        _ if two => (None, Some(line)),
         (Some(u), _) => (None, Some(u)),
         (None, Some(a)) => (Some(a), status_text(cx.state.chat.my_custom_status.as_ref(), None).filter(|_| max_w >= PANEL_STATUS_MIN_W)),
         (None, None) => (None, Some(line)),
     };
-    // Name 14/600 over the meta line (docs/DESIGN.md §10.5).
-    let name_g = super::super::cosmetics::name_galley(ui, &name, super::super::semibold(size - 1.0), fx.name_style.as_ref(), c.text.to_color32(), max_w);
+    // Name 14/600 over the meta line (docs/DESIGN.md §10.5); glass: 15 over 13.
+    let name_font = super::super::semibold(if two { size } else { size - 1.0 });
+    let name_g = super::super::cosmetics::name_galley(ui, &name, name_font, fx.name_style.as_ref(), c.text.to_color32(), max_w);
     let name_g = super::super::cosmetics::styled(ui, name_g, fx.name_style.as_ref(), if hot { super::super::cosmetics::NameFx::Loop } else { super::super::cosmetics::NameFx::Still });
-    let sub_font = FontId::proportional(size - 3.0);
+    let sub_font = FontId::proportional(if two { size - 2.0 } else { size - 3.0 });
     let sub_h = ui.fonts_mut(|f| f.row_height(&sub_font));
     // 2 px up: the ink (cap height to the status baseline) centres on the buttons' icons.
-    let top = cy - (name_g.size().y + sub_h) / 2.0 - 2.0;
+    let top = avatar.center().y - (name_g.size().y + sub_h) / 2.0 - 2.0;
     let name_at = pos2(text_left, top);
     let sub_y = top + name_g.size().y;
     ui.painter().galley(name_at, name_g, c.text.to_color32());
+    meta_line(ui, cx, lead, line.as_ref(), (text_left, text_left + max_w), sub_y, &sub_font, base);
+    // The activity on the second row, up to the buttons.
+    let act = r.activity.map(|a| a.with_max_x(mic_left - plug_w - 8.0));
+    if let (Some(act), true) = (act, shown.is_some()) {
+        meta_line(ui, cx, shown, None, (act.left(), act.right()), act.center().y - sub_h / 2.0, &sub_font, base);
+    }
+    let Some(me) = &me else { return };
+    // Registered after the avatar widget so the whole area stays clickable.
+    let resp = ui.interact(area, ui.make_persistent_id("my_account"), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+    let playing = activity.as_ref().map(|a| super::super::members::art_tooltip(a, threads::unix_ms()));
+    if let (Some(act), Some(p)) = (act, playing.as_ref().filter(|_| two && shown.is_some())) {
+        ui.interact(act, ui.make_persistent_id("my_activity"), Sense::hover()).on_hover_text(p);
+    }
+    let tip = [playing.filter(|_| !two), status_tooltip(ui, &status), detail].into_iter().flatten().collect::<Vec<_>>().join("\n");
+    let resp = if tip.is_empty() { resp } else { resp.on_hover_text(tip) };
+    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        cx.view.open_profile_above(me.id, guild, panel - vec2(0.0, 8.0));
+    }
+}
+
+/// A meta line with its top at (`x`, `y`) up to `end`: my activity's icon and name, then after a divider my
+/// status text (cut first); or the status text alone.
+#[allow(clippy::too_many_arguments)]
+fn meta_line(ui: &mut egui::Ui, cx: &mut UiCx<'_>, lead: Option<&Activity>, line: Option<&StatusText>, (mut x, end): (f32, f32), y: f32, font: &FontId, base: Color32) {
+    let c = cx.theme.colors.clone();
     let muted = c.text_muted.to_color32();
-    let (mut x, end) = (text_left, text_left + max_w);
+    let h = ui.fonts_mut(|f| f.row_height(font));
     if let Some(a) = lead {
         let side = 14.0;
-        let full = one_line(ui, a.name.as_str(), sub_font.clone(), muted, f32::INFINITY).size().x;
+        let full = one_line(ui, a.name.as_str(), font.clone(), muted, f32::INFINITY).size().x;
         // A narrow panel (720 px window) drops the icon only when that shows the whole name (the
         // tooltip still says "Playing …"); otherwise the icon stays and the name is cut after it.
-        if !(max_w < PANEL_STATUS_MIN_W && full + side + 4.0 > end - x && full <= end - x) {
-            let icon = Rect::from_min_size(pos2(x, sub_y + (sub_h - side) / 2.0), Vec2::splat(side));
+        if !(end - x < PANEL_STATUS_MIN_W && full + side + 4.0 > end - x && full <= end - x) {
+            let icon = Rect::from_min_size(pos2(x, y + (h - side) / 2.0), Vec2::splat(side));
             icons::paint(ui.painter(), icons::activity(a.kind), icon, presence_color(Presence::Online, &c), base);
             x = icon.right() + 4.0;
         }
-        let g = one_line(ui, a.name.as_str(), sub_font.clone(), muted, end - x);
+        let g = one_line(ui, a.name.as_str(), font.clone(), muted, end - x);
         let w = g.size().x;
-        ui.painter().galley(pos2(x, sub_y), g, muted);
+        ui.painter().galley(pos2(x, y), g, muted);
         x += w;
         if line.is_some() && end - x > 24.0 {
-            let mid = sub_y + sub_h / 2.0;
+            let mid = y + h / 2.0;
             ui.painter().vline(x + 6.0, mid - 5.0..=mid + 5.0, Stroke::new(1.0, c.text.to_color32().gamma_multiply(0.1)));
             x += 13.0;
         } else {
             x = end;
         }
     }
-    if let Some(line) = line.as_ref().filter(|_| end - x > 8.0) {
-        paint_status_text(ui, cx.images, pos2(x, sub_y), line, egui::TextFormat::simple(sub_font, muted), 16.0, end - x, 1);
-    }
-    let Some(me) = &me else { return };
-    // Registered after the avatar widget so the whole area stays clickable.
-    let resp = ui.interact(area, ui.make_persistent_id("my_account"), Sense::click());
-    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
-    let playing = activity.map(|a| super::super::members::art_tooltip(&a, threads::unix_ms()));
-    let tip = [playing, status_tooltip(ui, &status), detail].into_iter().flatten().collect::<Vec<_>>().join("\n");
-    let resp = if tip.is_empty() { resp } else { resp.on_hover_text(tip) };
-    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-        cx.view.open_profile_above(me.id, guild, panel - vec2(0.0, 8.0));
+    if let Some(line) = line.filter(|_| end - x > 8.0) {
+        paint_status_text(ui, cx.images, pos2(x, y), line, egui::TextFormat::simple(font.clone(), muted), 16.0, end - x, 1);
     }
 }
 

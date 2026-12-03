@@ -31,7 +31,9 @@ pub fn server_header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id, title: 
         icons::paint(ui.painter(), *icon, r, color, bg);
         ui.interact(r, ui.make_persistent_id(("guild_header_mark", guild_id)), Sense::hover()).on_hover_text(tip);
     }
-    let g = one_line(ui, title.as_str(), bold(cx.theme.font.size + 1.0), color, pill.width() - 32.0 - left);
+    // Place names are set wide on glass.
+    let font = if crate::theme::is_rustcord() { egui::FontId::new(cx.theme.font.size + 1.0, crate::theme::place_family()) } else { bold(cx.theme.font.size + 1.0) };
+    let g = one_line(ui, title.as_str(), font, color, pill.width() - 32.0 - left);
     ui.painter().galley(pos2(pill.left() + left, pill.center().y - g.size().y / 2.0), g, color);
     resp.widget_info(|| WidgetInfo::selected(Role::Button, true, menu_open, &title));
     let set = if resp.secondary_clicked() || demo_menu() { Some(egui::SetOpenCommand::Bool(true)) } else { resp.clicked().then_some(egui::SetOpenCommand::Toggle) };

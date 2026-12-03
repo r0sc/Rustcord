@@ -24,14 +24,15 @@ pub fn channel_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     let title = guild.map(|g| cx.state.guild(g).map(|g| g.name.clone()).unwrap_or_default());
 
     // The server's aura from its icon: a band under its name that fades out over 150 px, in the
-    // card's 12 px corner (`paint_card`).
+    // card's 12 px corner (`paint_card`), the glass pane's 22 px ones.
     let card_top = ui.max_rect().top();
     let mut aura = None;
     if let Some(a) = guild.and_then(|g| super::super::aura::of_guild(ui.ctx(), cx, g)) {
         let band = ui.max_rect().with_max_y(ui.max_rect().top() + 150.0);
         let alpha = super::super::aura::alpha(cx.settings.people_colors, cx.theme.tokens().mode);
         aura = Some(a.gamma_multiply(alpha));
-        ui.painter().add(super::super::aura::ramp(ui.ctx(), band, CornerRadius { nw: 12, ..Default::default() }, a.gamma_multiply(alpha), false));
+        let corners = if crate::theme::is_rustcord() { CornerRadius { nw: super::super::glass::PANE_R, ne: super::super::glass::PANE_R, ..Default::default() } } else { CornerRadius { nw: 12, ..Default::default() } };
+        ui.painter().add(super::super::aura::ramp(ui.ctx(), band, corners, a.gamma_multiply(alpha), false));
     }
     // No fill: the card's rounded corner shows through.
     egui::Panel::top("channel_header")
@@ -45,7 +46,10 @@ pub fn channel_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
                 Some((gid, title)) => server_menu::server_header(ui, cx, gid, title, rect),
                 None => dm_search(ui, cx, rect),
             }
-            ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, edge);
+            // Panes have no hairlines.
+            if !crate::theme::is_rustcord() {
+                ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, edge);
+            }
         });
     // A banner starts the list at its top edge and scrolls away with it.
     let banner = guild.is_some_and(|g| banner::present(ui, cx, g));
