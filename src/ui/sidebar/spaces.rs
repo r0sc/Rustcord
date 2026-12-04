@@ -33,12 +33,17 @@ pub(super) fn tile(ui: &mut egui::Ui, cx: &mut UiCx<'_>, badges: &HashMap<Id, (b
     let name = active(cx).map_or("All servers", |s| s.name.as_str()).to_owned();
     let mentions = active(cx).map_or(0, |s| spaces::outside_mentions(badges, s));
     let (row, icon, resp, morph, h, _) = icon_slot(ui, "space", (false, false));
-    let fill = tile_fill(ui, &c, morph);
+    let tk = crate::theme::applied_tokens(ui.ctx());
+    let mut fill = tile_fill(ui, &c, morph);
+    if on(cx) {
+        // Purple-tinted, so an active space reads as a mode and not as one more server.
+        fill = fill.blend(tk.accent.gamma_multiply(0.22));
+    }
     ui.painter().rect_filled(icon, capsule::tile_r(), fill);
     let fg = c.text_muted.to_color32().lerp_to_gamma(c.text.to_color32(), morph);
     if on(cx) {
         let size = icon.height() * if initials(&name).chars().count() > 2 { 0.33 } else { 0.4 };
-        ui.painter().text(icon.center(), Align2::CENTER_CENTER, initials(&name), super::super::semibold(size), c.text.to_color32());
+        ui.painter().text(icon.center(), Align2::CENTER_CENTER, initials(&name), super::super::semibold(size), tk.accent_ink);
     } else {
         // Four rounded squares, 8 px with 4 between.
         for (dx, dy) in [(-6.0, -6.0), (6.0, -6.0), (-6.0, 6.0), (6.0, 6.0)] {
