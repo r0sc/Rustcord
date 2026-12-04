@@ -3,17 +3,21 @@
 //! Listen along, which runs only from a click. The Spotify token comes from Discord on demand, is
 //! kept in memory for about 50 minutes, and goes to Spotify only. Nothing here reaches the UI as
 //! an event: the activity goes to the gateway through `spotify::set_own`, a Listen along answer
-//! through `spotify::set_along`.
+//! through `spotify::set_along`. SpotifyControls adds a third: `player`, the poll of what plays
+//! while that plugin is on, and its controls, one request per click (`spotify::player`).
 
 use super::*;
 use crate::model::ConnectedAccount;
 use crate::now_playing::spotify as sp;
+use crate::now_playing::spotify::player as pl;
 
 /// What the UI asks of Spotify.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SpotifyCommand {
     /// A click on Listen along: `user`'s song, when it began and when it ends (Unix ms).
     ListenAlong { user: Id, track_id: String, start_ms: u64, end_ms: u64 },
+    /// A SpotifyControls button: one control on my own Spotify.
+    Player(pl::Op),
 }
 
 /// A Discord-issued Spotify token lives an hour; use it for less.
@@ -39,7 +43,10 @@ async fn token(api: &ApiClient, id: &str, kept: &mut Option<(Secret, Instant)>, 
 
 /// `Command::Spotify`. Only a click gets here.
 pub(super) fn handle_spotify(cmd: SpotifyCommand, session: &mut Option<Session>) {
-    let SpotifyCommand::ListenAlong { user, track_id, start_ms, end_ms } = cmd;
+    let (user, track_id, start_ms, end_ms) = match cmd {
+        SpotifyCommand::ListenAlong { user, track_id, start_ms, end_ms } => (user, track_id, start_ms, end_ms),
+        SpotifyCommand::Player(op) => return control(op, session),
+    };
     let fail = |why: &str| sp::set_along(user.0, &track_id, sp::Along::Failed(why.into()));
     let Some(s) = session else { return fail("Not connected.") };
     if !sp::valid_track_id(&track_id) {
@@ -72,6 +79,118 @@ async fn listen(api: &ApiClient, track_id: &str, start_ms: u64, end_ms: u64) -> 
         }
     }
     Err(sp::Failure::Token.message())
+}
+
+// ----- SpotifyControls
+
+/// The player's token, shared by its poll and its controls: (connection id, token, fetched at).
+static PLAYER_TOKEN: std::sync::Mutex<Option<(String, Secret, Instant)>> = std::sync::Mutex::new(None);
+
+/// The token of my Spotify connection as READY or the last read listed it (shown as status or not).
+async fn player_token(api: &ApiClient, fresh: bool) -> Option<Secret> {
+    let id = spotify_of(sp::known()?.1?)?.id;
+    let kept = PLAYER_TOKEN.lock().ok().and_then(|k| k.clone());
+    if !fresh && let Some((c, t, at)) = kept && c == id && at.elapsed() < TOKEN_TTL {
+        return Some(t);
+    }
+    let t = api.spotify_token(&id).await.ok()?;
+    if let Ok(mut k) = PLAYER_TOKEN.lock() {
+        *k = Some((id, t.clone(), Instant::now()));
+    }
+    Some(t)
+}
+
+/// A control from a click, then a poll a moment later (Spotify shows the change after a beat).
+fn control(op: pl::Op, session: &mut Option<Session>) {
+    let Some(s) = session else { return pl::fail("Not connected.".into()) };
+    let api = s.api.clone();
+    s.tasks.spawn(async move {
+        if let Err(e) = send_control(&api, &op).await {
+            if e == sp::Failure::Premium {
+                pl::set_premium(Some(false));
+            }
+            pl::fail(pl::message(&e));
+        }
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        pl::wake();
+    });
+}
+
+/// One retry with a fresh token on a 401.
+async fn send_control(api: &ApiClient, op: &pl::Op) -> Result<(), sp::Failure> {
+    for fresh in [false, true] {
+        let t = player_token(api, fresh).await.ok_or(sp::Failure::Token)?;
+        match pl::send(&t, op).await {
+            Err(sp::Failure::Token) if !fresh => {}
+            r => return r,
+        }
+    }
+    Err(sp::Failure::Token)
+}
+
+/// Empties the player when the session ends (the next account starts from nothing).
+struct PlayerOff;
+
+impl Drop for PlayerOff {
+    fn drop(&mut self) {
+        pl::set(None);
+        pl::set_premium(None);
+        if let Ok(mut k) = PLAYER_TOKEN.lock() {
+            *k = None;
+        }
+    }
+}
+
+/// SpotifyControls' poll: asleep while the plugin is off or there is no Spotify connection (a
+/// change of either wakes it); else what plays, as often as `pl::poll_after` says and at once after
+/// a control. Premium is asked once per session.
+pub(super) async fn player(api: Arc<ApiClient>) {
+    let _off = PlayerOff;
+    let (mut asked, mut fresh) = (false, false);
+    loop {
+        if !crate::plugins::enabled(crate::plugins::Plugin::SpotifyControls) {
+            pl::set(None);
+            pl::woken().await;
+            continue;
+        }
+        let was_fresh = std::mem::take(&mut fresh);
+        let wait = match player_token(&api, was_fresh).await {
+            None => None,
+            Some(t) => {
+                if !std::mem::replace(&mut asked, true)
+                    && let Ok(p) = pl::premium(&t).await
+                {
+                    pl::set_premium(Some(p));
+                }
+                match pl::fetch(&t).await {
+                    Ok(p) => {
+                        let wait = pl::poll_after(p.as_ref(), Instant::now());
+                        pl::set(p);
+                        Some(wait)
+                    }
+                    Err(sp::Failure::Token) if !was_fresh => {
+                        fresh = true;
+                        Some(Duration::ZERO)
+                    }
+                    // A new token refused too: the link is gone until the connections change.
+                    Err(sp::Failure::Token) => None,
+                    Err(sp::Failure::Limited(secs)) => Some(Duration::from_secs(secs)),
+                    // Spotify down or a network error: keep what is shown, ask again later.
+                    Err(_) => Some(pl::POLL_IDLE),
+                }
+            }
+        };
+        match wait {
+            Some(d) => tokio::select! {
+                () = tokio::time::sleep(d) => {}
+                () = pl::woken() => {}
+            },
+            None => {
+                pl::set(None);
+                pl::woken().await;
+            }
+        }
+    }
 }
 
 /// Clears my activity when the session ends (the task is dropped with it).

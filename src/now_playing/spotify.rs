@@ -12,8 +12,10 @@
 //!   The gateway (`gateway/conn.rs`) puts it into op 3 and sends at most one such update per
 //!   `MIN_PRESENCE_GAP`. Nothing is sent while nothing plays or the status is Invisible.
 //! - Listen along: one click on a friend's Spotify activity starts that track on the user's own
-//!   Spotify at the same point (`PUT /v1/me/player/play`). Nothing else ever controls Spotify.
+//!   Spotify at the same point (`PUT /v1/me/player/play`).
 //!   Spotify allows it for Premium accounts only; the answer says so.
+//! - SpotifyControls (`player`): while that plugin is on, what plays on the account and its
+//!   controls, one request per click. Nothing else ever controls Spotify.
 //!
 //! UNCONFIRMED against a live account: the shape of the activity Discord accepts from a client
 //! (`activity()`), and whether the Spotify token Discord hands out carries the playback scopes.
@@ -26,6 +28,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
+
+pub mod player;
 
 /// How often Spotify is asked what plays while the activity is on.
 pub const POLL: Duration = Duration::from_secs(10);
@@ -201,6 +205,7 @@ pub fn note_ready(me: u64, accounts: Option<Vec<ConnectedAccount>>) {
         *k = Some(Known { me, stale: accounts.is_none(), accounts: accounts.unwrap_or_default() });
     }
     RECHECK.notify_one();
+    player::wake();
 }
 
 /// The session ended: the next one starts from nothing (not with this account's id and connections).
@@ -222,6 +227,7 @@ pub fn note_list(accounts: Vec<ConnectedAccount>) {
     {
         (k.accounts, k.stale) = (accounts, false);
     }
+    player::wake();
 }
 
 /// My connections changed (USER_CONNECTIONS_UPDATE, a Connections toggle): read them again.
@@ -230,6 +236,7 @@ pub fn recheck() {
         mark_stale(&mut k);
     }
     RECHECK.notify_one();
+    player::wake();
 }
 
 pub async fn rechecked() {

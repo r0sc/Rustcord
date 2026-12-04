@@ -27,7 +27,7 @@ use demo_modal::demo_modal;
 mod focus_ring;
 pub mod forum;
 pub mod forward;
-mod glass;
+pub(crate) mod glass;
 pub mod frame_stats;
 pub mod game_invite;
 pub mod friends;
@@ -1492,7 +1492,10 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
     let page = glass::frame(fill.chat, glass::Gap::Center, lists);
     let side_page = glass::frame(fill.chat, glass::Gap::Right, 1.0);
     let _t = frame_stats::scope("page");
-    if friends::is_open(cx.state) {
+    if crate::plugins::spotify_controls::lyrics_open(cx) {
+        // SpotifyControls' lyrics take the chat area like the Friends page.
+        egui::CentralPanel::default().frame(page).show(ui, |ui| { glass::pane(ui, glass::Level::Chat); crate::plugins::spotify_controls::lyrics(ui, cx) });
+    } else if friends::is_open(cx.state) {
         pickers::close_if_open(ui.ctx(), cx);
         // The DM home: Friends, or Quests / Unreads / Message requests (the rows under Friends).
         let (quests, requests, unreads) = (cx.view.quests_ui.open, cx.view.requests_ui.open, cx.view.unreads_ui.open);

@@ -26,7 +26,7 @@ fn margin() -> f32 {
 /// size), plus the voice section and a hairline while in a call, and the quest video section
 /// and its hairline while a quest video plays.
 fn user_panel_h(ctx: &egui::Context, cx: &UiCx<'_>) -> f32 {
-    user_panel_height(cx.state, cx.view, cx.theme) - voice_target(cx.state) + voice_h(ctx, cx.state) + (MUSIC_H + 1.0) * music(ctx, cx).0
+    user_panel_height(cx.state, cx.view, cx.theme) - voice_target(cx.state) + voice_h(ctx, cx.state) + (MUSIC_H + 1.0) * music(ctx, cx).0 + crate::plugins::spotify_controls::reserve(ctx)
 }
 
 /// The "Quest video" section with its hairline, or nothing.
@@ -49,7 +49,8 @@ fn music(ctx: &egui::Context, cx: &UiCx<'_>) -> (f32, Option<(crate::now_playing
     } else {
         None
     };
-    let shown = live.filter(|(t, since, _)| np::visible(t, *since, now));
+    // SpotifyControls' player shows the same song: not twice.
+    let shown = live.filter(|(t, since, _)| np::visible(t, *since, now) && !crate::plugins::spotify_controls::shown());
     let last = egui::Id::unique("rc_music_last");
     let t = super::super::motion::anim(ctx, egui::Id::unique("rc_music_row"), shown.is_some(), super::super::motion::BASE, super::super::motion::BASE * super::super::motion::OUT);
     let track = match shown {
@@ -124,7 +125,8 @@ pub fn user_panel(ctx: &egui::Context, cx: &mut UiCx<'_>, width: f32, shift: f32
     let (open, track) = music(ctx, cx);
     let music_h = (MUSIC_H + 1.0) * open;
     let voice_now = voice_h(ctx, cx.state);
-    let h = user_panel_height(cx.state, cx.view, cx.theme) - voice_target(cx.state) + voice_now + music_h;
+    let spotify = crate::plugins::spotify_controls::reserve(ctx);
+    let h = user_panel_height(cx.state, cx.view, cx.theme) - voice_target(cx.state) + voice_now + music_h + spotify;
     let screen = ctx.content_rect();
     let m = margin();
     let rc = crate::theme::is_rustcord();
@@ -133,7 +135,7 @@ pub fn user_panel(ctx: &egui::Context, cx: &mut UiCx<'_>, width: f32, shift: f32
         super::dark::restyle(ui, cx);
         let (all, _) = ui.allocate_exact_size(vec2(width - 2.0 * m, h), Sense::hover());
         // Glass: the chip keeps the part under the dock's reserve (`voice_now`), which the dock is drawn into.
-        let rect = if rc { all.with_min_y(all.top() + voice_now) } else { all };
+        let rect = if rc { all.with_min_y(all.top() + spotify + voice_now) } else { all };
         if rc {
             stack::dock(ui, cx, rect, all.with_max_y(rect.top()));
             super::super::glass::pane_at(ctx, ui.painter(), rect, panel_r(cx.theme), super::super::glass::Level::Float);
@@ -146,6 +148,10 @@ pub fn user_panel(ctx: &egui::Context, cx: &mut UiCx<'_>, width: f32, shift: f32
             let alpha = super::super::aura::alpha(cx.settings.people_colors, cx.theme.tokens().mode);
             ui.painter().add(super::super::aura::row_wash(ctx, rect, panel_r(cx.theme), a, alpha, 0.75));
         }
+        // SpotifyControls on top: the panel's first section (Discord) or a glass pane over it (Rustcord).
+        crate::plugins::spotify_controls::bar(ui, cx, all.with_max_y(all.top() + spotify));
+        let full = rect;
+        let rect = if rc { rect } else { rect.with_min_y(rect.top() + spotify) };
         // The music section: laid out at its final size against its bottom edge, clipped to the
         // part that is open, so the panel's rising top edge reveals it.
         let top = rect.top() + music_h;
@@ -182,12 +188,12 @@ pub fn user_panel(ctx: &egui::Context, cx: &mut UiCx<'_>, width: f32, shift: f32
             });
             ui.painter().hline(rect.x_range(), split - 0.5, line(&c));
         }
-        account_row(ui, cx, rect.with_min_y(top + quest_h + voice_in), rect.left_top());
+        account_row(ui, cx, rect.with_min_y(top + quest_h + voice_in), full.left_top());
         // Last: the outline and the lit top edge stay over the nameplate (the glass rim is the pane's).
         if !rc {
-            ui.painter().rect_stroke(rect, panel_r(cx.theme), line(&c), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(full, panel_r(cx.theme), line(&c), egui::StrokeKind::Inside);
             // The top edge catches the pointer (§6.2).
-            ui.painter().add(super::super::light::rim(ctx, rect, f32::from(panel_r(cx.theme)), &cx.theme.tokens()));
+            ui.painter().add(super::super::light::rim(ctx, full, f32::from(panel_r(cx.theme)), &cx.theme.tokens()));
         }
     });
 }

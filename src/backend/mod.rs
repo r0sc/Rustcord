@@ -476,6 +476,8 @@ impl Session {
         let (mut tasks, auth_reported) = (tokio::task::JoinSet::new(), Arc::new(AtomicBool::new(false)));
         // Keeps my Spotify activity current while the Spotify connection shows it (idle otherwise).
         tasks.spawn(spotify::manager(api.clone()));
+        // SpotifyControls' player: asleep while that plugin is off.
+        tasks.spawn(spotify::player(api.clone()));
         Self { api, gateway, tasks, auth_reported, voice: voice.clone(), remember, token, mfa: Default::default(), gate: None, captchas: Default::default() }
     }
 

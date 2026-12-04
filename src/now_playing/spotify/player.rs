@@ -1,0 +1,397 @@
+//! SpotifyControls' player: what Spotify plays on the account (`GET /v1/me/player`) and the
+//! controls (`/v1/me/player/*`), with the token of the account's Spotify connection like the rest
+//! of `spotify`. The backend task (`backend/spotify.rs` `player`) polls only while the plugin is
+//! on: every `POLL_PLAYING` while a song plays (and once at its end), every `POLL_IDLE` otherwise;
+//! between polls the UI counts the position on (`Player::position`). A control is one request
+//! per click; Spotify takes them from Premium accounts only (`GET /v1/me` says which one this is).
+//! The state lives here, behind a mutex, for the UI to read once per pass.
+
+use super::{API, Failure, client, failed, valid_track_id};
+use serde_json::Value;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// How often Spotify is asked while a song plays, and while nothing plays or it is paused.
+pub const POLL_PLAYING: Duration = Duration::from_secs(15);
+pub const POLL_IDLE: Duration = Duration::from_secs(30);
+/// Back past this point, Previous starts the song over (as Spotify's own button does).
+const RESTART_MS: u64 = 3_000;
+
+/// Spotify's repeat modes, in the order the button steps through them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Repeat {
+    #[default]
+    Off,
+    Context,
+    Track,
+}
+
+impl Repeat {
+    pub fn next(self) -> Self {
+        match self {
+            Repeat::Off => Repeat::Context,
+            Repeat::Context => Repeat::Track,
+            Repeat::Track => Repeat::Off,
+        }
+    }
+
+    fn api(self) -> &'static str {
+        match self {
+            Repeat::Off => "off",
+            Repeat::Context => "context",
+            Repeat::Track => "track",
+        }
+    }
+
+    fn parse(s: &str) -> Self {
+        match s {
+            "context" => Repeat::Context,
+            "track" => Repeat::Track,
+            _ => Repeat::Off,
+        }
+    }
+}
+
+/// One control, as the UI asks for it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Op {
+    Play,
+    Pause,
+    Next,
+    Previous,
+    Seek(u64),
+    Shuffle(bool),
+    Repeat(Repeat),
+    Volume(u8),
+}
+
+/// What plays on the account, as the last poll found it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Player {
+    /// None for a local file (no Open in Spotify then).
+    pub track_id: Option<String>,
+    pub title: String,
+    pub artists: Vec<String>,
+    pub album: String,
+    /// The album picture (about 300 px) and its smallest size, as `i.scdn.co` URLs.
+    pub cover: Option<String>,
+    pub cover_small: Option<String>,
+    pub duration_ms: u64,
+    /// The position at `at`.
+    pub progress_ms: u64,
+    pub at: Instant,
+    pub playing: bool,
+    pub shuffle: bool,
+    pub repeat: Repeat,
+    /// None when the device has no volume Spotify can set.
+    pub volume: Option<u8>,
+}
+
+impl Player {
+    /// The position at `now`: counted on from the last poll while playing, never past the end.
+    pub fn position(&self, now: Instant) -> u64 {
+        let run = if self.playing { u64::try_from(now.saturating_duration_since(self.at).as_millis()).unwrap_or(u64::MAX) } else { 0 };
+        self.progress_ms.saturating_add(run).min(self.duration_ms)
+    }
+
+    /// Time until the song ends while it plays.
+    pub fn until_end(&self, now: Instant) -> Option<Duration> {
+        self.playing.then(|| Duration::from_millis(self.duration_ms - self.position(now)))
+    }
+
+    pub fn artist_line(&self) -> String {
+        self.artists.join(", ")
+    }
+
+    /// The song on open.spotify.com (OpenInApp turns it into the app's link).
+    pub fn url(&self) -> Option<String> {
+        self.track_id.as_ref().map(|id| format!("https://open.spotify.com/track/{id}"))
+    }
+
+    /// The state right after `op` went out, shown until the next poll says otherwise.
+    pub fn after(&mut self, op: &Op, now: Instant) {
+        let pos = self.position(now);
+        (self.progress_ms, self.at) = (pos, now);
+        match *op {
+            Op::Play => self.playing = true,
+            Op::Pause => self.playing = false,
+            Op::Seek(ms) => self.progress_ms = ms.min(self.duration_ms),
+            Op::Shuffle(on) => self.shuffle = on,
+            Op::Repeat(r) => self.repeat = r,
+            Op::Volume(v) => self.volume = self.volume.map(|_| v.min(100)),
+            // Another song: the poll that follows brings it.
+            Op::Next | Op::Previous => {}
+        }
+    }
+}
+
+/// When to poll next after `p` was read at `now`: at the song's end while it plays (not sooner than
+/// 2 s), at most `POLL_PLAYING` on; `POLL_IDLE` while paused or nothing plays.
+pub fn poll_after(p: Option<&Player>, now: Instant) -> Duration {
+    match p.and_then(|p| p.until_end(now)) {
+        Some(end) => POLL_PLAYING.min((end + Duration::from_millis(800)).max(Duration::from_secs(2))),
+        None => POLL_IDLE,
+    }
+}
+
+/// What the Previous button does at `position_ms`: back to the start, or the song before.
+pub fn previous_op(position_ms: u64) -> Op {
+    if position_ms > RESTART_MS { Op::Seek(0) } else { Op::Previous }
+}
+
+/// The `/v1/me/player` answer as a `Player` fetched at `at`; None without a song (no device,
+/// an ad, an episode).
+// shortcut: podcasts are left out (they need `additional_types=episode`); add them if asked for.
+pub fn parse(v: &Value, at: Instant) -> Option<Player> {
+    let item = &v["item"];
+    if v["currently_playing_type"] != "track" || item["type"] != "track" {
+        return None;
+    }
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    let images: Vec<String> = item["album"]["images"].as_array().map(|l| l.iter().filter_map(|i| i["url"].as_str().filter(|u| image_url(u)).map(str::to_owned)).collect()).unwrap_or_default();
+    let device = &v["device"];
+    let volume = (device["supports_volume"] != false).then(|| device["volume_percent"].as_u64()).flatten().map(|p| p.min(100) as u8);
+    Some(Player {
+        track_id: item["id"].as_str().filter(|id| valid_track_id(id)).map(str::to_owned),
+        title: text(&item["name"]),
+        artists: item["artists"].as_array().map(|l| l.iter().map(|a| text(&a["name"])).filter(|n| !n.is_empty()).collect()).unwrap_or_default(),
+        album: text(&item["album"]["name"]),
+        // Largest first: the middle one is about 300 px.
+        cover: images.get(1).or(images.first()).cloned(),
+        cover_small: images.last().cloned(),
+        duration_ms: item["duration_ms"].as_u64()?,
+        progress_ms: v["progress_ms"].as_u64().unwrap_or(0),
+        at,
+        playing: v["is_playing"] == true,
+        shuffle: v["shuffle_state"] == true,
+        repeat: Repeat::parse(v["repeat_state"].as_str().unwrap_or_default()),
+        volume,
+    })
+}
+
+/// Only Spotify's own image host, as the image cache allows.
+fn image_url(u: &str) -> bool {
+    u.strip_prefix("https://i.scdn.co/image/").is_some_and(|id| !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+/// The method and URL of `op`.
+pub fn request(op: &Op) -> (reqwest::Method, String) {
+    use reqwest::Method as M;
+    match op {
+        Op::Play => (M::PUT, format!("{API}/play")),
+        Op::Pause => (M::PUT, format!("{API}/pause")),
+        Op::Next => (M::POST, format!("{API}/next")),
+        Op::Previous => (M::POST, format!("{API}/previous")),
+        Op::Seek(ms) => (M::PUT, format!("{API}/seek?position_ms={ms}")),
+        Op::Shuffle(on) => (M::PUT, format!("{API}/shuffle?state={on}")),
+        Op::Repeat(r) => (M::PUT, format!("{API}/repeat?state={}", r.api())),
+        Op::Volume(v) => (M::PUT, format!("{API}/volume?volume_percent={}", v.min(&100))),
+    }
+}
+
+/// What the player says when a control failed (sentence case, never the body).
+pub fn message(f: &Failure) -> String {
+    match f {
+        Failure::Premium => "Controlling Spotify needs Spotify Premium.".into(),
+        Failure::NoDevice => "Spotify isn't playing on any of your devices right now.".into(),
+        Failure::Limited(_) => "Spotify is busy. Try again in a moment.".into(),
+        f => f.message(),
+    }
+}
+
+// ----- the shared state
+
+#[derive(Default)]
+struct Shared {
+    player: Option<Player>,
+    /// From `GET /v1/me` (None: not known, the controls stay on until Spotify refuses one).
+    premium: Option<bool>,
+    /// The last failed control, for one toast.
+    error: Option<String>,
+}
+
+static SHARED: Mutex<Shared> = Mutex::new(Shared { player: None, premium: None, error: None });
+static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+fn with<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
+    f(&mut SHARED.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+fn repaint() {
+    if let Some(ctx) = super::CTX.get() {
+        ctx.request_repaint_after_for(Duration::from_millis(1), egui::ViewportId::ROOT);
+    }
+}
+
+/// The player and whether the account has Premium.
+pub fn get() -> (Option<Player>, Option<bool>) {
+    with(|s| (s.player.clone(), s.premium))
+}
+
+/// A poll's answer; wakes the UI only when it changed.
+pub fn set(p: Option<Player>) {
+    if with(|s| {
+        // Same song, same state: only the clock moved, keep what is counted on.
+        let same = match (&s.player, &p) {
+            (Some(a), Some(b)) => a == &Player { at: a.at, progress_ms: a.progress_ms, ..b.clone() } && a.position(b.at).abs_diff(b.progress_ms) < 1_500,
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            s.player = p;
+        }
+        !same
+    }) {
+        repaint();
+    }
+}
+
+pub fn set_premium(p: Option<bool>) {
+    if with(|s| std::mem::replace(&mut s.premium, p) != p) {
+        repaint();
+    }
+}
+
+/// Shows `op` at once (before Spotify answers).
+pub fn apply(op: &Op) {
+    with(|s| {
+        if let Some(p) = s.player.as_mut() {
+            p.after(op, Instant::now());
+        }
+    });
+}
+
+pub fn fail(why: String) {
+    with(|s| s.error = Some(why));
+    repaint();
+}
+
+pub fn take_error() -> Option<String> {
+    with(|s| s.error.take())
+}
+
+/// Wakes the poll (the plugin was switched, a control went out, the connections changed).
+pub fn wake() {
+    WAKE.notify_one();
+}
+
+pub async fn woken() {
+    WAKE.notified().await;
+}
+
+// ----- the calls
+
+/// What plays on the account (None: no active device or nothing to show).
+pub async fn fetch(token: &crate::auth::Secret) -> Result<Option<Player>, Failure> {
+    let r = client().map_err(|_| Failure::Other(0))?.get(API).bearer_auth(token.expose()).send().await.map_err(|_| Failure::Other(0))?;
+    match r.status().as_u16() {
+        204 => Ok(None),
+        200 => Ok(parse(&r.json::<Value>().await.map_err(|_| Failure::Other(200))?, Instant::now())),
+        _ => Err(failed(r).await),
+    }
+}
+
+/// Whether the account has Premium (`GET /v1/me` `product`).
+pub async fn premium(token: &crate::auth::Secret) -> Result<bool, Failure> {
+    let r = client().map_err(|_| Failure::Other(0))?.get("https://api.spotify.com/v1/me").bearer_auth(token.expose()).send().await.map_err(|_| Failure::Other(0))?;
+    if !r.status().is_success() {
+        return Err(failed(r).await);
+    }
+    Ok(r.json::<Value>().await.map_err(|_| Failure::Other(200))?["product"] == "premium")
+}
+
+/// One control. Only ever called from a click.
+pub async fn send(token: &crate::auth::Secret, op: &Op) -> Result<(), Failure> {
+    let (method, url) = request(op);
+    let r = client().map_err(|_| Failure::Other(0))?.request(method, url).bearer_auth(token.expose()).header(reqwest::header::CONTENT_LENGTH, 0).send().await.map_err(|_| Failure::Other(0))?;
+    if r.status().is_success() { Ok(()) } else { Err(failed(r).await) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn answer() -> Value {
+        json!({
+            "is_playing": true, "progress_ms": 60000, "currently_playing_type": "track", "shuffle_state": true, "repeat_state": "context",
+            "device": {"volume_percent": 64, "supports_volume": true},
+            "item": {
+                "id": "4uLU6hMCjMI75M1A2tKUQC", "type": "track", "name": "Borrow Checker Blues", "duration_ms": 180000,
+                "artists": [{"name": "The Lifetimes"}, {"name": "Ferris"}],
+                "album": {"name": "Ownership", "images": [
+                    {"url": "https://i.scdn.co/image/big"}, {"url": "https://i.scdn.co/image/mid"}, {"url": "https://i.scdn.co/image/small"}]}
+            }
+        })
+    }
+
+    #[test]
+    fn the_player_answer_parses_with_its_modes() {
+        let p = parse(&answer(), Instant::now()).unwrap();
+        assert_eq!((p.title.as_str(), p.artist_line().as_str(), p.duration_ms, p.progress_ms), ("Borrow Checker Blues", "The Lifetimes, Ferris", 180_000, 60_000));
+        assert_eq!((p.playing, p.shuffle, p.repeat, p.volume), (true, true, Repeat::Context, Some(64)));
+        assert_eq!((p.cover.as_deref(), p.cover_small.as_deref()), (Some("https://i.scdn.co/image/mid"), Some("https://i.scdn.co/image/small")));
+        assert_eq!(p.url().as_deref(), Some("https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC"));
+        let mut a = answer();
+        a["device"]["supports_volume"] = json!(false);
+        a["item"]["album"]["images"] = json!([{"url": "https://evil.example/x"}]);
+        a["item"]["id"] = Value::Null;
+        let p = parse(&a, Instant::now()).unwrap();
+        assert_eq!((p.volume, p.cover.as_deref(), p.url()), (None, None, None), "no volume, foreign art and a local file");
+        a["currently_playing_type"] = json!("episode");
+        assert!(parse(&a, Instant::now()).is_none());
+        assert!(parse(&Value::Null, Instant::now()).is_none());
+    }
+
+    #[test]
+    fn the_position_counts_on_while_playing_and_stops_at_the_end() {
+        let at = Instant::now();
+        let mut p = parse(&answer(), at).unwrap();
+        assert_eq!(p.position(at + Duration::from_millis(2_500)), 62_500);
+        assert_eq!(p.position(at + Duration::from_secs(600)), 180_000, "never past the end");
+        assert_eq!(p.until_end(at + Duration::from_secs(20)), Some(Duration::from_secs(100)));
+        p.after(&Op::Pause, at + Duration::from_secs(1));
+        assert_eq!((p.position(at + Duration::from_secs(9)), p.until_end(at)), (61_000, None), "paused: it stands");
+        p.after(&Op::Seek(999_999), at + Duration::from_secs(2));
+        assert_eq!(p.position(at + Duration::from_secs(3)), 180_000);
+        p.after(&Op::Play, at + Duration::from_secs(2));
+        p.after(&Op::Seek(10_000), at + Duration::from_secs(2));
+        assert_eq!(p.position(at + Duration::from_secs(3)), 11_000);
+        p.after(&Op::Volume(250), at);
+        assert_eq!(p.volume, Some(100));
+    }
+
+    #[test]
+    fn repeat_steps_off_context_track_and_back() {
+        let mut r = Repeat::default();
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            seen.push(r);
+            r = r.next();
+        }
+        assert_eq!(seen, [Repeat::Off, Repeat::Context, Repeat::Track, Repeat::Off]);
+        for r in [Repeat::Off, Repeat::Context, Repeat::Track] {
+            assert_eq!(Repeat::parse(r.api()), r);
+        }
+    }
+
+    #[test]
+    fn every_control_has_its_request() {
+        use reqwest::Method as M;
+        assert_eq!(request(&Op::Play), (M::PUT, format!("{API}/play")));
+        assert_eq!(request(&Op::Previous), (M::POST, format!("{API}/previous")));
+        assert_eq!(request(&Op::Seek(61_000)).1, format!("{API}/seek?position_ms=61000"));
+        assert_eq!(request(&Op::Shuffle(false)).1, format!("{API}/shuffle?state=false"));
+        assert_eq!(request(&Op::Repeat(Repeat::Track)).1, format!("{API}/repeat?state=track"));
+        assert_eq!(request(&Op::Volume(130)).1, format!("{API}/volume?volume_percent=100"));
+        assert_eq!((previous_op(2_000), previous_op(40_000)), (Op::Previous, Op::Seek(0)), "back to the start past 3 s");
+        let at = Instant::now();
+        let p = parse(&answer(), at).unwrap();
+        assert_eq!(poll_after(Some(&p), at), POLL_PLAYING, "two minutes left");
+        assert_eq!(poll_after(Some(&p), at + Duration::from_millis(115_000)), Duration::from_millis(5_800), "once at the end");
+        assert_eq!(poll_after(Some(&p), at + Duration::from_secs(200)), Duration::from_secs(2), "stuck at the end: not faster");
+        assert_eq!(poll_after(Some(&Player { playing: false, ..p }), at), POLL_IDLE);
+        assert_eq!(poll_after(None, at), POLL_IDLE);
+        assert!(message(&Failure::Premium).contains("Premium") && !message(&Failure::Other(500)).contains('{'));
+    }
+}

@@ -28,6 +28,7 @@ pub mod voice;
 pub mod diagnostics;
 pub mod translate;
 pub mod fake_nitro;
+pub mod spotify_controls;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{OnceLock, RwLock};
@@ -90,6 +91,7 @@ pub enum Plugin {
     QuickMention,
     ShowBadgesInChat,
     FakeNitro,
+    SpotifyControls,
 }
 
 /// One option of a plugin (the settings page draws it from this).
@@ -224,6 +226,7 @@ pub const META: &[Meta] = &[
     meta(P::QuickMention, "QuickMention", "A Mention button on messages puts @name into your message box. Nothing is sent until you send it.", &[]),
     meta(P::ShowBadgesInChat, "ShowBadgesInChat", "Small grey Discord badges after names in chat: Staff, Partner, HypeSquad, Bug Hunter, Early Supporter and more.", &[]),
     Meta { default_on: true, ..meta(P::FakeNitro, "FakeNitro", "Without Nitro, pick emoji and stickers from any server: they go out as picture links that Discord shows as images. Other servers' soundboard sounds play through your microphone. Reactions and animated (Lottie) stickers stay locked.", &[]) },
+    meta(P::SpotifyControls, "SpotifyControls", "A Spotify player above your user panel while Spotify plays on your account: play, pause, skip, seek, shuffle, repeat and volume (controls need Spotify Premium), and synced lyrics. Opening the lyrics sends the song's title, artist, album and length to LRCLIB.", &[]),
 ];
 
 pub fn meta_of(p: Plugin) -> &'static Meta {
@@ -333,6 +336,7 @@ const FILES: &[(&str, &[Plugin])] = &[
     ("voice_messages", &[P::VoiceMessages]),
     ("diagnostics", &[P::ClientDiagnostics]),
     ("fake_nitro", &[P::FakeNitro]),
+    ("spotify_controls", &[P::SpotifyControls]),
 ];
 
 /// Every plugin whose code lives in the file of a panic location (`src/plugins/people.rs:3:5`,
@@ -340,7 +344,8 @@ const FILES: &[(&str, &[Plugin])] = &[
 fn plugins_of_file(location: &str) -> &'static [Plugin] {
     let loc = location.replace('\\', "/");
     let Some((_, rest)) = loc.rsplit_once("src/plugins/") else { return &[] };
-    let stem = rest.split(['.', ':']).next().unwrap_or("");
+    // A plugin's submodule (`spotify_controls/bar.rs`) counts as its folder's.
+    let stem = rest.split(['.', ':', '/']).next().unwrap_or("");
     FILES.iter().find(|(s, _)| *s == stem).map_or(&[], |(_, ps)| ps)
 }
 
@@ -409,6 +414,9 @@ pub fn put(p: Plugin, key: &str, v: toml::Value) {
     if p == Plugin::Translate && !enabled(p) {
         translate::clear();
     }
+    if p == Plugin::SpotifyControls {
+        crate::now_playing::spotify::player::wake();
+    }
 }
 
 /// Writes plugins.toml (not in offline test runs without their own RUSTCORD_HOME).
@@ -455,6 +463,7 @@ pub fn frame(ctx: &egui::Context, cx: &mut crate::ui::UiCx<'_>) {
     windows::show(ctx, cx);
     chat::sync_reactions(cx.state);
     notifier::watch_confirm(cx.view);
+    spotify_controls::frame(ctx, cx);
     if enabled(Plugin::ClearUrls) || enabled(Plugin::OpenInApp) {
         ctx.output_mut(|o| {
             for c in &mut o.commands {
@@ -486,6 +495,7 @@ mod tests {
         assert!(people.contains(&P::MemberCount) && people.contains(&P::FriendsSince));
         assert_eq!(plugins_of_file("src/plugins/people.rs:12:5"), people);
         assert_eq!(plugins_of_file("C:/x/Rustcord/src/plugins/people.rs:1:1"), people);
+        assert_eq!(plugins_of_file("src\\plugins\\spotify_controls\\bar.rs:9:1"), [P::SpotifyControls], "a submodule is its plugin's");
         assert!(plugins_of_file("src/ui/mod.rs:1:1").is_empty());
         assert!(plugins_of_file("src/plugins/mod.rs:1:1").is_empty());
         // Nothing is on in tests, so the "on now" filter leaves nothing.
