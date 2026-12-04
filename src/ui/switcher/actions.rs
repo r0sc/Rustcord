@@ -5,11 +5,12 @@
 
 use super::{Info, score};
 use crate::config::Design;
+use crate::spaces::Space;
 use crate::model::{Id, UserStatus, channel_type as ct};
 use crate::state::AppState;
 use crate::ui::icons::Icon;
 use crate::ui::user_settings::{Bind, shortcut};
-use crate::ui::{UiCx, server_menu, sidebar, user_settings};
+use crate::ui::{Modal, UiCx, server_menu, sidebar, user_settings};
 
 /// What a `>` result does.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -27,6 +28,10 @@ pub(in crate::ui) enum Action {
     MarkServerRead,
     /// The Unreads page.
     CatchUp,
+    /// The Clean up servers window.
+    CleanUp,
+    /// Show only this space's servers; none: all servers.
+    Space(Option<u64>),
     FocusMode,
     /// Switch to this design.
     Design(Design),
@@ -41,6 +46,8 @@ pub(super) struct Env<'a> {
     pub focus: bool,
     pub streamer: bool,
     pub design: Design,
+    pub spaces: &'a [Space],
+    pub active_space: Option<u64>,
 }
 
 impl<'a> Env<'a> {
@@ -52,6 +59,8 @@ impl<'a> Env<'a> {
             focus: cx.view.focus_mode,
             streamer: cx.settings.streamer.enabled,
             design: cx.settings.design.unwrap_or_default(),
+            spaces: &cx.settings.spaces,
+            active_space: cx.settings.active_space,
         }
     }
 
@@ -91,6 +100,11 @@ fn available(e: &Env<'_>) -> Vec<Action> {
         v.push(Action::MuteChannel);
     }
     v.push(Action::CatchUp);
+    v.push(Action::CleanUp);
+    if e.active_space.is_some() {
+        v.push(Action::Space(None));
+    }
+    v.extend(e.spaces.iter().filter(|p| e.active_space != Some(p.id)).map(|p| Action::Space(Some(p.id))));
     v.push(Action::FocusMode);
     v.push(Action::Design(if e.design == Design::Rustcord { Design::Discord } else { Design::Rustcord }));
     v.push(Action::StreamerMode);
@@ -115,6 +129,9 @@ fn label(e: &Env<'_>, a: Action) -> String {
         }
         Action::MarkServerRead => "Mark this server as read".into(),
         Action::CatchUp => "Catch up".into(),
+        Action::CleanUp => "Clean up servers".into(),
+        Action::Space(None) => "Show all servers".into(),
+        Action::Space(Some(id)) => format!("Switch to space: {}", e.spaces.iter().find(|p| p.id == id).map_or("", |p| &p.name)),
         Action::FocusMode => on(e.focus, "Turn off focus mode", "Turn on focus mode").into(),
         Action::Design(Design::Rustcord) => "Switch to the Rustcord design".into(),
         Action::Design(Design::Discord) => "Switch to the Discord design".into(),
@@ -165,6 +182,8 @@ pub(super) fn icon(e: &Env<'_>, a: Action) -> Icon {
         Action::MuteServer | Action::MuteChannel => Icon::BellOff,
         Action::MarkServerRead => Icon::Check,
         Action::CatchUp => Icon::Inbox,
+        Action::CleanUp => Icon::Archive,
+        Action::Space(_) => Icon::Grip,
         Action::FocusMode => Icon::Expand,
         Action::StreamerMode => Icon::Streaming,
     }
@@ -205,6 +224,11 @@ pub(super) fn run(ctx: &egui::Context, cx: &mut UiCx<'_>, a: Action) {
             }
         }
         Action::CatchUp => crate::ui::unreads::open(cx),
+        Action::CleanUp => cx.view.modal = Some(Modal::Cleanup),
+        Action::Space(id) => {
+            cx.settings.active_space = id;
+            save(cx);
+        }
         Action::FocusMode => super::toggle_focus(ctx, cx),
         Action::Design(d) => {
             crate::ui::glass::switch_design(ctx, cx, d);
@@ -232,7 +256,7 @@ mod tests {
     }
 
     fn env(s: &AppState) -> Env<'_> {
-        Env { state: s, mute: false, deaf: false, focus: false, streamer: false, design: Design::Discord }
+        Env { state: s, mute: false, deaf: false, focus: false, streamer: false, design: Design::Discord, spaces: &[], active_space: None }
     }
 
     fn labels(e: &Env<'_>, q: &str) -> Vec<String> {
@@ -289,6 +313,21 @@ mod tests {
         assert!(labels(&e, "zzzz").is_empty());
         assert_eq!(find(&e, " streamer "), [Action::StreamerMode]);
         assert_eq!(find(&e, "catch up"), [Action::CatchUp]);
+        assert_eq!(find(&e, "clean up"), [Action::CleanUp]);
+    }
+
+    #[test]
+    fn spaces_are_offered_only_when_they_exist() {
+        let s = state();
+        let sp = |id, name: &str| Space { id, name: name.into(), guilds: vec![], quiet_others: false };
+        let spaces = [sp(1, "Work"), sp(2, "Games")];
+        let mut e = env(&s);
+        assert!(!labels(&e, "").iter().any(|x| x.contains("space") || x.contains("all servers")));
+        e.spaces = &spaces;
+        assert_eq!(labels(&e, "space"), ["Switch to space: Work", "Switch to space: Games"]);
+        e.active_space = Some(1);
+        assert_eq!(labels(&e, "space:"), ["Switch to space: Games"]);
+        assert_eq!(find(&e, "show all"), [Action::Space(None)]);
     }
 
     #[test]
