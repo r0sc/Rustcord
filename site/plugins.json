@@ -8,6 +8,7 @@
 {"name":"ClientDiagnostics","from":"Illegalcord","url":"","cat":"Privacy and tools"},
 {"name":"CopyUserURLs","from":"Vencord","url":"https://vencord.dev/plugins/CopyUserURLs","cat":"People"},
 {"name":"CustomIdle","from":"Vencord","url":"https://vencord.dev/plugins/CustomIdle","cat":"Privacy and tools"},
+{"name":"FakeNitro","from":"Vencord","url":"https://vencord.dev/plugins/FakeNitro","cat":"Chat","next":true},
 {"name":"FavoriteEmojiFirst","from":"Vencord","url":"https://vencord.dev/plugins/FavoriteEmojiFirst","cat":"Chat"},
 {"name":"FriendsSince","from":"Vencord","url":"","cat":"People"},
 {"name":"GameActivityToggle","from":"Vencord","url":"https://vencord.dev/plugins/GameActivityToggle","cat":"Privacy and tools"},
