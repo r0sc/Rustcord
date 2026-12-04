@@ -4,7 +4,7 @@
 use super::{Slice, slice};
 use crate::model::{Id, Message};
 use crate::ui::icons::{self, Icon};
-use crate::ui::messages::{Btn, Pal, button};
+use crate::ui::messages::{Btn, Pal, button, is_group_start};
 use crate::ui::markdown::{self, MdOpts};
 use crate::ui::{UiCx, bold, format_timestamp, images, one_line, pickers, sidebar};
 use egui::{Align, FontId, Frame, Label, Layout, Margin, RichText, Sense, Vec2, vec2};
@@ -42,10 +42,21 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, read
         }
         // Cloned: drawing a message needs `cx` mutably (images, markdown), and `s` borrows state.
         let shown = s.shown.to_vec();
-        ui.spacing_mut().item_spacing.y = 10.0;
-        for m in &shown {
-            message(ui, cx, pal, m, guild);
-        }
+        ui.scope(|ui| {
+            // No interact-size floor: each row is as tall as its text, like the chat's.
+            ui.spacing_mut().interact_size.y = 0.0;
+            ui.spacing_mut().item_spacing.y = 4.0;
+            let mut prev = None;
+            for m in &shown {
+                // Grouped like the chat: a run by one author shows the name once.
+                let start = is_group_start(prev, m, false);
+                if start && prev.is_some() {
+                    ui.add_space(6.0);
+                }
+                message(ui, cx, pal, m, guild, start);
+                prev = Some(m);
+            }
+        });
         if shown.is_empty() {
             let (text, retry) = match error {
                 Some(e) => (format!("Could not load the messages: {e}"), true),
@@ -105,21 +116,24 @@ fn more_link(ui: &mut egui::Ui, pal: &Pal, s: &Slice<'_>, place: &str) -> Option
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked().then_some(first)
 }
 
-/// One message, compact: avatar 24 px, name and time, the markdown text, attachments as file names.
-fn message(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, m: &Message, guild: Option<Id>) {
+/// One message, compact: avatar 24 px, name and time (on a group's first message only), the
+/// markdown text, attachments as file names.
+fn message(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, m: &Message, guild: Option<Id>, start: bool) {
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
-        let name = cx.state.member_display_name(guild, &m.author, m.member.as_ref());
-        let (av, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
-        let url = images::user_avatar_url(guild, &m.author, m.member.as_ref(), 48, false);
-        sidebar::user_avatar_at(ui, cx.images, &url, av, false, 1.0, (m.author.id, &name));
+        let (av, _) = ui.allocate_exact_size(vec2(24.0, if start { 24.0 } else { 0.0 }), Sense::hover());
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                ui.add(Label::new(RichText::new(name).font(bold(pal.body())).color(pal.text)).truncate());
-                ui.label(RichText::new(format_timestamp(&m.timestamp)).font(FontId::proportional(pal.meta())).color(pal.muted));
-            });
+            if start {
+                let name = cx.state.member_display_name(guild, &m.author, m.member.as_ref());
+                let url = images::user_avatar_url(guild, &m.author, m.member.as_ref(), 48, false);
+                sidebar::user_avatar_at(ui, cx.images, &url, av, false, 1.0, (m.author.id, &name));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.add(Label::new(RichText::new(name).font(bold(pal.body())).color(pal.text)).truncate());
+                    ui.label(RichText::new(format_timestamp(&m.timestamp)).font(FontId::proportional(pal.meta())).color(pal.muted));
+                });
+            }
             let opts = MdOpts { guild_id: guild, mentions: &m.mentions, id_salt: m.id, color: None, highlight: &[], bg: Some(pal.surface) };
             markdown::render(ui, cx, &m.content, &opts);
             for a in &m.attachments {

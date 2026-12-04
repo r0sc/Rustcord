@@ -2929,7 +2929,7 @@ fn is_reply(m: &Message) -> bool {
 }
 
 /// First message of a visual group: other author, > 7 min gap, reply, system message or `new_day`.
-fn is_group_start(prev: Option<&Message>, m: &Message, new_day: bool) -> bool {
+pub(crate) fn is_group_start(prev: Option<&Message>, m: &Message, new_day: bool) -> bool {
     let Some(p) = prev else { return true };
     p.author.id != m.author.id
         || !normal_kind(p.kind)
