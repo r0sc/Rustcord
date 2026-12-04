@@ -9,13 +9,15 @@
 //! playlist. `paused`, `free` (no Premium: the controls off), `track` (repeat the song), `lyrics`
 //! (the lyrics tab in front on its synced lyrics), `plain` (plain lyrics), `nolyrics` (none),
 //! `loading` (still looking), `failed` (LRCLIB unreachable), `behind` (the tab behind the chat).
-//! With `RUSTCORD_DEMO_SPOTIFY_FROM=<file>` the demo plays the song of a dump instead (title, artists, album,
-//! cover URLs, length, position, play state, shuffle, repeat, volume, Premium and its lyrics; the words above
-//! still apply on top). The dump comes from an online `RUSTCORD_SCREENSHOT` run with `RUSTCORD_DUMP=<file>`
-//! (written on the screenshot frame, with the cache snapshot saved then; its lyrics and small cover are fetched in that run): `{"spotify": {"player": {track_id,
-//! title, artists, album, cover, cover_small, duration_ms, progress_ms, playing, shuffle, repeat ("off" |
-//! "context" | "track"), volume}, "premium": bool|null, "lyrics": {"kind": "synced", "lines": [{at_ms, text}]}
-//! | {"kind": "plain", "lines": [text]} | {"kind": "instrumental"} | null}}`. No token or credential goes in.
+//! With `RUSTCORD_DEMO_SPOTIFY_FROM=<file>` the demo plays the song of a dump instead (title, artists,
+//! album, cover URLs, length, position, play state, shuffle, repeat, volume, Premium and its lyrics;
+//! the words above still apply on top). The dump comes from an online `RUSTCORD_SCREENSHOT` run with
+//! `RUSTCORD_DUMP=<file>` (written on the screenshot frame, with the cache snapshot saved then; its
+//! lyrics and small cover are fetched in that run): `{"spotify": {"player": {track_id, title, artists,
+//! album, cover, cover_small, duration_ms, progress_ms, playing, shuffle, repeat ("off" | "context" |
+//! "track"), volume}, "premium": bool|null, "lyrics": {"kind": "synced", "lines": [{at_ms, text}]} |
+//! {"kind": "plain", "lines": [text]} | {"kind": "instrumental"} | null}}`. No token or credential
+//! goes in.
 
 use super::{Plugin, enabled};
 use crate::backend::{Command, SpotifyCommand};
@@ -46,8 +48,12 @@ fn dumped() -> Option<&'static Dumped> {
     static D: OnceLock<Option<Dumped>> = OnceLock::new();
     D.get_or_init(|| {
         let path = std::env::var_os("RUSTCORD_DEMO_SPOTIFY_FROM").filter(|_| demo().is_some())?;
-        let v = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
-        from_dump(&v, Instant::now())
+        let v = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok());
+        let d = v.and_then(|v| from_dump(&v, Instant::now()));
+        if d.is_none() {
+            eprintln!("rustcord: RUSTCORD_DEMO_SPOTIFY_FROM: can't read {}", std::path::Path::new(&path).display());
+        }
+        d
     })
     .as_ref()
 }
@@ -192,8 +198,9 @@ pub fn frame(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             }
         });
     }
-    // RUSTCORD_DUMP (online): the dump's lyrics and small cover are fetched as the lyrics view would, without it open.
-    if std::env::var_os("RUSTCORD_DUMP").is_some()
+    // RUSTCORD_DUMP (online screenshot runs): the dump's lyrics and small cover are fetched as the lyrics view would, without it open.
+    static DUMP: OnceLock<bool> = OnceLock::new();
+    if *DUMP.get_or_init(|| std::env::var_os("RUSTCORD_DUMP").is_some() && std::env::var_os("RUSTCORD_SCREENSHOT").is_some() && !crate::config::offline_mode())
         && let Some(p) = player().0
     {
         let _ = (lrc::for_song(ctx, &song(&p)), cover(ctx, cx, p.cover_small.as_deref(), 5));
@@ -234,12 +241,15 @@ pub fn dump(path: &std::path::Path) {
     let (Some(p), premium) = pl::get() else { return eprintln!("rustcord: RUSTCORD_DUMP: nothing plays on Spotify") };
     let lyrics = match lrc::peek(&song(&p)) {
         Some(lrc::Found::Ready(l)) => Some((*l).clone()),
-        _ => None,
-    };
-    if let Ok(s) = serde_json::to_string_pretty(&dump_json(&p, premium, lyrics.as_ref(), Instant::now())) {
-        if let Err(e) = std::fs::write(path, s) {
-            eprintln!("rustcord: RUSTCORD_DUMP: {e}");
+        _ => {
+            eprintln!("rustcord: RUSTCORD_DUMP: the lyrics aren't loaded yet, use a later RUSTCORD_SCREENSHOT_FRAME");
+            None
         }
+    };
+    if let Ok(s) = serde_json::to_string_pretty(&dump_json(&p, premium, lyrics.as_ref(), Instant::now()))
+        && let Err(e) = std::fs::write(path, s)
+    {
+        eprintln!("rustcord: RUSTCORD_DUMP: {e}");
     }
 }
 
@@ -279,10 +289,12 @@ mod tests {
     #[test]
     fn dump_reads_back_the_same_player_and_lyrics() {
         let now = Instant::now();
-        let p = Player { progress_ms: 12_000, at: now, cover: Some("https://i.scdn.co/image/a".into()), cover_small: Some("https://i.scdn.co/image/b".into()), ..demo_player(now) };
+        let at = now.checked_sub(std::time::Duration::from_secs(2)).unwrap_or(now);
+        let p = Player { progress_ms: 12_000, at, playing: true, cover: Some("https://i.scdn.co/image/a".into()), cover_small: Some("https://i.scdn.co/image/b".into()), ..demo_player(now) };
         let lyrics = lrc::Lyrics::Synced(vec![lrc::Line { at_ms: 0, text: String::new() }, lrc::Line { at_ms: 9_000, text: "one".into() }]);
         let json = dump_json(&p, Some(false), Some(&lyrics), now);
         let (q, premium, l) = from_dump(&serde_json::from_str(&json.to_string()).unwrap(), now).unwrap();
-        assert_eq!((q, premium, &*l), (p, Some(false), &lyrics));
+        assert_eq!(q.progress_ms, 14_000); // the dump holds the position at its moment
+        assert_eq!((premium, &*l), (Some(false), &lyrics));
     }
 }
