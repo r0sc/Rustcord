@@ -120,6 +120,11 @@ pub(crate) enum Icon {
     Play,
     Pause,
     Next,
+    // SpotifyControls (plugins/spotify_controls/bar.rs).
+    Previous,
+    Shuffle,
+    Repeat,
+    RepeatOne,
     Download,
     VoiceOff,
     Expand,
@@ -162,13 +167,13 @@ pub(crate) enum Badge {
 
 impl Icon {
     /// Every icon, in declaration order (the icon sheet hook, tests).
-    pub(crate) const ALL: [Icon; 115] = {
+    pub(crate) const ALL: [Icon; 119] = {
         use Icon::*;
         [
             Text, Voice, Announcement, Stage, Forum, Media, Thread, Rules, Directory, Playing, Listening, Streaming, Watching, Competing, Mic, MicOff, Headphones,
             Deafened, Camera, CameraOff, Screen, Hangup, Phone, Gear, NoiseSuppression, Soundboard, Person, PersonAdd, PersonRemove, Members, At, IdCard, Close, Plus, Minus, Check, Search, Edit,
             Trash, Reply, Forward, Copy, Link, External, Leave, Block, Shield, Ban, Refresh, Reset, Sort, Grip, More, Inbox, Pin, Message, Bell, BellOff, Archive, Envelope,
-            SplitView, File, Attach, Hourglass, Key, Desktop, Card, Video, Eye, EyeOff, Lock, Unlock, Boost, Clock, Star, Crown, Globe, Info, Poll, Quest, Orb, Gift, Verified, Partnered, BoostTier1, BoostTier2, BoostTier3, Play, Pause, Next, Download, VoiceOff, Expand, Collapse, ArrowLeft, ArrowRight, ChevronUp,
+            SplitView, File, Attach, Hourglass, Key, Desktop, Card, Video, Eye, EyeOff, Lock, Unlock, Boost, Clock, Star, Crown, Globe, Info, Poll, Quest, Orb, Gift, Verified, Partnered, BoostTier1, BoostTier2, BoostTier3, Play, Pause, Next, Previous, Shuffle, Repeat, RepeatOne, Download, VoiceOff, Expand, Collapse, ArrowLeft, ArrowRight, ChevronUp,
             ChevronDown,
             ChevronLeft, ChevronRight, Smile, Leaf, Food, Ball, Car, Bulb, Heart, Flag,
             Palette, Accessibility, Keyboard, Puzzle, Bug, Code, Hand,
@@ -1165,6 +1170,32 @@ fn draw(k: &mut Pen, icon: Icon, locked: bool) {
         Next => {
             k.fill(&[(5.0, 5.0), (15.5, 12.0), (5.0, 19.0)]);
             k.rrect(16.5, 5.0, 19.5, 19.0, 1.0);
+        }
+        Previous => {
+            k.fill(&mirror(&[(5.0, 5.0), (15.5, 12.0), (5.0, 19.0)]));
+            k.rrect(4.5, 5.0, 7.5, 19.0, 1.0);
+        }
+        Shuffle => {
+            k.line(&[(3.0, 7.0), (7.5, 7.0), (16.0, 17.0), (20.5, 17.0)]);
+            k.line(&[(3.0, 17.0), (7.5, 17.0), (16.0, 7.0), (20.5, 7.0)]);
+            k.line(&[(17.5, 4.0), (20.5, 7.0), (17.5, 10.0)]);
+            k.line(&[(17.5, 14.0), (20.5, 17.0), (17.5, 20.0)]);
+        }
+        Repeat | RepeatOne => {
+            let mut top = vec![(4.0, 12.5)];
+            top.extend(arc(8.0, 10.0, 4.0, 180.0, 270.0));
+            top.push((19.5, 6.0));
+            let mut bottom = vec![(20.0, 11.5)];
+            bottom.extend(arc(16.0, 14.0, 4.0, 0.0, 90.0));
+            bottom.push((4.5, 18.0));
+            k.line(&top);
+            k.line(&[(16.5, 3.0), (19.5, 6.0), (16.5, 9.0)]);
+            k.line(&bottom);
+            k.line(&[(7.5, 15.0), (4.5, 18.0), (7.5, 21.0)]);
+            if icon == RepeatOne {
+                k.width(1.75);
+                k.line(&[(10.5, 10.5), (12.25, 9.25), (12.25, 14.75)]);
+            }
         }
         Download => {
             k.line(&[(12.0, 3.5), (12.0, 15.0)]);
