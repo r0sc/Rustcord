@@ -295,7 +295,7 @@ login hint and README).
   in a group of the first hoisted role,
   mixed presence, also stored as presences, with a custom status, a game with rich presence and
   art, music and a phone; offline has none; `members::demo_activity`; `friends` likewise shows
-  one friend per activity type when the snapshot has enough users), `status:<online|idle|dnd|invisible>` sets my status with a sample custom status,
+  one friend per activity type when the snapshot has enough users), `status:<online|idle|dnd|invisible>` sets my status with a sample custom status (`RUSTCORD_DEMO_CUSTOM_STATUS=<text>` instead: that text),
   `toast` shows a sample error toast, `muted` / `deafened` switch the user panel's microphone /
   headphones off, `voice:<channel id>` shows me connected (and speaking) in that voice channel
   without joining anything (voice panel, green channel bar, me listed under it), `call:<dm id>` a call

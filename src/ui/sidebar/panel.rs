@@ -739,12 +739,13 @@ fn voice_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, group: Rect, output: bool,
 }
 
 /// Test hook `RUSTCORD_OPEN=status:<online|idle|dnd|invisible>`: my status as the gateway would
-/// report it, with a sample custom status, and a game as my member-list presence carries it
-/// (not with `RUSTCORD_FAKE_GAME`: then my detected game shows).
+/// report it, with a sample custom status (`RUSTCORD_DEMO_CUSTOM_STATUS=<text>`: that text, no emoji),
+/// and a game as my member-list presence carries it (not with `RUSTCORD_FAKE_GAME`: then my detected game shows).
 pub(in crate::ui) fn demo_status(state: &mut AppState, status: &str) {
     let Some(status) = UserStatus::parse(status) else { return };
-    let emoji = crate::model::Emoji { name: Some("🦀".into()), ..Default::default() };
-    let custom_status = Some(CustomStatus { text: Some("Rewriting it in Rust".into()), emoji: Some(emoji) });
+    let text = std::env::var("RUSTCORD_DEMO_CUSTOM_STATUS").ok();
+    let emoji = text.is_none().then(|| crate::model::Emoji { name: Some("🦀".into()), ..Default::default() });
+    let custom_status = Some(CustomStatus { text: Some(text.unwrap_or_else(|| "Rewriting it in Rust".into())), emoji });
     state.apply_gateway(crate::model::GatewayEvent::MyStatus { status, custom_status }, None);
     if let Some(me) = state.me.as_ref().map(|u| u.id) {
         let game = std::env::var_os("RUSTCORD_FAKE_GAME").is_none().then(|| super::super::members::demo_activity(0));
