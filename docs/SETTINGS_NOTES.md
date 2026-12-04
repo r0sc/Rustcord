@@ -364,6 +364,7 @@ All ✔ and cheap:
 
 - Detection list from `GET /games/detectable` (`executables[{os,name}]`, `aliases`) plus `/games/detectable/exclusions`.
 - Process scan → op 3 `{type:0, name, application_id, timestamps.start}`. "Add it!" is L.
+- Windows: a game counts only while the foreground window belongs to its process or a child of it (up to its grandchild), and stays 20 s after the last scan that saw it in front (one scan catching an Alt+Tab keeps it, the next drops it); its timer keeps the process start. Linux and macOS: every running game, as before. The RPC pipe's activities and Spotify are not gated (`activity/scan.rs` `pick`, `gate`).
 - ✔ medium effort. The local RPC pipe (`\\.\pipe\discord-ipc-N`) is a feature of its own: docs/RPC_DESIGN.md.
 - `P10` game library: ✗ obsolete.
 

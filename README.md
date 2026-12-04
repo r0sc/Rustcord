@@ -191,8 +191,10 @@ retakes the screenshots.</sub>
 - An optional Application ID in Settings → Activity privacy: the icon of an app you create in
   the Discord Developer Portal becomes the activity's picture.
 - Game detection every 15 s, against Discord's list of detectable games and the games you add
-  in Settings → Registered games. "Add it!" picks an open window. On Linux it also finds Wine
-  and Proton games, on macOS app bundles.
+  in Settings → Registered games. "Add it!" picks an open window. On Windows a game counts only
+  while its window is in front (it stays 20 s after you switch away, so a quick Alt+Tab doesn't
+  drop it); games that report their own activity and Spotify are not affected. On Linux it also
+  finds Wine and Proton games, on macOS app bundles; there every running game counts.
 - Detected games show their icon, or a controller when there is none. Others only see your
   game while "Share detected activity" in Settings → Activity privacy is on. That switch is
   synced with your account, as in the official app. Your added games stay on this PC.
