@@ -41,6 +41,7 @@
 {"name":"ShowTimeoutDuration","from":"Vencord","url":"https://vencord.dev/plugins/ShowTimeoutDuration","cat":"Servers and DMs"},
 {"name":"SilentMessageToggle","from":"Vencord","url":"https://vencord.dev/plugins/SilentMessageToggle","cat":"Notifications"},
 {"name":"SilentTyping","from":"Vencord","url":"https://vencord.dev/plugins/SilentTyping","cat":"Privacy and tools","top":true},
+{"name":"SpotifyControls","from":"Vencord","url":"https://vencord.dev/plugins/SpotifyControls","cat":"Voice and media","next":true},
 {"name":"TextReplace","from":"Vencord","url":"https://vencord.dev/plugins/TextReplace","cat":"Chat"},
 {"name":"Translate","from":"Vencord","url":"https://vencord.dev/plugins/Translate","cat":"Chat"},
 {"name":"TypingIndicator","from":"Vencord","url":"https://vencord.dev/plugins/TypingIndicator","cat":"Chat"},
