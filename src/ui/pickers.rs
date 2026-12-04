@@ -2,7 +2,7 @@
 //! GIFs | Stickers (`pickers/stickers.rs`) | Emoji. Emoji: search (focused on open), skin tone, rail (frequently used, saved in the
 //! settings; servers with custom emoji; the 8 unicode categories), 40 px grid, preview footer
 //! (the hovered emoji, else the first of the section in view); custom emoji I can't use here are
-//! greyed. Shift-click keeps it open. GIFs: category tiles in two columns (Favorites, Trending,
+//! greyed, unless FakeNitro sends them as links (`links_here`). Shift-click keeps it open. GIFs: category tiles in two columns (Favorites, Trending,
 //! then trending's categories, a click searches the word), debounced search, two columns of
 //! still previews that animate on hover with a ☆ to keep a local favourite; a click sends the
 //! GIF's page URL, Shift+click puts it in the box, right-click offers Copy link and Insert link. GIF textures (and hover animations) are freed when the picker closes.
@@ -128,6 +128,8 @@ struct Mem {
     sections: Option<(u64, Arc<Vec<Section>>)>,
     /// Reaction mode: the next pick is a Super Reaction (off on every open).
     super_react: bool,
+    /// Reaction mode: a reaction can't be a link, so FakeNitro unlocks nothing.
+    reaction: bool,
     /// An emoji being added to this server (the footer holds its form).
     add: Option<add::Draft>,
     /// The Stickers tab's search and groups.
@@ -235,6 +237,7 @@ pub(super) fn reaction_contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal,
         tone: ctx.data(|d| d.get_temp(reaction_mem_id().with("tone"))).unwrap_or(0),
         focus_search: true,
         scroll_to: Some(0.0),
+        reaction: true,
         ..Default::default()
     });
     let screen = ctx.content_rect();
@@ -474,6 +477,23 @@ fn usable(e: &CustomEmoji, own_guild: bool, nitro: bool, external: bool) -> bool
     e.available && (!e.animated || nitro) && (own_guild || (nitro && external))
 }
 
+/// FakeNitro may send locked emoji and stickers here as picture links: the plugin is on, the
+/// account is known to have no Nitro, and links show their picture (Embed Links; DMs always).
+pub(super) fn links_here(state: &AppState, ch: Id) -> bool {
+    let (here, nitro, _) = emoji_rights(state, ch);
+    let embeds = here.is_none() || state.channel_permissions(ch) & perm::EMBED_LINKS != 0;
+    !nitro && embeds && state.me.is_some() && crate::plugins::enabled(crate::plugins::Plugin::FakeNitro)
+}
+
+/// The composer's send step for FakeNitro: the custom emoji I can't use here as picture links.
+pub(super) fn emoji_links(state: &AppState, ch: Id, text: &str, max: usize) -> Result<String, String> {
+    if !links_here(state, ch) {
+        return Ok(text.to_owned());
+    }
+    let custom = custom_emoji(state, ch);
+    crate::plugins::fake_nitro::emoji_links(text, max, |id| custom.iter().flat_map(|(_, _, l)| l).any(|(e, ok)| e.id == id && !ok))
+}
+
 /// A custom status may hold a server emoji with Nitro only. Every available emoji of my servers
 /// then (server name, emoji), servers without any left out; without Nitro nothing.
 pub(super) fn status_emoji(state: &AppState) -> Vec<(&str, Vec<&CustomEmoji>)> {
@@ -534,21 +554,23 @@ pub(super) fn parse_emoji(text: &str) -> Option<Emoji> {
 fn cached_sections(ctx: &egui::Context, state: &AppState, mem: &mut Mem, ch: Id, frequent: &[(String, u32)], favourites: &[String]) -> Arc<Vec<Section>> {
     let mut h = std::hash::DefaultHasher::new();
     let count: usize = state.guilds.iter().map(|g| g.emojis.len()).sum();
-    (ch, mem.search.trim(), frequent, favourites, count, emoji_rights(state, ch)).hash(&mut h);
+    let links = !mem.reaction && links_here(state, ch);
+    (ch, mem.search.trim(), frequent, favourites, count, emoji_rights(state, ch), links).hash(&mut h);
     let key = h.finish();
     if let Some((k, all)) = &mem.sections
         && *k == key
     {
         return all.clone();
     }
-    let all = Arc::new(sections(ctx, state, ch, &mem.search, frequent, favourites));
+    let all = Arc::new(sections(ctx, state, ch, &mem.search, frequent, favourites, links));
     mem.sections = Some((key, all.clone()));
     all
 }
 
-fn sections(ctx: &egui::Context, state: &AppState, ch: Id, search: &str, frequent: &[(String, u32)], favourites: &[String]) -> Vec<Section> {
+/// `links`: FakeNitro sends locked custom emoji as links, so all of them can be picked.
+fn sections(ctx: &egui::Context, state: &AppState, ch: Id, search: &str, frequent: &[(String, u32)], favourites: &[String], links: bool) -> Vec<Section> {
     let custom = custom_emoji(state, ch);
-    let custom_item = |&(e, usable): &(&CustomEmoji, bool), guild: Id| Item::Custom { e: e.clone(), guild, usable };
+    let custom_item = |&(e, usable): &(&CustomEmoji, bool), guild: Id| Item::Custom { e: e.clone(), guild, usable: usable || links };
     let q = search.trim().to_lowercase();
     if !q.is_empty() {
         let mut items: Vec<Item> = custom
@@ -1238,6 +1260,28 @@ mod tests {
         mem.search.clear();
         let d = cached_sections(&ctx, &state, &mut mem, ch, &[("👍".into(), 1)], &["🔥".to_owned()]);
         assert!(!Arc::ptr_eq(&c, &d) && d[0].title == "Favorites" && d[0].items.len() == 1, "favourites come first and rebuild the sections");
+    }
+
+    #[test]
+    fn fake_nitro_unlocks_emoji_for_messages_not_reactions_and_not_with_nitro() {
+        let snapshot = serde_json::from_str(include_str!("../../tests/fixtures/home/cache/snapshot.json")).unwrap();
+        let mut state = AppState::from_snapshot(snapshot);
+        let ch = state.selected_channel.unwrap();
+        let here = state.channels.get(&ch).and_then(|c| c.guild_id);
+        let e = |id, animated| CustomEmoji { id: Id(id), name: "x".into(), animated, available: true };
+        for g in &mut state.guilds {
+            g.emojis = if Some(g.id) == here { vec![e(1, false), e(2, true)] } else { vec![e(3, false)] };
+        }
+        let out = emoji_links(&state, ch, "<:x:1> <a:x:2><:x:3>", 2000).unwrap();
+        assert!(out.starts_with("<:x:1> https://cdn.discordapp.com/emojis/2.webp") && out.ends_with(" https://cdn.discordapp.com/emojis/3.webp?size=48&quality=lossless&name=x"), "{out}");
+        let (ctx, mut mem) = (egui::Context::default(), Mem::default());
+        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        let locked = |all: &[Section]| all.iter().flat_map(|s| &s.items).filter(|i| matches!(i, Item::Custom { usable: false, .. })).count();
+        assert_eq!(locked(&cached_sections(&ctx, &state, &mut mem, ch, &[], &[])), 0, "the picker offers every emoji");
+        mem.reaction = true;
+        assert!(locked(&cached_sections(&ctx, &state, &mut mem, ch, &[], &[])) >= 2, "reactions keep the lock");
+        state.me.as_mut().unwrap().premium_type = 2;
+        assert_eq!(emoji_links(&state, ch, "<:x:3>", 2000).unwrap(), "<:x:3>", "with Nitro nothing changes");
     }
 
     #[test]

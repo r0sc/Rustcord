@@ -6,7 +6,8 @@
 //!
 //! Rules every plugin keeps (ARCHITECTURE "Normal user client behaviour"): no automation, no
 //! background sending, every request user-triggered or what the official client sends for
-//! the same action; never fake Nitro or any paid feature; local data stays local and bounded.
+//! the same action; never unlock a paid feature on Discord's side (FakeNitro only sends picture
+//! links); local data stays local and bounded.
 //! OWNERSHIP: plugins engineer (`src/plugins/*`, `src/ui/user_settings/plugins.rs`).
 
 pub mod clear_urls;
@@ -26,6 +27,7 @@ pub mod idle;
 pub mod voice;
 pub mod diagnostics;
 pub mod translate;
+pub mod fake_nitro;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{OnceLock, RwLock};
@@ -87,6 +89,7 @@ pub enum Plugin {
     NotificationLog,
     QuickMention,
     ShowBadgesInChat,
+    FakeNitro,
 }
 
 /// One option of a plugin (the settings page draws it from this).
@@ -114,7 +117,7 @@ pub struct Meta {
     /// Vencord's name: the key in plugins.toml and the card title.
     pub name: &'static str,
     pub description: &'static str,
-    /// Vencord turns user plugins off until enabled; so does Rustcord.
+    /// Vencord turns user plugins off until enabled; so does Rustcord, except FakeNitro.
     pub default_on: bool,
     pub opts: &'static [Opt],
 }
@@ -220,6 +223,7 @@ pub const META: &[Meta] = &[
     meta(P::NotificationLog, "NotificationLog", "The Inbox gets a Recent tab with this session's notifications, also the ones Do Not Disturb, quiet hours or one ping per DM silenced. Kept in memory only.", &[]),
     meta(P::QuickMention, "QuickMention", "A Mention button on messages puts @name into your message box. Nothing is sent until you send it.", &[]),
     meta(P::ShowBadgesInChat, "ShowBadgesInChat", "Small grey Discord badges after names in chat: Staff, Partner, HypeSquad, Bug Hunter, Early Supporter and more.", &[]),
+    Meta { default_on: true, ..meta(P::FakeNitro, "FakeNitro", "Without Nitro, pick emoji from any server: they go out as picture links that Discord shows as images. Reactions stay locked.", &[]) },
 ];
 
 pub fn meta_of(p: Plugin) -> &'static Meta {
@@ -328,6 +332,7 @@ const FILES: &[(&str, &[Plugin])] = &[
     ("voice", &[P::VolumeBooster, P::VcNarrator]),
     ("voice_messages", &[P::VoiceMessages]),
     ("diagnostics", &[P::ClientDiagnostics]),
+    ("fake_nitro", &[P::FakeNitro]),
 ];
 
 /// Every plugin whose code lives in the file of a panic location (`src/plugins/people.rs:3:5`,
@@ -470,7 +475,7 @@ mod tests {
         assert!(META.len() <= 64);
         for (i, m) in META.iter().enumerate() {
             assert_eq!(m.id as usize, i, "{}", m.name);
-            assert!(!m.default_on, "{} defaults to off like Vencord", m.name);
+            assert!(!m.default_on || m.id == P::FakeNitro, "{} defaults to off like Vencord", m.name);
         }
         assert!(META.len() >= 48);
     }
@@ -501,7 +506,7 @@ mod tests {
         let back = Store::parse(&s.to_text());
         assert_eq!(back, s);
         assert!(back.is_on(P::ClearUrls));
-        assert_eq!(back.bits(), 1 << P::ClearUrls as u8);
+        assert_eq!(back.bits(), 1 << P::ClearUrls as u8 | 1 << P::FakeNitro as u8, "plus FakeNitro, on by default");
         // Out of range values are clamped, not trusted.
         assert_eq!(back.int(P::ImageZoom, "zoom"), 10);
         assert_eq!(back.choice(P::CallTimer, "format"), 1);

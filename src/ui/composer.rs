@@ -613,12 +613,19 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id, chat_top: f32, panel: 
             Some(Ok(spoken)) => spoken.clone(),
             _ => text,
         };
+        // Plugins (FakeNitro): custom emoji I can't use here go out as picture links.
+        let (text, too_long) = match pickers::emoji_links(cx.state, ch, &text, max_len) {
+            Ok(linked) => (linked, None),
+            Err(e) => (text, Some(e)),
+        };
         let content = prepare_send(&text, !tray.files.is_empty(), max_len);
         // Files still being prepared belong to this message: wait for them (the draft stays).
         let refused = if let Some(Err(e)) = &tts {
             Some(e.clone())
         } else if tray.loading > 0 {
             Some("Still preparing files…".to_owned())
+        } else if too_long.is_some() {
+            too_long
         } else if content.is_none() && !text.trim().is_empty() {
             tray.over = can_attach;
             Some(format!("Message is over {max_len} characters"))
