@@ -176,8 +176,9 @@ pub async fn own_changed() {
 }
 
 /// What the session told about me: my user id and my connections (READY's `connected_accounts`).
-/// A USER_CONNECTIONS_UPDATE or a Connections change marks the list stale; the manager then reads
-/// it once (`GET /users/@me/connections`) and stores the answer here. Nothing else reads it.
+/// A USER_CONNECTIONS_UPDATE or a Connections change marks the list stale; the manager (or the
+/// SpotifyControls player, which runs without the sharing switch) then reads it once
+/// (`GET /users/@me/connections`) and stores the answer here.
 #[derive(Debug)]
 struct Known {
     me: u64,

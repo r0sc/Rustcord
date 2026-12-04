@@ -88,7 +88,16 @@ static PLAYER_TOKEN: std::sync::Mutex<Option<(String, Secret, Instant)>> = std::
 
 /// The token of my Spotify connection as READY or the last read listed it (shown as status or not).
 async fn player_token(api: &ApiClient, fresh: bool) -> Option<Secret> {
-    let id = spotify_of(sp::known()?.1?)?.id;
+    // A stale list is read here too: the manager reads it only while I share my activity.
+    let list = match sp::known()?.1 {
+        Some(list) => list,
+        None => {
+            let list = api.connections().await.ok()?;
+            sp::note_list(list.clone());
+            list
+        }
+    };
+    let id = spotify_of(list)?.id;
     let kept = PLAYER_TOKEN.lock().ok().and_then(|k| k.clone());
     if !fresh && let Some((c, t, at)) = kept && c == id && at.elapsed() < TOKEN_TTL {
         return Some(t);
