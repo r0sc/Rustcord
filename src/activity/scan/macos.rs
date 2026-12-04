@@ -11,6 +11,11 @@ pub fn processes() -> Vec<(u32, String)> {
     pids().into_iter().filter_map(|pid| Some((pid, file_name(&normalize(bundle(&raw_path(pid)?))).to_owned()))).collect()
 }
 
+/// No foreground window to ask for here (that needs AppKit, not libproc): every running game counts.
+pub fn front() -> Option<Vec<u32>> {
+    None
+}
+
 /// A process's path (normalized, cut after its `.app`) and start time (unix ms).
 pub fn image(pid: u32) -> Option<(String, u64)> {
     let path = normalize(bundle(&raw_path(pid)?));

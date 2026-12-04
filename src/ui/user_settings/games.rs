@@ -69,7 +69,11 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
 
     section(ui, cx.theme, "Activity sharing");
     let on = crate::activity::sharing(cx.state);
-    let text = if on { "Others see the game you play while Share detected activity is on." } else { "Share detected activity is off: nobody sees your game." };
+    let text = match (on, cfg!(windows)) {
+        (true, true) => "Others see the game you play while its window is in front and Share detected activity is on.",
+        (true, false) => "Others see the game you play while Share detected activity is on.",
+        (false, _) => "Share detected activity is off: nobody sees your game.",
+    };
     // The button first (right), then the text in the room left of it, wrapping in narrow windows.
     ui.allocate_ui_with_layout(vec2(ui.available_width(), 32.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
         if secondary(ui, &pal, "Activity privacy").clicked() {

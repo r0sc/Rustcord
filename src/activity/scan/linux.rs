@@ -11,6 +11,11 @@ pub fn processes() -> Vec<(u32, String)> {
     my_pids().filter_map(|pid| Some((pid, file_name(&normalize(&raw_path(pid)?)).to_owned()))).collect()
 }
 
+/// No foreground window to ask for here (X11 needs its own connection, Wayland tells clients nothing): every running game counts.
+pub fn front() -> Option<Vec<u32>> {
+    None
+}
+
 /// A process's path (normalized) and start time (unix ms); None when it is gone.
 pub fn image(pid: u32) -> Option<(String, u64)> {
     let path = normalize(&raw_path(pid)?);

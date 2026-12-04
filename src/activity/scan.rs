@@ -1,8 +1,10 @@
 //! The activity thread: loads the saved games list, app icons and my added games, then every
 //! `SCAN_EVERY` lists the running processes (Windows: one Toolhelp snapshot; Linux: `/proc`;
 //! macOS: libproc; the full path only of processes whose file name is a known game) and
-//! reports my game when it changes. It never
-//! touches the network or the UI thread; it only sends `ActivityEvent`s.
+//! reports my game when it changes. On Windows only a game whose window is in front counts (or
+//! was, `FRONT_GRACE_MS` ago); Linux and macOS have no foreground window to ask from here, so
+//! every running game counts there. It never touches the network or the UI thread; it only
+//! sends `ActivityEvent`s.
 
 use super::detect::{Table, file_name};
 use super::{ActivityEvent, AddedGame, GameActivity};
@@ -15,6 +17,9 @@ use std::time::Duration;
 
 /// Like the official client: a new game shows within ~15 s.
 const SCAN_EVERY: Duration = Duration::from_secs(15);
+/// A game stays my activity this long after a scan last saw it in front: the one scan that
+/// catches a quick Alt+Tab keeps it, the next one (15 s on) drops it.
+const FRONT_GRACE_MS: u64 = SCAN_EVERY.as_millis() as u64 + 5_000;
 /// Past this many lines the saved app icons start over (they are only a cache).
 const MAX_SAVED_APPS: usize = 4000;
 
@@ -100,6 +105,8 @@ fn run(rx: &mpsc::Receiver<Msg>, sink: &EventSink) {
     // Test hook: a broadcasting program is running.
     let fake_broadcaster = std::env::var_os("RUSTCORD_FAKE_BROADCASTER").is_some();
     let mut current: Option<GameActivity> = None;
+    // The last game picked, also while it is behind other windows (it keeps its start time), and when one was last in front (unix ms).
+    let (mut last, mut front_at): (Option<GameActivity>, u64) = (None, 0);
     let mut broadcasting: Option<bool> = None;
     let mut scan = true;
     loop {
@@ -115,7 +122,11 @@ fn run(rx: &mpsc::Receiver<Msg>, sink: &EventSink) {
                     let application_id = table.as_ref().and_then(|t| t.by_name(name)).map(|a| a.id);
                     Some(GameActivity { name: name.clone(), application_id, start_ms: *start_ms })
                 }
-                None => pick(&procs, table.as_deref(), &added, current.as_ref(), os::image),
+                None => {
+                    let picked = pick(&procs, table.as_deref(), &added, last.as_ref(), os::front().as_deref(), os::image);
+                    last = picked.as_ref().map(|(g, _)| g.clone());
+                    gate(picked, super::now_ms(), &mut front_at)
+                }
             };
             if found != current {
                 send(ActivityEvent::Detected(found.clone()));
@@ -161,12 +172,16 @@ fn broadcaster(procs: &[(u32, String)]) -> bool {
     procs.iter().any(|(_, n)| BROADCASTERS.contains(&n.as_str()))
 }
 
-/// My game among `procs` (pid, lowercase file name): an added game (by its full path) before
-/// the list's; the game already shown while it still runs, else the one started first.
+/// My game among `procs` (pid, lowercase file name), and whether it is in front: an added game
+/// (by its full path) before the list's. `front` is the foreground window's process, then its
+/// parents (None: this OS can't tell, every game counts as in front); the game nearest it wins,
+/// then `current` (picked last) while it still runs, then the one started first. With none in
+/// front: `current` while it still runs, not in front. `current` keeps its first start time.
 /// `image` gives a process's normalized path and start time (unix ms); a process that won't tell
 /// (protected, e.g. under an anti-cheat) still counts by its file name alone, from now.
-fn pick(procs: &[(u32, String)], table: Option<&Table>, added: &[AddedGame], current: Option<&GameActivity>, mut image: impl FnMut(u32) -> Option<(String, u64)>) -> Option<GameActivity> {
-    let mut found: Vec<GameActivity> = Vec::new();
+fn pick(procs: &[(u32, String)], table: Option<&Table>, added: &[AddedGame], current: Option<&GameActivity>, front: Option<&[u32]>, mut image: impl FnMut(u32) -> Option<(String, u64)>) -> Option<(GameActivity, bool)> {
+    let shown = |g: &GameActivity| current.is_some_and(|c| c.name == g.name && c.application_id == g.application_id);
+    let mut found: Vec<(Option<usize>, GameActivity)> = Vec::new();
     for (pid, name) in procs {
         let mine = added.iter().any(|g| file_name(&g.exe) == name);
         if !mine && !table.is_some_and(|t| t.has_file(name)) {
@@ -177,10 +192,28 @@ fn pick(procs: &[(u32, String)], table: Option<&Table>, added: &[AddedGame], cur
             Some(g) => Some(GameActivity { name: g.name.clone(), application_id: None, start_ms }),
             None => table.and_then(|t| t.find(&path)).map(|a| GameActivity { name: a.name.to_string(), application_id: Some(a.id), start_ms }),
         };
-        found.extend(game);
+        let Some(mut game) = game else { continue };
+        if let Some(c) = current.filter(|_| shown(&game)) {
+            game.start_ms = c.start_ms;
+        }
+        found.push((front.map_or(Some(0), |f| f.iter().position(|p| p == pid)), game));
     }
-    let still = current.filter(|c| found.iter().any(|g| g.name == c.name && g.application_id == c.application_id));
-    still.cloned().or_else(|| found.into_iter().min_by_key(|g| g.start_ms))
+    match found.iter().filter_map(|(rank, g)| rank.map(|r| (r, g))).min_by_key(|(r, g)| (*r, !shown(g), g.start_ms)) {
+        Some((_, g)) => Some((g.clone(), true)),
+        None => found.into_iter().find(|(_, g)| shown(g)).map(|(_, g)| (g, false)),
+    }
+}
+
+/// What the scan reports of `pick`'s game: one in front at once (noting the time in `front_at`,
+/// unix ms), one behind other windows only within `FRONT_GRACE_MS` of that.
+fn gate(picked: Option<(GameActivity, bool)>, now: u64, front_at: &mut u64) -> Option<GameActivity> {
+    match picked? {
+        (g, true) => {
+            *front_at = now;
+            Some(g)
+        }
+        (g, false) => (now.saturating_sub(*front_at) < FRONT_GRACE_MS).then_some(g),
+    }
 }
 
 fn load_apps() -> Vec<(Id, Option<String>)> {
@@ -217,11 +250,36 @@ mod os {
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HWND, INVALID_HANDLE_VALUE, LPARAM};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
     use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOOLWINDOW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOOLWINDOW};
     use windows_sys::core::BOOL;
 
     /// (pid, lowercase exe file name) of every process.
     pub fn processes() -> Vec<(u32, String)> {
+        snapshot().into_iter().map(|(pid, _, name)| (pid, name)).collect()
+    }
+
+    /// The process owning the foreground window, then its parent and grandparent (a game's
+    /// window may belong to a child of the detected process); empty while nothing or Rustcord
+    /// is in front.
+    pub fn front() -> Option<Vec<u32>> {
+        let mut pid = 0u32;
+        // SAFETY: plain queries; without a foreground window `pid` stays 0.
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            if !hwnd.is_null() {
+                GetWindowThreadProcessId(hwnd, &mut pid);
+            }
+        }
+        if pid == 0 || pid == std::process::id() {
+            return Some(Vec::new());
+        }
+        let parents: std::collections::HashMap<u32, u32> = snapshot().into_iter().map(|(p, parent, _)| (p, parent)).collect();
+        // shortcut: a parent that quit may have left its pid to a newer process; compare start times if that ever picks a wrong game.
+        Some(std::iter::successors(Some(pid), |p| parents.get(p).copied().filter(|&q| q != 0)).take(3).collect())
+    }
+
+    /// (pid, parent pid, lowercase exe file name) of every process.
+    fn snapshot() -> Vec<(u32, u32, String)> {
         let mut out = Vec::new();
         // SAFETY: plain Toolhelp calls on a snapshot handle this function owns and closes.
         unsafe {
@@ -233,7 +291,7 @@ mod os {
             let mut ok = Process32FirstW(snap, &mut e) != 0;
             while ok {
                 let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-                out.push((e.th32ProcessID, String::from_utf16_lossy(&e.szExeFile[..len]).to_lowercase()));
+                out.push((e.th32ProcessID, e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..len]).to_lowercase()));
                 ok = Process32NextW(snap, &mut e) != 0;
             }
             CloseHandle(snap);
@@ -315,36 +373,80 @@ mod os;
 mod tests {
     use super::*;
 
-    #[test]
-    fn picks_added_games_first_and_keeps_the_shown_one() {
+    fn fixture() -> (Table, Vec<(u32, String)>) {
         let json = r#"[{"id":"1","name":"Factorio","executables":[{"name":"factorio.exe","os":"win32"}]},
                         {"id":"2","name":"Celeste","executables":[{"name":"celeste/celeste.exe","os":"win32"}]}]"#;
         // Windows entries on every OS: on macOS `from_json` keeps only darwin ones.
         let t = Table::from_json_for(json.as_bytes(), &["win32"]).unwrap();
-        let procs: Vec<(u32, String)> = [(1, "explorer.exe"), (2, "factorio.exe"), (3, "celeste.exe"), (4, "mygame.exe")].map(|(p, n)| (p, n.to_owned())).to_vec();
-        let paths = |pid: u32| match pid {
+        (t, [(1, "explorer.exe"), (2, "factorio.exe"), (3, "celeste.exe"), (4, "mygame.exe")].map(|(p, n)| (p, n.to_owned())).to_vec())
+    }
+
+    fn paths(pid: u32) -> Option<(String, u64)> {
+        match pid {
             2 => Some(("c:/games/factorio/bin/factorio.exe".to_owned(), 300)),
             3 => Some(("d:/celeste/celeste.exe".to_owned(), 200)),
             4 => Some(("c:/my/mygame.exe".to_owned(), 100)),
             _ => panic!("only candidates are looked up, not pid {pid}"),
-        };
-        let game = |name: &str, id: Option<u64>, start| GameActivity { name: name.into(), application_id: id.map(Id), start_ms: start };
+        }
+    }
+
+    fn game(name: &str, id: Option<u64>, start: u64) -> GameActivity {
+        GameActivity { name: name.into(), application_id: id.map(Id), start_ms: start }
+    }
+
+    #[test]
+    fn picks_added_games_first_and_keeps_the_shown_one() {
+        let (t, procs) = fixture();
+        // No foreground to ask (Linux, macOS): every game counts as in front.
+        let front = |g| Some((g, true));
         // The one started first.
-        assert_eq!(pick(&procs, Some(&t), &[], None, paths), Some(game("Celeste", Some(2), 200)));
+        assert_eq!(pick(&procs, Some(&t), &[], None, None, paths), front(game("Celeste", Some(2), 200)));
         // The shown one stays while it runs, with its first start time.
         let shown = game("Factorio", Some(1), 5);
-        assert_eq!(pick(&procs, Some(&t), &[], Some(&shown), paths), Some(shown.clone()));
+        assert_eq!(pick(&procs, Some(&t), &[], Some(&shown), None, paths), front(shown.clone()));
         // An added game wins.
         let added = [AddedGame { name: "My Game".into(), exe: "c:/my/mygame.exe".into() }];
-        assert_eq!(pick(&procs, Some(&t), &added, None, paths), Some(game("My Game", None, 100)));
+        assert_eq!(pick(&procs, Some(&t), &added, None, None, paths), front(game("My Game", None, 100)));
         // An added game elsewhere on disk doesn't count; no list: only added games.
         let elsewhere = [AddedGame { name: "My Game".into(), exe: "e:/mygame.exe".into() }];
-        assert_eq!(pick(&procs[3..], None, &elsewhere, None, paths), None);
-        assert_eq!(pick(&procs[..1], Some(&t), &[], Some(&shown), paths), None, "game quit");
+        assert_eq!(pick(&procs[3..], None, &elsewhere, None, None, paths), None);
+        assert_eq!(pick(&procs[..1], Some(&t), &[], Some(&shown), None, paths), None, "game quit");
         // A protected process: its name alone, never for a list entry that needs its folder.
         let hidden = |_| None;
-        assert_eq!(pick(&procs[1..2], Some(&t), &[], Some(&shown), hidden), Some(shown.clone()));
-        assert_eq!(pick(&procs[2..3], Some(&t), &[], None, hidden), None);
+        assert_eq!(pick(&procs[1..2], Some(&t), &[], Some(&shown), None, hidden), front(shown.clone()));
+        assert_eq!(pick(&procs[2..3], Some(&t), &[], None, None, hidden), None);
+    }
+
+    #[test]
+    fn only_a_game_in_front_counts() {
+        let (t, procs) = fixture();
+        let shown = game("Factorio", Some(1), 5);
+        // The browser (9, a child of explorer) is in front: no game; the shown one only as behind.
+        assert_eq!(pick(&procs, Some(&t), &[], None, Some(&[9, 1]), paths), None);
+        assert_eq!(pick(&procs, Some(&t), &[], Some(&shown), Some(&[9, 1]), paths), Some((shown.clone(), false)));
+        // Nothing or Rustcord in front.
+        assert_eq!(pick(&procs, Some(&t), &[], Some(&shown), Some(&[]), paths), Some((shown.clone(), false)));
+        // Factorio's own window, with its first start time.
+        assert_eq!(pick(&procs, Some(&t), &[], Some(&shown), Some(&[2, 1]), paths), Some((shown.clone(), true)));
+        // A child of Celeste owns the window: Celeste, over the shown game.
+        assert_eq!(pick(&procs, Some(&t), &[], Some(&shown), Some(&[7, 3, 1]), paths), Some((game("Celeste", Some(2), 200), true)));
+        // Celeste started by Factorio (a launcher): the nearest one, not the parent.
+        assert_eq!(pick(&procs, Some(&t), &[], Some(&shown), Some(&[3, 2]), paths), Some((game("Celeste", Some(2), 200), true)));
+    }
+
+    #[test]
+    fn a_game_behind_other_windows_stays_for_the_grace_only() {
+        let g = game("Factorio", Some(1), 5);
+        let mut front_at = 0;
+        assert_eq!(gate(Some((g.clone(), true)), 1_000, &mut front_at), Some(g.clone()));
+        assert_eq!(front_at, 1_000);
+        // A quick Alt+Tab caught by one scan keeps it, and so does a scan back in front.
+        assert_eq!(gate(Some((g.clone(), false)), 1_000 + FRONT_GRACE_MS - 1, &mut front_at), Some(g.clone()));
+        assert_eq!(front_at, 1_000, "only a game in front moves the time");
+        assert_eq!(gate(Some((g.clone(), false)), 1_000 + FRONT_GRACE_MS, &mut front_at), None);
+        assert_eq!(gate(None, 1_000, &mut front_at), None);
+        // More than one scan apart, so the next scan behind other windows drops it.
+        assert!(FRONT_GRACE_MS > SCAN_EVERY.as_millis() as u64 && FRONT_GRACE_MS < 2 * SCAN_EVERY.as_millis() as u64);
     }
 
     #[test]
@@ -363,5 +465,7 @@ mod tests {
         let now = crate::activity::now_ms();
         assert!(start <= now && now - start < 3_600_000, "started {start}, now {now}");
         assert!(os::windows().iter().all(|w| !w.title.is_empty() && w.exe.contains('/')));
+        // Windows asks the foreground window (whatever is in front during the test); the others can't.
+        assert_eq!(os::front().map(|f| f.len() <= 3), cfg!(windows).then_some(true));
     }
 }
