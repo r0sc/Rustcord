@@ -7,6 +7,8 @@ shared picture, my local banner and the live stream show a Red Eclipse frame (RE
 Windows; the window is 1280x800 logical, so the PNGs are 1600x1000 at 125 % display scaling.
 
   python -I scripts/readme-shots.py --exe C:/rc-target/debug/rustcord.exe [--avatar pic.png] [--only main.png,stream.png]
+
+Shots: main.png, stream.png, spotify.png, palette.png (Rustcord design) and classic.png (Discord design).
 """
 import argparse, json, os, shutil, subprocess, sys, tempfile
 
@@ -19,14 +21,14 @@ GENERAL, LOUNGE = "1565443437363200010", "1565443437363200014"
 ME, ALICE, SHOWCASE = "1565443437363200001", "1565443437363200002", "1565443437363200012"
 AVATARS = {"alice": "alice.png", "bobby": "bobby.png", "cara.k": "cara.png", "dan_ops": "dan.png"}
 SHARED_IMAGE = "https://cdn.discordapp.com/attachments/1/1/demo.png"  # RUSTCORD_MSG_DEMO=media's picture
-SHOTS = [  # (file, theme, env); every run also gets status:online and the composer without its Offline chip
-    ("main.png", None, {"RUSTCORD_OPEN": "members"}),
-    ("stream.png", None, {"RUSTCORD_OPEN": f"voice:{LOUNGE},channel:{LOUNGE}",
-                          "RUSTCORD_CALL_DEMO": f"people,stream:{FRAME},focus", "RUSTCORD_SCREENSHOT_FRAME": "90"}),
-    ("profile.png", None, {"RUSTCORD_OPEN": "members,profile"}),
-    ("plugins.png", None, {"RUSTCORD_OPEN": "settings:plugins", "RUSTCORD_PLUGINS": "ShowHiddenChannels,PlatformIndicators,ImageZoom,CopyUserURLs"}),
-    ("viewer.png", None, {"RUSTCORD_OPEN": f"channel:{GENERAL}", "RUSTCORD_MSG_DEMO": "media,viewer"}),
-    ("light.png", "Lilac", {"RUSTCORD_OPEN": "members"}),
+RD = 'design = "rustcord"\n'
+SHOTS = [  # (file, settings.toml text, env); every run also gets status:online and the composer without its Offline chip
+    ("main.png", RD, {"RUSTCORD_OPEN": "members"}),
+    ("stream.png", RD, {"RUSTCORD_OPEN": f"voice:{LOUNGE},channel:{LOUNGE}",
+                        "RUSTCORD_CALL_DEMO": f"people,stream:{FRAME},focus", "RUSTCORD_SCREENSHOT_FRAME": "90"}),
+    ("spotify.png", RD, {"RUSTCORD_OPEN": f"channel:{GENERAL}", "RUSTCORD_DEMO_SPOTIFY": "lyrics", "RUSTCORD_SCREENSHOT_FRAME": "90"}),
+    ("palette.png", RD, {"RUSTCORD_OPEN": f"channel:{GENERAL},members,switcher:>", "RUSTCORD_SCREENSHOT_FRAME": "60"}),
+    ("classic.png", 'design = "discord"\n', {"RUSTCORD_OPEN": "members"}),
 ]
 # the fixture repeats 11 test messages three times; this is the same chat as a normal conversation
 CHAT = [
@@ -58,7 +60,7 @@ def seed(img_dir, url, path):
     shutil.copyfile(path, os.path.join(img_dir, "%016x" % fnv1a64(url.encode())))
 
 
-def make_home(dest, theme, avatar):
+def make_home(dest, settings, avatar):
     shutil.copytree(FIXTURE, dest)
     snap_path = os.path.join(dest, "cache", "snapshot.json")
     img_dir = os.path.join(dest, "cache", "images")
@@ -98,8 +100,8 @@ def make_home(dest, theme, avatar):
     os.makedirs(overrides, exist_ok=True)
     shutil.copyfile(FRAME, os.path.join(overrides, "banner.jpg"))
     open(os.path.join(overrides, "overrides.toml"), "w").write('banner = "banner.jpg"\n')
-    if theme:
-        open(os.path.join(config, "settings.toml"), "w").write(f'theme = "{theme}"\n')
+    if settings:
+        open(os.path.join(config, "settings.toml"), "w").write(settings)
 
 
 def main():
@@ -115,11 +117,11 @@ def main():
     shutil.copy2(a.exe, exe)  # run a copy: never lock the shared build output
     missing = []
     try:
-        for name, theme, extra in SHOTS:
+        for name, settings, extra in SHOTS:
             if a.only and name not in a.only.split(","):
                 continue
             home = os.path.join(tmp, name + ".home")
-            make_home(home, theme, a.avatar and os.path.abspath(a.avatar))
+            make_home(home, settings, a.avatar and os.path.abspath(a.avatar))
             out = os.path.join(OUT, name)
             if os.path.exists(out):
                 os.remove(out)
