@@ -250,6 +250,7 @@ pub fn guild_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Id) {
     linked_roles::menu_entry(ui, cx, guild_id, text);
     server_profile_item(ui, cx, guild_id, text);
     rail_menu::guild_move_to(ui, cx, guild_id);
+    super::spaces::add_to_menu(ui, cx, &[guild_id]);
     ui.separator();
     settings_item(ui, cx, guild_id, text);
     create_items(ui, cx, guild_id, text);

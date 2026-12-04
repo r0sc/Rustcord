@@ -143,6 +143,8 @@ pub struct AppState {
     stale_upto: HashMap<Id, Id>,
     /// Blocked or ignored users: their messages neither notify nor bump mention counts.
     hidden_authors: HashSet<Id>,
+    /// The servers of the active space while it quiets the others (`crate::spaces::quiet`); set each frame by the UI.
+    pub quiet_scope: Option<Vec<Id>>,
     /// Who is in voice: channel id -> user id -> state (empty channels are removed).
     /// Not cached; rebuilt from READY_SUPPLEMENTAL / GUILD_CREATE / VOICE_STATE_UPDATE.
     pub voice_states: HashMap<Id, HashMap<Id, VoiceState>>,
@@ -219,6 +221,7 @@ impl Default for AppState {
             recent_channels: Vec::new(),
             stale_upto: HashMap::new(),
             hidden_authors: HashSet::new(),
+            quiet_scope: None,
             voice_states: HashMap::new(),
             voice: VoiceStatus::default(),
             calls: calls::CallState::default(),
@@ -1385,6 +1388,9 @@ impl AppState {
     fn should_notify(&self, msg: &Message, mentioned: bool) -> bool {
         let Some(ch) = self.channels.get(&msg.channel_id) else { return false };
         if msg.flags & FLAG_SUPPRESS_NOTIFICATIONS != 0 || social::silenced(ch, mentioned) || !self.can_view(ch.id) {
+            return false;
+        }
+        if crate::spaces::quiet(self.quiet_scope.as_deref(), ch.guild_id, mentioned) {
             return false;
         }
         let level = self.notification_level(ch);

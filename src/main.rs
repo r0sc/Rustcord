@@ -26,6 +26,7 @@ mod rpc;
 mod saved;
 #[allow(dead_code)] // wired up by the next commits
 mod sounds;
+mod spaces;
 mod state;
 mod theme;
 mod ui;

@@ -101,6 +101,7 @@ pub fn folder_menu(ui: &mut egui::Ui, cx: &mut UiCx<'_>, folder_id: i64) {
         mark_servers_read(cx, &f.guild_ids.clone());
     }
     ui.separator();
+    crate::ui::spaces::add_to_menu(ui, cx, &f.guild_ids);
     if !cx.state.account.settings.loaded {
         return;
     }

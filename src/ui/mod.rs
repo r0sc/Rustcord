@@ -61,6 +61,7 @@ mod slide;
 use slide::arrival;
 #[cfg(test)]
 use slide::side_of;
+mod spaces;
 pub mod server_menu;
 pub mod server_settings;
 pub mod sidebar;
@@ -253,6 +254,7 @@ pub struct ViewState {
     pub unreads_ui: unreads::UnreadsUi,
     pub media_ui: viewer::MediaUi,
     pub switcher_ui: switcher::SwitcherUi,
+    pub spaces_ui: spaces::SpacesUi,
 }
 
 /// A modal dialog (`ViewState::modal`, drawn by `show_modals` through the owning module).
@@ -300,6 +302,10 @@ pub enum Modal {
     CreatePoll { channel_id: Id },
     /// switcher.rs: the quick switcher (Ctrl+K).
     QuickSwitcher,
+    /// spaces.rs: New space (its name and first servers live in `ViewState::spaces_ui`).
+    NewSpace,
+    /// spaces.rs: Edit spaces.
+    EditSpaces,
 }
 
 /// A pending confirmation: `show_modals` asks, `then` goes out on the danger button.
@@ -382,6 +388,7 @@ impl Default for ViewState {
             unreads_ui: Default::default(),
             media_ui: Default::default(),
             switcher_ui: Default::default(),
+            spaces_ui: Default::default(),
         }
     }
 }
@@ -1132,6 +1139,7 @@ impl eframe::App for RustcordApp {
         call::sync(ctx, &mut self.view, &mut self.state, &self.backend.cmd, &self.backend.video);
         dm_call::logic(&mut self.state, &self.backend.cmd, &self.settings.camera);
         self.sound_cues();
+        self.state.quiet_scope = crate::spaces::quiet_scope(&self.settings.spaces, self.settings.active_space);
         crate::notify::sync_badge(&self.state, &self.settings);
         self.overlay.logic(ctx, &self.state, &self.view, &self.settings, &self.theme, &mut self.images);
         let pressed = |e: &egui::Event| matches!(e, egui::Event::PointerButton { pressed: true, .. } | egui::Event::Key { pressed: true, .. });
@@ -1697,6 +1705,8 @@ pub fn show_modals(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         Some(Modal::Remind { channel_id, message_id }) => inbox::remind_modal(ctx, cx, channel_id, message_id),
         Some(Modal::CreatePoll { channel_id }) => polls::create_modal(ctx, cx, channel_id),
         Some(Modal::QuickSwitcher) => switcher::modal(ctx, cx),
+        Some(Modal::NewSpace) => spaces::new_modal(ctx, cx),
+        Some(Modal::EditSpaces) => spaces::edit_modal(ctx, cx),
         // A server just joined from its tag card wants its rules accepted first.
         None => {
             if let Some(g) = cx.state.account.verify_after_join.take() {

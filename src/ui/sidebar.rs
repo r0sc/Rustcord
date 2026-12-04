@@ -63,6 +63,7 @@ pub fn guild_bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
 
 fn guild_bar_in(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     rail::demo_dark_sidebar(cx);
+    spaces::demo(cx);
     user_panel_space(ui, cx, "guild_bar_panel_space");
     demo_folders(ui, cx.state);
     demo_boost(cx.state);
@@ -88,6 +89,8 @@ fn guild_bar_in(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         capsule::begin_edges(ui, rustcord, top);
         ui.add_space(if rustcord { capsule::pad() - ui.spacing().item_spacing.y } else { 4.0 });
         home_button(ui, cx);
+        let badges = cx.state.guild_unreads();
+        spaces::tile(ui, cx, &badges);
         rail::demo_dm_unread(cx.state);
         rail::demo_voice_busy(cx.state);
         rail::unread_dm_tiles(ui, cx);
@@ -97,10 +100,9 @@ fn guild_bar_in(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         let rule_w = if names { r.width() - 32.0 } else { 32.0 };
         ui.painter().rect_filled(Rect::from_center_size(r.center(), vec2(rule_w, 1.0)), 1, line(&cx.theme.colors).color);
 
-        let badges = cx.state.guild_unreads();
         let mut target = None;
         let mut fold = super::motion::Fold::default();
-        for (i, item) in cx.state.server_bar().into_iter().enumerate() {
+        for (i, item) in spaces::bar(cx).into_iter().enumerate() {
             match item {
                 ServerBarItem::Guild(id) => {
                     fold.row(ui, None, |ui| guild_button(ui, cx, id, &badges, Slot::Top(i), &mut target));
@@ -649,7 +651,7 @@ fn guild_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>, id: Id, badges: &HashMap<I
     let (row, icon, resp, morph, h, corner) = icon_slot(ui, ("guild", id), (selected, unread));
     let corners = tile_corners(corner);
     let drag = dragged(ui.ctx());
-    let resp = if cx.state.account.settings.loaded { resp.interact(Sense::drag()) } else { resp };
+    let resp = if cx.state.account.settings.loaded && !spaces::on(cx) { resp.interact(Sense::drag()) } else { resp };
     if resp.drag_started() {
         egui::DragAndDrop::set_payload(ui.ctx(), GuildDrag(id));
     }
@@ -1236,6 +1238,7 @@ mod verify;
 mod lift;
 mod panel;
 mod rail;
+mod spaces;
 
 /// The channel list card (`channels::channel_list`), in the dark palette of a dark sidebar.
 pub fn channel_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {

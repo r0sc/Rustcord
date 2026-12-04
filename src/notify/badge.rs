@@ -26,7 +26,7 @@ pub fn total(state: &AppState) -> u32 {
         })
         .sum();
     match servers.saturating_add(dms) {
-        0 if unread.values().any(|(any, _)| *any) => DOT,
+        0 if unread.iter().any(|(g, (any, _))| *any && !crate::spaces::quiet(state.quiet_scope.as_deref(), Some(*g), false)) => DOT,
         n => n,
     }
 }
@@ -301,6 +301,23 @@ mod tests {
         assert_eq!(total(&s), 5);
         s.channels.get_mut(&Id(2)).unwrap().is_message_request = true;
         assert_eq!(total(&s), 1, "message requests are not counted");
+    }
+
+    #[test]
+    fn a_quiet_space_takes_the_dot_of_other_servers_but_not_their_mentions() {
+        use crate::model::{Channel, Guild, Id, ReadState, User};
+        let mut s = AppState::default();
+        s.me = Some(User { id: Id(1), ..Default::default() });
+        s.guilds.push(Guild { id: Id(100), owner_id: Id(1), ..Default::default() });
+        s.channels.insert(Id(200), Channel { id: Id(200), kind: 0, guild_id: Some(Id(100)), last_message_id: Some(Id(50)), ..Default::default() });
+        s.read_states.insert(Id(200), ReadState { id: Id(200), last_message_id: Some(Id(10)), ..Default::default() });
+        assert_eq!(total(&s), DOT, "unread, no mention");
+        s.quiet_scope = Some(vec![Id(100)]);
+        assert_eq!(total(&s), DOT, "the server is in the space");
+        s.quiet_scope = Some(vec![Id(7)]);
+        assert_eq!(total(&s), 0, "outside the quiet space");
+        s.read_states.get_mut(&Id(200)).unwrap().mention_count = 2;
+        assert_eq!(total(&s), 2, "a mention still counts");
     }
 
     /// `RUSTCORD_BADGE_OUT=<dir> cargo test badge_samples -- --ignored`: the icons as PNGs to look at.

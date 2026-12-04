@@ -247,6 +247,10 @@ pub struct Settings {
     /// Favorites: channels and DMs (up to 200, oldest first) listed at the top of the DM list.
     /// Local, like `pinned_dms`: the synced field is not confirmed.
     pub favorites: Vec<crate::model::Id>,
+    /// Spaces: named groups of servers; the server bar shows only the active one's (`crate::spaces`). Local.
+    pub spaces: Vec<crate::spaces::Space>,
+    /// The active space's id; None = all servers.
+    pub active_space: Option<u64>,
     /// The Apps submenu: how often each app command was run from here, most-run first, at most
     /// `MAX_COMMAND_USES`. Local; the account's frecency counts (settings-proto 2, live-only) raise them in `commands::uses`.
     pub command_uses: Vec<CommandUse>,
@@ -646,6 +650,8 @@ impl Default for Settings {
             favorite_emoji_removed: Vec::new(),
             pinned_dms: Vec::new(),
             favorites: Vec::new(),
+            spaces: Vec::new(),
+            active_space: None,
             command_uses: Vec::new(),
             status_presets: Vec::new(),
             favorite_gifs: Vec::new(),
