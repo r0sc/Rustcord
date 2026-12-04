@@ -16,7 +16,7 @@ if [ -z "${SITE_NO_VIPS:-}" ] && ! command -v vips >/dev/null 2>&1; then
 	echo "error: vips (libvips-tools) is missing, cannot make the WebP shots" >&2
 	exit 1
 fi
-for s in main stream profile plugins light; do
+for s in main stream spotify palette classic; do
 	if [ -n "${SITE_NO_VIPS:-}" ]; then
 		cp "docs/screenshots/$s.png" "_site/shots/$s.webp"
 		cp "docs/screenshots/$s.png" "_site/shots/$s-960.webp"
@@ -37,5 +37,5 @@ for f in _site/shots/*.webp; do
 	case "$f" in *-960.webp) continue ;; esac
 	[ "$(wc -c < "$f")" -le 250000 ] || echo "warning: $f is over 250 KB"
 done
-total=$(cat _site/shots/main.webp _site/shots/stream.webp _site/shots/profile.webp _site/shots/plugins.webp _site/shots/light.webp | wc -c)
+total=$(cat _site/shots/main.webp _site/shots/stream.webp _site/shots/spotify.webp _site/shots/palette.webp _site/shots/classic.webp | wc -c)
 [ "$total" -le 700000 ] || echo "warning: full-size shots total $total bytes, over 700 KB"

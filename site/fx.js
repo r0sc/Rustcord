@@ -1,4 +1,4 @@
-// Effects, loaded after 'load'; the page is complete without them. Debug: ?cursor=X,Y, ?t=<ms>, ?ring=0..1, ?fx=debug.
+// Effects, loaded after 'load'; the page is complete without them. Debug: ?cursor=X,Y, ?ring=0..1, ?fx=debug.
 
 // 'off': no canvas; 'still': one frame; 'live': the loop
 export const gate = ({ fx, webgl, motion, fine, software, hook }) =>
@@ -11,48 +11,56 @@ export const isSoftware = gpu => /SwiftShader|Basic Render|llvmpipe|softpipe|Sof
 
 const VS = `#version 300 es
 void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2. - 1., 0., 1.); }`;
-// Simplex noise: Ashima Arts / Stefan Gustavson (MIT).
+// The aurora of the Rustcord design (src/theme/glass.rs, preset Aurora): four glows and the ray curtain over Ink,
+// in the app's 1440 x 900 reference frame stretched to the viewport, then grain. The lights on top follow the
+// cursor, the window and the Download button in the room colour C.
 const FS = `#version 300 es
 precision highp float;
-uniform vec2 R; uniform float T, S, G; uniform vec3 M, L, C; uniform vec4 P, B; uniform float K;
+uniform vec2 R; uniform float G, K; uniform vec3 M, L, C; uniform vec4 P, B;
 out vec4 o;
-vec3 pm(vec3 x){ return mod((x * 34. + 1.) * x, 289.); }
-float sn(vec2 v){
-const vec4 C = vec4(.211324865, .366025404, -.577350269, .024390244);
-vec2 i = floor(v + dot(v, C.yy)), x0 = v - i + dot(i, C.xx), i1 = x0.x > x0.y ? vec2(1, 0) : vec2(0, 1);
-vec4 x12 = x0.xyxy + C.xxzz; x12.xy -= i1; i = mod(i, 289.);
-vec3 p = pm(pm(i.y + vec3(0, i1.y, 1)) + i.x + vec3(0, i1.x, 1));
-vec3 m = max(.5 - vec3(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), 0.); m *= m; m *= m;
-vec3 x = 2. * fract(p * C.www) - 1., h = abs(x) - .5, a = x - floor(x + .5);
-m *= 1.79284291 - .85373472 * (a * a + h * h);
-return 130. * dot(m, vec3(a.x * x0.x + h.x * x0.y, a.yz * x12.xz + h.yz * x12.yw));
-}
+const vec2 REF = vec2(1440., 900.);
+float hs(vec2 q){ return fract(sin(dot(q, vec2(12.9898, 78.233))) * 43758.5453); }
+float vn(vec2 x){ vec2 i = floor(x), f = x - i; f *= f * (3. - 2. * f);
+return mix(mix(hs(i), hs(i + vec2(1, 0)), f.x), mix(hs(i + vec2(0, 1)), hs(i + 1.), f.x), f.y); }
+// 0 at the centre of the ellipse (centre and radii as fractions of REF, turned by deg), 1 on its edge
+float el(vec2 p, vec2 at, vec2 r, float deg){ float a = radians(-deg), s = sin(a), c = cos(a); vec2 d = p - at * REF;
+return length(vec2(c * d.x - s * d.y, s * d.x + c * d.y) / (r * REF)); }
+vec3 ov(vec3 px, vec4 c){ return px + (c.rgb - px) * c.a; }
 void main(){
-vec2 p = gl_FragCoord.xy; float k = 1. / R.y, t = T * .04;
-vec2 u = vec2(p.x, p.y - S) * k;
-float n = .65 * sn(u * 1.1 + vec2(t, -.6 * t)) + .35 * sn(u * 2.4 + vec2(4. - .7 * t, 1.1 * t));
-vec2 dm = (p - M.xy) * k; float r2 = dot(dm, dm);
-n += M.z * mix(.5, .9, G) * exp(-r2 * mix(16., 42., G)); float rp = (length(p - P.xy) - P.z) * k, wave = P.w * exp(-rp * rp * 300.);
-n += wave * .2;
-float f = n * 6., a = abs(fract(f + .5) - .5) / max(fwidth(f), 1e-4);
-float line = 1. - smoothstep(.35, 1.15, a);
-vec2 dl = (p - L.xy) * k; float l = L.z * exp(-dot(dl, dl) * 2.4);
-vec2 bq = max(abs(p - B.xy) - B.zw, 0.); float halo = K * exp(-length(bq) * k * mix(9., 18., smoothstep(0., .06, (B.y - B.w - p.y) * k))); l = max(l, halo);
-float c = M.z * exp(-r2 * mix(10., 20., G));
-vec3 col = vec3(.031, .027, .043) + C * (.11 * L.z * exp(-dot(dl, dl) * 1.1) + .05 * wave + .16 * halo);
-col = mix(col, mix(vec3(.745, .404, .941), C, min(l, 1.) * .6), min(line * (.045 + .2 * l + .5 * c * (1. + .4 * G)), .36) + line * .5 * wave); // .36 keeps muted text at 4.5:1
-col += (fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453) - .5) / 255.;
+vec2 fc = gl_FragCoord.xy, p = vec2(fc.x, R.y - fc.y) / R * REF; float k = 1. / R.y, t;
+vec3 col = vec3(.027, .024, .051);
+t = el(p, vec2(.153, .156), vec2(.542, .522), 24.);
+vec4 a0 = vec4(.643, .169, .918, .68), a1 = vec4(.557, .141, .816, .36), a2 = vec4(.337, .082, .573, .12), a3 = vec4(.188, .043, .333, 0);
+if (t < 1.) col = ov(col, t < .3 ? mix(a0, a1, t / .3) : t < .62 ? mix(a1, a2, (t - .3) / .32) : mix(a2, a3, (t - .62) / .38));
+t = el(p, vec2(.417, .033), vec2(.278, .122), 64.);
+if (t < 1.) col = ov(col, vec4(.769, .420, 1., .28 * (1. - t)));
+t = el(p, vec2(.826, 1.067), vec2(.569, .40), -6.);
+vec4 c0 = vec4(.141, .780, .698, .58), c1 = vec4(.082, .604, .557, .24), c2 = vec4(.047, .365, .361, 0);
+if (t < 1.) col = ov(col, t < .4 ? mix(c0, c1, t / .4) : mix(c1, c2, (t - .4) / .6));
+t = el(p, vec2(.993, .80), vec2(.208, .244), 0.);
+if (t < 1.) col = ov(col, vec4(.310, .890, .824, .20 * (1. - t)));
+// the ray curtain: value noise stretched along y, kept to the purple glow by a mask
+vec2 nq = p * vec2(.016, .0011); float n = .5 + (vn(nq) - .5) + (vn(nq * 2. + 17.) - .5) / 2.;
+col = ov(col, vec4(.780, .502, 1., smoothstep(.44, .9, n) * .45 * clamp(1. - el(p, vec2(.181, .133), vec2(.444, .422), 24.), 0., 1.)));
+// lights: behind the window or the Download button, the halo round the stuck window, the click ring, the cursor
+vec2 dl = (fc - L.xy) * k, dm = (fc - M.xy) * k, bq = max(abs(fc - B.xy) - B.zw, 0.);
+float rp = (length(fc - P.xy) - P.z) * k, wave = P.w * exp(-rp * rp * 300.);
+float halo = K * exp(-length(bq) * k * mix(9., 18., smoothstep(0., .06, (B.y - B.w - fc.y) * k)));
+float cur = M.z * exp(-dot(dm, dm) * mix(10., 22., G)) * mix(.05, .09, G);
+col += C * (.10 * L.z * exp(-dot(dl, dl) * 1.1) + .14 * halo + .08 * wave + cur);
+col = ov(col, vec4(1, 1, 1, clamp(.08 * hs(fc + .5) - .02, 0., 1.))); // grain, max ~15/255 like the app's tile
+col += (hs(fc.yx + 3.1) - .5) / 255.;
 o = vec4(col, 1.);
 }`;
-// room light per screen: purple, live pink for Voice, bright for Lilac
-const ROOM = [[.643, .169, .918], [.941, .384, .753], [.70, .22, .80], [.50, .20, .95], [1.3, 1.15, 1.45]];
+// room light per screen: Bloom for chat, live pink for Voice, Tide for Spotify, lilac for Ctrl+K, grey for the Discord design
+const ROOM = [[.643, .169, .918], [.941, .384, .753], [.173, .796, .714], [.78, .50, 1.0], [.55, .52, .68]];
 
 export function start(q) {
   const d = document.documentElement, fine = matchMedia('(hover: hover) and (pointer: fine)');
   const stat = window.__fx = { frames: 0, drawn: 0, ms: 0, max: 0, avg: 0, stage: 0, stageN: 0, mode: 'off', gpu: '', w: 0, h: 0 };
   const fake = (q.get('cursor') || '').split(',').map(Number), hasFake = fake.length === 2 && fake.every(Number.isFinite);
-  const tFix = q.has('t') ? +q.get('t') / 1000 : null, ringFix = q.has('ring') ? +q.get('ring') : null, debug = q.get('fx') === 'debug';
-  const hook = hasFake || tFix !== null || ringFix !== null;
+  const ringFix = q.has('ring') ? +q.get('ring') : null, debug = q.get('fx') === 'debug';
+  const hook = hasFake || ringFix !== null;
   let dbgm; if (debug || hasFake) import('./fx-debug.js').then(m => { dbgm = m; if (hasFake) m.arrow(fake[0], fake[1]); if (debug) m.report(stat, performance.now()); });
   if (hook) d.classList.add('fx-shot');
   const win = document.querySelector('.win'), hero = document.querySelector('.hero'), lit = [...document.querySelectorAll('.lit')];
@@ -74,8 +82,8 @@ export function start(q) {
   if (mode === 'off') { d.classList.add('nolight'); return; }
 
   gl.useProgram(prog);
-  const U = Object.fromEntries('RTSGMLPCBK'.split('').map(n => [n, gl.getUniformLocation(prog, n)]));
-  let live = mode === 'live', W = 0, H = 0, s = 1, raf = 0, last = 0, time = tFix ?? 0, odd = false, dirty = true, dead = false, seen = 0;
+  const U = Object.fromEntries('RGMLPCBK'.split('').map(n => [n, gl.getUniformLocation(prog, n)]));
+  let live = mode === 'live', W = 0, H = 0, s = 1, raf = 0, last = 0, dirty = true, dead = false;
   let px = -1e4, py = -1e4, cx = -1e4, cy = -1e4, ms = 0, msT = 0, g = 0, bx = 0, by = 0, lx = null, ly = 0, pu = null, lastRing = -1e9;
   let lz = hook || !live ? (hook ? 1 : 0.8) : 0, rampT = null, opening = live && !hook, room = ROOM[0].slice();
   if (hasFake) { px = cx = fake[0]; py = cy = fake[1]; ms = msT = 1; }
@@ -117,18 +125,15 @@ export function start(q) {
     const hr = live ? null : lit[0].getBoundingClientRect(); // still: light the hero Download button, the window is a list item
     const tx = hr ? hr.left + hr.width / 2 : onWin ? wr.left + wr.width / 2 : br.left + br.width / 2, ty = hr ? hr.top + hr.height / 2 : onWin ? wr.top + wr.height * 0.45 : br.top + br.height / 2;
     if (lx === null) { lx = tx; ly = ty; } else { lx = follow(lx, tx, dt, 70); ly = follow(ly, ty, dt, 70); }
-    const ambient = live && !document.hidden && seen > 0 && tFix === null;
-    if (ambient) time += dt / 1000;
     if (rampT !== null) { const k = Math.min(1, (now - rampT) / 1200); lz = 1 - (1 - k) ** 4; if (k >= 1) rampT = null; }
     if (pu && !pu.fix && (pu.t += dt / pu.dur) >= 1) pu = null;
     const want = ROOM[stage && onWin ? win._i || 0 : 0]; let dr = 0;
     for (let j = 0; j < 3; j++) { room[j] = follow(room[j], want[j], dt, 180); dr += Math.abs(want[j] - room[j]); }
     const settling = live && (dr > 0.004 || (pu && !pu.fix) || rampT !== null || opening || Math.abs(tx - lx) + Math.abs(ty - ly) > 0.3
       || Math.abs(px - cx) + Math.abs(py - cy) > 0.3 || Math.abs(msT - ms) > 0.005 || Math.abs(gT - g) > 0.005);
-    odd = !odd;
-    if (dirty || settling || odd || !live) { // ambient drift alone: 30 fps
+    if (dirty || settling || !live) { // the aurora is still: draw only while a light moves
       const rg = pu ? ringAt(pu.t) : null;
-      gl.uniform2f(U.R, cv.width, cv.height); gl.uniform1f(U.T, time); gl.uniform1f(U.S, -y * 0.3 * s); gl.uniform1f(U.G, g);
+      gl.uniform2f(U.R, cv.width, cv.height); gl.uniform1f(U.G, g);
       gl.uniform3f(U.M, wx * s, (H - wy) * s, ms); gl.uniform3f(U.L, lx * s, (H - ly) * s, lz); gl.uniform3f(U.C, room[0], room[1], room[2]);
       gl.uniform4f(U.P, rg ? pu.x * s : 0, rg ? (H - pu.y) * s : 0, rg ? rg.r * pu.reach * s : 0, rg ? rg.a : 0);
       gl.uniform4f(U.B, (wr.left + wr.width / 2) * s, (H - wr.top - wr.height / 2) * s, wr.width / 2 * s, wr.height / 2 * s);
@@ -147,7 +152,7 @@ export function start(q) {
     const c = performance.now() - t0;
     stat.frames++; stat.ms += c; stat.max = Math.max(stat.max, c); stat.avg = stat.ms / stat.frames;
     if (debug && stat.frames % 30 === 0) dbgm?.report(stat, now);
-    return settling || ambient;
+    return settling;
   };
   const frame = now => {
     raf = 0;
@@ -185,8 +190,6 @@ export function start(q) {
     addEventListener('scroll', kick, { passive: true });
     win.addEventListener('screen', kick);
     document.addEventListener('visibilitychange', () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; last = 0; } else { last = 0; kick(); } });
-    const on = new Set(), io = new IntersectionObserver(es => { for (const e of es) on[e.isIntersecting ? 'add' : 'delete'](e.target); seen = on.size; kick(); });
-    document.querySelectorAll('.hero, .tour, .dl').forEach(el => io.observe(el));
     // shortcut: reduced motion switched off mid-visit needs a reload
     matchMedia('(prefers-reduced-motion: no-preference)').addEventListener('change', e => { if (!e.matches) stop(); });
     kick();

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rustcord, a desktop client for Discord</title>
 <meta name="description" content="Rustcord is an unofficial desktop client for Discord, written in Rust with egui and tokio. It runs on Windows, Linux and macOS and is MIT licensed.">
-<meta name="theme-color" content="#08070B">
+<meta name="theme-color" content="#07060D">
 <meta name="color-scheme" content="dark">
 <link rel="canonical" href="https://getrustcord.netlify.app/">
 <meta property="og:type" content="website">
@@ -13,7 +13,7 @@
 <meta property="og:description" content="An unofficial desktop client for Discord, written in Rust.">
 <meta property="og:url" content="https://getrustcord.netlify.app/">
 <meta property="og:image" content="https://getrustcord.netlify.app/shots/og.png">
-<meta property="og:image:alt" content="Rustcord's main window in the Nightshade theme">
+<meta property="og:image:alt" content="Rustcord’s main window in its own design, glass panes over an aurora">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="icon-32.png" sizes="32x32" type="image/png">
@@ -66,7 +66,7 @@
 <section class="hero" aria-labelledby="hero-title">
   <div class="wrap hero-grid">
     <h1 class="wordmark" id="hero-title">Rustcord</h1>
-    <div class="cta" data-dl>
+    <div class="cta glass pane" data-dl>
       <p class="lede">A desktop client for Discord, written in Rust.</p>
       <div data-dl-mobile hidden>
         <p>It’s a desktop app. Open <strong>getrustcord.netlify.app</strong> on your computer.</p>
@@ -87,34 +87,34 @@
   <div class="stack">
     <div class="win">
       <figure class="shot is-on" id="s-chat">
-        <div class="frame"><img src="shots/main.webp" srcset="shots/main-960.webp 960w, shots/main.webp 1600w" sizes="(min-width: 960px) 1180px, calc(100vw - 32px)" width="1600" height="1000" fetchpriority="high" alt="Rustcord’s main window in the Nightshade theme: the server bar with Rust Workshop selected, its channels, the #general chat where rosc and friends talk about Rustcord, and the member list with activity cards for Alice, Bob and Cara and rosc’s custom status “Rewriting it in Rust”"></div>
-        <figcaption><h2>Servers, channels, chat and the member list.</h2></figcaption>
+        <div class="frame"><img src="shots/main.webp" srcset="shots/main-960.webp 960w, shots/main.webp 1600w" sizes="(min-width: 960px) 1180px, calc(100vw - 32px)" width="1600" height="1000" fetchpriority="high" alt="Rustcord in its own design: glass panes over a purple and teal aurora, the Rust Workshop server’s #general chat, and the member list with activity cards for Alice playing Factorio, Bob playing Celeste and Cara listening to Spotify"></div>
+        <figcaption><h2>Glass panes over an aurora: servers, chat and who is playing what.</h2></figcaption>
       </figure>
       <figure class="shot" id="s-voice">
-        <div class="frame"><img src="shots/stream.webp" srcset="shots/stream-960.webp 960w, shots/stream.webp 1600w" sizes="(min-width: 960px) 1180px, calc(100vw - 32px)" width="1600" height="1000" loading="lazy" decoding="async" alt="A voice channel in Rustcord: Cara’s live stream of Red Eclipse gameplay fills the stage, with Alice, Bob, Cara, dan_ops and rosc in the tiles below, and the call island in the title bar showing rosc connected to Lounge"></div>
+        <div class="frame"><img src="shots/stream.webp" srcset="shots/stream-960.webp 960w, shots/stream.webp 1600w" sizes="(min-width: 960px) 1180px, calc(100vw - 32px)" width="1600" height="1000" loading="lazy" decoding="async" alt="A voice channel in Rustcord: Cara’s live stream of Red Eclipse gameplay fills the stage, with Alice, Bob, Cara, dan_ops and rosc in the tiles below"></div>
         <figcaption><h2>Voice channels and streams with DAVE end-to-end encryption.</h2></figcaption>
       </figure>
-      <figure class="shot" id="s-profile">
-        <div class="frame"><img src="shots/profile.webp" srcset="shots/profile-960.webp 960w, shots/profile.webp 1600w" sizes="(min-width: 960px) 1180px, calc(100vw - 32px)" width="1600" height="1000" loading="lazy" decoding="async" alt="rosc’s profile popout above the user panel, with a local-only banner, the custom status “Rewriting it in Rust”, a game activity and the status picker"></div>
-        <figcaption><h2>Profiles with custom status, games and Spotify.</h2></figcaption>
+      <figure class="shot" id="s-spotify">
+        <div class="frame"><img src="shots/spotify.webp" srcset="shots/spotify-960.webp 960w, shots/spotify.webp 1600w" sizes="(min-width: 960px) 1180px, calc(100vw - 32px)" width="1600" height="1000" loading="lazy" decoding="async" alt="The Spotify player above the user panel, its lyrics tab open on the demo song “Rewriting it in Rust” by Ferris and the Crabs"></div>
+        <figcaption><h2>Spotify in the user panel, with synced lyrics.</h2></figcaption>
       </figure>
-      <figure class="shot" id="s-plugins">
-        <div class="frame"><img src="shots/plugins.webp" srcset="shots/plugins-960.webp 960w, shots/plugins.webp 1600w" sizes="(min-width: 960px) 1180px, calc(100vw - 32px)" width="1600" height="1000" loading="lazy" decoding="async" alt="Settings open as a floating panel over the app, on the Plugins page: the built-in Vencord-style plugins, 4 of 53 turned on"></div>
-        <figcaption><h2>The plugin list in Settings.</h2></figcaption>
+      <figure class="shot" id="s-palette">
+        <div class="frame"><img src="shots/palette.webp" srcset="shots/palette-960.webp 960w, shots/palette.webp 1600w" sizes="(min-width: 960px) 1180px, calc(100vw - 32px)" width="1600" height="1000" loading="lazy" decoding="async" alt="Ctrl+K with “>” typed: actions to set the status to Idle, Do not disturb or Invisible, join Lounge, mute the microphone, deafen and mute this server"></div>
+        <figcaption><h2>Ctrl+K jumps anywhere. Type &gt; for actions.</h2></figcaption>
       </figure>
-      <figure class="shot" id="s-lilac">
-        <div class="frame"><img src="shots/light.webp" srcset="shots/light-960.webp 960w, shots/light.webp 1600w" sizes="(min-width: 960px) 1180px, calc(100vw - 32px)" width="1600" height="1000" loading="lazy" decoding="async" alt="The same #general chat in the Lilac theme"></div>
-        <figcaption><h2>Lilac, one of three built-in themes.</h2></figcaption>
+      <figure class="shot" id="s-classic">
+        <div class="frame"><img src="shots/classic.webp" srcset="shots/classic-960.webp 960w, shots/classic.webp 1600w" sizes="(min-width: 960px) 1180px, calc(100vw - 32px)" width="1600" height="1000" loading="lazy" decoding="async" alt="The same #general chat in the Discord design, with flat columns"></div>
+        <figcaption><h2>Or keep Discord’s layout: the Discord design is one switch away.</h2></figcaption>
       </figure>
     </div>
     <div class="pills" role="group" aria-label="Pick a screen" hidden>
-      <button type="button" data-view="chat">Chat</button><button type="button" data-view="voice">Voice</button><button type="button" data-view="profile">Profiles</button><button type="button" data-view="plugins">Plugins</button><button type="button" data-view="lilac">Lilac</button>
+      <button type="button" data-view="chat">Chat</button><button type="button" data-view="voice">Voice</button><button type="button" data-view="spotify">Spotify</button><button type="button" data-view="palette">Ctrl+K</button><button type="button" data-view="classic">Discord design</button>
     </div>
   </div>
 </section>
 
 <section class="sec" id="performance" aria-labelledby="perf-title">
-  <div class="wrap">
+  <div class="wrap"><div class="glass pane">
     <h2 class="sec-title" id="perf-title">Performance</h2>
     <ul class="nums">
       <li><b>199&nbsp;ms</b><span>to the first frame</span></li>
@@ -122,11 +122,11 @@
       <li><b>0&nbsp;%</b><span>CPU when idle</span></li>
     </ul>
     <p class="meta">The numbers are medians of 5 runs of a release build on a Ryzen 7 5825U with Windows 11, offline with cached data. Images from a live connection add to the RAM.</p>
-  </div>
+  </div></div>
 </section>
 
 <section class="sec" id="plugins" aria-labelledby="plugins-title">
-  <div class="wrap">
+  <div class="wrap"><div class="glass pane">
     <h2 class="sec-title" id="plugins-title">Plugins</h2>
     <p class="sec-lede">Rustcord has {{plugin-count}} plugins. FakeNitro and SpotifyControls are on from the start; the others stay off until you turn them on in Settings → Plugins. Each is named after the plugin it is modeled on; the label names its project. Rows marked Next release describe the next version.</p>
     <div class="pl-search" hidden>
@@ -138,11 +138,11 @@
       <details class="pl-more"><summary>{{plugin-more}} more plugins <svg class="icon chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
         <div class="pl-groups"><!--plugins-rest--></div></details>
     </div>
-  </div>
+  </div></div>
 </section>
 
 <section class="sec" id="extras" aria-labelledby="extras-title">
-  <div class="wrap">
+  <div class="wrap"><div class="glass pane">
     <h2 class="sec-title" id="extras-title">Also built in</h2>
     <p class="sec-lede">Most of what the Discord app does is in Rustcord too. The main gaps are under <a href="#limits-title">Limits</a>.</p>
     <ul class="feats">
@@ -157,15 +157,15 @@
       <li><h3>Game overlay</h3><p>On Windows, who is talking, cameras, streams and notifications show over windowed games. Nothing is injected.</p></li>
       <li><h3>Local profile</h3><p>Use any image or GIF as your banner and avatar. Only you see them.</p></li>
       <li><h3>App lock</h3><p>A PIN or Windows Hello locks the window. The cache on disk is not encrypted.</p></li>
-      <li><h3>Themes</h3><p>Themes are TOML files with a live editor, import and export.</p></li>
+      <li><h3>Designs and themes</h3><p>The Rustcord design or the Discord design, and themes as TOML files with a live editor, import and export.</p></li>
     </ul>
-    <p class="meta sec-after">The <a href="https://github.com/r0sc/Rustcord#features">README</a> lists the rest.</p>
-  </div>
+    <p class="meta sec-after">The <a href="https://github.com/r0sc/Rustcord/blob/main/docs/FEATURES.md">feature list</a> has the rest.</p>
+  </div></div>
 </section>
 
 <div class="sec">
   <div class="wrap duo">
-    <section aria-labelledby="privacy-title">
+    <section class="glass pane" aria-labelledby="privacy-title">
       <h2 class="sec-title" id="privacy-title">Privacy</h2>
       <ul class="facts">
         <li>With “Stay signed in”, each account’s login token is kept in the system’s credential store. Logging out deletes that account’s token, cache and unsent drafts.</li>
@@ -176,7 +176,7 @@
         <li>If your Spotify connection is set to show as your status, Rustcord asks Spotify what is playing and shows it as your activity.</li>
       </ul>
     </section>
-    <section aria-labelledby="limits-title">
+    <section class="glass pane" aria-labelledby="limits-title">
       <h2 class="sec-title" id="limits-title">Limits</h2>
       <ul class="facts">
         <li>Camera and screen share work on Windows only. Linux and macOS can watch streams.</li>
@@ -189,9 +189,23 @@
   </div>
 </div>
 
+<section class="sec" id="stars" aria-labelledby="stars-title">
+  <div class="wrap">
+    <div class="glass pane">
+      <div class="stars-head">
+        <h2 class="sec-title" id="stars-title">Star history</h2>
+        <a class="btn btn-secondary btn-small" href="https://github.com/r0sc/Rustcord">Star on GitHub <svg class="icon" aria-hidden="true"><use href="#i-ext"/></svg></a>
+      </div>
+      <a class="chart" href="https://www.star-history.com/#r0sc/Rustcord&amp;Date"><img src="https://api.star-history.com/svg?repos=r0sc/Rustcord&amp;type=Date&amp;theme=dark" width="800" height="533" loading="lazy" decoding="async" alt="Line chart of the GitHub stars of Rustcord over time, from star-history.com"></a>
+      <p class="meta">The chart comes from star-history.com and loads once you scroll here.</p>
+    </div>
+  </div>
+</section>
+
 <section class="dl" id="download" aria-labelledby="download-title">
   <div class="wrap narrow">
     <h2 class="big" id="download-title">Download</h2>
+    <div class="glass pane">
     <ul class="notes" id="notes">
       <li class="warn"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><p>Third-party clients that log in with a user account break Discord’s Terms of Service and can get the account banned. Use Rustcord at your own risk.</p></li>
       <li><p>Rustcord is not affiliated with Discord.</p></li>
@@ -217,7 +231,7 @@
       <li><a class="sys" data-row="tar" href="https://github.com/r0sc/Rustcord/releases/latest"><span class="sys-name">Any Linux, glibc 2.35+ <span class="chip" data-row-mine hidden>Your system</span></span><span class="sys-file" data-file>rustcord-&lt;version&gt;-linux-x86_64.tar.gz</span><span class="sys-size" data-size></span><svg class="icon" aria-hidden="true"><use href="#i-dl"/></svg></a></li>
       <li><a class="sys" data-row="mac" href="https://github.com/r0sc/Rustcord/releases/latest"><span class="sys-name">macOS 11+ <span class="chip" data-row-mine hidden>Your system</span></span><span class="sys-file" data-file>Rustcord-&lt;version&gt;-macos-universal.dmg</span><span class="sys-size" data-size></span><svg class="icon" aria-hidden="true"><use href="#i-dl"/></svg></a></li>
     </ul>
-    <p class="after-list">All builds are 64-bit. <a href="https://github.com/r0sc/Rustcord/releases/latest">Release notes</a> are on GitHub. To build from source, see the <a href="https://github.com/r0sc/Rustcord#build">README</a>.</p>
+    <p class="after-list">All builds are 64-bit. <a href="https://github.com/r0sc/Rustcord/releases/latest">Release notes</a> are on GitHub. To build from source, see <a href="https://github.com/r0sc/Rustcord/blob/main/docs/DEVELOPMENT.md#build">Development</a>.</p>
 
     <div class="acc">
       <details id="notes-windows" data-notes="windows"><summary>First start on Windows <svg class="icon chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
@@ -241,6 +255,7 @@ sh rustcord-&lt;version&gt;/install.sh</code></pre><button class="btn btn-second
           <div class="cmd"><pre><code>sha256sum -c SHA256SUMS --ignore-missing</code></pre><button class="btn btn-secondary btn-small" type="button" data-copy><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span aria-live="polite">Copy</span></button></div>
           <p>On Windows, use <code>Get-FileHash</code>. On macOS, use <code>shasum -a 256</code>.</p></div></details>
     </div>
+    </div>
   </div>
 </section>
 </main>
@@ -257,9 +272,9 @@ sh rustcord-&lt;version&gt;/install.sh</code></pre><button class="btn btn-second
     </div>
     <div class="foot-text">
       <p>Rustcord is MIT licensed and not affiliated with Discord. The plugins re-implement ones from <a href="https://github.com/Vendicated/Vencord">Vencord</a>, <a href="https://github.com/Equicord/Equicord">Equicord</a> and Illegalcord in Rust and contain none of their code.</p>
-      <p>This site uses no cookies and no analytics.</p>
+      <p>This site uses no cookies and no analytics. The star chart loads from star-history.com, which sees your IP address.</p>
       <details class="credits"><summary>Credits <svg class="icon chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-        <p>The screenshots use Rustcord’s offline demo data; people, servers and messages are made up. The stream and the profile banner show one frame of <a href="https://commons.wikimedia.org/wiki/File:Red_Eclipse_1,5_Gameplay_1.webm">Red Eclipse 1,5 Gameplay 1</a> by Premitre, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a> (a still frame, scaled). Avatars from Wikimedia Commons, cropped and scaled: <a href="https://commons.wikimedia.org/wiki/File:Cat_face_in_sunlight_%28Unsplash%29.jpg">Cat face in sunlight</a> by Alicja Koczaska (CC0), <a href="https://commons.wikimedia.org/wiki/File:Crab_Nebula.jpg">Crab Nebula</a> by NASA, ESA, J. Hester and A. Loll (public domain), <a href="https://commons.wikimedia.org/wiki/File:Neon_streets_%28Unsplash%29.jpg">Neon streets</a> by JINDONG H (CC0), <a href="https://commons.wikimedia.org/wiki/File:Portrait_of_a_labrador_retriever.jpg">Portrait of a labrador retriever</a> by Dktue (CC0). The avatar of the account rosc is not part of the repository. The site font is Archivo (SIL Open Font License).</p></details>
+        <p>The screenshots use Rustcord’s offline demo data; people, servers and messages are made up. The stream shows one frame of <a href="https://commons.wikimedia.org/wiki/File:Red_Eclipse_1,5_Gameplay_1.webm">Red Eclipse 1,5 Gameplay 1</a> by Premitre, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a> (a still frame, scaled). Avatars from Wikimedia Commons, cropped and scaled: <a href="https://commons.wikimedia.org/wiki/File:Cat_face_in_sunlight_%28Unsplash%29.jpg">Cat face in sunlight</a> by Alicja Koczaska (CC0), <a href="https://commons.wikimedia.org/wiki/File:Crab_Nebula.jpg">Crab Nebula</a> by NASA, ESA, J. Hester and A. Loll (public domain), <a href="https://commons.wikimedia.org/wiki/File:Neon_streets_%28Unsplash%29.jpg">Neon streets</a> by JINDONG H (CC0), <a href="https://commons.wikimedia.org/wiki/File:Portrait_of_a_labrador_retriever.jpg">Portrait of a labrador retriever</a> by Dktue (CC0). The avatar of the account rosc is not part of the repository. The site font is Archivo (SIL Open Font License).</p></details>
     </div>
   </div>
 </footer>
