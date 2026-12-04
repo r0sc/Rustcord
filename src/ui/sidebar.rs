@@ -85,6 +85,7 @@ fn guild_bar_in(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         // instead of being cut by the rail's edge; the capsule's light stays inside it.
         let halo = if rustcord { ui.painter().clone() } else { ui.painter().with_clip_rect(ui.clip_rect().expand2(vec2(0.0, 40.0))) };
         let light = halo.add(Shape::Noop);
+        capsule::begin_edges(ui, rustcord, top);
         ui.add_space(if rustcord { capsule::PAD - ui.spacing().item_spacing.y } else { 4.0 });
         home_button(ui, cx);
         rail::demo_dm_unread(cx.state);
@@ -109,15 +110,18 @@ fn guild_bar_in(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         }
         fold.row(ui, None, |ui| add_server_button(ui, cx));
         fold.row(ui, None, |ui| rail::discover_button(ui, cx));
+        capsule::end_rows(ui);
         travelling_pill(ui, &halo, light, top, cx.theme);
         ui.add_space(if rustcord { capsule::PAD - ui.spacing().item_spacing.y } else { 16.0 });
         finish_drag(ui, cx, target);
         fold.shift()
     });
     if let Some(slot) = capsule_slot {
-        // What a closing folder still holds in layout is not there to look at (`Fold`).
+        capsule::end_edges(ui.ctx(), out.content_size.y);
+        // What a closing folder still holds in layout is not there to look at (`Fold`). At most the view itself:
+        // a pane shorter than it would show rows under its rounded end.
         let items = out.content_size.y - 2.0 * capsule::PAD - out.inner;
-        let pane = Rect::from_min_size(out.inner_rect.min, vec2(out.inner_rect.width(), capsule::capsule_h(items, avail)));
+        let pane = Rect::from_min_size(out.inner_rect.min, vec2(out.inner_rect.width(), capsule::capsule_h(items, out.inner_rect.height())));
         ui.painter().set(slot, glass::pane_shape(ui.ctx(), pane, capsule::radius(names), glass::Level::Float));
     }
 }
@@ -398,6 +402,7 @@ fn rail_sel_id() -> egui::Id {
 /// pill); corner eases 0 -> 1 as the tile's speech corner tightens (`tile_corners`).
 fn icon_slot(ui: &mut egui::Ui, salt: impl egui::AsIdSalt, (selected, unread): (bool, bool)) -> (Rect, Rect, egui::Response, f32, f32, f32) {
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ICON), Sense::hover());
+    capsule::fade_row(ui, row);
     let (row, icon) = capsule::slot_rects(row);
     let resp = ui.interact(capsule::hit(row, icon), ui.make_persistent_id(salt), Sense::click());
     let target = if selected || resp.hovered() { 1.0 } else { 0.0 };

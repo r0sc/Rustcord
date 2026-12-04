@@ -37,6 +37,59 @@ pub(super) fn capsule_h(content: f32, avail: f32) -> f32 {
     (content + 2.0 * PAD).min(avail)
 }
 
+/// The capsule's scroll view this pass: the visible y range, how far the items run past its top and bottom, and
+/// the rail's own opacity. Set while the rail's items are laid out (Rustcord design only).
+#[derive(Clone, Copy)]
+struct Edges {
+    view: egui::Rangef,
+    past: (f32, f32),
+    base: f32,
+}
+
+fn edges_id() -> egui::Id {
+    egui::Id::unique("rc_rail_edges")
+}
+
+/// At the top of the rail's scroll content (`top`: its origin): what `fade_row` and the lens fade by this pass.
+/// The content's height is last pass's (`end_edges`).
+pub(super) fn begin_edges(ui: &egui::Ui, on: bool, top: f32) {
+    let view = ui.clip_rect().y_range();
+    let h = ui.data(|d| d.get_temp::<f32>(edges_id().with("h")));
+    let edges = on.then(|| Edges { view, past: (view.min - top, h.map_or(0.0, |h| top + h - view.max)), base: ui.opacity() });
+    ui.data_mut(|d| d.insert_temp(edges_id(), edges));
+}
+
+/// After the rail's scroll area: the content's height, for the next pass's `begin_edges`.
+pub(super) fn end_edges(ctx: &egui::Context, content_h: f32) {
+    ctx.data_mut(|d| d.insert_temp(edges_id().with("h"), content_h));
+}
+
+fn edges(ctx: &egui::Context) -> Option<Edges> {
+    ctx.data(|d| d.get_temp::<Option<Edges>>(edges_id())).flatten()
+}
+
+/// Opacity of a row centred at `y`: toward an end the items run past it fades out (gone 8 px from the edge, whole
+/// 48 px in) instead of being cut by the capsule's rounded end. The fade comes in over the first 8 px of scroll (the
+/// padding, before anything is cut), so a list at rest at its top keeps its first row whole.
+fn fade(y: f32, e: &Edges) -> f32 {
+    let end = |d: f32, past: f32| 1.0 - (past / PAD).clamp(0.0, 1.0) * (1.0 - ((d - 8.0) / 40.0).clamp(0.0, 1.0));
+    end(y - e.view.min, e.past.0) * end(e.view.max - y, e.past.1)
+}
+
+/// What the row at `row` paints from here on fades with it (`fade`); its tile, dot, badge and name alike.
+pub(super) fn fade_row(ui: &mut egui::Ui, row: Rect) {
+    if let Some(e) = edges(ui.ctx()) {
+        ui.set_opacity(e.base * fade(row.center().y, &e));
+    }
+}
+
+/// Back to the rail's own opacity after the rows (the drop line and anything after them never fade).
+pub(super) fn end_rows(ui: &mut egui::Ui) {
+    if let Some(e) = edges(ui.ctx()) {
+        ui.set_opacity(e.base);
+    }
+}
+
 /// Pane radius of the rail: a pill for the icons, a plain pane for the names.
 pub(super) fn radius(names: bool) -> u8 {
     if names { glass::PANE_R } else { 32 }
@@ -149,9 +202,16 @@ pub(super) fn lens(ui: &egui::Ui, halo: &Painter, light: egui::layers::ShapeIdx,
         plate(Rect::from_center_size(pos2(x.center(), top + y), vec2(x.span(), 40.0)), &tk)
     } else {
         let at = |dy: f32| Rect::from_center_size(pos2(ui.max_rect().center().x, top + dy), Vec2::splat(LENS));
-        lens_shapes(&ctx, at(y), at(fan), &tk)
+        // The light around it only where it fits: the view's rectangle would cut it square over the rounded ends.
+        let view = ui.clip_rect().y_range();
+        let room = ((at(y).top() - view.min).min(view.max - at(y).bottom()) / 30.0).clamp(0.0, 1.0);
+        lens_shapes(&ctx, at(y), at(fan), &tk, room)
     };
-    halo.set(light, Shape::Vec(shapes));
+    let mut shape = Shape::Vec(shapes);
+    if let Some(a) = edges(&ctx).map(|e| fade(top + y, &e)).filter(|a| *a < 1.0) {
+        egui::epaint::shape_transform::adjust_colors(&mut shape, move |c| *c = c.gamma_multiply(a));
+    }
+    halo.set(light, shape);
 }
 
 /// Names: the selected row's plate, `selected` fill and the pane's rim at 60 %.
@@ -161,17 +221,17 @@ fn plate(row: Rect, tk: &Tokens) -> Vec<Shape> {
     vec![RectShape::filled(row, NAMES_R, tk.selected).into(), crate::ui::light::rim_diagonal(row, CornerRadius::same(NAMES_R as u8), &rim)]
 }
 
-/// The lens: light around it, a slice of the aurora seen 12 % closer under a violet tint, the bloom and the spot
-/// inside (at `fan`, which trails the glass), the specular rim. High Contrast: a plain outlined plate.
-fn lens_shapes(ctx: &egui::Context, lens: Rect, fan: Rect, tk: &Tokens) -> Vec<Shape> {
+/// The lens: light around it (`glow` 0..1 of it), a slice of the aurora seen 12 % closer under a violet tint, the
+/// bloom and the spot inside (at `fan`, which trails the glass), the specular rim. High Contrast: a plain outlined plate.
+fn lens_shapes(ctx: &egui::Context, lens: Rect, fan: Rect, tk: &Tokens, glow: f32) -> Vec<Shape> {
     let Some(f) = look::frame(ctx) else { return Vec::new() };
     let cr = CornerRadius::same(LENS_R);
     if f.hc {
         return vec![RectShape::filled(lens, cr, tk.selected).into(), RectShape::stroke(lens, cr, f.border, StrokeKind::Inside).into()];
     }
     let mut out = Vec::new();
-    if crate::ui::light::lit(tk) {
-        out.push(crate::ui::light::soft_glow(lens, f32::from(LENS_R), Color32::from_rgba_unmultiplied(164, 43, 234, 150).additive(), 30.0));
+    if crate::ui::light::lit(tk) && glow > 0.0 {
+        out.push(crate::ui::light::soft_glow(lens, f32::from(LENS_R), Color32::from_rgba_unmultiplied(164, 43, 234, 150).additive().gamma_multiply(glow), 30.0));
     }
     match f.tex.filter(|_| f.glass) {
         Some(tex) => {
@@ -253,6 +313,16 @@ mod tests {
     fn the_capsule_is_as_tall_as_its_items_and_never_taller_than_the_room() {
         assert_eq!(capsule_h(100.0, 500.0), 116.0);
         assert_eq!(capsule_h(600.0, 500.0), 500.0);
+    }
+
+    #[test]
+    fn rows_fade_only_toward_an_end_the_list_runs_past() {
+        let e = |past| Edges { view: egui::Rangef::new(0.0, 500.0), past, base: 1.0 };
+        assert_eq!(fade(28.0, &e((0.0, 300.0))), 1.0, "at rest at the top the first row is whole");
+        assert_eq!(fade(8.0, &e((100.0, 0.0))), 0.0, "scrolled: a row centred 8 px from the top is gone");
+        assert_eq!(fade(48.0, &e((100.0, 0.0))), 1.0, "and one 48 px in is whole");
+        assert!(fade(480.0, &e((0.0, 300.0))) < 0.5, "the bottom fades while there is more below");
+        assert_eq!(fade(480.0, &e((300.0, 0.0))), 1.0, "and not at the end");
     }
 
     #[test]
