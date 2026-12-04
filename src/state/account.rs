@@ -710,7 +710,7 @@ fn remove_guild(list: &mut Vec<GuildFolder>, guild_id: Id) {
 }
 
 /// A random unused u32 (FEATURES_NOTES §3.9), else one above the largest.
-fn new_folder_id(list: &[GuildFolder]) -> i64 {
+pub fn new_folder_id(list: &[GuildFolder]) -> i64 {
     let used: HashSet<i64> = list.iter().filter_map(|f| f.id).collect();
     (0..8)
         .filter_map(|_| getrandom::u32().ok())

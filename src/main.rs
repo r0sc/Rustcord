@@ -9,6 +9,7 @@ mod autostart;
 mod backend;
 mod cache;
 mod captcha;
+mod cleanup;
 mod config;
 mod crash;
 mod emoji;

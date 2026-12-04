@@ -632,6 +632,7 @@ fn home_button(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         cx.state.select_guild(None);
         cx.view.settings_open = false;
     }
+    resp.context_menu(|ui| dark::menu(ui, cx, super::cleanup::home_menu));
 }
 
 /// A server icon in `slot`. Once the saved folders are known it can be dragged: onto a gap to

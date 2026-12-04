@@ -180,6 +180,34 @@ fn settings_form(ui: &mut egui::Ui, cx: &UiCx<'_>, f: &GuildFolder) -> Option<(O
     None
 }
 
+/// The folders a server is not in (name, id): what Clean up servers' "Move to folder" offers.
+pub(in crate::ui) fn folder_targets(s: &AppState, guild_id: Id) -> Vec<(String, i64)> {
+    guild_targets(s, guild_id).into_iter().filter_map(|(name, to)| if let GuildDrop::Folder { id, .. } = to { Some((name, id)) } else { None }).collect()
+}
+
+/// `list` with `guild_id` taken out of where it is and put into a new folder `id` of its own, at its place.
+fn with_new_folder(mut list: Vec<GuildFolder>, guild_id: Id, id: i64) -> Vec<GuildFolder> {
+    let at = list.iter().position(|e| e.guild_ids.contains(&guild_id)).unwrap_or(list.len());
+    list.iter_mut().for_each(|e| e.guild_ids.retain(|g| *g != guild_id));
+    list.insert(at, GuildFolder { id: Some(id), guild_ids: vec![guild_id], ..Default::default() });
+    list.retain(|e| !e.guild_ids.is_empty());
+    list
+}
+
+/// Files a server into folder `folder`, or into a new folder of its own (None); once the saved folders are known.
+pub(in crate::ui) fn file_guild(cx: &mut UiCx<'_>, guild_id: Id, folder: Option<i64>) {
+    if !cx.state.account.settings.loaded {
+        return;
+    }
+    let list = match folder {
+        Some(id) => cx.state.move_guild(guild_id, GuildDrop::Folder { id, index: usize::MAX }),
+        None => Some(with_new_folder(whole_list(cx.state), guild_id, crate::state::account::new_folder_id(&whole_list(cx.state)))),
+    };
+    if let Some(list) = list {
+        save(cx, list);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,6 +223,15 @@ mod tests {
         assert_eq!(ids(&move_folder(list.clone(), 8, true)), [Some(8), None, Some(7)]);
         assert_eq!(ids(&move_folder(list.clone(), 7, false)), [None, Some(8), Some(7)]);
         assert_eq!(move_folder(list.clone(), 99, true), list, "an unknown folder changes nothing");
+    }
+
+    #[test]
+    fn a_new_folder_takes_the_server_out_of_its_old_place() {
+        let single = |g| GuildFolder { guild_ids: vec![Id(g)], ..Default::default() };
+        let list = vec![single(1), folder(7, &[2, 3]), single(4)];
+        assert_eq!(with_new_folder(list.clone(), Id(1), 9), vec![folder(9, &[1]), folder(7, &[2, 3]), single(4)]);
+        assert_eq!(with_new_folder(list.clone(), Id(3), 9), vec![single(1), folder(9, &[3]), folder(7, &[2]), single(4)]);
+        assert_eq!(with_new_folder(vec![folder(7, &[2])], Id(2), 9), vec![folder(9, &[2])], "the folder it left empty is gone");
     }
 
     #[test]

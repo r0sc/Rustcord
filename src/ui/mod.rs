@@ -20,6 +20,7 @@ pub mod crash_card;
 pub mod dialogs;
 pub mod discover;
 pub mod dm_call;
+mod cleanup;
 mod demo_modal;
 mod design_pick;
 use demo_modal::demo_modal;
@@ -255,6 +256,7 @@ pub struct ViewState {
     pub media_ui: viewer::MediaUi,
     pub switcher_ui: switcher::SwitcherUi,
     pub spaces_ui: spaces::SpacesUi,
+    pub cleanup_ui: cleanup::CleanupUi,
 }
 
 /// A modal dialog (`ViewState::modal`, drawn by `show_modals` through the owning module).
@@ -306,6 +308,8 @@ pub enum Modal {
     NewSpace,
     /// spaces.rs: Edit spaces.
     EditSpaces,
+    /// cleanup.rs: Clean up servers (its choice and the times live in `ViewState::cleanup_ui`).
+    Cleanup,
 }
 
 /// A pending confirmation: `show_modals` asks, `then` goes out on the danger button.
@@ -389,6 +393,7 @@ impl Default for ViewState {
             media_ui: Default::default(),
             switcher_ui: Default::default(),
             spaces_ui: Default::default(),
+            cleanup_ui: Default::default(),
         }
     }
 }
@@ -483,7 +488,7 @@ impl RustcordApp {
         let state = snapshot.map(AppState::from_snapshot).unwrap_or_default();
         let drafts = crate::cache::drafts::load(token.as_ref().and_then(Token::user_id));
         let drafts_saver = crate::cache::drafts::Saver::new(&drafts);
-        let mut view = ViewState { crash: crate::crash::pending(), drafts, ..Default::default() };
+        let mut view = ViewState { crash: crate::crash::pending(), drafts, cleanup_ui: cleanup::CleanupUi::load(), ..Default::default() };
         let offline = crate::config::offline_mode();
         user_settings::restore_voice(&settings, &backend.cmd);
         if let Some(token) = token {
@@ -1140,6 +1145,9 @@ impl eframe::App for RustcordApp {
         dm_call::logic(&mut self.state, &self.backend.cmd, &self.settings.camera);
         self.sound_cues();
         self.state.quiet_scope = crate::spaces::quiet_scope(&self.settings.spaces, self.settings.active_space);
+        if self.view.screen == Screen::Main {
+            self.view.cleanup_ui.tick(self.state.selected_guild);
+        }
         crate::notify::sync_badge(&self.state, &self.settings);
         self.overlay.logic(ctx, &self.state, &self.view, &self.settings, &self.theme, &mut self.images);
         let pressed = |e: &egui::Event| matches!(e, egui::Event::PointerButton { pressed: true, .. } | egui::Event::Key { pressed: true, .. });
@@ -1316,6 +1324,7 @@ impl eframe::App for RustcordApp {
         self.maybe_save_cache(true);
         // Also behind the Add account card (an account is open there): its last typing is still its drafts.
         if self.view.screen == Screen::Main || self.state.me.is_some() { self.drafts_saver.flush(&self.view.drafts); }
+        self.view.cleanup_ui.flush();
         crate::notify::shutdown();
         if let Some(rt) = self.rt.take() {
             rt.shutdown_background();
@@ -1707,6 +1716,7 @@ pub fn show_modals(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         Some(Modal::QuickSwitcher) => switcher::modal(ctx, cx),
         Some(Modal::NewSpace) => spaces::new_modal(ctx, cx),
         Some(Modal::EditSpaces) => spaces::edit_modal(ctx, cx),
+        Some(Modal::Cleanup) => cleanup::modal(ctx, cx),
         // A server just joined from its tag card wants its rules accepted first.
         None => {
             if let Some(g) = cx.state.account.verify_after_join.take() {
