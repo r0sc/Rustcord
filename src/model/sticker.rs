@@ -60,13 +60,15 @@ pub enum StickerUse {
     NeedsPermission,
     /// Its server lost the boost level that held it.
     Unavailable,
+    /// Not allowed, but FakeNitro sends its picture link instead (`plugins/fake_nitro.rs`).
+    Link,
 }
 
 impl StickerUse {
     /// The line under a greyed sticker.
     pub fn hint(self) -> Option<&'static str> {
         match self {
-            StickerUse::Ok => None,
+            StickerUse::Ok | StickerUse::Link => None,
             StickerUse::NeedsNitro => Some("Stickers from other servers need Nitro"),
             StickerUse::NeedsPermission => Some("You can't use stickers from other servers in this channel"),
             StickerUse::Unavailable => Some("This server needs more boosts to keep this sticker"),

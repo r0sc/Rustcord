@@ -1,7 +1,8 @@
 //! The picker's Stickers tab (chat-020): the stickers of the servers I am in (this one first) and
 //! Discord's standard packs, found by name and tags. A click sends one message with that sticker
 //! and closes the picker. Another server's sticker is greyed (with the reason in the footer and a
-//! tooltip) and never sent unless the account has Nitro and the channel allows external stickers.
+//! tooltip) and never sent unless the account has Nitro and the channel allows external stickers;
+//! without Nitro, FakeNitro sends its picture link instead (`StickerUse::Link`, Lottie excepted).
 //! PNG and APNG stickers draw their first frame, GIF stickers animate under the pointer like the
 //! GIF tab's, Lottie stickers (no renderer) show a card with their name.
 
@@ -47,6 +48,12 @@ fn rights(state: &AppState, ch: Id) -> (Option<Id>, bool, bool) {
 /// are left out.
 fn groups(state: &AppState, ch: Id, query: &str) -> Vec<Group> {
     let (here, nitro, external) = rights(state, ch);
+    let links = super::links_here(state, ch);
+    let usable = |s: &Sticker| match s.usable(here, nitro, external) {
+        StickerUse::Ok => StickerUse::Ok,
+        _ if links && !s.is_lottie() => StickerUse::Link,
+        u => u,
+    };
     let mut guilds: Vec<&Guild> = state.guilds.iter().filter(|g| !g.stickers.is_empty()).collect();
     guilds.sort_by_key(|g| Some(g.id) != here);
     let own = guilds.into_iter().map(|g| {
@@ -55,7 +62,7 @@ fn groups(state: &AppState, ch: Id, query: &str) -> Vec<Group> {
     });
     let packs = state.chat.sticker_packs.packs().iter().map(|p| (p.name.clone(), p.stickers.clone()));
     own.chain(packs)
-        .map(|(title, list)| Group { title, items: list.into_iter().filter(|s| s.matches(query)).map(|s| (s.usable(here, nitro, external), s)).map(|(u, s)| (s, u)).collect() })
+        .map(|(title, list)| Group { title, items: list.into_iter().filter(|s| s.matches(query)).map(|s| (usable(&s), s)).map(|(u, s)| (s, u)).collect() })
         .filter(|g| !g.items.is_empty())
         .collect()
 }
@@ -63,7 +70,7 @@ fn groups(state: &AppState, ch: Id, query: &str) -> Vec<Group> {
 /// A hash of everything `groups` reads, to rebuild only when it changes.
 fn groups_hash(state: &AppState, ch: Id, query: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (ch, query, rights(state, ch)).hash(&mut h);
+    (ch, query, rights(state, ch), super::links_here(state, ch)).hash(&mut h);
     for g in &state.guilds {
         (g.id, g.stickers.len()).hash(&mut h);
         g.stickers.iter().for_each(|s| (s.id, s.available, &s.name, &s.tags).hash(&mut h));
@@ -102,12 +109,21 @@ pub(super) fn tab(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut sup
         cx.cmd.send(Command::Chat(ChatCommand::StickerPacks));
     }
     let all = cached_groups(cx.state, &mut mem.stickers, ch);
-    let mut pick = enter.then(|| all.iter().flat_map(|g| &g.items).find(|(_, u)| *u == StickerUse::Ok).map(|(s, _)| Pick::SendSticker(s.id))).flatten();
+    let mut pick = enter.then(|| all.iter().flat_map(|g| &g.items).find_map(|(s, u)| send_pick(s, *u))).flatten();
     let body_h = (ui.available_height() - FOOTER_H).max(CELL);
     let grid_pick = grid(ui, cx, pal, mem, &all, body_h);
     pick = pick.or(grid_pick);
     footer(ui, pal, &mem.stickers);
     pick
+}
+
+/// The pick that sends `s`: the sticker, or its picture link (FakeNitro); None when it can't go.
+fn send_pick(s: &Sticker, u: StickerUse) -> Option<Pick> {
+    match u {
+        StickerUse::Ok => Some(Pick::SendSticker(s.id)),
+        StickerUse::Link => crate::plugins::fake_nitro::sticker_url(s).map(Pick::SendGif),
+        _ => None,
+    }
 }
 
 /// The standard packs' state under the stickers: a note while they load, or why they did not.
@@ -170,7 +186,7 @@ fn grid(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut super::Mem, a
                             }
                             continue;
                         }
-                        let ok = *usable == StickerUse::Ok;
+                        let ok = usable.hint().is_none();
                         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ok, &s.name));
                         if resp.hovered() || resp.has_focus() {
                             hovered = Some((s.name.clone(), g.title.clone(), usable.hint()));
@@ -183,9 +199,10 @@ fn grid(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut super::Mem, a
                         // No tooltip, as on the Emoji tab: the footer names the sticker (and says why it is greyed).
                         let resp = resp.on_hover_cursor(if ok { CursorIcon::PointingHand } else { CursorIcon::NotAllowed });
                         if resp.clicked() {
-                            match usable.hint() {
-                                None => pick = Some(Pick::SendSticker(s.id)),
-                                Some(hint) => cx.view.toast(hint, true),
+                            match (send_pick(s, *usable), usable.hint()) {
+                                (Some(p), _) => pick = Some(p),
+                                (None, Some(hint)) => cx.view.toast(hint, true),
+                                (None, None) => {}
                             }
                         }
                     }
@@ -206,7 +223,7 @@ fn grid(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut super::Mem, a
 /// the name for a Lottie sticker.
 fn paint_sticker(ui: &mut egui::Ui, cx: &mut UiCx<'_>, mem: &mut super::Mem, pal: &Pal, item: &(Sticker, StickerUse), rect: Rect, hovered: bool) {
     let (s, usable) = item;
-    let ok = *usable == StickerUse::Ok;
+    let ok = usable.hint().is_none();
     let alpha = if ok { 1.0 } else { 0.35 };
     let side = (rect.width() * ui.ctx().pixels_per_point()).ceil().max(64.0) as u32;
     let tex = cdn::sticker_url(s.id, s.format_type, 160).and_then(|url| {
@@ -315,6 +332,20 @@ mod tests {
         assert_eq!(g[1].items[0].1, StickerUse::NeedsNitro, "no Nitro on a state without an account");
         assert_eq!(g[2].items[0].1, StickerUse::Ok, "standard stickers are free");
         assert_eq!(g[1].items[0].0.guild_id, Some(Id(1)), "stamped with its server");
+    }
+
+    #[test]
+    fn without_nitro_fake_nitro_sends_a_link_but_lottie_stays_locked() {
+        let mut s = state();
+        s.guilds[0].stickers.push(Sticker { id: Id(11), name: "Dance".into(), format_type: 3, available: true, ..Default::default() });
+        s.channels.insert(Id(200), Channel { id: Id(200), ..Default::default() });
+        s.me = Some(crate::model::User::default());
+        let g = groups(&s, Id(200), "");
+        assert_eq!(g[0].items.iter().map(|(_, u)| *u).collect::<Vec<_>>(), [StickerUse::Link, StickerUse::NeedsNitro], "a DM: Home's picture links, its Lottie can't");
+        assert!(matches!(send_pick(&g[0].items[0].0, g[0].items[0].1), Some(Pick::SendGif(u)) if u == "https://media.discordapp.net/stickers/10.png?size=160"));
+        assert!(send_pick(&g[0].items[1].0, g[0].items[1].1).is_none());
+        s.me = Some(crate::model::User { premium_type: 2, ..Default::default() });
+        assert!(groups(&s, Id(200), "")[0].items.iter().all(|(_, u)| *u == StickerUse::Ok), "Nitro sends real stickers");
     }
 
     #[test]

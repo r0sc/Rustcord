@@ -71,7 +71,7 @@ pub enum Tab {
 pub enum Pick {
     /// Text for the draft at the cursor (unicode or `<:name:id>`).
     Insert(String),
-    /// Send this GIF page URL as a message.
+    /// Send this link as a message: a GIF page, or a sticker's picture (FakeNitro).
     SendGif(String),
     /// Send this sticker as a message (the tab has checked Nitro and permissions).
     SendSticker(Id),

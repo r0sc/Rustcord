@@ -1,15 +1,26 @@
-//! FakeNitro (on by default): an account without Nitro can still pick the server emoji
-//! Discord refuses it, and they go out as picture links that Discord shows as images. The
-//! picker offers them (`ui/pickers.rs`), the composer's Enter path rewrites them with
-//! `emoji_links`. Reactions and accounts with Nitro stay as they are. Vencord has a plugin of
-//! the same name; this one copies its behaviour, not its code.
+//! FakeNitro (on by default): an account without Nitro can still pick the server emoji and
+//! stickers Discord refuses it, and they go out as picture links that Discord shows as images.
+//! The picker offers them (`ui/pickers.rs`, `pickers/stickers.rs`), the composer's Enter path
+//! rewrites the emoji with `emoji_links`, a sticker goes as its `sticker_url`. Reactions,
+//! Lottie stickers (no picture to link) and accounts with Nitro stay as they are. Vencord has a
+//! plugin of the same name; this one copies its behaviour, not its code.
 
-use crate::model::Id;
+use crate::model::{Id, Sticker};
 
 /// The picture of a custom emoji at the size a message draws it.
 pub fn emoji_url(id: Id, name: &str, animated: bool) -> String {
     let anim = if animated { "&animated=true" } else { "" };
     format!("https://cdn.discordapp.com/emojis/{id}.webp?size=48&quality=lossless&name={name}{anim}")
+}
+
+/// The picture of a sticker; None for a Lottie sticker, which has none.
+pub fn sticker_url(s: &Sticker) -> Option<String> {
+    let ext = match s.format_type {
+        3 => return None,
+        4 => "gif",
+        _ => "png",
+    };
+    Some(format!("https://media.discordapp.net/stickers/{}.{ext}?size=160", s.id))
 }
 
 /// `text` with every `<:name:id>` / `<a:name:id>` that `locked` says I can't use here replaced
@@ -108,5 +119,14 @@ mod tests {
         assert!(emoji_links(&over, 4000, locked).is_ok(), "Nitro's limit is the caller's max");
         let long = "a".repeat(2500);
         assert_eq!(emoji_links(&long, 2000, locked).unwrap(), long, "the usual length check handles plain text");
+    }
+
+    #[test]
+    fn stickers_link_their_picture_and_lottie_has_none() {
+        let s = |format_type| Sticker { id: Id(7), format_type, ..Default::default() };
+        assert_eq!(sticker_url(&s(1)).unwrap(), "https://media.discordapp.net/stickers/7.png?size=160");
+        assert_eq!(sticker_url(&s(2)).unwrap(), "https://media.discordapp.net/stickers/7.png?size=160", "APNG");
+        assert_eq!(sticker_url(&s(4)).unwrap(), "https://media.discordapp.net/stickers/7.gif?size=160");
+        assert_eq!(sticker_url(&s(3)), None);
     }
 }
