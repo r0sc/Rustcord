@@ -183,8 +183,7 @@ pub(super) fn unread_dot(p: &Painter, row: Rect, alpha: f32, color: Color32) {
 pub(super) fn lens(ui: &egui::Ui, halo: &Painter, light: egui::layers::ShapeIdx, top: f32, theme: &Theme) {
     use super::super::motion::{forget, value};
     let ctx = ui.ctx().clone();
-    let pass = ctx.cumulative_pass_nr();
-    let sel = ctx.data(|d| d.get_temp::<(f32, u64)>(rail_sel_id())).filter(|(_, p)| *p == pass).map(|(y, _)| y - top);
+    let sel = rail_sel(&ctx, top);
     let base = egui::Id::unique("rc_rail_lens");
     let (y_id, fan_id, to_id) = (base.with("y"), base.with("fan"), base.with("to"));
     let last = ctx.data(|d| d.get_temp::<f32>(to_id));

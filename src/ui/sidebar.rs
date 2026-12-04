@@ -398,6 +398,19 @@ fn rail_sel_id() -> egui::Id {
     egui::Id::unique("rc_rail_sel")
 }
 
+/// The selected row's y in the rail's content space (`top`), for its pill or lens. A click on a tile above the
+/// selected one moves the selection mid-pass, so no tile is drawn selected in that pass: the row of the pass
+/// before stands in for that one pass, instead of the light blinking out for a frame.
+fn rail_sel(ctx: &egui::Context, top: f32) -> Option<f32> {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<(f32, u64)>(rail_sel_id())).filter(|(_, at)| fresh_sel(*at, pass)).map(|(y, _)| y - top)
+}
+
+/// Whether a selected row recorded in pass `at` still counts in `pass` (`rail_sel`).
+fn fresh_sel(at: u64, pass: u64) -> bool {
+    at + 1 >= pass
+}
+
 /// One 40x40 icon slot centred in a full-width row. Returns (row, icon rect, click response,
 /// morph, pill height, corner): morph eases 0 -> 1 (colours only) while the icon is hovered or
 /// `selected`; the pill height eases to 8 unread / 20 hover (the selected 40 is the rail's one
@@ -529,8 +542,7 @@ fn travelling_pill(ui: &mut egui::Ui, halo: &egui::Painter, light: egui::layers:
         return capsule::lens(ui, halo, light, top, theme);
     }
     let ctx = ui.ctx().clone();
-    let pass = ctx.cumulative_pass_nr();
-    let sel = ctx.data(|d| d.get_temp::<(f32, u64)>(rail_sel_id())).filter(|(_, p)| *p == pass).map(|(y, _)| y - top);
+    let sel = rail_sel(&ctx, top);
     let base = egui::Id::unique("rc_rail_pill");
     let (y_id, h_id, to_id) = (base.with("y"), base.with("h"), base.with("to"));
     let last = ctx.data(|d| d.get_temp::<f32>(to_id));
@@ -1279,6 +1291,13 @@ mod tests {
         assert!(!pops(Some(1), 2, true, 5.0, 5.0), "muted");
         assert!(!pops(Some(1), 2, false, 1.0, 5.0), "the connection just changed");
         assert!(!pops(Some(1), 2, false, 5.0, 0.5), "popped a moment ago");
+    }
+
+    #[test]
+    fn the_selected_row_counts_one_pass_longer() {
+        assert!(fresh_sel(7, 7), "this pass");
+        assert!(fresh_sel(6, 7), "a click upward left this pass without a selected tile");
+        assert!(!fresh_sel(5, 7), "nothing selected for two passes: the light goes");
     }
 
     #[test]
