@@ -282,7 +282,7 @@ retakes the screenshots.</sub>
 AccountPanelServerProfile, BetterFolders, BetterRoleDot, CallTimer, CharacterCounter,
 ClearURLs, ClientDiagnostics (frame, memory and connection numbers in Settings → Advanced),
 CopyUserURLs, CustomIdle, FakeNitro (without Nitro, emoji and stickers from any server go out as
-picture links), FavoriteEmojiFirst, FriendsSince, GameActivityToggle, ImageZoom,
+picture links, and other servers' soundboard sounds play through your microphone), FavoriteEmojiFirst, FriendsSince, GameActivityToggle, ImageZoom,
 IrcColors, MemberCount, MessageLinkEmbeds, MessageLogger (memory only), MoreUserTags,
 MutualGroupDMs, NoBlockedMessages, NoReplyMention, NotificationLog (a Recent tab in the Inbox,
 with the silenced ones), OnePingPerDM, OpenInApp, PermissionsViewer, PinDMs, PlatformIndicators,

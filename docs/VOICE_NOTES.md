@@ -84,7 +84,7 @@ Normal per-route buckets; only from clicks. Call history message (type 3) is in 
 ### 1.5 Optional parity features
 - Channel status `PUT /channels/{id}/voice-status {"status":?string}` (SET_VOICE_CHANNEL_STATUS 1<<48; + MANAGE_CHANNELS when not connected).
 - Emoji effects `POST /channels/{id}/voice-channel-effects {emoji_id?, emoji_name?, animation_type:1, animation_id:0}`; receive VOICE_CHANNEL_EFFECT_SEND `{channel_id,guild_id,user_id,animation_type,animation_id,emoji?,sound_id?,sound_volume?}`.
-- Soundboard `POST /channels/{id}/send-soundboard-sound {sound_id, source_guild_id?}`; clients play the sound locally on the effect event (model UNCONFIRMED).
+- Soundboard `POST /channels/{id}/send-soundboard-sound {sound_id, source_guild_id?}`; clients play the sound locally on the effect event (model UNCONFIRMED). Without Nitro, FakeNitro plays another server's sound through the microphone instead (`Playback::send_sound`: folded to mono into the sent frames after noise suppression and AGC, one at a time, sent to its end even with push-to-talk up, my voice only with the gate open; a mute stops it; no effect event).
 - Per-user volume / local mute: settings proto `audio_context_settings.user[id] {muted, volume 0–200, soundboard_muted}` (`.stream[...]` for Go Live). MVP: local config.
 - Moderation `PATCH /guilds/{gid}/members/{uid}` `{mute}` / `{deaf}` / `{channel_id|null}` (MUTE_MEMBERS / DEAFEN_MEMBERS / MOVE_MEMBERS).
 - Stage `PATCH /guilds/{gid}/voice-states/@me {channel_id, suppress?, request_to_speak_timestamp?}`.

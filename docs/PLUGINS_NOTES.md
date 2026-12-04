@@ -122,7 +122,7 @@ Verified Rustcord hooks that already exist (by symbol; line numbers drift):
 | Experiments | Discord experiments | Dev | C | |
 | ExpressionManager | Clone/edit/delete emoji and stickers across servers | Server | B | Uploads; needs permission |
 | F8Break | DevTools breakpoint | Dev | C | |
-| FakeNitro | Fake Nitro emoji/stickers/quality | Composer | A | Built 2026-12-04 on the owner's request, on by default: locked emoji and stickers go out as picture links (`src/plugins/fake_nitro.rs`); no reactions, Lottie stickers or stream quality |
+| FakeNitro | Fake Nitro emoji/stickers/quality | Composer | A | Built 2026-12-04 on the owner's request, on by default: locked emoji and stickers go out as picture links (`src/plugins/fake_nitro.rs`), and other servers' soundboard sounds play through the microphone (mixed after noise suppression and AGC, within the call's permissions, not while muted); no reactions, Lottie stickers or stream quality |
 | FakeProfileThemes | 3y3 profile colours | — | C | Misrepresents Nitro |
 | FavoriteEmojiFirst | Favourites first in `:` autocomplete | Composer | A | S32 |
 | FixCodeblockGap | CSS fix | — | C | |
