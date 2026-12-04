@@ -1252,6 +1252,7 @@ pub fn user_panel(ctx: &egui::Context, cx: &mut UiCx<'_>, width: f32, shift: f32
     // A dialog is drawn with the real theme, outside the rail's dark scope.
     verify::show(ctx, cx);
 }
+pub(crate) use capsule::lens_shapes;
 pub(crate) use panel::pill_fill;
 pub(super) use channels::events::create as create_event;
 pub(super) use channels::{folding, listed_channels, open_channel, reveal, row_fills};

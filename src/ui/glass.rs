@@ -116,6 +116,7 @@ fn shape(ctx: &Context, rect: Rect, shadow: Rect, r: u8, level: Level) -> Shape 
     if let Some(tex) = f.tex {
         let uv = Rect::from_min_max(((rect.min - f.window.min) / f.window.size()).to_pos2(), ((rect.max - f.window.min) / f.window.size()).to_pos2());
         shapes.push(RectShape::filled(rect, cr, Color32::WHITE).with_texture(tex, uv).into());
+        shapes.extend(wash(ctx, rect, cr, f.window));
     }
     shapes.push(RectShape::filled(rect, cr, f.tints[i]).into());
     if let Some(grain) = f.grain {
@@ -212,8 +213,43 @@ pub fn settings_motion(rect: Rect, shown: f32) -> TSTransform {
     }
 }
 
+/// A colour over the aurora (SpotifyControls' lyrics: the cover's colours): a small texture stretched over the
+/// window at `alpha`, in the gaps and under every pane's tint. Set each frame it shows; gone a frame after the last.
+#[derive(Clone, Copy)]
+struct Wash {
+    tex: egui::TextureId,
+    alpha: f32,
+    pass: u64,
+}
+
+fn wash_id() -> egui::Id {
+    egui::Id::unique("rc_glass_wash")
+}
+
+pub fn set_wash(ctx: &Context, tex: egui::TextureId, alpha: f32) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(wash_id(), Wash { tex, alpha, pass }));
+}
+
+/// The wash over `rect`, its picture mapped to the window (inset so its edges never show).
+fn wash(ctx: &Context, rect: Rect, cr: CornerRadius, window: Rect) -> Option<Shape> {
+    let w = ctx.data(|d| d.get_temp::<Wash>(wash_id())).filter(|w| w.pass + 1 >= ctx.cumulative_pass_nr() && w.alpha > 0.0)?;
+    Some(RectShape::filled(rect, cr, Color32::WHITE.gamma_multiply(w.alpha)).with_texture(w.tex, wash_uv(rect, window)).into())
+}
+
+/// Where `rect` samples the wash: the window spans 0.15..0.85 of the picture.
+fn wash_uv(rect: Rect, window: Rect) -> Rect {
+    let at = |p: egui::Pos2| pos2(0.15, 0.15) + ((p - window.min) / window.size()) * 0.7;
+    Rect::from_min_max(at(rect.min), at(rect.max))
+}
+
 /// Reserves the place of this frame's shadows: one slot on the background layer before any panel, so they all sit under every pane.
 pub fn begin(ctx: &Context) {
+    if let Some(f) = look::frame(ctx).filter(|f| f.glass && theme::is_rustcord())
+        && let Some(w) = wash(ctx, f.window, CornerRadius::ZERO, f.window)
+    {
+        ctx.layer_painter(LayerId::background()).add(w);
+    }
     let slot = ctx.layer_painter(LayerId::background()).add(Shape::Noop);
     ctx.data_mut(|d| d.insert_temp(pending_id(), Pending { slot: Some(slot), panes: Vec::new() }));
 }
@@ -281,5 +317,14 @@ mod tests {
         assert_eq!(rail_w_for(false, ServerList::Names), 72.0);
         assert_eq!(rail_w_for(true, ServerList::Icons), 84.0);
         assert_eq!(rail_w_for(true, ServerList::Names), 220.0);
+    }
+
+    #[test]
+    fn the_wash_spans_the_window_and_each_pane_takes_its_own_part() {
+        let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 500.0));
+        let whole = wash_uv(window, window);
+        assert!((whole.min - pos2(0.15, 0.15)).length() < 1e-5 && (whole.max - pos2(0.85, 0.85)).length() < 1e-5);
+        let right_half = wash_uv(Rect::from_min_max(pos2(500.0, 0.0), pos2(1000.0, 500.0)), window);
+        assert!((right_half.min.x - 0.5).abs() < 1e-5 && (right_half.max.x - 0.85).abs() < 1e-5);
     }
 }

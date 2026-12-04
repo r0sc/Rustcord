@@ -227,7 +227,7 @@ fn plate(row: Rect, tk: &Tokens) -> Vec<Shape> {
 
 /// The lens: light around it (`glow` 0..1 of it), a slice of the aurora seen 12 % closer under a violet tint, the
 /// bloom and the spot inside (at `fan`, which trails the glass), the specular rim. High Contrast: a plain outlined plate.
-fn lens_shapes(ctx: &egui::Context, lens: Rect, fan: Rect, tk: &Tokens, glow: f32) -> Vec<Shape> {
+pub(crate) fn lens_shapes(ctx: &egui::Context, lens: Rect, fan: Rect, tk: &Tokens, glow: f32) -> Vec<Shape> {
     let Some(f) = look::frame(ctx) else { return Vec::new() };
     let cr = CornerRadius::same(LENS_R);
     if f.hc {

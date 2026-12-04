@@ -14,7 +14,7 @@ use super::{control, cover, found, locked, lrc, player};
 use crate::model::Id;
 use crate::now_playing::spotify::player::{Op, Player};
 use crate::ui::icons::{self, Icon};
-use crate::ui::{UiCx, glass, motion, one_line, semibold};
+use crate::ui::{UiCx, motion, one_line, semibold};
 use egui::epaint::{RectShape, TextShape};
 use egui::{Color32, FontId, Galley, Pos2, Rect, Sense, Vec2, pos2, vec2};
 use std::hash::{Hash, Hasher};
@@ -77,6 +77,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     let ctx = ui.ctx().clone();
     let rect = ui.max_rect();
     let (p, premium) = player();
+    // Rustcord: the cover's colours wash the aurora behind every pane too (`super::frame`), so this one is lighter.
     if let Some(p) = &p {
         wash(ui, cx, rect, p);
     }
@@ -116,9 +117,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
 fn wash(ui: &egui::Ui, cx: &mut UiCx<'_>, rect: Rect, p: &Player) {
     let ctx = ui.ctx().clone();
     let Some(tex) = cover(&ctx, cx, p.cover_small.as_deref(), 5) else { return };
-    let r = if crate::theme::is_rustcord() { glass::PANE_R } else { 0 };
-    let tint = Color32::WHITE.gamma_multiply(if cx.theme.dark { 0.38 } else { 0.26 });
-    ui.painter().add(RectShape::filled(rect, r, tint).with_texture(tex, Rect::from_min_max(pos2(0.15, 0.15), pos2(0.85, 0.85))));
+    let rc = crate::theme::is_rustcord();
+    let tint = Color32::WHITE.gamma_multiply(if rc { 0.2 } else if cx.theme.dark { 0.38 } else { 0.26 });
+    ui.painter().add(RectShape::filled(rect, if rc { crate::ui::glass::PANE_R } else { 0 }, tint).with_texture(tex, Rect::from_min_max(pos2(0.15, 0.15), pos2(0.85, 0.85))));
 }
 
 /// The song (cover, title, artists) and the X.
@@ -133,6 +134,7 @@ fn header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, look: &Look, head: Rect, p: Opti
     match p {
         Some(p) => {
             match cover(&ctx, cx, p.cover.as_deref(), 80) {
+                _ if crate::theme::is_rustcord() => super::chip::lit_cover(ui, cx, art, p.cover.as_deref(), look),
                 Some(tex) => {
                     egui::Image::from_texture(egui::load::SizedTexture::new(tex, Vec2::splat(40.0))).corner_radius(8).paint_at(ui, art);
                 }
@@ -142,7 +144,8 @@ fn header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, look: &Look, head: Rect, p: Opti
                     icons::paint(ui.painter(), Icon::Listening, Rect::from_center_size(art.center(), Vec2::splat(20.0)), muted, Color32::TRANSPARENT);
                 }
             }
-            let title = one_line(ui, p.title.as_str(), semibold(size + 1.0), text, max_w);
+            let face = if crate::theme::is_rustcord() { FontId::new(size + 1.0, crate::theme::place_family()) } else { semibold(size + 1.0) };
+            let title = one_line(ui, p.title.as_str(), face, text, max_w);
             let artist = one_line(ui, p.artist_line(), FontId::proportional(size - 1.0), muted, max_w);
             let top = art.center().y - (title.size().y + artist.size().y) / 2.0;
             let below = top + title.size().y;
@@ -224,10 +227,11 @@ fn synced(ui: &mut egui::Ui, cx: &mut UiCx<'_>, full: Rect, p: &Player, lines: &
     let text = cx.theme.colors.text.to_color32();
     let dim = if cx.theme.dark { 0.30 } else { 0.38 };
     let active = lrc::line_at(lines, pos);
+    let rc = crate::theme::is_rustcord();
 
     // Layout: big bold lines, left aligned, wrapped at most 720 px wide.
     let size = (area.width() * 0.045).clamp(22.0, 34.0);
-    let font = FontId::new(size, crate::theme::bold_family());
+    let font = FontId::new(size, face());
     let pad_x = (area.width() * 0.07).clamp(24.0, 64.0);
     let wrap = (area.width() - 2.0 * pad_x).clamp(120.0, 720.0);
     let (gap, dots_h) = (size * 0.7, size * 0.8);
@@ -315,7 +319,7 @@ fn synced(ui: &mut egui::Ui, cx: &mut UiCx<'_>, full: Rect, p: &Player, lines: &
             control(&ctx, cx, Op::Seek(line.at_ms));
         }
         match gal {
-            Some(gal) => paint_line(&painter, pos2(x, top), gal, text, alpha, blur),
+            Some(gal) => paint_line(&painter, pos2(x, top), gal, text, alpha, blur, if rc { e } else { 0.0 }),
             None => {
                 // A break: the dots fill up towards the next line while it is the sung one.
                 let fill = sung.then(|| {
@@ -325,7 +329,7 @@ fn synced(ui: &mut egui::Ui, cx: &mut UiCx<'_>, full: Rect, p: &Player, lines: &
                     }
                     (pos.saturating_sub(line.at_ms)) as f32 / end.saturating_sub(line.at_ms).max(1) as f32
                 });
-                dots(&painter, pos2(x, top + h / 2.0), size, text, dim * edge, edge, fill);
+                dots(&painter, pos2(x, top + h / 2.0), size, if rc { super::chip::GLOW } else { text }, dim * edge, edge, fill);
             }
         }
     }
@@ -338,9 +342,23 @@ fn synced(ui: &mut egui::Ui, cx: &mut UiCx<'_>, full: Rect, p: &Player, lines: &
     source(ui, cx, full, pad_x);
 }
 
+/// The lines' face: bold, the wide place face in the Rustcord design.
+fn face() -> egui::FontFamily {
+    if crate::theme::is_rustcord() { crate::theme::place_family() } else { crate::theme::bold_family() }
+}
+
 /// `g` at `pos` in `color` x `alpha`; out of focus (`blur` px), drawn once in the middle and
 /// around a ring of that radius (a cheap blur: each copy is faint, together they make `alpha`).
-fn paint_line(painter: &egui::Painter, pos: Pos2, g: &Arc<Galley>, color: Color32, alpha: f32, blur: f32) {
+/// `glow` (Rustcord, the sung line): a soft light of the lens's colour around it, two faint rings.
+fn paint_line(painter: &egui::Painter, pos: Pos2, g: &Arc<Galley>, color: Color32, alpha: f32, blur: f32, glow: f32) {
+    if glow > 0.0 {
+        for (r, a) in [(3.0, 0.05), (7.0, 0.025)] {
+            for k in 0..8 {
+                let turn = k as f32 * std::f32::consts::TAU / 8.0;
+                painter.add(TextShape::new(pos + vec2(turn.cos(), turn.sin()) * r, g.clone(), super::chip::GLOW).with_opacity_factor(alpha * a * glow));
+            }
+        }
+    }
     if blur < 0.35 {
         painter.add(TextShape::new(pos, g.clone(), color).with_opacity_factor(alpha));
         return;
@@ -373,7 +391,7 @@ fn plain(ui: &mut egui::Ui, cx: &mut UiCx<'_>, full: Rect, lines: &[String]) {
     let area = full.with_max_y(full.bottom() - FOOT_H);
     let text = cx.theme.colors.text.to_color32();
     let size = (area.width() * 0.035).clamp(18.0, 26.0);
-    let font = FontId::new(size, crate::theme::bold_family());
+    let font = FontId::new(size, face());
     let pad_x = (area.width() * 0.07).clamp(24.0, 64.0);
     let wrap = (area.width() - 2.0 * pad_x).clamp(120.0, 720.0);
     let galleys: Vec<Arc<Galley>> = lines.iter().map(|l| ui.painter().layout(l.clone(), font.clone(), Color32::PLACEHOLDER, wrap)).collect();

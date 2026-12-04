@@ -1,38 +1,34 @@
 //! The player bar above the user panel: the cover with the title and artists (a click opens the
 //! song in Spotify), the seek bar with the position and length (click or drag to seek), and the
 //! controls: shuffle, previous, play / pause, next, repeat, lyrics and volume. Discord design: the
-//! top section of the user panel, over a hairline; Rustcord design: a glass pane of its own above
-//! the panel. It opens over BASE when Spotify starts and closes over half that.
+//! top section of the user panel, over a hairline; Rustcord design: the user chip's top section
+//! (`chip.rs`). It opens over BASE when Spotify starts and closes over half that.
 
-use super::{control, cover, locked, lyrics, player};
+use super::{chip, control, cover, locked, lyrics, player};
 use crate::now_playing::spotify::player::{Op, Player, Repeat, previous_op};
 use crate::ui::icons::{self, Icon};
-use crate::ui::{UiCx, glass, motion, one_line, semibold};
+use crate::ui::{UiCx, motion, one_line, semibold};
 use egui::{Color32, CornerRadius, FontId, Rect, Response, Role, Sense, Stroke, Vec2, WidgetInfo, pos2, vec2};
 use std::time::{Duration, Instant};
 
 const COVER: f32 = 40.0;
 const SEEK_H: f32 = 18.0;
 const BTN: f32 = 32.0;
-/// Rustcord design: the gap between the bar's pane and the panel.
-const GAP: f32 = 10.0;
+const PAD: f32 = 8.0;
 
 fn rc() -> bool {
     crate::theme::is_rustcord()
 }
 
-fn pad() -> f32 {
-    if rc() { 12.0 } else { 8.0 }
-}
-
-/// The bar: padding, the cover row, 8, the seek row, 4, the buttons, padding less 2.
+/// The bar: padding, the cover row, 8, the seek row, 4, the buttons, padding less 2 (Discord); the chip's
+/// section (Rustcord).
 fn bar_h() -> f32 {
-    2.0 * pad() + COVER + 8.0 + SEEK_H + 4.0 + BTN - 2.0
+    if rc() { chip::H } else { 2.0 * PAD + COVER + 8.0 + SEEK_H + 4.0 + BTN - 2.0 }
 }
 
-/// Under the bar: the gap to the panel (Rustcord) or the hairline (Discord).
+/// Under the bar: the hairline (Discord); the section's rule is inside it (Rustcord).
 fn below() -> f32 {
-    if rc() { GAP } else { 1.0 }
+    if rc() { 0.0 } else { 1.0 }
 }
 
 /// What the bar takes above the panel now, eased open over BASE and closed over BASE x OUT.
@@ -63,31 +59,39 @@ pub fn bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
     };
     let full = bar_h() + below();
     let body = Rect::from_min_size(pos2(rect.left(), rect.bottom() - full), vec2(rect.width(), bar_h()));
+    if p.playing {
+        // The clock and the bar move once a second.
+        let pos = p.position(Instant::now());
+        ctx.request_repaint_after(Duration::from_millis(1000 - pos % 1000 + 5));
+    }
     ui.scope(|ui| {
-        ui.set_clip_rect(ui.clip_rect().intersect(rect));
+        // Rustcord: the lens's light may reach past the section's foot into the chip.
+        let clip = if rc() { rect.with_max_y(rect.bottom() + 32.0) } else { rect };
+        ui.set_clip_rect(ui.clip_rect().intersect(clip));
         ui.multiply_opacity((rect.height() / full).min(1.0));
         if live.is_none() {
             ui.disable();
         }
         if rc() {
-            glass::pane_at(&ctx, ui.painter(), body, glass::PANE_R, glass::Level::Float);
+            ui.painter().hline(body.left() + 16.0..=body.right() - 16.0, body.bottom() - 0.5, Stroke::new(1.0, Color32::from_white_alpha(20)));
+            chip::draw(ui, cx, body, &p, premium);
         } else {
             ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, cx.theme.tokens().rule));
+            draw(ui, cx, body.shrink(PAD), &p, premium);
         }
-        draw(ui, cx, body.shrink(pad()), &p, premium);
     });
 }
 
 /// `m:ss`, or `h:mm:ss` from an hour on.
-fn clock(ms: u64) -> String {
+pub(super) fn clock(ms: u64) -> String {
     let s = ms / 1000;
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
 }
 
 /// The colours of the bar's parts (the lyrics view's buttons too).
 pub(super) struct Look {
-    text: Color32,
-    muted: Color32,
+    pub(super) text: Color32,
+    pub(super) muted: Color32,
     accent: Color32,
     hover: Color32,
     radius: CornerRadius,
@@ -98,7 +102,7 @@ pub(super) fn look(cx: &UiCx<'_>) -> Look {
     Look {
         text: c.text.to_color32(),
         muted: c.text_muted.to_color32(),
-        accent: cx.theme.tokens().accent_ink,
+        accent: if rc() { chip::GLOW } else { cx.theme.tokens().accent_ink },
         hover: crate::ui::sidebar::pill_fill(c).blend(c.text.to_color32().gamma_multiply(0.06)),
         radius: CornerRadius::from(cx.theme.layout.corner_radius.clamp(0.0, 16.0)),
     }
@@ -110,15 +114,10 @@ fn draw(ui: &mut egui::Ui, cx: &mut UiCx<'_>, inner: Rect, p: &Player, premium: 
     let size = cx.theme.font.size;
     let now = Instant::now();
     let lock = locked(premium);
-    if p.playing {
-        // The clock and the bar move once a second.
-        let pos = p.position(now);
-        ctx.request_repaint_after(Duration::from_millis(1000 - pos % 1000 + 5));
-    }
 
     // The cover, the title over the artists; all of it opens the song.
     let art = Rect::from_min_size(inner.min, Vec2::splat(COVER));
-    let chip = if rc() { 10 } else { 6 };
+    let chip = 6;
     match cover(&ctx, cx, p.cover.as_deref(), 80) {
         Some(tex) => {
             egui::Image::from_texture(egui::load::SizedTexture::new(tex, Vec2::splat(COVER))).corner_radius(chip).paint_at(ui, art);
@@ -195,7 +194,26 @@ fn seek(ui: &mut egui::Ui, cx: &UiCx<'_>, look: &Look, row: Rect, p: &Player, lo
     let small = FontId::proportional((cx.theme.font.size - 4.0).max(10.0));
     let label_w = ui.painter().layout_no_wrap(clock(p.duration_ms.max(600_000)), small.clone(), look.muted).size().x;
     let track = Rect::from_min_max(pos2(row.left() + label_w + 8.0, row.center().y - 2.0), pos2(row.right() - label_w - 8.0, row.center().y + 2.0));
-    let resp = ui.interact(track.expand2(vec2(6.0, 7.0)), ui.make_persistent_id("rc_spotify_seek"), if lock.is_none() { Sense::click_and_drag() } else { Sense::hover() });
+    let (frac, hot, id) = seek_input(ui, cx, track, track.expand2(vec2(6.0, 7.0)), p, lock, now);
+    let dur = p.duration_ms.max(1) as f32;
+    let knob = motion::anim(&ctx, id, hot, motion::FAST, motion::FAST * motion::OUT);
+    let painter = ui.painter();
+    painter.rect_filled(track, 2.0, look.text.gamma_multiply(0.2));
+    let x = track.left() + track.width() * frac;
+    painter.rect_filled(track.with_max_x(x), 2.0, if hot { look.accent } else { look.text.gamma_multiply(0.9) });
+    if knob > 0.0 {
+        painter.circle_filled(pos2(x, track.center().y), 6.0 * knob, look.text);
+    }
+    let shown = (frac * dur) as u64;
+    painter.text(pos2(track.left() - 8.0, row.center().y), egui::Align2::RIGHT_CENTER, clock(shown), small.clone(), look.muted);
+    painter.text(pos2(track.right() + 8.0, row.center().y), egui::Align2::LEFT_CENTER, clock(p.duration_ms), small, look.muted);
+}
+
+/// The seek bar's input over `track` (`hit` catches it): a click or a drag seeks when it ends, the shown
+/// position follows the press. The fraction shown, whether it is hot, the response's id.
+pub(super) fn seek_input(ui: &mut egui::Ui, cx: &UiCx<'_>, track: Rect, hit: Rect, p: &Player, lock: Option<&str>, now: Instant) -> (f32, bool, egui::Id) {
+    let ctx = ui.ctx().clone();
+    let resp = ui.interact(hit, ui.make_persistent_id("rc_spotify_seek"), if lock.is_none() { Sense::click_and_drag() } else { Sense::hover() });
     let held = resp.is_pointer_button_down_on() || resp.dragged();
     // Where the press or drag is (None without one): the bar and the time follow it.
     let frac_at = |x: f32| ((x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0);
@@ -208,22 +226,13 @@ fn seek(ui: &mut egui::Ui, cx: &UiCx<'_>, look: &Look, row: Rect, p: &Player, lo
         control(&ctx, cx, Op::Seek((f * dur) as u64));
     }
     let hot = lock.is_none() && (resp.hovered() || held);
-    let knob = motion::anim(&ctx, resp.id, hot, motion::FAST, motion::FAST * motion::OUT);
-    let painter = ui.painter();
-    painter.rect_filled(track, 2.0, look.text.gamma_multiply(0.2));
-    let x = track.left() + track.width() * frac;
-    painter.rect_filled(track.with_max_x(x), 2.0, if hot { look.accent } else { look.text.gamma_multiply(0.9) });
-    if knob > 0.0 {
-        painter.circle_filled(pos2(x, track.center().y), 6.0 * knob, look.text);
-    }
-    let shown = (frac * dur) as u64;
-    painter.text(pos2(track.left() - 8.0, row.center().y), egui::Align2::RIGHT_CENTER, clock(shown), small.clone(), look.muted);
-    painter.text(pos2(track.right() + 8.0, row.center().y), egui::Align2::LEFT_CENTER, clock(p.duration_ms), small, look.muted);
-    let label = format!("{} of {}", clock(shown), clock(p.duration_ms));
+    let label = format!("{} of {}", clock((frac * dur) as u64), clock(p.duration_ms));
     resp.widget_info(|| WidgetInfo::labeled(Role::Slider, lock.is_none(), &label));
+    let id = resp.id;
     if let Some(why) = lock {
         resp.on_hover_text(why);
     }
+    (frac, hot, id)
 }
 
 /// An icon button; `toggled` = Some(on) for shuffle, repeat and lyrics (lit in the accent with a dot).
@@ -274,7 +283,7 @@ fn play_button(ui: &mut egui::Ui, look: &Look, rect: Rect, playing: bool, lock: 
 }
 
 /// The speaker: a click opens a slider; a drag shows at once and is sent when it ends.
-fn volume(ui: &mut egui::Ui, cx: &UiCx<'_>, look: &Look, rect: Rect, v: u8, lock: Option<&str>) {
+pub(super) fn volume(ui: &mut egui::Ui, cx: &UiCx<'_>, look: &Look, rect: Rect, v: u8, lock: Option<&str>) {
     let icon = if v == 0 { Icon::VoiceOff } else { Icon::Voice };
     let resp = button(ui, look, rect, "rc_spotify_volume", icon, lock.unwrap_or("Volume"), lock.is_none(), None);
     if lock.is_some() {

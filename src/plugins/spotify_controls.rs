@@ -18,6 +18,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 mod bar;
+mod chip;
 mod lrc;
 mod lyrics;
 
@@ -160,5 +161,16 @@ pub fn frame(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     }
     if let Some(e) = pl::take_error() {
         cx.view.toast(e, true);
+    }
+    // Rustcord design: while the lyrics are open the cover's colours wash the aurora behind every pane (in over
+    // LARGE, out over BASE).
+    if crate::theme::is_rustcord() {
+        let p = player().0;
+        let t = crate::ui::motion::anim(ctx, egui::Id::unique("rc_lyrics_aurora"), p.is_some() && lyrics::is_open(cx), crate::ui::motion::LARGE, crate::ui::motion::BASE);
+        if t > 0.0
+            && let Some(tex) = p.and_then(|p| cover(ctx, cx, p.cover_small.as_deref(), 5))
+        {
+            crate::ui::glass::set_wash(ctx, tex, 0.55 * t);
+        }
     }
 }

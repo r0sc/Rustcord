@@ -134,8 +134,9 @@ pub fn user_panel(ctx: &egui::Context, cx: &mut UiCx<'_>, width: f32, shift: f32
     egui::Area::new(egui::Id::unique("user_panel")).order(egui::Order::Middle).fixed_pos(pos).fade_in(false).show(ctx, |ui| {
         super::dark::restyle(ui, cx);
         let (all, _) = ui.allocate_exact_size(vec2(width - 2.0 * m, h), Sense::hover());
-        // Glass: the chip keeps the part under the dock's reserve (`voice_now`), which the dock is drawn into.
-        let rect = if rc { all.with_min_y(all.top() + spotify + voice_now) } else { all };
+        // Glass: the chip (with the Spotify player as its top section) keeps the part under the dock's reserve
+        // (`voice_now`), which the dock is drawn into.
+        let rect = if rc { all.with_min_y(all.top() + voice_now) } else { all };
         if rc {
             stack::dock(ui, cx, rect, all.with_max_y(rect.top()));
             super::super::glass::pane_at(ctx, ui.painter(), rect, panel_r(cx.theme), super::super::glass::Level::Float);
@@ -148,10 +149,10 @@ pub fn user_panel(ctx: &egui::Context, cx: &mut UiCx<'_>, width: f32, shift: f32
             let alpha = super::super::aura::alpha(cx.settings.people_colors, cx.theme.tokens().mode);
             ui.painter().add(super::super::aura::row_wash(ctx, rect, panel_r(cx.theme), a, alpha, 0.75));
         }
-        // SpotifyControls on top: the panel's first section (Discord) or a glass pane over it (Rustcord).
-        crate::plugins::spotify_controls::bar(ui, cx, all.with_max_y(all.top() + spotify));
+        // SpotifyControls on top: the panel's (the chip's) first section.
+        crate::plugins::spotify_controls::bar(ui, cx, rect.with_max_y(rect.top() + spotify));
         let full = rect;
-        let rect = if rc { rect } else { rect.with_min_y(rect.top() + spotify) };
+        let rect = rect.with_min_y(rect.top() + spotify);
         // The music section: laid out at its final size against its bottom edge, clipped to the
         // part that is open, so the panel's rising top edge reveals it.
         let top = rect.top() + music_h;
