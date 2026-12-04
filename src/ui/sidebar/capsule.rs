@@ -9,8 +9,6 @@ use egui::epaint::{Mesh, RectShape, Vertex, WHITE_UV};
 use egui::{Painter, Pos2, StrokeKind};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Space above the first and under the last item of the capsule.
-pub(super) const PAD: f32 = 8.0;
 /// The lens: 52 px, radius 18, over a 40 px tile.
 const LENS: f32 = 52.0;
 const LENS_R: u8 = 18;
@@ -32,9 +30,15 @@ pub(super) fn set_names(on: bool) {
     NAMES.store(on, Ordering::Relaxed);
 }
 
-/// The capsule's height for `content` px of items: 8 px above and under them, at most `avail`.
-pub(super) fn capsule_h(content: f32, avail: f32) -> f32 {
-    (content + 2.0 * PAD).min(avail)
+/// Space above the first and under the last item: in Icons room for the lens inside the pill's rounded ends (at 8 px
+/// it filled the end and read as a block stuck on top), 8 px in Names.
+pub(super) fn pad() -> f32 {
+    if names() { 8.0 } else { 14.0 }
+}
+
+/// The capsule's height for `content` px of items: `pad` above and under them, at most `avail`.
+pub(super) fn capsule_h(content: f32, pad: f32, avail: f32) -> f32 {
+    (content + 2.0 * pad).min(avail)
 }
 
 /// The capsule's scroll view this pass: the visible y range, how far the items run past its top and bottom, and
@@ -69,10 +73,10 @@ fn edges(ctx: &egui::Context) -> Option<Edges> {
 }
 
 /// Opacity of a row centred at `y`: toward an end the items run past it fades out (gone 8 px from the edge, whole
-/// 48 px in) instead of being cut by the capsule's rounded end. The fade comes in over the first 8 px of scroll (the
-/// padding, before anything is cut), so a list at rest at its top keeps its first row whole.
+/// 48 px in) instead of being cut by the capsule's rounded end. The fade comes in over the first 8 px of scroll,
+/// so a list at rest at its top keeps its first row whole.
 fn fade(y: f32, e: &Edges) -> f32 {
-    let end = |d: f32, past: f32| 1.0 - (past / PAD).clamp(0.0, 1.0) * (1.0 - ((d - 8.0) / 40.0).clamp(0.0, 1.0));
+    let end = |d: f32, past: f32| 1.0 - (past / 8.0).clamp(0.0, 1.0) * (1.0 - ((d - 8.0) / 40.0).clamp(0.0, 1.0));
     end(y - e.view.min, e.past.0) * end(e.view.max - y, e.past.1)
 }
 
@@ -311,8 +315,8 @@ mod tests {
 
     #[test]
     fn the_capsule_is_as_tall_as_its_items_and_never_taller_than_the_room() {
-        assert_eq!(capsule_h(100.0, 500.0), 116.0);
-        assert_eq!(capsule_h(600.0, 500.0), 500.0);
+        assert_eq!(capsule_h(100.0, 14.0, 500.0), 128.0);
+        assert_eq!(capsule_h(600.0, 14.0, 500.0), 500.0);
     }
 
     #[test]

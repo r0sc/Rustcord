@@ -86,7 +86,7 @@ fn guild_bar_in(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         let halo = if rustcord { ui.painter().clone() } else { ui.painter().with_clip_rect(ui.clip_rect().expand2(vec2(0.0, 40.0))) };
         let light = halo.add(Shape::Noop);
         capsule::begin_edges(ui, rustcord, top);
-        ui.add_space(if rustcord { capsule::PAD - ui.spacing().item_spacing.y } else { 4.0 });
+        ui.add_space(if rustcord { capsule::pad() - ui.spacing().item_spacing.y } else { 4.0 });
         home_button(ui, cx);
         rail::demo_dm_unread(cx.state);
         rail::demo_voice_busy(cx.state);
@@ -112,7 +112,7 @@ fn guild_bar_in(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         fold.row(ui, None, |ui| rail::discover_button(ui, cx));
         capsule::end_rows(ui);
         travelling_pill(ui, &halo, light, top, cx.theme);
-        ui.add_space(if rustcord { capsule::PAD - ui.spacing().item_spacing.y } else { 16.0 });
+        ui.add_space(if rustcord { capsule::pad() - ui.spacing().item_spacing.y } else { 16.0 });
         finish_drag(ui, cx, target);
         fold.shift()
     });
@@ -120,8 +120,8 @@ fn guild_bar_in(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
         capsule::end_edges(ui.ctx(), out.content_size.y);
         // What a closing folder still holds in layout is not there to look at (`Fold`). At most the view itself:
         // a pane shorter than it would show rows under its rounded end.
-        let items = out.content_size.y - 2.0 * capsule::PAD - out.inner;
-        let pane = Rect::from_min_size(out.inner_rect.min, vec2(out.inner_rect.width(), capsule::capsule_h(items, out.inner_rect.height())));
+        let items = out.content_size.y - 2.0 * capsule::pad() - out.inner;
+        let pane = Rect::from_min_size(out.inner_rect.min, vec2(out.inner_rect.width(), capsule::capsule_h(items, capsule::pad(), out.inner_rect.height())));
         ui.painter().set(slot, glass::pane_shape(ui.ctx(), pane, capsule::radius(names), glass::Level::Float));
     }
 }
