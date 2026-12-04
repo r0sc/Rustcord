@@ -1328,6 +1328,12 @@ up to 8 tabs. Close one first."). An open tab pops once.
   view" (non-thread text channels, not the open one), "Close tab", "Close other tabs". Opening a
   channel from anywhere replaces the active tab's channel (a channel that already is a tab
   activates that tab); tabs of channels that disappear drop out.
+- **Lyrics tab** (SpotifyControls): the lyrics button opens it after the channel tabs (never
+  dragged; icon `Mic`, name "Lyrics"); with no other tabs the open channel shows before it as a
+  tab without a close button. In front it takes the chat area (the channel tabs show unselected);
+  a click on a channel tab or going to another channel, server or page puts it behind; its
+  `Close`, a middle-click, Delete, "Close tab", "Close other tabs" of a channel tab or the lyrics
+  button again closes it.
 - **Split view:** "Open in split view" on a channel or DM row or a tab. The channel shows right of
   the open one, width `floor((window - rail - list) / 2)`; the member list hides meanwhile and
   the thread panel excludes it (opening one closes the other). Windows under 1000 px: the split

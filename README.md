@@ -276,7 +276,7 @@ retakes the screenshots.</sub>
 
 ### Plugins
 
-- 55 plugins in Settings → Plugins, modeled on Vencord's. All but FakeNitro are off by default,
+- 55 plugins in Settings → Plugins, modeled on Vencord's. All but FakeNitro and SpotifyControls are off by default,
   and all of them only change this app. Their options are stored in `plugins.toml`.
 - Translate sends a message's text to Google Translate, or to DeepL if you saved your key, only when
   you pick Translate on that message. Google's endpoint is unofficial and can stop working.
@@ -296,7 +296,7 @@ with the silenced ones), OnePingPerDM, OpenInApp, PermissionsViewer, PinDMs, Pla
 QuickMention (a Mention button in the hover bar), QuickReply (Ctrl+Up and Ctrl+Down to reply, with Shift to edit your own),
 ReadAllNotificationsButton, RelationshipNotifier, ReplyTimestamp, ReverseImageSearch, ServerInfo, ShowConnections,
 ShowBadgesInChat (grey badge marks after names), ShowHiddenChannels, ShowMeYourName, ShowTimeoutDuration, SilentMessageToggle, SilentTyping,
-SpotifyControls (a Spotify player above the user panel, with synced lyrics in the chat area),
+SpotifyControls (a Spotify player above the user panel in place of the music row, with synced lyrics in a tab),
 TextReplace, Translate (in the chat: Google, or DeepL with your key), TypingIndicator, TypingTweaks, UserVoiceShow, ValidUser, VcNarrator
 (Windows speech, `say` on macOS, `spd-say` on Linux), ViewIcons, ViewRaw, VoiceMessages
 (playback), VolumeBooster (up to 400 %, local mix only), WhoReacted.
