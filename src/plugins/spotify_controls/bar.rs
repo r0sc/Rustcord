@@ -61,7 +61,7 @@ pub fn bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
     let body = Rect::from_min_size(pos2(rect.left(), rect.bottom() - full), vec2(rect.width(), bar_h()));
     if p.playing {
         // The clock and the bar move once a second.
-        let pos = p.position(Instant::now());
+        let pos = p.position(crate::config::clock_now());
         ctx.request_repaint_after(Duration::from_millis(1000 - pos % 1000 + 5));
     }
     ui.scope(|ui| {
@@ -112,7 +112,7 @@ fn draw(ui: &mut egui::Ui, cx: &mut UiCx<'_>, inner: Rect, p: &Player, premium: 
     let ctx = ui.ctx().clone();
     let look = look(cx);
     let size = cx.theme.font.size;
-    let now = Instant::now();
+    let now = crate::config::clock_now();
     let lock = locked(premium);
 
     // The cover, the title over the artists; all of it opens the song.

@@ -76,7 +76,7 @@ fn main() -> eframe::Result {
 
     // One Rustcord per data dir: a second start brings the running one to the front and exits.
     // Screenshot runs skip it (and the tray): they must never touch another window.
-    let test_run = std::env::var_os("RUSTCORD_SCREENSHOT").is_some();
+    let test_run = config::test_run();
     let quit = std::env::args().any(|a| a == "--quit");
     let after_update = std::env::args().any(|a| a == "--after-update");
     let claim_wait = if after_update { Duration::from_secs(30) } else { Duration::ZERO };

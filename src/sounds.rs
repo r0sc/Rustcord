@@ -199,7 +199,7 @@ type Ring = (Sound, Option<String>, Arc<AtomicBool>);
 /// Screenshot runs never play anything.
 fn silent() -> bool {
     static S: OnceLock<bool> = OnceLock::new();
-    *S.get_or_init(|| std::env::var_os("RUSTCORD_SCREENSHOT").is_some())
+    *S.get_or_init(crate::config::test_run)
 }
 
 /// The user's own file for `sound`: the first of `places` (a channel, its parent, its server, or

@@ -69,7 +69,7 @@ pub(super) fn demo() -> Option<Demo> {
 
 fn screenshot_run() -> bool {
     static S: OnceLock<bool> = OnceLock::new();
-    *S.get_or_init(|| std::env::var_os("RUSTCORD_SCREENSHOT").is_some())
+    *S.get_or_init(crate::config::test_run)
 }
 
 /// `<RUSTCORD_SCREENSHOT stem>-overlay-voice.png` / `-overlay-toast.png`, only with a demo.

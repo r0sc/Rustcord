@@ -68,7 +68,7 @@ pub(super) fn screen(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
             _ => {}
         }
         // Once per lock, the first time the screen is drawn while the window has focus.
-        if hello && demo().is_none() && std::env::var_os("RUSTCORD_SCREENSHOT").is_none() && cx.view.window_focused && crate::lock::hello_due() {
+        if hello && demo().is_none() && !crate::config::test_run() && cx.view.window_focused && crate::lock::hello_due() {
             hello::prompt(&ctx);
         }
     }

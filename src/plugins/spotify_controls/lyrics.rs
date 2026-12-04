@@ -21,7 +21,7 @@ use egui::epaint::{RectShape, TextShape};
 use egui::{Color32, FontId, Galley, Pos2, Rect, Sense, Vec2, pos2, vec2};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The glide to a new line (skill §8: a large move, up to 400 ms), then the stagger.
 const GLIDE: f32 = 0.40;
@@ -250,7 +250,7 @@ fn synced(ui: &mut egui::Ui, cx: &mut UiCx<'_>, full: Rect, p: &Player, lines: &
     if lines.is_empty() {
         return;
     }
-    let (now, t) = (Instant::now(), ctx.input(|i| i.time));
+    let (now, t) = (crate::config::clock_now(), ctx.input(|i| i.time));
     let pos = p.position(now);
     let lock = locked(premium);
     let text = cx.theme.colors.text.to_color32();

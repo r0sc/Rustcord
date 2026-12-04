@@ -1040,6 +1040,29 @@ impl RustcordApp {
                 }
             }
         }
+        // Test hook: RUSTCORD_RECORD=<dir> saves frames RUSTCORD_RECORD_FROM (30) .. +RUSTCORD_RECORD_FRAMES (90) as
+        // <dir>/f00000.jpg ... and exits; app time runs at RUSTCORD_RECORD_FPS (30) per frame (see raw_input_hook).
+        if let Some(r) = crate::config::record() {
+            static SAVED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            ctx.request_repaint();
+            if (r.from..r.from + r.frames).contains(&self.frame_no) {
+                let (n, ctx2) = (self.frame_no - r.from, ctx.clone());
+                ctx.request_screenshot(move |img| {
+                    let [w, h] = img.size;
+                    let rgb: Vec<u8> = img.pixels.iter().flat_map(|c| [c.r(), c.g(), c.b()]).collect();
+                    let _ = std::fs::create_dir_all(&r.dir);
+                    let saved = std::fs::File::create(r.dir.join(format!("f{n:05}.jpg"))).ok().and_then(|f| {
+                        image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(f), 92).encode(&rgb, w as u32, h as u32, image::ExtendedColorType::Rgb8).ok()
+                    });
+                    if saved.is_none() {
+                        eprintln!("rustcord: RUSTCORD_RECORD: can't save frame {n} in {}", r.dir.display());
+                    }
+                    if SAVED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1 == r.frames {
+                        ctx2.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                });
+            }
+        }
         // Test hook: RUSTCORD_SCREENSHOT=<file.png> saves a screenshot after a few frames and exits;
         // RUSTCORD_SCREENSHOT_FRAME=<n> (default 30, >= 50 ms each) waits longer, e.g. for a QR code.
         if self.frame_no <= 1000
@@ -1261,8 +1284,14 @@ impl eframe::App for RustcordApp {
             return;
         }
         chrome::resize_press(ctx, raw);
+        // Record run: app time is exactly 1/fps per frame, however long a frame takes.
+        if let Some(r) = crate::config::record() {
+            crate::config::set_record_frame(self.frame_no);
+            raw.time = Some(crate::config::frame_time(self.frame_no, r.fps).as_secs_f64());
+            raw.predicted_dt = (1.0 / r.fps) as f32;
+        }
         static SHOT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *SHOT.get_or_init(|| std::env::var_os("RUSTCORD_SCREENSHOT").is_some()) {
+        if *SHOT.get_or_init(crate::config::test_run) {
             raw.focused = true;
             if let Some(v) = raw.viewports.get_mut(&raw.viewport_id) {
                 v.focused = Some(true);

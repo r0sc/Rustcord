@@ -28,7 +28,7 @@ pub(super) fn draw(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, p: &Player,
     let ctx = ui.ctx().clone();
     let look = look(cx);
     let lock = locked(premium);
-    let now = Instant::now();
+    let now = crate::config::clock_now();
     let inner = Rect::from_min_max(pos2(rect.left() + PAD, rect.top() + PAD), pos2(rect.right() - PAD, rect.bottom()));
 
     // The cover row: the picture, the title over the artists (both open the song), volume and lyrics.

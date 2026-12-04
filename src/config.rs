@@ -73,6 +73,52 @@ pub fn offline_mode() -> bool {
     std::env::var_os("RUSTCORD_OFFLINE").is_some_and(|v| v != "0")
 }
 
+/// A screenshot or record run (`RUSTCORD_SCREENSHOT` / `RUSTCORD_RECORD`): no single instance, tray,
+/// updater or sounds, the window counts as focused.
+pub fn test_run() -> bool {
+    static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *T.get_or_init(|| std::env::var_os("RUSTCORD_SCREENSHOT").is_some() || record().is_some())
+}
+
+/// `RUSTCORD_RECORD=<dir>` frame recording: `RUSTCORD_RECORD_FROM` (30), `_FRAMES` (90), `_FPS` (30).
+pub struct Record {
+    pub dir: std::path::PathBuf,
+    pub from: u64,
+    pub frames: u64,
+    pub fps: f64,
+}
+
+pub fn record() -> Option<&'static Record> {
+    static R: std::sync::OnceLock<Option<Record>> = std::sync::OnceLock::new();
+    R.get_or_init(|| {
+        let dir = std::env::var_os("RUSTCORD_RECORD")?.into();
+        let num = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok()).filter(|v| *v > 0.0);
+        Some(Record { dir, from: num("RUSTCORD_RECORD_FROM").map_or(30, |v| v as u64), frames: num("RUSTCORD_RECORD_FRAMES").map_or(90, |v| v as u64), fps: num("RUSTCORD_RECORD_FPS").unwrap_or(30.0) })
+    })
+    .as_ref()
+}
+
+static RECORD_FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The frame the record run's virtual clock stands on (set once per frame by the UI).
+pub fn set_record_frame(n: u64) {
+    RECORD_FRAME.store(n, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// App time of `frame` in a record run at `fps`.
+pub fn frame_time(frame: u64, fps: f64) -> std::time::Duration {
+    std::time::Duration::from_secs_f64(frame as f64 / fps)
+}
+
+/// `Instant::now()`, except in a record run: a fixed base plus the frame's time, so clips play at real speed.
+pub fn clock_now() -> std::time::Instant {
+    static BASE: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    match record() {
+        Some(r) => *BASE.get_or_init(std::time::Instant::now) + frame_time(RECORD_FRAME.load(std::sync::atomic::Ordering::Relaxed), r.fps),
+        None => std::time::Instant::now(),
+    }
+}
+
 /// People's colours (ui/aura.rs): how strongly each person's own colour shows on their
 /// profile, rows and cards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1203,5 +1249,12 @@ idle_minutes = 5
         assert!(s.command_uses.iter().any(|u| u.id == id(10 + MAX_COMMAND_USES as u64 + 4)), "a new one still gets in");
         let back: Settings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
         assert_eq!(back.command_uses, s.command_uses);
+    }
+
+    #[test]
+    fn record_clock_is_one_fps_step_per_frame() {
+        assert_eq!(frame_time(0, 30.0), std::time::Duration::ZERO);
+        assert_eq!(frame_time(30, 30.0), std::time::Duration::from_secs(1));
+        assert!((frame_time(3, 60.0).as_secs_f64() - 0.05).abs() < 1e-9);
     }
 }

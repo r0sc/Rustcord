@@ -76,7 +76,7 @@ fn send(m: Msg) {
 
 #[cfg(any(windows, target_os = "linux"))]
 fn start(ctx: &egui::Context) {
-    if std::env::var_os("RUSTCORD_SCREENSHOT").is_some() {
+    if crate::config::test_run() {
         return;
     }
     TX.get_or_init(|| {

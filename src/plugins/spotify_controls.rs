@@ -49,7 +49,7 @@ fn dumped() -> Option<&'static Dumped> {
     D.get_or_init(|| {
         let path = std::env::var_os("RUSTCORD_DEMO_SPOTIFY_FROM").filter(|_| demo().is_some())?;
         let v = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok());
-        let d = v.and_then(|v| from_dump(&v, Instant::now()));
+        let d = v.and_then(|v| from_dump(&v, crate::config::clock_now()));
         if d.is_none() {
             eprintln!("rustcord: RUSTCORD_DEMO_SPOTIFY_FROM: can't read {}", std::path::Path::new(&path).display());
         }
@@ -187,7 +187,7 @@ pub fn frame(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     if demo().is_some() {
         static SEEDED: OnceLock<()> = OnceLock::new();
         SEEDED.get_or_init(|| {
-            pl::set(Some(demo_player(Instant::now())));
+            pl::set(Some(demo_player(crate::config::clock_now())));
             pl::set_premium(Some(!demo_has("free") && dumped().is_none_or(|d| d.1 != Some(false))));
             if demo_has("lyrics") || demo_has("plain") || demo_has("nolyrics") || demo_has("loading") || demo_has("failed") {
                 lyrics::front(ctx, cx);
