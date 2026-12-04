@@ -1,15 +1,17 @@
-//! The lyrics view of SpotifyControls, in the chat area where the Friends page sits: opened and
-//! closed by the bar's lyrics button, closed by its X and by going to another channel, server or
-//! page. The look follows Apple Music's: big bold lines on a soft wash of the cover's colours (the
-//! cover's smallest picture decoded at 5 px and stretched); the sung line bright, the others dim
-//! and more out of focus the further away they are; on a new line the list glides up on the house
-//! spring and the lines under it follow a stagger later; a click on a line seeks there.
+//! The lyrics tab of SpotifyControls: opened by the player's lyrics button as a tab after the
+//! channel tabs, it takes the chat area where the Friends page sits while it is in front. Going to
+//! another channel, server or page (or clicking a channel tab) puts it behind the chat; its X, a
+//! middle-click or the lyrics button again closes it. The look follows Apple Music's: big bold
+//! lines on a soft wash of the cover's colours (the cover's smallest picture decoded at 5 px and
+//! stretched); the sung line bright, the others dim and more out of focus the further away they
+//! are; on a new line the list glides up on the house spring and the lines under it follow a
+//! stagger later; a click on a line seeks there.
 //! Scrolling by hand sharpens every line; after 3 s at rest the view glides back. An instrumental
 //! break shows three dots that fill up until the singing starts. Plain lyrics are still and sharp.
 //! Nothing loops: frames are asked for only while something moves, at the next line and, during
 //! a break, 20 times a second.
 
-use super::bar::{Look, button, look};
+use super::bar::{Look, look};
 use super::{control, cover, found, locked, lrc, player};
 use crate::model::Id;
 use crate::now_playing::spotify::player::{Op, Player};
@@ -29,7 +31,7 @@ const HEADER_H: f32 = 72.0;
 /// Room under the lines for "Lyrics from LRCLIB".
 const FOOT_H: f32 = 40.0;
 
-/// Where the view was opened: it closes once any of these changes.
+/// Where the tab came to the front: it goes behind the chat once any of these changes.
 #[derive(Clone, Copy, PartialEq)]
 struct At {
     guild: Option<Id>,
@@ -37,49 +39,81 @@ struct At {
     pages: [bool; 3],
 }
 
-static OPEN: Mutex<Option<At>> = Mutex::new(None);
+/// The tab: None = closed; Some(Some(at)) = in front (since `at`); Some(None) = behind the chat.
+static TAB: Mutex<Option<Option<At>>> = Mutex::new(None);
 
 fn here(cx: &UiCx<'_>) -> At {
     let v = &cx.view;
     At { guild: cx.state.selected_guild, channel: cx.state.selected_channel, pages: [v.quests_ui.open, v.requests_ui.open, v.unreads_ui.open] }
 }
 
-fn slot() -> std::sync::MutexGuard<'static, Option<At>> {
-    OPEN.lock().unwrap_or_else(|e| e.into_inner())
+fn slot() -> std::sync::MutexGuard<'static, Option<Option<At>>> {
+    TAB.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The view takes the chat area (closes itself when the place changed or the plugin went off).
-pub fn is_open(cx: &UiCx<'_>) -> bool {
-    let mut open = slot();
-    if !super::on() || open.is_some_and(|a| a != here(cx)) {
-        *open = None;
+/// The tab: None = none, Some(true) = in front. A new place puts it behind, the plugin going off closes it.
+pub fn tab(cx: &UiCx<'_>) -> Option<bool> {
+    let mut tab = slot();
+    if !super::on() {
+        *tab = None;
     }
-    open.is_some()
+    if let Some(front) = tab.as_mut()
+        && front.is_some_and(|a| a != here(cx))
+    {
+        *front = None;
+    }
+    tab.map(|front| front.is_some())
 }
 
-pub(super) fn open(ctx: &egui::Context, cx: &UiCx<'_>) {
-    *slot() = Some(here(cx));
+/// The lyrics take the chat area.
+pub fn is_open(cx: &UiCx<'_>) -> bool {
+    tab(cx) == Some(true)
+}
+
+/// The tab's grow as it opens (armed here, played by the tab bar).
+pub fn grow_id() -> egui::Id {
+    egui::Id::unique("rc_tab_lyrics_grow")
+}
+
+/// Opens the tab, or brings it to the front.
+pub fn front(ctx: &egui::Context, cx: &UiCx<'_>) {
+    let mut tab = slot();
+    if tab.is_none() {
+        motion::anim(ctx, grow_id(), false, motion::FAST, 0.0);
+    }
+    *tab = Some(Some(here(cx)));
     ctx.request_repaint();
 }
 
-pub(super) fn toggle(ctx: &egui::Context, cx: &UiCx<'_>) {
-    if is_open(cx) {
-        *slot() = None;
-        ctx.request_repaint();
-    } else {
-        open(ctx, cx);
+/// Puts the tab behind the chat.
+pub fn back(ctx: &egui::Context) {
+    if let Some(front) = slot().as_mut() {
+        *front = None;
     }
+    ctx.request_repaint();
 }
 
-/// The view over the page's area.
+pub fn close(ctx: &egui::Context) {
+    *slot() = None;
+    ctx.request_repaint();
+}
+
+/// The player's lyrics button: closes the tab in front, else opens it or brings it to the front.
+pub(super) fn toggle(ctx: &egui::Context, cx: &UiCx<'_>) {
+    if is_open(cx) { close(ctx) } else { front(ctx, cx) }
+}
+
+/// The tab bar over the page's area, the lyrics under it.
 pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     cx.view.tabs_ui.split_focus = false; // a split is not on screen here
     let ctx = ui.ctx().clone();
-    let rect = ui.max_rect();
+    let (pane, under_tabs) = (ui.max_rect(), ui.painter().add(egui::Shape::Noop));
+    crate::ui::tabs::bar(ui, cx);
+    let rect = ui.available_rect_before_wrap();
     let (p, premium) = player();
     // Rustcord: the cover's colours wash the aurora behind every pane too (`super::frame`), so this one is lighter.
     if let Some(p) = &p {
-        wash(ui, cx, rect, p);
+        wash(ui, cx, if crate::theme::is_rustcord() { pane } else { rect }, under_tabs, p);
     }
     let look = look(cx);
     let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEADER_H));
@@ -114,23 +148,22 @@ pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
 
 /// The cover's colours as a soft wash: its smallest picture at 5 px, stretched (the texture's
 /// linear filter blends it), inset a little so its edges never show.
-fn wash(ui: &egui::Ui, cx: &mut UiCx<'_>, rect: Rect, p: &Player) {
+fn wash(ui: &egui::Ui, cx: &mut UiCx<'_>, rect: Rect, slot: egui::layers::ShapeIdx, p: &Player) {
     let ctx = ui.ctx().clone();
     let Some(tex) = cover(&ctx, cx, p.cover_small.as_deref(), 5) else { return };
     let rc = crate::theme::is_rustcord();
     let tint = Color32::WHITE.gamma_multiply(if rc { 0.2 } else if cx.theme.dark { 0.38 } else { 0.26 });
-    ui.painter().add(RectShape::filled(rect, if rc { crate::ui::glass::PANE_R } else { 0 }, tint).with_texture(tex, Rect::from_min_max(pos2(0.15, 0.15), pos2(0.85, 0.85))));
+    ui.painter().set(slot, RectShape::filled(rect, if rc { crate::ui::glass::PANE_R } else { 0 }, tint).with_texture(tex, Rect::from_min_max(pos2(0.15, 0.15), pos2(0.85, 0.85))));
 }
 
-/// The song (cover, title, artists) and the X.
+/// The song: cover, title, artists.
 fn header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, look: &Look, head: Rect, p: Option<&Player>) {
     let ctx = ui.ctx().clone();
     let size = cx.theme.font.size;
     let (text, muted) = (cx.theme.colors.text.to_color32(), cx.theme.colors.text_muted.to_color32());
-    let close = Rect::from_center_size(pos2(head.right() - 24.0 - 16.0, head.center().y), Vec2::splat(32.0));
     let art = Rect::from_min_size(pos2(head.left() + 24.0, head.center().y - 20.0), Vec2::splat(40.0));
     let left = art.right() + 12.0;
-    let max_w = close.left() - 12.0 - left;
+    let max_w = head.right() - 24.0 - left;
     match p {
         Some(p) => {
             match cover(&ctx, cx, p.cover.as_deref(), 80) {
@@ -156,10 +189,6 @@ fn header(ui: &mut egui::Ui, cx: &mut UiCx<'_>, look: &Look, head: Rect, p: Opti
             let title = one_line(ui, "Lyrics", semibold(size + 1.0), text, max_w + art.width() + 12.0);
             ui.painter().galley(pos2(art.left(), head.center().y - title.size().y / 2.0), title, text);
         }
-    }
-    if button(ui, look, close, "rc_lyrics_close", Icon::Close, "Close lyrics", true, None).clicked() {
-        *slot() = None;
-        ctx.request_repaint();
     }
 }
 

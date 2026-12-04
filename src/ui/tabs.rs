@@ -1,5 +1,6 @@
 //! Tabs and split view (docs/DESIGN.md §10.10). A tab bar above the chat while two or more
-//! channels are open as tabs, and a split pane that shows a second chat beside the open one.
+//! channels are open as tabs or the lyrics tab is (`tabs/lyrics.rs`), and a split pane that shows
+//! a second chat beside the open one.
 //! Session only; every tab and split comes from a click (middle-click or the row menu), never
 //! from automation. Only the focused pane counts as read and sends typing.
 //!
@@ -11,7 +12,10 @@ use super::messages::{MenuIcon, Pal, menu_item, menu_setup, vector_button};
 use super::{UiCx, ViewState, motion, one_line, sidebar};
 use crate::model::Id;
 use crate::state::AppState;
+use crate::plugins::spotify_controls::lyrics as spotify_lyrics;
 use egui::{Align, Frame, Layout, Margin, Rect, Sense, Stroke, Vec2, pos2, vec2};
+
+mod lyrics;
 
 pub const MAX_TABS: usize = 8;
 /// Windows narrower than this show the split pane in place of the chat (as the thread panel).
@@ -216,11 +220,11 @@ pub(super) fn sync_state(view: &mut ViewState, state: &AppState) {
 // The bar
 // ---------------------------------------------------------------------------
 
-/// The tab bar, only while two or more tabs are open: 40 tall, growing over FAST when the second
-/// tab opens, gone at once when it closes. Spans the page and the member list, not the split pane.
-pub(super) fn bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
+/// The tab bar, only while two or more tabs or the lyrics tab are open: 40 tall, growing over FAST
+/// when it comes, gone at once when it goes. Spans the page and the member list, not the split pane.
+pub(crate) fn bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     let ctx = ui.ctx().clone();
-    let shown = cx.view.tabs_ui.list.len() >= 2;
+    let shown = cx.view.tabs_ui.list.len() >= 2 || spotify_lyrics::tab(cx).is_some();
     let grow = motion::anim(&ctx, egui::Id::unique("rc_tabs_bar"), shown, motion::FAST, 0.0);
     if !shown || grow <= 0.0 {
         return;
@@ -242,10 +246,14 @@ pub(super) fn bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
 
 fn tabs(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, bar: Rect) {
     let ctx = ui.ctx().clone();
-    let list = cx.view.tabs_ui.list.clone();
+    // Some(true): the lyrics tab, in front. With it and no other tabs, the open channel is a tab to come back to (not closable).
+    let lyr = spotify_lyrics::tab(cx);
+    let mut list = cx.view.tabs_ui.list.clone();
+    let lone = list.is_empty();
+    list.extend(cx.state.selected_channel.filter(|_| lone));
     let (active, drag) = (cx.view.tabs_ui.active, cx.view.tabs_ui.drag);
     let n = list.len();
-    let w = tab_w(bar.width(), n);
+    let w = tab_w(bar.width(), n + usize::from(lyr.is_some()));
     let pitch = w + GAP;
     let pointer = ctx.pointer_latest_pos();
     let y = bar.center().y - TAB_H / 2.0;
@@ -268,10 +276,10 @@ fn tabs(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, bar: Rect) {
         }
         let rect = Rect::from_min_size(pos2(bar.left() + PAD + slot * pitch, y), vec2(w, TAB_H));
         let resp = ui.interact(rect, ui.make_persistent_id(("rc_tab", ch.0)), Sense::click_and_drag());
-        let selected = i == active;
+        let selected = i == active && lyr != Some(true);
         let hot = ui.rect_contains_pointer(rect) && drag.is_none() || held.is_some();
-        let x_rect = Rect::from_center_size(pos2(rect.right() - 6.0 - 10.0, rect.center().y), Vec2::splat(20.0));
-        let show_x = hot || selected;
+        let x_rect = x_of(rect);
+        let show_x = (hot || selected) && !lone;
         let x_resp = show_x.then(|| ui.interact(x_rect, ui.make_persistent_id(("rc_tab_x", ch.0)), Sense::CLICK)); // no focus stop: Delete closes the focused tab
         let x_hot = x_resp.as_ref().is_some_and(|r| r.hovered());
         if resp.drag_started()
@@ -295,7 +303,7 @@ fn tabs(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, bar: Rect) {
         let scale = egui::lerp(motion::GROW..=1.0, grown) * motion::popped(&ctx, id_of("rc_tab_pop", ch));
         ui.with_visual_transform(motion::about(rect.center(), scale), |ui| {
             ui.multiply_opacity(grown);
-            paint_tab(ui, cx, pal, ch, rect, selected, hot, x_hot, show_x, x_rect);
+            paint_tab(ui, cx, pal, Some(ch), rect, selected, hot, x_hot, show_x, x_rect);
         });
         if resp.has_focus() {
             super::messages::focus_ring(ui, pal, rect, f32::from(pal.radius));
@@ -305,6 +313,9 @@ fn tabs(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, bar: Rect) {
         let tip = tab_tip(cx.state, ch);
         let resp = resp.on_hover_text(tip);
         let can_split = cx.state.selected_channel != Some(ch) && cx.state.channels.get(&ch).is_some_and(|c| c.is_text_chat() && !c.is_thread());
+        if lone {
+            continue;
+        }
         resp.context_menu(|ui| {
             menu_setup(ui);
             let text = pal.text;
@@ -324,18 +335,26 @@ fn tabs(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, bar: Rect) {
         let t = &mut cx.view.tabs_ui;
         move_tab(&mut t.list, &mut t.active, from, to);
     }
+    if let Some(front) = lyr {
+        lyrics::tab(ui, cx, pal, Rect::from_min_size(pos2(bar.left() + PAD + n as f32 * pitch, y), vec2(w, TAB_H)), front);
+    }
     if let Some(ch) = select {
+        spotify_lyrics::back(&ctx);
         sidebar::open_channel(cx, ch);
     }
     if let Some(i) = close {
         let t = &mut cx.view.tabs_ui;
         if let Some(next) = close_at(&mut t.list, &mut t.active, i) {
             sidebar::open_channel(cx, next);
+            if lyr == Some(true) {
+                spotify_lyrics::front(&ctx, cx); // closing a tab behind the lyrics keeps them in front
+            }
         }
     }
     if let Some(ch) = others {
         cx.view.tabs_ui.list.clear();
         cx.view.tabs_ui.active = 0;
+        spotify_lyrics::close(&ctx);
         sidebar::open_channel(cx, ch);
     }
     if let Some(ch) = split {
@@ -356,19 +375,29 @@ fn tab_tip(state: &AppState, ch: Id) -> String {
     }
 }
 
+/// A tab's X: 20 px, 6 px in from its right end.
+fn x_of(rect: Rect) -> Rect {
+    Rect::from_center_size(pos2(rect.right() - 6.0 - 10.0, rect.center().y), Vec2::splat(20.0))
+}
+
+/// Channel `ch`'s tab; None: the lyrics tab.
 #[allow(clippy::too_many_arguments)]
-fn paint_tab(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, rect: Rect, selected: bool, hot: bool, x_hot: bool, show_x: bool, x_rect: Rect) {
+fn paint_tab(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Option<Id>, rect: Rect, selected: bool, hot: bool, x_hot: bool, show_x: bool, x_rect: Rect) {
     // Active: the selected fill (never purple: a view switch is not "you"); hover: the hover fill.
     let fill = if selected { pal.tk.selected } else if hot { pal.tk.hover } else { egui::Color32::TRANSPARENT };
     ui.painter().rect_filled(rect, pal.radius, fill);
     let icon = Rect::from_center_size(pos2(rect.left() + PAD + 8.0, rect.center().y), Vec2::splat(16.0));
-    let (dm, unread) = (cx.state.channels.get(&ch).is_some_and(|c| c.is_dm_like()), cx.state.is_unread(ch));
-    if dm {
-        sidebar::dm_avatar_at(ui, cx, ch, icon);
-    } else if let Some(c) = cx.state.channels.get(&ch) {
-        icons::paint_channel(ui.painter(), icons::of(c, cx.state), icon, pal.muted, pal.bg.blend(fill));
+    let (dm, unread) = ch.map_or((false, false), |ch| (cx.state.channels.get(&ch).is_some_and(|c| c.is_dm_like()), cx.state.is_unread(ch)));
+    match ch {
+        None => icons::paint(ui.painter(), Icon::Mic, icon, pal.muted, pal.bg.blend(fill)),
+        Some(ch) if dm => _ = sidebar::dm_avatar_at(ui, cx, ch, icon),
+        Some(ch) => {
+            if let Some(c) = cx.state.channels.get(&ch) {
+                icons::paint_channel(ui.painter(), icons::of(c, cx.state), icon, pal.muted, pal.bg.blend(fill));
+            }
+        }
     }
-    let mentions = cx.state.mention_count(ch);
+    let mentions = ch.map_or(0, |ch| cx.state.mention_count(ch));
     let mut right = rect.right() - PAD;
     if show_x {
         right = x_rect.left() - 2.0;
@@ -380,7 +409,8 @@ fn paint_tab(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id, rect: Rect
     let family = if unread { crate::theme::semibold_family() } else { crate::theme::medium_family() };
     // Narrow tabs show the icon only.
     if right - left >= 24.0 {
-        let g = one_line(ui, cx.state.channel_name(ch), egui::FontId::new(pal.ui(), family), color, right - left);
+        let name = ch.map_or_else(|| "Lyrics".to_owned(), |ch| cx.state.channel_name(ch));
+        let g = one_line(ui, name, egui::FontId::new(pal.ui(), family), color, right - left);
         ui.painter().galley(pos2(left, rect.center().y - g.size().y / 2.0), g, color);
     }
     if show_x {

@@ -1,14 +1,14 @@
 //! SpotifyControls (Vencord's plugin of that name): while Spotify plays on the account, a player
-//! above the user panel (`bar.rs`) and, from its lyrics button, the song's lyrics in the chat area
-//! (`lyrics.rs`; LRCLIB through `lrc.rs`). What plays and the controls are
+//! above the user panel (`bar.rs`, `chip.rs`) and, from its lyrics
+//! button, the song's lyrics in a tab of their own (`lyrics.rs`; LRCLIB through `lrc.rs`). What plays and the controls are
 //! `now_playing::spotify::player`, polled by the backend only while this plugin is on. Spotify
 //! takes the controls from Premium accounts only: without it they stay off and say so.
 //!
 //! Test hook `RUSTCORD_DEMO_SPOTIFY=<comma list>` (offline only, nothing is sent; it turns the
 //! plugin on for the run): a made-up song playing at 0:59 with shuffle on and repeat on the
 //! playlist. `paused`, `free` (no Premium: the controls off), `track` (repeat the song), `lyrics`
-//! (the lyrics view open on its synced lyrics), `plain` (plain lyrics), `nolyrics` (none),
-//! `loading` (still looking), `failed` (LRCLIB unreachable).
+//! (the lyrics tab in front on its synced lyrics), `plain` (plain lyrics), `nolyrics` (none),
+//! `loading` (still looking), `failed` (LRCLIB unreachable), `behind` (the tab behind the chat).
 
 use super::{Plugin, enabled};
 use crate::backend::{Command, SpotifyCommand};
@@ -20,7 +20,7 @@ use std::time::Instant;
 mod bar;
 mod chip;
 mod lrc;
-mod lyrics;
+pub mod lyrics;
 
 pub use bar::{bar, reserve};
 pub use lyrics::{is_open as lyrics_open, show as lyrics};
@@ -155,7 +155,11 @@ pub fn frame(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             pl::set(Some(demo_player(Instant::now())));
             pl::set_premium(Some(!demo_has("free")));
             if demo_has("lyrics") || demo_has("plain") || demo_has("nolyrics") || demo_has("loading") || demo_has("failed") {
-                lyrics::open(ctx, cx);
+                lyrics::front(ctx, cx);
+            }
+            if demo_has("behind") {
+                lyrics::front(ctx, cx);
+                lyrics::back(ctx);
             }
         });
     }
