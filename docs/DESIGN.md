@@ -2005,6 +2005,7 @@ Where the code lives:
 | Rail capsule, lens, Names mode | `ui/sidebar/capsule.rs`, `sidebar/rail.rs`, `sidebar/lift.rs` |
 | Title-bar search pill | `ui/sidebar/jump.rs` |
 | User chip, voice dock | `ui/sidebar/panel.rs`, `panel/stack.rs` |
+| SpotifyControls in the chip, the aurora washed in the cover's colours while its lyrics show | `plugins/spotify_controls/chip.rs`, `ui/glass.rs` `set_wash` |
 | Channel pane header and server band | `ui/sidebar/channels.rs`, `ui/server_menu/header.rs` |
 | Chat: times, weekday dividers, Ember mentions, More menu, composer | `ui/messages.rs`, `messages/header/overflow.rs`, `messages/rows.rs`, `ui/composer.rs` |
 | Member cards (activity grouped by what runs) | `ui/members/cards.rs` |
