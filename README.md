@@ -103,7 +103,8 @@ retakes the screenshots.</sub>
   context menu.
 - Save messages to Inbox > Saved and get a reminder (in 1 hour, this evening, tomorrow or any
   time) while Rustcord runs. Only on this device; the text loads when shown.
-- Quick switcher (Ctrl+K) for servers, channels, DMs and friends, with the `@ # ! *` prefixes.
+- Quick switcher (Ctrl+K) for servers, channels, DMs and friends, with the `@ # ! *` prefixes. Start with `>` for actions: set your status, join a voice channel, mute or deafen, mute this server or channel, mark it read, focus mode, the design, streamer mode, Catch up, Clean up servers and Switch to space.
+- Unreads: one page for every unread channel that is not muted, DMs first, with its newest unread messages, Mark as read and Open on each block. Reading the page marks nothing as read. It sits under Friends in the Home sidebar and in Ctrl+K as `> Catch up`.
 - Tabs: middle-click a channel or DM to open it in a tab (drag to reorder), and Open in split view shows two chats side by side. Only the chat you are in counts as read.
 - Focus mode (Ctrl+Shift+F) folds the server and channel lists away and centres the chat.
 - Discord's navigation keys: Alt+↑/↓, Alt+Shift+↑/↓, Ctrl+Alt+↑/↓, Esc and Shift+Esc to mark
@@ -130,6 +131,8 @@ retakes the screenshots.</sub>
   inside Rustcord when you join.
 - Discover, the tile at the bottom of the server list, finds public servers by category or search.
 - Pinned DMs, a Favorites list of channels and DMs, and pinned channels, all kept on this device.
+- Spaces: group servers into Gaming, Work or Friends, and the server bar shows only the active space. A server can be in several spaces. A quiet space silences plain messages of the other servers (mentions, keywords and DMs still notify). Kept on this device.
+- Clean up servers (the Home tile's menu): the servers you have not opened in 2 weeks, a month or 3 months, oldest first, with Mute, Move to folder and Leave on each row. Nothing changes until you click. Rustcord remembers when you opened each server on this device only.
 - New servers from a template link.
 - Verified and partnered marks and the boost level show before the server name in the server
   bar tooltip and the server header ("Boost level 2, 9 boosts").
@@ -562,6 +565,7 @@ cargo run --example export_icons
 | Themes (`*.toml`) | `…\config\themes\` | `…/themes/` | `…/themes/` |
 | Local profile overrides | `…\config\overrides\` (`overrides.toml` and image copies) | `…/overrides/` | `…/overrides/` |
 | Cache (snapshot, images) | `%LOCALAPPDATA%\Rustcord\cache\` | `~/.cache/rustcord/` | `~/Library/Caches/Rustcord/` |
+| When each server was last opened (`last_opened.toml`, for Clean up servers; this device only) | `…\config\last_opened.toml` | `…/last_opened.toml` | `…/last_opened.toml` |
 | Unsent message drafts (`drafts-<user id>.json`, text only; deleted on logout) | `…\cache\drafts-<id>.json` | `~/.cache/rustcord/drafts-<id>.json` | `~/Library/Caches/Rustcord/drafts-<id>.json` |
 | Updates (downloads, `state.toml`) | `%LOCALAPPDATA%\Rustcord\cache\update\` | `~/.cache/rustcord/update/` | `~/Library/Caches/Rustcord/update/` |
 | Discord's device cookies and the logged-out fingerprint (`device.json`, kept across restarts and logouts; owner-only on Linux and macOS) | `…\config\device.json` | `…/device.json` | `…/device.json` |
