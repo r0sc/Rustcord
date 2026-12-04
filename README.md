@@ -271,17 +271,18 @@ retakes the screenshots.</sub>
 
 ### Plugins
 
-- 53 plugins in Settings → Plugins, modeled on Vencord's. All of them are off by default and
-  only change this app. Their options are stored in `plugins.toml`.
+- 54 plugins in Settings → Plugins, modeled on Vencord's. All but FakeNitro are off by default,
+  and all of them only change this app. Their options are stored in `plugins.toml`.
 - Translate sends a message's text to Google Translate, or to DeepL if you saved your key, only when
   you pick Translate on that message. Google's endpoint is unofficial and can stop working.
 
 <details>
-<summary>The 53 plugins</summary>
+<summary>The 54 plugins</summary>
 
 AccountPanelServerProfile, BetterFolders, BetterRoleDot, CallTimer, CharacterCounter,
 ClearURLs, ClientDiagnostics (frame, memory and connection numbers in Settings → Advanced),
-CopyUserURLs, CustomIdle, FavoriteEmojiFirst, FriendsSince, GameActivityToggle, ImageZoom,
+CopyUserURLs, CustomIdle, FakeNitro (without Nitro, emoji and stickers from any server go out as
+picture links), FavoriteEmojiFirst, FriendsSince, GameActivityToggle, ImageZoom,
 IrcColors, MemberCount, MessageLinkEmbeds, MessageLogger (memory only), MoreUserTags,
 MutualGroupDMs, NoBlockedMessages, NoReplyMention, NotificationLog (a Recent tab in the Inbox,
 with the silenced ones), OnePingPerDM, OpenInApp, PermissionsViewer, PinDMs, PlatformIndicators,
