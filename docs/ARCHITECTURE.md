@@ -244,6 +244,7 @@ login hint and README).
   as focused, so text focus, completion popups and read acks do not depend on the desktop);
   `RUSTCORD_SCREENSHOT_FRAME=<n>` takes it at frame n instead (e.g. 300 to wait for a QR code).
   Screenshot runs skip the single-instance check and the tray icon (closing then quits).
+- `RUSTCORD_RECORD=<dir>` (a screenshot run too, with the same demo hooks): saves every frame from `RUSTCORD_RECORD_FROM` (30) for `RUSTCORD_RECORD_FRAMES` (90) as `<dir>/f00000.jpg` ... and exits. App time is virtual: exactly 1/`RUSTCORD_RECORD_FPS` (30) per frame (egui's `time`, and `config::clock_now()` where the SpotifyControls clips read the clock), so a clip plays at real speed whatever a frame costs; `RUSTCORD_MOTION_SCALE` still applies.
 - Desktop (`notify.rs`, `user_settings/app.rs` `logic`): one Rustcord per data dir (a named
   mutex + the tray window, both named after a hash of the config dir, so runs with their own
   `RUSTCORD_HOME` never meet the user's; Linux / macOS: a Unix socket of that name in
