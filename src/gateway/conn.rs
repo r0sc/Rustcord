@@ -766,11 +766,8 @@ impl Gateway {
             }
             "USER_SETTINGS_UPDATE" | "SESSIONS_REPLACE" => {
                 let follow = t == "USER_SETTINGS_UPDATE";
-                let patch = if follow {
-                    normalize::settings_update(bytes)
-                } else {
-                    normalize::sessions_replace(bytes, self.session.as_ref().map_or("", |(id, _)| id.as_str()))
-                };
+                let mine = self.session.as_ref().map_or("", |(id, _)| id.as_str()).to_owned();
+                let patch = if follow { normalize::settings_update(bytes) } else { normalize::sessions_replace(bytes, &mine) };
                 match patch {
                     Ok(p) => {
                         if let Some(at) = self.on_status(p, follow) {
@@ -780,7 +777,7 @@ impl Gateway {
                     Err(e) => eprintln!("gateway: failed to parse {t}: {e}"),
                 }
                 // My activity (user panel, my card) when no member list carries me.
-                if !follow && let Ok(Some(p)) = normalize::my_presence(bytes) {
+                if !follow && let Ok(Some(p)) = normalize::my_presence(bytes, &mine) {
                     self.sink.send(BackendEvent::Gateway(GatewayEvent::PresenceUpdate(vec![(self.my_id, p)])));
                 }
             }

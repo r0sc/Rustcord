@@ -724,11 +724,16 @@ pub(super) fn ready(bytes: &[u8]) -> serde_json::Result<Ready> {
     })
 }
 
-/// My status from a session list: the aggregate `all` entry (what others see), else this
-/// session's (DPS).
-fn sessions_status(mut sessions: Vec<SessionWire>, mine: &str) -> StatusPatch {
-    let i = sessions.iter().position(|s| s.session_id == "all").or_else(|| sessions.iter().position(|s| s.session_id == mine));
-    let Some(s) = i.map(|i| sessions.swap_remove(i)) else { return StatusPatch::default() };
+/// My session from a session list: the aggregate `all` entry (what others see), else this
+/// session's. Discord leaves `all` out with a single session or when all sessions match (DPS).
+fn my_session(mut sessions: Vec<SessionWire>, mine: &str) -> Option<SessionWire> {
+    let i = sessions.iter().position(|s| s.session_id == "all").or_else(|| sessions.iter().position(|s| s.session_id == mine))?;
+    Some(sessions.swap_remove(i))
+}
+
+/// My status from a session list (`my_session`).
+fn sessions_status(sessions: Vec<SessionWire>, mine: &str) -> StatusPatch {
+    let Some(s) = my_session(sessions, mine) else { return StatusPatch::default() };
     let custom = s.activities.into_iter().find(|a| a.kind == 4).and_then(|a| custom_status(a.state, a.emoji));
     StatusPatch { status: UserStatus::parse(&s.status), custom: Some(custom), ..Default::default() }
 }
@@ -743,12 +748,12 @@ pub(super) fn sessions_replace(b: &[u8], mine: &str) -> serde_json::Result<Statu
     Ok(sessions_status(data(b)?, mine))
 }
 
-/// SESSIONS_REPLACE: my presence as others see it (the `all` session, e.g. a game another client
-/// of mine detected); PRESENCE_UPDATE never comes for me. None without an `all` entry.
-pub(super) fn my_presence(b: &[u8]) -> serde_json::Result<Option<UserPresence>> {
-    let sessions: Vec<SessionWire> = data(b)?;
-    let all = sessions.into_iter().find(|s| s.session_id == "all");
-    Ok(all.map(|s| PresenceWire { status: s.status, activities: s.activities, ..Default::default() }.into_presence()))
+/// SESSIONS_REPLACE: my presence as others see it (`my_session`: the `all` session, e.g. a game
+/// another client of mine detected, else this session's, so a cleared activity clears);
+/// PRESENCE_UPDATE never comes for me. None if neither is listed.
+pub(super) fn my_presence(b: &[u8], mine: &str) -> serde_json::Result<Option<UserPresence>> {
+    let s = my_session(data(b)?, mine);
+    Ok(s.map(|s| PresenceWire { status: s.status, activities: s.activities, ..Default::default() }.into_presence()))
 }
 
 pub(super) fn members_chunk(b: &[u8]) -> serde_json::Result<MembersChunk> {
@@ -1397,11 +1402,15 @@ mod tests {
         let p = sessions_replace(&wrap(r#"[{"session_id":"mine","status":"offline"}]"#), "mine").unwrap();
         assert_eq!(p, StatusPatch { custom: Some(None), ..Default::default() });
         assert_eq!(sessions_replace(&wrap(r#"[{"session_id":"other","status":"dnd"}]"#), "mine").unwrap(), StatusPatch::default());
-        // My presence: the `all` session's game and custom status; none without `all`.
-        let game = r#"[{"session_id":"all","status":"online","activities":[{"type":0,"name":"Factorio"},{"type":4,"name":"Custom Status","state":"zz"}]}]"#;
-        let me = my_presence(&wrap(game)).unwrap().unwrap();
+        // My presence: the `all` session's game and custom status, over mine.
+        let game = r#"[{"session_id":"mine","status":"online","activities":[]},{"session_id":"all","status":"online","activities":[{"type":0,"name":"Factorio"},{"type":4,"name":"Custom Status","state":"zz"}]}]"#;
+        let me = my_presence(&wrap(game), "mine").unwrap().unwrap();
         assert_eq!((me.status, me.activity.unwrap().name.as_str(), me.custom_status.unwrap().text.as_deref()), (Presence::Online, "Factorio", Some("zz")));
-        assert!(my_presence(&wrap(r#"[{"session_id":"mine","status":"dnd"}]"#)).unwrap().is_none());
+        // Without `all` (one session left, or all alike) mine stands in, so a cleared activity clears.
+        let cleared = r#"[{"session_id":"mine","status":"online","activities":[]},{"session_id":"phone","status":"online","activities":[]}]"#;
+        let me = my_presence(&wrap(cleared), "mine").unwrap().expect("mine stands in for a missing all");
+        assert_eq!((me.status, me.activity.is_none()), (Presence::Online, true));
+        assert!(my_presence(&wrap(r#"[{"session_id":"other","status":"dnd"}]"#), "mine").unwrap().is_none());
     }
 
     #[test]

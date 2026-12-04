@@ -1731,7 +1731,7 @@ A fresh client sends `{"guild_versions":{}}`; the docs example adds `"api_code_v
 - An array, or the versioned object with bit 3.
 - Entry: `guild_id` (**null** means your DM settings), `channel_overrides[] {channel_id, collapsed, flags?, message_notifications, muted, mute_config}`, `flags`, `hide_muted_channels`, `message_notifications`, `mobile_push`, `mute_scheduled_events`, `muted`, `mute_config ?{end_time ?ts, selected_time_window int (-1 = indefinite)}`, `notify_highlights`, `suppress_everyone`, `suppress_roles`, `version`.
 
-**`sessions[]`:** `{session_id, client_info{client,os,version}, status, activities, hidden_activities, active?}`. DPS: an aggregate session with `session_id == "all"` exists, and at most 15 sessions are listed.
+**`sessions[]`:** `{session_id, client_info{client,os,version}, status, activities, hidden_activities, active?}`. DPS: an aggregate session with `session_id == "all"` exists, except with a single session or when all sessions are in the same state (then take your own session), and at most 15 sessions are listed.
 
 **READY_SUPPLEMENTAL (only with bit 5)**
 - `guilds[] {id, voice_states, activity_instances}` (unavailable guilds have only `id`)
@@ -1908,7 +1908,7 @@ fn de_sf<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
 
 **SESSIONS_REPLACE**
 - `d` is an **array** of session objects.
-- Safe to ignore for chat. It's the only way to learn your own presence (PRESENCE_UPDATE never fires for yourself); look at the `session_id:"all"` entry (DPS).
+- Safe to ignore for chat. It's the only way to learn your own presence (PRESENCE_UPDATE never fires for yourself); look at the `session_id:"all"` entry, else your own session (`all` is left out with a single session or when all sessions match; DPS).
 
 **PRESENCE_UPDATE** (UD warning): `user` is guaranteed to have only `id`, and "types of the fields are not validated". Make everything optional and lenient.
 

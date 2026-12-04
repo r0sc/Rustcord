@@ -212,7 +212,7 @@ Errors: 40005/413, 50045, 50046, 50146, 400001. Pre-check sizes client-side, tru
 - `READY_SUPPLEMENTAL.merged_presences {friends:[presence+user_id], guilds:[[…]]}` index-aligned with READY guilds (P-notes A2).
 - Store globally `HashMap<UserId, Presence>` (status is global; `guild_id` matters only for activities).
 - Display: phone glyph if only `client_status.mobile`; custom status = type 4 as `{emoji} {state}`; others "Playing {name}" (0), "Streaming" (1), "Listening to" (2), "Watching" (3), "Competing in" (5).
-- `SESSIONS_REPLACE` (and READY `sessions[]`): `[{session_id, client_info{client,os,version}, status, activities, hidden_activities, active?}]`, max 15 plus `session_id:"all"` = what others see. Use `all` for your own effective status.
+- `SESSIONS_REPLACE` (and READY `sessions[]`): `[{session_id, client_info{client,os,version}, status, activities, hidden_activities, active?}]`, max 15 plus `session_id:"all"` = what others see. Use `all` for your own effective status and activity, else your own session: `all` is left out with a single session or when all sessions match.
 
 **Rustcord presence** (`activity::AppActivity`, local switch `rustcord_presence.enabled`, default on)
 - One more entry in op 3's list, after the custom status and my game: `{"type":0,"name":"Rustcord","details":"Third-party client, built in Rust","state":"Version <x.y.z>","timestamps":{"start":<process start, unix ms>}}`, plus `application_id`: Rustcord's own app `1575590836601753835` (`activity::RUSTCORD_APP_ID`, its icon is the R) unless the user set their own (Settings > Activity privacy), and with it the button `"buttons":["Get Rustcord"],"metadata":{"button_urls":["https://getrustcord.netlify.app/"]}`. No assets, party or secrets. Left out while Invisible.
