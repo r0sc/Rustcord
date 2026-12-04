@@ -1,6 +1,6 @@
 # Releasing: the update signing key
 
-The release steps are in the README, under Development → Releasing. This file covers the
+The release steps are in [DEVELOPMENT.md](DEVELOPMENT.md#releasing), under Releasing. This file covers the
 Ed25519 key that signs the update feed (`latest.json.sig`).
 
 ## Creating the key

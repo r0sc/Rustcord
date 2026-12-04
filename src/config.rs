@@ -244,7 +244,7 @@ pub struct Settings {
     pub density: Density,
     /// Appearance > Message display: keep avatars when Compact is on (this device).
     pub compact_avatars: bool,
-    /// Optional overrides of the identify/super-properties (see README).
+    /// Optional overrides of the identify/super-properties (see docs/GUIDE.md, settings.toml).
     pub client_build_number: Option<u64>,
     pub system_locale: Option<String>,
     /// Voice & Video (this device): cpal device names (None = system default), the voice

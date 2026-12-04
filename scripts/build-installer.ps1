@@ -3,7 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-# A short target dir: the MSVC linker fails on long paths (README, Build).
+# A short target dir: the MSVC linker fails on long paths (docs/DEVELOPMENT.md, Build).
 if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = 'C:\rc-target' }
 $release = Join-Path $env:CARGO_TARGET_DIR 'release'
 $app = Join-Path $release 'rustcord.exe'

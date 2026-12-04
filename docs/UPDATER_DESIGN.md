@@ -194,7 +194,7 @@ text is also the parser test fixture (`feed.rs` tests).
 | Archive path traversal | Archives are only extracted after their hash matched the signed manifest, into a fresh empty folder; GNU tar and bsdtar also strip leading `/` and refuse `..` by default. |
 | Same-user local attacker (can write the cache dir, swap the staged file, plant DLLs next to the staged setup, or race the `.deb` before `pkexec`) | Out of scope: such an attacker can already replace the user-writable installed exe, autostart entries or shell config. Mitigations that are free are still done: re-hash before applying, absolute paths for every spawned program, no shell. The `.deb` + `pkexec` race is noted as accepted risk. |
 | Token leakage | The updater never touches `auth`; separate client; logs contain versions, file names and error kinds only. |
-| Privacy | GitHub sees the IP address and `Rustcord/<version>` every 6 h. Documented in the README. |
+| Privacy | GitHub sees the IP address and `Rustcord/<version>` every 6 h. Documented in docs/GUIDE.md, Updates. |
 | Key compromise | Rotation: release a version whose `assets/update-signing.pub` holds the new key, signed with the old key; sign everything after it with the new key. Copies older than that release keep trusting the old key only. |
 
 Signature failures do not set `bad_manifest` (see §3.4). Hash/size failures do.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds dist/Rustcord-<version>-macos-universal.dmg: a universal (Apple silicon + Intel)
-# Rustcord.app, ad-hoc signed, not notarized (README, "macOS"), and the same bundle as
+# Rustcord.app, ad-hoc signed, not notarized (docs/GUIDE.md, "macOS"), and the same bundle as
 # dist/Rustcord-<version>-macos-universal.app.tar.gz for the self-updater
 # (docs/UPDATER_DESIGN.md §2). Runs only on macOS with the Xcode command line tools
 # (CI: .github/workflows/release.yml).
