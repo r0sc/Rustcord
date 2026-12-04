@@ -181,6 +181,12 @@ pub fn for_song(ctx: &egui::Context, song: &Song) -> Found {
     Found::Loading
 }
 
+/// The answer kept for `song`, without asking for it (RUSTCORD_DUMP).
+pub fn peek(song: &Song) -> Option<Found> {
+    let key = song.key();
+    kept().iter().find(|(k, _)| *k == key).map(|(_, f)| f.clone())
+}
+
 /// Forgets a failed answer, so the next ask fetches again (Try again).
 pub fn retry(song: &Song) {
     kept().retain(|(k, _)| *k != song.key());

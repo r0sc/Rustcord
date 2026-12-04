@@ -9,6 +9,13 @@
 //! playlist. `paused`, `free` (no Premium: the controls off), `track` (repeat the song), `lyrics`
 //! (the lyrics tab in front on its synced lyrics), `plain` (plain lyrics), `nolyrics` (none),
 //! `loading` (still looking), `failed` (LRCLIB unreachable), `behind` (the tab behind the chat).
+//! With `RUSTCORD_DEMO_SPOTIFY_FROM=<file>` the demo plays the song of a dump instead (title, artists, album,
+//! cover URLs, length, position, play state, shuffle, repeat, volume, Premium and its lyrics; the words above
+//! still apply on top). The dump comes from an online `RUSTCORD_SCREENSHOT` run with `RUSTCORD_DUMP=<file>`
+//! (written on the screenshot frame, with the cache snapshot saved then): `{"spotify": {"player": {track_id,
+//! title, artists, album, cover, cover_small, duration_ms, progress_ms, playing, shuffle, repeat ("off" |
+//! "context" | "track"), volume}, "premium": bool|null, "lyrics": {"kind": "synced", "lines": [{at_ms, text}]}
+//! | {"kind": "plain", "lines": [text]} | {"kind": "instrumental"} | null}}`. No token or credential goes in.
 
 use super::{Plugin, enabled};
 use crate::backend::{Command, SpotifyCommand};
@@ -16,6 +23,9 @@ use crate::now_playing::spotify::player::{self as pl, Op, Player, Repeat};
 use crate::ui::UiCx;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
+
+/// The dumped song, its Premium flag and lyrics (`RUSTCORD_DEMO_SPOTIFY_FROM`, offline only, with the demo hook).
+type Dumped = (Player, Option<bool>, Arc<lrc::Lyrics>);
 
 mod bar;
 mod chip;
@@ -29,6 +39,17 @@ pub use lyrics::{is_open as lyrics_open, show as lyrics};
 fn demo() -> Option<&'static str> {
     static D: OnceLock<Option<String>> = OnceLock::new();
     D.get_or_init(|| std::env::var("RUSTCORD_DEMO_SPOTIFY").ok().filter(|_| crate::config::offline_mode())).as_deref()
+}
+
+/// The dump the demo plays instead of its made-up song, read once.
+fn dumped() -> Option<&'static Dumped> {
+    static D: OnceLock<Option<Dumped>> = OnceLock::new();
+    D.get_or_init(|| {
+        let path = std::env::var_os("RUSTCORD_DEMO_SPOTIFY_FROM").filter(|_| demo().is_some())?;
+        let v = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+        from_dump(&v, Instant::now())
+    })
+    .as_ref()
 }
 
 fn demo_has(word: &str) -> bool {
@@ -69,9 +90,9 @@ fn locked(premium: Option<bool>) -> Option<&'static str> {
     (premium == Some(false)).then_some("Controlling Spotify needs Spotify Premium")
 }
 
-/// The album picture: the demo's own gradient, else `url` from the image cache at `px`.
+/// The album picture: the demo's own gradient (no URL), else `url` from the image cache at `px`.
 fn cover(ctx: &egui::Context, cx: &mut UiCx<'_>, url: Option<&str>, px: u32) -> Option<egui::TextureId> {
-    if demo().is_some() {
+    if demo().is_some() && url.is_none() {
         let id = egui::Id::unique("rc_spotify_demo_cover");
         let tex = ctx.data_mut(|d| d.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
             let c = |r, g, b| egui::Color32::from_rgb(r, g, b);
@@ -87,6 +108,9 @@ fn cover(ctx: &egui::Context, cx: &mut UiCx<'_>, url: Option<&str>, px: u32) -> 
 
 /// The made-up song of the demo, and its lyrics (written for it).
 fn demo_player(now: Instant) -> Player {
+    if let Some((p, ..)) = dumped() {
+        return Player { playing: p.playing && !demo_has("paused"), repeat: if demo_has("track") { Repeat::Track } else { p.repeat }, ..p.clone() };
+    }
     Player {
         track_id: Some("4uLU6hMCjMI75M1A2tKUQC".into()),
         title: "Rewriting it in Rust".into(),
@@ -132,12 +156,11 @@ fn found(ctx: &egui::Context, p: &Player) -> lrc::Found {
         if demo_has("failed") {
             return lrc::Found::Failed("Couldn't reach LRCLIB. Check your connection, then try again.".into());
         }
-        let lyrics = if demo_has("nolyrics") {
-            lrc::Lyrics::Missing
-        } else if demo_has("plain") {
-            lrc::Lyrics::Plain(lrc::parse_lrc(DEMO_LRC).into_iter().map(|l| l.text).collect())
-        } else {
-            lrc::Lyrics::Synced(lrc::with_intro(lrc::parse_lrc(DEMO_LRC)))
+        let lyrics = dumped().map_or_else(|| lrc::Lyrics::Synced(lrc::with_intro(lrc::parse_lrc(DEMO_LRC))), |d| (*d.2).clone());
+        let lyrics = match lyrics {
+            _ if demo_has("nolyrics") => lrc::Lyrics::Missing,
+            lrc::Lyrics::Synced(l) if demo_has("plain") => lrc::Lyrics::Plain(l.into_iter().map(|l| l.text).collect()),
+            l => l,
         };
         return lrc::Found::Ready(Arc::new(lyrics));
     }
@@ -159,7 +182,7 @@ pub fn frame(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         static SEEDED: OnceLock<()> = OnceLock::new();
         SEEDED.get_or_init(|| {
             pl::set(Some(demo_player(Instant::now())));
-            pl::set_premium(Some(!demo_has("free")));
+            pl::set_premium(Some(!demo_has("free") && dumped().is_none_or(|d| d.1 != Some(false))));
             if demo_has("lyrics") || demo_has("plain") || demo_has("nolyrics") || demo_has("loading") || demo_has("failed") {
                 lyrics::front(ctx, cx);
             }
@@ -182,5 +205,76 @@ pub fn frame(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         {
             crate::ui::glass::set_wash(ctx, tex, 0.55 * t);
         }
+    }
+}
+
+/// RUSTCORD_DUMP: what plays, Premium and the lyrics the view holds for it, as the demo reads them back.
+pub fn dump_json(p: &Player, premium: Option<bool>, lyrics: Option<&lrc::Lyrics>, now: Instant) -> serde_json::Value {
+    use lrc::Lyrics::*;
+    let lyrics = lyrics.and_then(|l| match l {
+        Synced(lines) => Some(serde_json::json!({"kind": "synced", "lines": lines.iter().map(|l| serde_json::json!({"at_ms": l.at_ms, "text": l.text})).collect::<Vec<_>>()})),
+        Plain(lines) => Some(serde_json::json!({"kind": "plain", "lines": lines})),
+        Instrumental => Some(serde_json::json!({"kind": "instrumental"})),
+        Missing => None,
+    });
+    serde_json::json!({"spotify": {
+        "player": {"track_id": p.track_id, "title": p.title, "artists": p.artists, "album": p.album, "cover": p.cover, "cover_small": p.cover_small,
+            "duration_ms": p.duration_ms, "progress_ms": p.position(now), "playing": p.playing, "shuffle": p.shuffle, "repeat": p.repeat.api(), "volume": p.volume},
+        "premium": premium, "lyrics": lyrics}})
+}
+
+/// Writes the dump of what plays now (nothing when nothing plays); the login token is not part of it.
+pub fn dump(path: &std::path::Path) {
+    let (Some(p), premium) = pl::get() else { return };
+    let lyrics = match lrc::peek(&song(&p)) {
+        Some(lrc::Found::Ready(l)) => Some((*l).clone()),
+        _ => None,
+    };
+    if let Ok(s) = serde_json::to_string_pretty(&dump_json(&p, premium, lyrics.as_ref(), Instant::now())) {
+        let _ = std::fs::write(path, s);
+    }
+}
+
+/// The dump read back, its position counting on from `now`.
+fn from_dump(v: &serde_json::Value, now: Instant) -> Option<Dumped> {
+    let (s, p) = (&v["spotify"], &v["spotify"]["player"]);
+    let text = |k: &str| p[k].as_str().map(str::to_owned);
+    let lines = |l: &serde_json::Value| l["lines"].as_array().cloned().unwrap_or_default();
+    let lyrics = match s["lyrics"]["kind"].as_str() {
+        Some("synced") => lrc::Lyrics::Synced(lines(&s["lyrics"]).iter().map(|l| lrc::Line { at_ms: l["at_ms"].as_u64().unwrap_or(0), text: l["text"].as_str().unwrap_or_default().to_owned() }).collect()),
+        Some("plain") => lrc::Lyrics::Plain(lines(&s["lyrics"]).iter().map(|l| l.as_str().unwrap_or_default().to_owned()).collect()),
+        Some("instrumental") => lrc::Lyrics::Instrumental,
+        _ => lrc::Lyrics::Missing,
+    };
+    let player = Player {
+        track_id: text("track_id"),
+        title: text("title")?,
+        artists: p["artists"].as_array()?.iter().filter_map(|a| a.as_str().map(str::to_owned)).collect(),
+        album: text("album").unwrap_or_default(),
+        cover: text("cover"),
+        cover_small: text("cover_small"),
+        duration_ms: p["duration_ms"].as_u64()?,
+        progress_ms: p["progress_ms"].as_u64().unwrap_or(0),
+        at: now,
+        playing: p["playing"].as_bool().unwrap_or(true),
+        shuffle: p["shuffle"].as_bool().unwrap_or(false),
+        repeat: Repeat::parse(p["repeat"].as_str().unwrap_or("off")),
+        volume: p["volume"].as_u64().map(|v| v.min(100) as u8),
+    };
+    Some((player, s["premium"].as_bool(), Arc::new(lyrics)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dump_reads_back_the_same_player_and_lyrics() {
+        let now = Instant::now();
+        let p = Player { progress_ms: 12_000, at: now, ..demo_player(now) };
+        let lyrics = lrc::Lyrics::Synced(vec![lrc::Line { at_ms: 0, text: String::new() }, lrc::Line { at_ms: 9_000, text: "one".into() }]);
+        let json = dump_json(&p, Some(false), Some(&lyrics), now);
+        let (q, premium, l) = from_dump(&serde_json::from_str(&json.to_string()).unwrap(), now).unwrap();
+        assert_eq!((q, premium, &*l), (p, Some(false), &lyrics));
     }
 }

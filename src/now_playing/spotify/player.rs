@@ -35,7 +35,7 @@ impl Repeat {
         }
     }
 
-    fn api(self) -> &'static str {
+    pub fn api(self) -> &'static str {
         match self {
             Repeat::Off => "off",
             Repeat::Context => "context",
@@ -43,7 +43,7 @@ impl Repeat {
         }
     }
 
-    fn parse(s: &str) -> Self {
+    pub fn parse(s: &str) -> Self {
         match s {
             "context" => Repeat::Context,
             "track" => Repeat::Track,

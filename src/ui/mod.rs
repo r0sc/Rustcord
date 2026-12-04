@@ -1047,6 +1047,12 @@ impl RustcordApp {
         {
             let at = std::env::var("RUSTCORD_SCREENSHOT_FRAME").ok().and_then(|s| s.parse().ok()).unwrap_or(30);
             if self.frame_no == at {
+                // Test hook: RUSTCORD_DUMP=<file> (online) also saves the cache snapshot now and writes the Spotify
+                // song and its lyrics, for an offline demo of the account's own data.
+                if let Some(dump) = std::env::var_os("RUSTCORD_DUMP").filter(|_| !crate::config::offline_mode()) {
+                    self.maybe_save_cache(true);
+                    crate::plugins::spotify_controls::dump(std::path::Path::new(&dump));
+                }
                 let ctx2 = ctx.clone();
                 ctx.request_screenshot(move |img| {
                     let [w, h] = img.size;
