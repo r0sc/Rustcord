@@ -43,12 +43,12 @@ mod synced;
 pub mod theme_editor;
 mod voice;
 
-pub(super) use app::{frame, in_tray, logic};
+pub(super) use app::{frame, in_tray, logic, toggle_streamer};
 pub(super) use design::cards as design_cards;
 pub(super) use account::security::{mfa_demo, mfa_dialog};
 pub(super) use alerts::time_combo;
 pub(super) use keybinds::{Bind, parse, recording as recording_shortcut, shortcut};
-pub(super) use status::account_popout;
+pub(super) use status::{account_popout, dnd_for_hour, set_status};
 pub use status::custom_status_modal;
 pub(super) use games::note_detected as note_detected_game;
 pub(super) use app::streamer_logic;

@@ -486,6 +486,35 @@ fn flyout(ctx: &egui::Context, id: egui::Id, row: Rect, resp: &egui::Response, l
         });
 }
 
+/// Sets my status, optionally until `ends` (ms): op 3 now, then the settings write (errors: toast); the
+/// proto codec is unit-tested against the FEATURES_NOTES §3.1 vectors (api/settings_proto.rs `vectors_*`).
+/// A timed one writes the status and its end (11.4) together, shown at once like a synced option.
+/// False when the last change is still saving.
+pub(in crate::ui) fn set_status(cx: &mut UiCx<'_>, status: UserStatus, ends: Option<u64>) -> bool {
+    let timed_write = ends.map(|_| AccountCommand::SetSetting { top: 11, values: timed_values(status, ends) });
+    if timed_write.as_ref().is_some_and(|c| !cx.state.account.begin(c.op())) {
+        cx.view.toast("Your last status change is still saving.", true);
+        return false;
+    }
+    cx.cmd.send(Command::Chat(ChatCommand::SetStatus { status, afk: false }));
+    match timed_write {
+        Some(cmd) => {
+            if let AccountCommand::SetSetting { top, values } = &cmd {
+                cx.state.account.settings.set_local(*top, values);
+            }
+            cx.cmd.send(Command::Account(cmd));
+        }
+        None => cx.cmd.send(Command::Account(AccountCommand::SetPersistentStatus { status })),
+    }
+    true
+}
+
+/// Do not disturb for one hour: the "For 1 hour" entry of the status menu.
+pub(in crate::ui) fn dnd_for_hour(cx: &mut UiCx<'_>) {
+    let hour = STATUS_FOR[1].1;
+    set_status(cx, UserStatus::Dnd, Some(now_ms() + hour));
+}
+
 /// Lower part of the account popout (my card above the user panel): one row with my status
 /// (icon, name, ▸) whose flyout on the right lists the statuses I can pick (mine checked; it
 /// opens on hover or click; a pick is saved with `SetPersistentStatus` and closes the popout),
@@ -711,27 +740,10 @@ pub(in crate::ui) fn account_popout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &
         ui.ctx().copy_text(me.0.to_string());
         cx.view.toast("Copied your user ID".to_owned(), false);
     }
-    if let Some((status, ends)) = picked {
-        // Op 3 now, then the settings write (errors: toast); the proto codec is unit-tested
-        // against the FEATURES_NOTES §3.1 vectors (api/settings_proto.rs `vectors_*`). A timed
-        // one writes the status and its end (11.4) together, shown at once like a synced option.
-        let timed_write = ends.map(|_| AccountCommand::SetSetting { top: 11, values: timed_values(status, ends) });
-        match timed_write {
-            Some(cmd) if !cx.state.account.begin(cmd.op()) => cx.view.toast("Your last status change is still saving.", true),
-            write => {
-                cx.cmd.send(Command::Chat(ChatCommand::SetStatus { status, afk: false }));
-                match write {
-                    Some(cmd) => {
-                        if let AccountCommand::SetSetting { top, values } = &cmd {
-                            cx.state.account.settings.set_local(*top, values);
-                        }
-                        cx.cmd.send(Command::Account(cmd));
-                    }
-                    None => cx.cmd.send(Command::Account(AccountCommand::SetPersistentStatus { status })),
-                }
-                cx.view.profile_card = None;
-            }
-        }
+    if let Some((status, ends)) = picked
+        && set_status(cx, status, ends)
+    {
+        cx.view.profile_card = None;
     }
     if let Some(i) = preset_remove {
         cx.settings.status_presets.remove(i);

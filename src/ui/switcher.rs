@@ -1,10 +1,13 @@
 //! The quick switcher (Ctrl+K): jump to a server, channel, thread, group DM or person from one
-//! field (`@` people, `#` text channels, `!` voice channels, `*` servers). Local state only, every
+//! field (`@` people, `#` text channels, `!` voice channels, `*` servers, `>` actions). Local state only, every
 //! pick goes through the path a click already uses; no request of its own (docs/FEATURES_NOTES.md
 //! §4.9). It opens and closes at once, without motion (ux-motion principle 20: used all day).
 //! OWNERSHIP: navigation (docs/ARCHITECTURE.md).
 
+mod actions;
+
 use super::icons::{self, Icon};
+use actions::Action;
 use super::messages::{self, Pal};
 use super::user_settings::{Bind, Page, shortcut};
 use super::{Modal, TITLE_BAR_H, UiCx, ViewState, sidebar};
@@ -22,6 +25,8 @@ pub(super) enum Target {
     Person(Id),
     /// A settings page (only for text without a prefix).
     Setting(Page),
+    /// A command, only under `>` (`actions`).
+    Action(Action),
 }
 
 /// The switcher's draft: the typed text and its results.
@@ -138,15 +143,18 @@ fn act(ctx: &egui::Context, cx: &mut UiCx<'_>, b: Bind, open: bool) {
             Some(g) => cx.state.select_guild(g),
             None => cx.view.toast("There is no server to go back to yet", false),
         },
-        Bind::FocusMode => {
-            cx.view.focus_mode = !cx.view.focus_mode;
-            if cx.view.focus_mode && !std::mem::replace(&mut cx.view.focus_hint_shown, true) {
-                let keys = shortcut(cx.settings, b).map_or_else(String::new, |k| format!(" {}", ctx.format_shortcut(&k)));
-                cx.view.toast(format!("Focus mode is on. Press{keys} to bring the lists back."), false);
-            }
-        }
+        Bind::FocusMode => toggle_focus(ctx, cx),
         // The other binds are handled elsewhere.
         _ => {}
+    }
+}
+
+/// Focus mode on or off (its key, the palette); the first time on says how to get back.
+fn toggle_focus(ctx: &egui::Context, cx: &mut UiCx<'_>) {
+    cx.view.focus_mode = !cx.view.focus_mode;
+    if cx.view.focus_mode && !std::mem::replace(&mut cx.view.focus_hint_shown, true) {
+        let keys = shortcut(cx.settings, Bind::FocusMode).map_or_else(String::new, |k| format!(" {}", ctx.format_shortcut(&k)));
+        cx.view.toast(format!("Focus mode is on. Press{keys} to bring the lists back."), false);
     }
 }
 
@@ -250,6 +258,7 @@ enum Filter {
     Text,
     Voice,
     Servers,
+    Actions,
 }
 
 /// The prefix filter and the rest of the query, trimmed.
@@ -260,6 +269,7 @@ fn split(q: &str) -> (Filter, &str) {
         Some('#') => (Filter::Text, &q[1..]),
         Some('!') => (Filter::Voice, &q[1..]),
         Some('*') => (Filter::Servers, &q[1..]),
+        Some('>') => (Filter::Actions, &q[1..]),
         _ => (Filter::Any, q),
     };
     (f, rest.trim())
@@ -319,7 +329,7 @@ fn recency(s: &AppState, t: Target) -> usize {
         Target::Channel(c) => at(c),
         Target::Person(u) => s.dm_with(u).and_then(at),
         Target::Server(g) => s.recent_channels.iter().position(|c| s.channels.get(c).is_some_and(|c| c.guild_id == Some(g))),
-        Target::Setting(_) => None,
+        Target::Setting(_) | Target::Action(_) => None,
     }
     .unwrap_or(usize::MAX)
 }
@@ -439,6 +449,8 @@ fn describe(s: &AppState, t: Target) -> Info {
             Info { name, kind: "person", context, unread, mentions }
         }
         Target::Setting(p) => Info { name: p.title().to_owned(), kind: "settings page", context: Some("Settings".into()), unread: false, mentions: 0 },
+        // Rows of actions come from `actions::info`; they need the view.
+        Target::Action(_) => Info { name: String::new(), kind: "action", context: None, unread: false, mentions: 0 },
     }
 }
 
@@ -494,7 +506,10 @@ pub(super) fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         }
         // The list matches the typed text in the same pass.
         if st.for_query.as_deref() != Some(&st.query) {
-            st.hits = search(cx.state, &st.query);
+            st.hits = match split(&st.query) {
+                (Filter::Actions, q) => actions::find(&actions::Env::of(cx), q).into_iter().map(Target::Action).collect(),
+                _ => search(cx.state, &st.query),
+            };
             st.for_query = Some(st.query.clone());
             st.sel = 0;
         }
@@ -528,7 +543,7 @@ pub(super) fn modal(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
         ui.painter().rect_filled(line.expand2(vec2(16.0, 0.0)), 0.0, pal.tk.rule);
         ui.add_space(8.0);
-        ui.add(egui::Label::new(egui::RichText::new("Start with @ for people, # for text channels, ! for voice channels or * for servers.").size(pal.meta()).color(pal.muted)).wrap());
+        ui.add(egui::Label::new(egui::RichText::new("Start with @ for people, # for text, ! for voice, * for servers or > for actions.").size(pal.meta()).color(pal.muted)).wrap());
     });
     cx.view.switcher_ui = st;
     if let Some(t) = pick {
@@ -546,6 +561,7 @@ fn go(ctx: &egui::Context, cx: &mut UiCx<'_>, t: Target) {
         Target::Channel(c) => sidebar::open_channel(cx, c),
         Target::Person(u) => super::friends::message_user(cx, u),
         Target::Setting(p) => (cx.view.settings_open, cx.view.settings_page) = (true, p),
+        Target::Action(a) => actions::run(ctx, cx, a),
     }
     if let Some(c) = cx.state.selected_channel {
         sidebar::reveal(ctx, c);
@@ -559,7 +575,10 @@ fn row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, t: Target, selected: boo
     if !ui.is_rect_visible(rect) {
         return resp;
     }
-    let info = describe(cx.state, t);
+    let info = match t {
+        Target::Action(a) => actions::info(ui.ctx(), cx, a),
+        _ => describe(cx.state, t),
+    };
     let fill = if selected {
         pal.tk.selected
     } else if resp.hovered() {
@@ -589,6 +608,10 @@ fn row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, t: Target, selected: boo
             }
         }
         Target::Setting(p) => icons::paint(ui.painter(), p.icon(), icon.shrink(2.0), icon_color, pal.tk.raised.blend(fill)),
+        Target::Action(a) => match actions::status_of(a) {
+            Some(u) => sidebar::paint_status(ui.painter(), icon.center(), 5.0, u.presence(), &cx.theme.colors, pal.tk.raised.blend(fill)),
+            None => icons::paint(ui.painter(), actions::icon(&actions::Env::of(cx), a), icon.shrink(2.0), icon_color, pal.tk.raised.blend(fill)),
+        },
     }
     let mut right = rect.right() - 8.0;
     if info.mentions > 0 {
@@ -661,6 +684,8 @@ mod tests {
         assert_eq!(split("!"), (Filter::Voice, ""));
         assert_eq!(split("*rust"), (Filter::Servers, "rust"));
         assert_eq!(split(" rust "), (Filter::Any, "rust"));
+        assert_eq!(split("> idle"), (Filter::Actions, "idle"));
+        assert!(search(&state(), ">").is_empty(), "actions are not places");
     }
 
     #[test]
@@ -885,5 +910,17 @@ mod tests {
         h.view.modal = Some(Modal::JoinServer);
         h.press(Modifiers::COMMAND, Key::K);
         assert_eq!(h.view.modal, Some(Modal::JoinServer), "not over another dialog");
+    }
+
+    #[test]
+    fn enter_runs_the_first_action_that_matches() {
+        let mut h = Harness::new();
+        open(&mut h.view, ">mute micro");
+        h.pass(vec![]);
+        h.pass(vec![]);
+        assert_eq!(h.view.switcher_ui.hits, [Target::Action(Action::Mute)]);
+        h.press(Modifiers::NONE, Key::Enter);
+        assert!(h.view.self_mute && h.view.modal.is_none());
+        assert!(matches!(h.rx.try_recv(), Ok(crate::backend::Command::SetSelfMute(true))));
     }
 }

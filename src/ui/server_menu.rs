@@ -725,6 +725,16 @@ pub fn dm_mute_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, channel_id: Id) {
     mute_items(ui, cx, None, Some(channel_id), "conversation");
 }
 
+/// Whether the server (or its channel, or a DM) is muted by its own setting.
+pub(in crate::ui) fn is_muted(state: &AppState, guild_id: Option<Id>, channel: Option<Id>) -> bool {
+    notify_state(state, guild_id, channel).0
+}
+
+/// Mute (until I turn it back on, the menu's last duration) or unmute, like the menu entries.
+pub(in crate::ui) fn set_muted(cx: &mut UiCx<'_>, guild_id: Option<Id>, channel: Option<Id>, mute: bool) {
+    notify(cx, guild_id, channel, NotificationPatch { muted: Some(mute), ..Default::default() });
+}
+
 /// "Mute X ▸" with the durations, or "Unmute X" while muted.
 fn mute_items(ui: &mut egui::Ui, cx: &mut UiCx<'_>, guild_id: Option<Id>, channel: Option<Id>, noun: &str) {
     let text = cx.theme.colors.text.to_color32();

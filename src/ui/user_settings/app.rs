@@ -632,14 +632,19 @@ fn global_keys(ctx: &egui::Context, cx: &mut UiCx<'_>) -> bool {
         call_keys |= run_call_bind(b, cx.view, cx.cmd, cx.settings);
     }
     if streamer {
-        let s = &mut cx.settings.streamer;
-        s.enabled = !s.enabled;
-        cx.view.toast(if s.enabled { "Streamer mode is on" } else { "Streamer mode is off" }.to_owned(), false);
+        toggle_streamer(cx);
     }
     // The quick switcher's keys (ui/switcher.rs); before the chat, so a focused field never sees them.
     super::super::switcher::keys(ctx, cx);
     super::super::composer::chat_keys(ctx, cx);
     streamer || call_keys
+}
+
+/// Streamer mode on or off (its key, the palette); the caller saves.
+pub(in crate::ui) fn toggle_streamer(cx: &mut UiCx<'_>) {
+    let s = &mut cx.settings.streamer;
+    s.enabled = !s.enabled;
+    cx.view.toast(if s.enabled { "Streamer mode is on" } else { "Streamer mode is off" }.to_owned(), false);
 }
 
 /// A background press of Switch to voice channel, run by the next `global_keys` pass.
