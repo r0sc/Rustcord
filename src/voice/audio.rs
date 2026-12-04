@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use crate::model::Id;
 use dsp::{Agc, Jitter, Pop, PttGate, Speaking, Trailer, Tx, Vad};
 use opus_rs::{OpusDecoder, OpusEncoder};
-use oneshot::Shots;
+use oneshot::{Sent, Shots};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc as std_mpsc;
 use std::time::{Duration, Instant};
@@ -101,6 +101,8 @@ enum Packet {
     Priority(u32, bool),
     /// A soundboard sound (48 kHz stereo, interleaved) and its gain.
     Sound(std::sync::Arc<[f32]>, f32),
+    /// My own sound for the microphone (FakeNitro), the same format.
+    Mine(std::sync::Arc<[f32]>, f32),
 }
 
 /// Receive path into the engine. Cheap to clone, `Send + Sync`; methods never block (called
@@ -135,6 +137,13 @@ impl Playback {
     /// speaker, or when the queue is full.
     pub fn play_sound(&self, pcm: std::sync::Arc<[f32]>, gain: f32) {
         let _ = self.tx.try_send(Packet::Sound(pcm, gain));
+    }
+
+    /// FakeNitro: my sound mixed into what the microphone sends, replacing the one still playing,
+    /// and played here like any sound. While it plays frames go out even with push-to-talk up or the
+    /// voice gate closed (then without my voice); a mute stops it. Dropped when the queue is full.
+    pub fn send_sound(&self, pcm: std::sync::Arc<[f32]>, gain: f32) {
+        let _ = self.tx.try_send(Packet::Mine(pcm, gain));
     }
 
     /// The SSRC is gone (op 13 client disconnect): drop its buffer and decoder.
@@ -527,6 +536,8 @@ struct Engine {
     streams: HashMap<u32, Remote>,
     /// Soundboard sounds being played.
     shots: Shots,
+    /// My sound going out through the microphone (FakeNitro).
+    sent: Sent,
     decoded: Vec<f32>,
     mix: Vec<f32>,
     /// The speaker ring held audio after the last refill (empty now = it ran dry).
@@ -559,6 +570,7 @@ impl Engine {
             meter: Meter::default(),
             streams: HashMap::new(),
             shots: Shots::default(),
+            sent: Sent::default(),
             decoded: vec![0.0; MAX_DECODE * CHANNELS],
             mix: vec![0.0; FRAME_SAMPLES * CHANNELS],
             playing: false,
@@ -674,8 +686,15 @@ impl Engine {
         let gate = gate_allowed(self.cfg.mode, VAD_ALLOWED.load(Relaxed), gate);
         // The priority key is a push-to-talk key of its own: it opens the mic and marks the voice as priority.
         let can_send = !self.cfg.muted && !self.push_muted && SPEAK_ALLOWED.load(Relaxed);
+        // A mute cuts my sound short, here too.
+        if !can_send && self.sent.playing() {
+            self.sent.stop();
+            self.shots.stop_mine();
+        }
         let priority = can_send && priority_vk().is_some() && self.priority.open(now);
-        let open = can_send && (gate || priority);
+        // A sound of mine (FakeNitro) holds the microphone open to its end; my voice only goes along when the gate is open too.
+        let voice = gate || priority;
+        let open = can_send && (voice || self.sent.playing());
         if priority != self.priority_sent {
             self.priority_sent = priority;
             self.send(Captured::Priority(priority));
@@ -691,6 +710,10 @@ impl Engine {
                 if AGC_ON.load(Relaxed) {
                     self.agc.process(&mut leveled, db, dsp::agc_speech(db, threshold, self.vad.floor_db()));
                 }
+                if !voice {
+                    leveled = [0.0; FRAME_SAMPLES];
+                }
+                self.sent.mix_into(&mut leveled);
                 if let Some(opus) = self.encoder.as_mut().and_then(|enc| dsp::encode(enc, &leveled)) {
                     self.send(Captured::Frame(opus));
                 }
@@ -738,6 +761,15 @@ impl Engine {
             Packet::Sound(pcm, gain) => {
                 if !self.cfg.deafened && self.output.is_some() {
                     self.shots.add(pcm, gain);
+                }
+            }
+            // The picker let it through; a mute since then wins.
+            Packet::Mine(..) if self.cfg.muted => {}
+            Packet::Mine(..) if self.input.is_none() => self.events.send(VoiceEvent::Error("No microphone is open to play the sound through.".into())),
+            Packet::Mine(pcm, gain) => {
+                self.sent.start(pcm.clone(), gain);
+                if !self.cfg.deafened && self.output.is_some() {
+                    self.shots.add_mine(pcm, gain);
                 }
             }
             Packet::Opus { user_id, ssrc, seq, opus, stream } => {
@@ -999,6 +1031,48 @@ mod tests {
         e.trailer = Trailer::default();
         let after = sent(&mut e);
         assert_eq!(after, 0, "held: nothing is sent");
+    }
+
+    #[test]
+    fn my_sound_opens_the_mic_through_push_to_talk_to_its_end_and_a_mute_stops_it() {
+        let (ev_tx, ev_rx) = std_mpsc::channel();
+        let (tx, mut rx) = mpsc::channel(64);
+        let ptt = AudioConfig { mode: InputMode::PushToTalk { vk: 0x56 }, ..AudioConfig::default() };
+        let mut e = Engine::new(ptt, Id(1), Events(ev_tx), tx);
+        SPEAK_ALLOWED.store(true, Relaxed);
+        // A silent sound with the key up: the frames go out, but my voice stays home.
+        let tone: Vec<f32> = (0..FRAME_SAMPLES).map(|i| 0.3 * (i as f32 * 0.13).sin()).collect();
+        let tone: [f32; FRAME_SAMPLES] = tone.try_into().unwrap();
+        e.sent.start(vec![0.0; FRAME_SAMPLES * CHANNELS].into(), 1.0);
+        e.on_frame(&tone, Instant::now());
+        let Ok(Captured::Frame(opus)) = rx.try_recv() else { panic!("the sound's frame goes out") };
+        let (mut dec, mut pcm) = (OpusDecoder::new(SAMPLE_RATE as i32, CHANNELS).unwrap(), vec![0.0; MAX_DECODE * CHANNELS]);
+        let n = dec.decode(&opus, MAX_DECODE, &mut pcm).unwrap();
+        assert!(dsp::db(&pcm[..n * CHANNELS]) < -60.0, "no voice in it");
+        let quiet = [0.0f32; FRAME_SAMPLES];
+        let mut voiced = |e: &mut Engine, n| {
+            let now = Instant::now();
+            for _ in 0..n {
+                e.on_frame(&quiet, now);
+            }
+            std::iter::from_fn(|| rx.try_recv().ok()).filter(|c| matches!(c, Captured::Frame(f) if *f != SILENCE_FRAME)).count()
+        };
+        assert_eq!(voiced(&mut e, 3), 0, "the key is up: nothing goes out");
+        let three_frames: std::sync::Arc<[f32]> = vec![0.5; FRAME_SAMPLES * CHANNELS * 3].into();
+        e.sent.start(three_frames.clone(), 1.0);
+        assert_eq!(voiced(&mut e, 10), 3, "the sound goes out to its end, then the key rules again");
+        e.sent.start(three_frames.clone(), 1.0);
+        e.cfg.muted = true;
+        assert_eq!(voiced(&mut e, 10), 0, "muted: nothing, and the sound is dropped");
+        e.cfg.muted = false;
+        assert_eq!(voiced(&mut e, 10), 0, "it does not come back after the mute");
+        // Through the queue: no microphone open is said, a mute ignores it.
+        ev_rx.try_iter().for_each(drop); // the speaking events so far
+        e.on_packet(Packet::Mine(three_frames.clone(), 1.0), Instant::now());
+        assert!(matches!(ev_rx.try_recv(), Ok(VoiceEvent::Error(_))) && !e.sent.playing());
+        e.cfg.muted = true;
+        e.on_packet(Packet::Mine(three_frames, 1.0), Instant::now());
+        assert!(ev_rx.try_recv().is_err() && !e.sent.playing());
     }
 
     #[test]

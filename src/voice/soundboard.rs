@@ -4,8 +4,8 @@
 //! the file from the CDN and plays it itself. This file holds the pieces without a window:
 //! the sound objects and the events (parsed from the raw dispatch, `observe`), the store of the
 //! sounds the picker lists (default sounds, each server's), the rules for who may play which
-//! sound (`blocked`), the per-sound cooldown, and fetching, decoding and resampling a sound for the
-//! mixer (`load`). Playing a sound is the user's click only; hearing one is the incoming effect.
+//! sound (`blocked`, and `route` with FakeNitro), the per-sound cooldown, and fetching, decoding and
+//! resampling a sound for the mixer (`load`). Playing a sound is the user's click only; hearing one is the incoming effect.
 //! The model of "every client plays it locally" is from the public docs and has not been
 //! confirmed against a live call (VOICE_NOTES marks it UNCONFIRMED).
 
@@ -265,6 +265,8 @@ pub enum Blocked {
     NeedsNitro,
     NoExternal,
     Unavailable,
+    /// FakeNitro plays a sound through my microphone, which a self-mute keeps closed.
+    SelfMuted,
 }
 
 impl Blocked {
@@ -275,19 +277,22 @@ impl Blocked {
             Blocked::NeedsNitro => "Sounds from other servers need Nitro.",
             Blocked::NoExternal => "You don't have permission to use sounds from other servers here.",
             Blocked::Unavailable => "This server no longer has the boost level for this sound.",
+            Blocked::SelfMuted => "Unmute to play sounds from other servers.",
         }
     }
 }
 
 /// Where I am playing: the call's server (None = a DM or group call), my permissions in the
 /// channel (ignored in a DM call), my account's `premium_type`, and whether I am deafened or
-/// muted or suppressed by a moderator (a self-mute does not stop a sound: Discord allows it).
+/// muted or suppressed by a moderator (a self-mute does not stop a sound: Discord allows it), and
+/// whether I muted myself (it does stop one FakeNitro plays through the microphone).
 #[derive(Clone, Copy, Debug)]
 pub struct Place {
     pub guild_id: Option<Id>,
     pub permissions: u64,
     pub premium_type: u8,
     pub silenced: bool,
+    pub self_muted: bool,
 }
 
 /// Discord's `premium_type` of full Nitro (1 is Classic, 3 is Basic: neither unlocks other servers' sounds).
@@ -316,6 +321,33 @@ pub fn blocked(sound: &Sound, at: Place) -> Option<Blocked> {
         }
     }
     None
+}
+
+/// How a sound I may play reaches the call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// `send-soundboard-sound`: every client plays it.
+    Api,
+    /// FakeNitro: mixed into my microphone, so the others hear it as my voice.
+    Mic,
+}
+
+/// `blocked`, with FakeNitro (`fake`) turning the Nitro wall into the microphone: only that
+/// one. The server's permissions still hold, and the microphone must be open (not self-muted).
+pub fn route(sound: &Sound, at: Place, fake: bool) -> Result<Route, Blocked> {
+    match blocked(sound, at) {
+        None => Ok(Route::Api),
+        Some(Blocked::NeedsNitro) if fake => {
+            if at.guild_id.is_some() && at.permissions & perm::USE_EXTERNAL_SOUNDS == 0 {
+                Err(Blocked::NoExternal)
+            } else if at.self_muted {
+                Err(Blocked::SelfMuted)
+            } else {
+                Ok(Route::Mic)
+            }
+        }
+        Some(b) => Err(b),
+    }
 }
 
 /// Time left before `last` may be played again.
@@ -453,7 +485,7 @@ mod tests {
     fn who_may_play_which_sound() {
         let all = perm::USE_SOUNDBOARD | perm::USE_EXTERNAL_SOUNDS | perm::SPEAK;
         let own = perm::USE_SOUNDBOARD | perm::SPEAK;
-        let at = |g: Option<u64>, permissions, premium_type| Place { guild_id: g.map(Id), permissions, premium_type, silenced: false };
+        let at = |g: Option<u64>, permissions, premium_type| Place { guild_id: g.map(Id), permissions, premium_type, silenced: false, self_muted: false };
         // Own server and default sounds: the permission.
         assert_eq!(blocked(&sound(Some(1)), at(Some(1), own, 0)), None);
         assert_eq!(blocked(&sound(None), at(Some(1), own, 0)), None);
@@ -472,6 +504,30 @@ mod tests {
         // Muted, and a sound whose server lost its slot.
         assert_eq!(blocked(&sound(None), Place { silenced: true, ..at(None, 0, 2) }), Some(Blocked::Muted));
         assert_eq!(blocked(&Sound { available: false, ..sound(Some(1)) }, at(Some(1), all, 2)), Some(Blocked::Unavailable));
+    }
+
+    #[test]
+    fn fake_nitro_moves_only_the_nitro_wall_to_the_microphone() {
+        let all = perm::USE_SOUNDBOARD | perm::USE_EXTERNAL_SOUNDS | perm::SPEAK;
+        let own = perm::USE_SOUNDBOARD | perm::SPEAK;
+        let at = |g: Option<u64>, permissions, premium_type| Place { guild_id: g.map(Id), permissions, premium_type, silenced: false, self_muted: false };
+        // Another server's sound without Nitro: the microphone; with Nitro or the plugin off, as before.
+        assert_eq!(route(&sound(Some(2)), at(Some(1), all, 0), true), Ok(Route::Mic));
+        assert_eq!(route(&sound(Some(2)), at(None, 0, 0), true), Ok(Route::Mic), "a DM call has no permissions");
+        assert_eq!(route(&sound(Some(2)), at(Some(1), all, 0), false), Err(Blocked::NeedsNitro));
+        assert_eq!(route(&sound(Some(2)), at(Some(1), all, 2), true), Ok(Route::Api));
+        // Own server and default sounds keep the real request.
+        assert_eq!(route(&sound(Some(1)), at(Some(1), own, 0), true), Ok(Route::Api));
+        assert_eq!(route(&sound(None), at(Some(1), own, 0), true), Ok(Route::Api));
+        // The server's rules still hold.
+        assert_eq!(route(&sound(Some(2)), at(Some(1), own, 0), true), Err(Blocked::NoExternal));
+        assert_eq!(route(&sound(Some(2)), at(Some(1), perm::USE_EXTERNAL_SOUNDS | perm::SPEAK, 0), true), Err(Blocked::NoPermission));
+        assert_eq!(route(&sound(Some(2)), at(Some(1), 0, 0), true), Err(Blocked::NoPermission));
+        assert_eq!(route(&Sound { available: false, ..sound(Some(2)) }, at(Some(1), all, 0), true), Err(Blocked::Unavailable));
+        // Deafened or held by a moderator: no sound; muted by myself: none through the microphone.
+        assert_eq!(route(&sound(Some(2)), Place { silenced: true, ..at(Some(1), all, 0) }, true), Err(Blocked::Muted));
+        assert_eq!(route(&sound(Some(2)), Place { self_muted: true, ..at(Some(1), all, 0) }, true), Err(Blocked::SelfMuted));
+        assert_eq!(route(&sound(None), Place { self_muted: true, ..at(Some(1), all, 0) }, true), Ok(Route::Api), "the real soundboard plays while self-muted");
     }
 
     #[test]

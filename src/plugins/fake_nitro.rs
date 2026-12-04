@@ -1,7 +1,9 @@
 //! FakeNitro (on by default): an account without Nitro can still pick the server emoji and
 //! stickers Discord refuses it, and they go out as picture links that Discord shows as images.
 //! The picker offers them (`ui/pickers.rs`, `pickers/stickers.rs`), the composer's Enter path
-//! rewrites the emoji with `emoji_links`, a sticker goes as its `sticker_url`. Reactions,
+//! rewrites the emoji with `emoji_links`, a sticker goes as its `sticker_url`. Another server's
+//! soundboard sound plays through my microphone instead of Discord's soundboard request
+//! (`voice::soundboard::route`, the call picker), within the call's permissions. Reactions,
 //! Lottie stickers (no picture to link) and accounts with Nitro stay as they are. Vencord has a
 //! plugin of the same name; this one copies its behaviour, not its code.
 

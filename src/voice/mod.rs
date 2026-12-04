@@ -131,6 +131,7 @@ enum Msg {
     Stream(video::stream::StreamMsg),
     Gateway(GatewayEvent),
     Effect(soundboard::Effect),
+    MicSound { channel_id: Id, sound_id: Id, volume: f32 },
     Session { me: Id, session_id: String },
     /// From the transport task of connection number `.0`.
     Connected(u64),
@@ -198,6 +199,12 @@ impl VoiceManager {
     /// Camera, screen share, Go Live; answered with `VoiceEvent::Video`.
     pub fn video(&self, cmd: video::VideoCommand) {
         self.post(Msg::Video(cmd));
+    }
+
+    /// FakeNitro: plays sound `sound_id` (its own `volume`) through my microphone in the call
+    /// `channel_id`; the picker already applied `soundboard::route`. Failures: `VoiceEvent::Error`.
+    pub fn mic_sound(&self, channel_id: Id, sound_id: Id, volume: f32) {
+        self.post(Msg::MicSound { channel_id, sound_id, volume });
     }
 
     fn post(&self, msg: Msg) {
@@ -385,6 +392,7 @@ impl Manager {
             }
             Msg::Gateway(_) => {}
             Msg::Effect(effect) => self.on_effect(effect),
+            Msg::MicSound { channel_id, sound_id, volume } => self.on_mic_sound(channel_id, sound_id, volume),
             Msg::Session { me, session_id } => {
                 self.me = me;
                 // Re-identified: the voice state belonged to the dead session. No op 4 (no
@@ -417,6 +425,26 @@ impl Manager {
         tokio::spawn(async move {
             if let Ok(pcm) = soundboard::load(e.sound_id).await {
                 playback.play_sound(pcm, gain);
+            }
+        });
+    }
+
+    /// My click on another server's sound without Nitro (FakeNitro): fetched like an incoming one
+    /// and handed to the audio engine, which sends it as my voice and plays it here, at the
+    /// soundboard volume. Not connected to that call, or muted or deafened by now: nothing.
+    fn on_mic_sound(&mut self, channel_id: Id, sound_id: Id, volume: f32) {
+        let in_this_call = self.target.as_ref().is_some_and(|t| t.channel_id == channel_id && t.deadline.is_none());
+        let silent = self.self_mute || self.self_deaf || self.server_mute || self.server_deaf;
+        let Some(call) = self.call.as_ref().filter(|_| in_this_call && !silent) else { return };
+        let gain = soundboard::gain(volume);
+        if gain <= 0.0 {
+            return self.events.send(VoiceEvent::Error("Your soundboard volume is at 0 %.".into()));
+        }
+        let (playback, events) = (call.playback.clone(), self.events.clone());
+        tokio::spawn(async move {
+            match soundboard::load(sound_id).await {
+                Ok(pcm) => playback.send_sound(pcm, gain),
+                Err(e) => events.send(VoiceEvent::Error(format!("Could not play the sound: {e}"))),
             }
         });
     }

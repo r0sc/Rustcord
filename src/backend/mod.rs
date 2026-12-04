@@ -119,6 +119,9 @@ pub enum Command {
     /// One click on a sound in the picker: `POST /channels/{c}/send-soundboard-sound`
     /// (`source_guild_id` when the sound is another server's). Failures: `ActionFailed`.
     PlaySound { channel_id: Id, sound_id: Id, source_guild_id: Option<Id> },
+    /// FakeNitro: a click on another server's sound without Nitro plays it through my microphone
+    /// (`VoiceManager::mic_sound`); nothing is sent to Discord's API.
+    MicSound { channel_id: Id, sound_id: Id, volume: f32 },
     /// Save the status under a voice channel's name (`None` clears it): one
     /// `PUT /channels/{c}/voice-status` per Save click. The new status arrives as a gateway
     /// event; a failure is `ActionFailed`.
@@ -1257,6 +1260,7 @@ async fn run(
                 |api| async move { api.send_sound(channel_id, sound_id, source_guild_id).await },
                 failed("Could not play the sound"),
             ),
+            Command::MicSound { channel_id, sound_id, volume } => voice.mic_sound(channel_id, sound_id, volume),
             Command::SetVoiceStatus { channel_id, status } => rest(
                 &mut session,
                 &sink,

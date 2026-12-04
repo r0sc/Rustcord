@@ -1,11 +1,13 @@
 //! The soundboard picker (voice-003): the button in the call bar and in the voice panel opens a
 //! popover with a search field and the sounds in groups: Favorites (starred on this device), this
-//! server's, Discord's default sounds, and with Nitro every other server's (a group per server,
-//! its sounds fetched when it is opened). A click on a sound plays it for everyone in the call
-//! (`Command::PlaySound`, one request per click); Ctrl+Shift+B (a Keybinds entry) toggles the
-//! picker while connected. A sound I may not play now is dimmed with the reason in its tooltip
-//! (`soundboard::blocked`: muted, no Use Soundboard / Use External Sounds permission, no Nitro for
-//! another server's sound); a played sound waits out its cooldown (`soundboard::COOLDOWN`).
+//! server's, Discord's default sounds, and with Nitro (or FakeNitro) every other server's (a group
+//! per server, its sounds fetched when it is opened). A click on a sound plays it for everyone in
+//! the call (`Command::PlaySound`, one request per click; without Nitro FakeNitro plays another
+//! server's through my microphone instead, `Command::MicSound`); Ctrl+Shift+B (a Keybinds entry)
+//! toggles the picker while connected. A sound I may not play now is dimmed with the reason in its
+//! tooltip, and a click shows the reason (`soundboard::route`: muted, no Use Soundboard / Use
+//! External Sounds permission, no Nitro for another server's sound, self-muted for one through the
+//! microphone); a played sound waits out its cooldown (`soundboard::COOLDOWN`).
 //! Enter or Space on a focused sound plays it, F stars it, a right-click offers the star too.
 //! Nothing here is sent except by a click or key press of the user.
 
@@ -15,7 +17,7 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::messages::{Pal, menu_setup};
 use crate::ui::user_settings::{Bind, shortcut};
 use crate::ui::{UiCx, one_line, semibold};
-use crate::voice::soundboard::{self, Blocked, Place, Sound, Source, Store};
+use crate::voice::soundboard::{self, Blocked, Place, Route, Sound, Source, Store};
 use egui::{Align2, Color32, CursorIcon, FontId, Key, Margin, Rect, Role, Sense, TextEdit, Vec2, WidgetInfo, pos2, vec2};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
@@ -37,6 +39,8 @@ pub(in crate::ui) struct Ui {
     open_in: Option<egui::Id>,
     /// Test hook: open the picker on the next pass.
     pub(super) demo_open: bool,
+    /// Test hook: every server's group open, the list scrolled to its end.
+    pub(super) demo_end: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +103,8 @@ struct Info {
     channel: Id,
     guild: Option<Id>,
     place: Place,
+    /// FakeNitro may play other servers' sounds through the microphone.
+    fake: bool,
 }
 
 fn info(cx: &UiCx<'_>) -> Option<Info> {
@@ -108,13 +114,15 @@ fn info(cx: &UiCx<'_>) -> Option<Info> {
     // Discord refuses a sound to a deafened user and one a moderator muted or suppressed; a self-mute is fine.
     let held = cx.state.voice_states.get(&channel).and_then(|m| m.get(&me.id)).is_some_and(|v| v.deaf || v.mute || v.suppress);
     let silenced = cx.view.self_deaf || held;
-    Some(Info { channel, guild, place: Place { guild_id: guild, permissions: cx.state.channel_permissions(channel), premium_type: me.premium_type, silenced } })
+    let place = Place { guild_id: guild, permissions: cx.state.channel_permissions(channel), premium_type: me.premium_type, silenced, self_muted: cx.view.self_mute };
+    Some(Info { channel, guild, place, fake: crate::plugins::enabled(crate::plugins::Plugin::FakeNitro) })
 }
 
 /// Test hook (`RUSTCORD_CALL_DEMO=soundboard`, offline only): fixture sounds in the store (Discord's
 /// six defaults, three of the call's server with one unavailable, one each in two other servers), two
-/// of them starred, the roles may use the soundboard (the fixture's do not), and the picker opens. `soundboard-nitro` also makes me a Nitro account for it, and
-/// `soundboard-search:<text>` (a Nitro account too) has the search filled in.
+/// of them starred, the roles may use the soundboard (the fixture's do not), and the picker opens. `soundboard-nitro` also makes me a Nitro account for it,
+/// `soundboard-search:<text>` (a Nitro account too) has the search filled in, and `soundboard-end`
+/// opens the other servers' groups and scrolls to them (FakeNitro's sounds without Nitro).
 pub(in crate::ui) fn demo_open(cx: &mut UiCx<'_>, nitro: bool, query: &str) {
     let Some(ch) = cx.state.voice.channel_id else { return };
     let here = cx.state.channels.get(&ch).and_then(|c| c.guild_id);
@@ -216,13 +224,14 @@ fn contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, st: &mut Ui, first: bool) {
     if let (true, Some(g)) = (want_here, call.guild) {
         cx.cmd.send(Command::LoadSounds(Source::Guild(g)));
     }
-    let nitro = call.place.premium_type == soundboard::NITRO;
+    let every_server = call.place.premium_type == soundboard::NITRO || call.fake;
     let here_name = call.guild.and_then(|g| cx.state.guild(g)).map(|g| g.name.clone());
-    let others: Vec<(Id, String)> = if nitro { cx.state.guilds.iter().filter(|g| Some(g.id) != call.guild).map(|g| (g.id, g.name.clone())).collect() } else { Vec::new() };
+    let others: Vec<(Id, String)> = if every_server { cx.state.guilds.iter().filter(|g| Some(g.id) != call.guild).map(|g| (g.id, g.name.clone())).collect() } else { Vec::new() };
     let list = soundboard::store(|s| groups(s, &cx.settings.favorite_sounds, call.guild.zip(here_name.as_deref()), &others, &st.query));
     let searching = !st.query.trim().is_empty();
     let mut play = None;
     let mut star = None;
+    let mut refused = None;
     let mut shown = 0;
     egui::ScrollArea::vertical().max_height(LIST_H).auto_shrink([false, true]).show(ui, |ui| {
         ui.set_width(WIDTH - 8.0);
@@ -230,7 +239,7 @@ fn contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, st: &mut Ui, first: bool) {
             match g.kind {
                 // Collapsed headers of the other servers: a click opens one and fetches its sounds.
                 Kind::Server(gid) => {
-                    let open = st.opened.contains(&gid) || searching;
+                    let open = st.opened.contains(&gid) || searching || st.demo_end;
                     if header_row(ui, &pal, &g.title, open) && !searching && !st.opened.remove(&gid) {
                         st.opened.insert(gid);
                     }
@@ -238,7 +247,7 @@ fn contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, st: &mut Ui, first: bool) {
                         if soundboard::store(|s| s.want(Source::Guild(gid))) {
                             cx.cmd.send(Command::LoadSounds(Source::Guild(gid)));
                         }
-                        shown += sounds(ui, cx, &pal, &call, (n, &g.sounds, g.loaded, g.source), &st.played, &mut play, &mut star);
+                        shown += sounds(ui, cx, &pal, &call, (n, &g.sounds, g.loaded, g.source), &st.played, (&mut play, &mut star, &mut refused));
                     }
                 }
                 _ => {
@@ -246,12 +255,12 @@ fn contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, st: &mut Ui, first: bool) {
                     if g.kind == Kind::Favorites && g.sounds.is_empty() {
                         note(ui, &pal, "Star a sound to keep it here.");
                     } else {
-                        shown += sounds(ui, cx, &pal, &call, (n, &g.sounds, g.loaded, g.source), &st.played, &mut play, &mut star);
+                        shown += sounds(ui, cx, &pal, &call, (n, &g.sounds, g.loaded, g.source), &st.played, (&mut play, &mut star, &mut refused));
                     }
                 }
             }
         }
-        if !nitro && !searching {
+        if !every_server && !searching {
             label(ui, &pal, "Other servers");
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
@@ -262,6 +271,9 @@ fn contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, st: &mut Ui, first: bool) {
         if searching && shown == 0 {
             note(ui, &pal, "No sounds match your search.");
         }
+        if st.demo_end {
+            ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
+        }
     });
     if let Some(sound) = star {
         toggle_favorite(&mut cx.settings.favorite_sounds, sound.id);
@@ -269,10 +281,16 @@ fn contents(ui: &mut egui::Ui, cx: &mut UiCx<'_>, st: &mut Ui, first: bool) {
             cx.view.toast(format!("Could not save settings: {e}"), true);
         }
     }
-    if let Some(sound) = play {
+    if let Some(b) = refused {
+        cx.view.toast(b.text(), false);
+    }
+    if let Some((sound, route)) = play {
         // The sound's server, when it is not the call's (the endpoint needs it for those).
         let source = sound.guild_id.filter(|g| Some(*g) != call.guild);
-        cx.cmd.send(Command::PlaySound { channel_id: call.channel, sound_id: sound.id, source_guild_id: source });
+        cx.cmd.send(match route {
+            Route::Api => Command::PlaySound { channel_id: call.channel, sound_id: sound.id, source_guild_id: source },
+            Route::Mic => Command::MicSound { channel_id: call.channel, sound_id: sound.id, volume: sound.volume },
+        });
         st.played.insert(sound.id, now);
     }
     // The cooldown fills run down on their own: a frame while one does, none at rest.
@@ -305,9 +323,11 @@ fn header_row(ui: &mut egui::Ui, pal: &Pal, title: &str, open: bool) -> bool {
     resp.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 
+/// What a click in a group picked: a sound to play and how, one to star, or the reason one can't play.
+type Picks<'a> = (&'a mut Option<(Sound, Route)>, &'a mut Option<Sound>, &'a mut Option<Blocked>);
+
 /// The rows of one group, two to a line. Returns how many were drawn.
-#[allow(clippy::too_many_arguments, reason = "one row loop; the picks go back to the caller")]
-fn sounds(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, call: &Info, (group, list, loaded, source): (usize, &[Sound], bool, Option<Source>), played: &HashMap<Id, Instant>, play: &mut Option<Sound>, star: &mut Option<Sound>) -> usize {
+fn sounds(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, call: &Info, (group, list, loaded, source): (usize, &[Sound], bool, Option<Source>), played: &HashMap<Id, Instant>, (play, star, refused): Picks<'_>) -> usize {
     if list.is_empty() {
         let error = source.and_then(|src| soundboard::store(|s| s.errors.get(&src).cloned()));
         match (loaded, error, source) {
@@ -329,13 +349,14 @@ fn sounds(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, call: &Info, (group, 
         ui.spacing_mut().item_spacing = vec2(GAP, GAP);
         for s in list {
             let (rect, _) = ui.allocate_exact_size(vec2(col, ROW_H), Sense::hover());
-            let blocked = soundboard::blocked(s, call.place);
+            let route = soundboard::route(s, call.place, call.fake);
             let wait = played.get(&s.id).and_then(|t| soundboard::cooldown_left(*t, now));
             let fav = cx.settings.favorite_sounds.contains(&s.id.0);
-            match row(ui, cx, pal, (group, s), rect, blocked, wait, fav) {
-                Pick::Play => *play = Some(s.clone()),
-                Pick::Star => *star = Some(s.clone()),
-                Pick::None => {}
+            match (row(ui, cx, pal, (group, s), rect, route, wait, fav), route) {
+                (Pick::Play, Ok(r)) => *play = Some((s.clone(), r)),
+                (Pick::Play, Err(b)) => *refused = Some(b),
+                (Pick::Star, _) => *star = Some(s.clone()),
+                (Pick::None, _) => {}
             }
         }
     });
@@ -349,9 +370,11 @@ enum Pick {
 }
 
 /// One sound: its emoji (or a speaker), its name, a star while hovered, focused or starred, a
-/// lock when Nitro would unlock it, and the cooldown running down behind it.
+/// lock when Nitro would unlock it, and the cooldown running down behind it. A click on a sound
+/// that can't play now is a `Play` too: the caller shows why.
 #[allow(clippy::too_many_arguments, reason = "everything one row shows")]
-fn row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, (group, s): (usize, &Sound), rect: Rect, blocked: Option<Blocked>, wait: Option<std::time::Duration>, fav: bool) -> Pick {
+fn row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, (group, s): (usize, &Sound), rect: Rect, route: Result<Route, Blocked>, wait: Option<std::time::Duration>, fav: bool) -> Pick {
+    let blocked = route.err();
     // A sound can be in two groups (Favorites and its own): the group is part of the id.
     let id = ui.make_persistent_id(("sound", group, s.id.0));
     let resp = ui.interact(rect, id, Sense::click());
@@ -415,6 +438,7 @@ fn row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, (group, s): (usize, &Sou
         let line = match (reason, wait) {
             (Some(r), _) => r.to_owned(),
             (None, Some(w)) => format!("Wait {} s to play it again.", w.as_secs() + 1),
+            (None, None) if route == Ok(Route::Mic) => "Click to play it through your microphone.".to_owned(),
             (None, None) => "Click to play it for everyone in the call.".to_owned(),
         };
         ui.label(egui::RichText::new(line).size(pal.meta()).color(pal.muted));
@@ -422,7 +446,7 @@ fn row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, (group, s): (usize, &Sou
     let _ = resp.on_hover_cursor(if can { CursorIcon::PointingHand } else { CursorIcon::NotAllowed });
     if starred || key_star || menu_star {
         Pick::Star
-    } else if clicked && can {
+    } else if clicked && wait.is_none() {
         Pick::Play
     } else {
         Pick::None

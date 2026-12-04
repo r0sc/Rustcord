@@ -223,7 +223,7 @@ pub const META: &[Meta] = &[
     meta(P::NotificationLog, "NotificationLog", "The Inbox gets a Recent tab with this session's notifications, also the ones Do Not Disturb, quiet hours or one ping per DM silenced. Kept in memory only.", &[]),
     meta(P::QuickMention, "QuickMention", "A Mention button on messages puts @name into your message box. Nothing is sent until you send it.", &[]),
     meta(P::ShowBadgesInChat, "ShowBadgesInChat", "Small grey Discord badges after names in chat: Staff, Partner, HypeSquad, Bug Hunter, Early Supporter and more.", &[]),
-    Meta { default_on: true, ..meta(P::FakeNitro, "FakeNitro", "Without Nitro, pick emoji and stickers from any server: they go out as picture links that Discord shows as images. Reactions and animated (Lottie) stickers stay locked.", &[]) },
+    Meta { default_on: true, ..meta(P::FakeNitro, "FakeNitro", "Without Nitro, pick emoji and stickers from any server: they go out as picture links that Discord shows as images. Other servers' soundboard sounds play through your microphone. Reactions and animated (Lottie) stickers stay locked.", &[]) },
 ];
 
 pub fn meta_of(p: Plugin) -> &'static Meta {

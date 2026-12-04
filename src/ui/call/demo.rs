@@ -182,6 +182,11 @@ pub(in crate::ui) fn demo(cx: &mut UiCx<'_>) {
             "connecting" => cx.state.voice.connected = false,
             // The soundboard picker open with fixture sounds (`soundboard::demo_open`).
             "soundboard" | "soundboard-nitro" => super::soundboard::demo_open(cx, flag == "soundboard-nitro", ""),
+            // No Nitro, the other servers' groups open and the list at its end (FakeNitro's sounds).
+            "soundboard-end" => {
+                super::soundboard::demo_open(cx, false, "");
+                cx.view.call_ui.sounds.demo_end = true;
+            }
             // Open with an empty store: the sound lists are asked for and fail ("Not connected").
             "soundboard-failed" => cx.view.call_ui.sounds.demo_open = true,
             s if s.starts_with("soundboard-search:") => super::soundboard::demo_open(cx, true, &s["soundboard-search:".len()..]),
