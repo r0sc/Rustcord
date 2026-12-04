@@ -68,6 +68,7 @@ mod streamer_bar;
 pub mod switcher;
 pub mod tabs;
 pub mod threads;
+pub mod unreads;
 pub mod update;
 pub mod user_settings;
 pub mod viewer;
@@ -249,6 +250,7 @@ pub struct ViewState {
     pub call_ui: call::CallUi,
     pub quests_ui: quests::QuestsUi,
     pub requests_ui: requests::RequestsUi,
+    pub unreads_ui: unreads::UnreadsUi,
     pub media_ui: viewer::MediaUi,
     pub switcher_ui: switcher::SwitcherUi,
 }
@@ -377,6 +379,7 @@ impl Default for ViewState {
             call_ui: Default::default(),
             quests_ui: Default::default(),
             requests_ui: Default::default(),
+            unreads_ui: Default::default(),
             media_ui: Default::default(),
             switcher_ui: Default::default(),
         }
@@ -1019,6 +1022,8 @@ impl RustcordApp {
                     s if quests::demo(&mut self.state, &mut self.view, s) => {}
                     // requests.rs `demo`: requests[:spam|ticked|confirm|open|spam-open].
                     s if requests::demo(&mut self.state, &mut self.view, s) => {}
+                    // unreads.rs `demo`: unreads[:empty].
+                    s if unreads::demo(&mut self.state, &mut self.view, s) => {}
                     _ => {}
                 }
             }
@@ -1350,6 +1355,7 @@ fn title_bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status) {
 /// drop the member list and show the thread panel in the chat's place (minimum window 720 px).
 fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status) {
     requests::sync(cx.state, cx.view);
+    unreads::sync(cx.state, cx.view);
     threads::track(cx, ui.ctx().pixels_per_point());
     call::demo(cx);
     let c = cx.theme.colors.clone();
@@ -1471,8 +1477,8 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
     let _t = frame_stats::scope("page");
     if friends::is_open(cx.state) {
         pickers::close_if_open(ui.ctx(), cx);
-        // The DM home: Friends, or Quests / Message requests (the rows under Friends).
-        let (quests, requests) = (cx.view.quests_ui.open, cx.view.requests_ui.open);
+        // The DM home: Friends, or Quests / Unreads / Message requests (the rows under Friends).
+        let (quests, requests, unreads) = (cx.view.quests_ui.open, cx.view.requests_ui.open, cx.view.unreads_ui.open);
         cx.view.tabs_ui.split_focus = false; // a split is not on screen here
         egui::CentralPanel::default().frame(page).show(ui, |ui| {
             glass::pane(ui, glass::Level::Chat);
@@ -1480,6 +1486,8 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
                 quests::show(ui, cx)
             } else if requests {
                 requests::show(ui, cx)
+            } else if unreads {
+                unreads::show(ui, cx)
             } else {
                 friends::show(ui, cx)
             }

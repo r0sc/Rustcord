@@ -22,11 +22,16 @@ pub(super) fn dm_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>, area: egui::ScrollAr
     let (requests, spam) = cx.state.request_counts();
     // The "Message requests" row, while there are any or its page is open.
     let req = usize::from(requests + spam > 0 || cx.view.requests_ui.open);
+    // The "Unreads" row, while there is something to catch up on or its page is open.
+    let unreads = cx.view.unreads_ui.open || super::super::unreads::count(cx.state) > 0;
     let plate_id = egui::Id::unique(("rc_plate", 0u64));
     if ids.is_empty() && favs.is_empty() {
         let mut plate = Plate::new(ui, plate_id, crate::theme::row_h(DM_ROW_H), ui.max_rect().top());
         friends_row(ui, cx, Home::Friends, &mut plate);
         friends_row(ui, cx, Home::Quests, &mut plate);
+        if unreads {
+            friends_row(ui, cx, Home::Unreads, &mut plate);
+        }
         if req == 1 {
             friends_row(ui, cx, Home::Requests, &mut plate);
         }
@@ -35,9 +40,12 @@ pub(super) fn dm_list(ui: &mut egui::Ui, cx: &mut UiCx<'_>, area: egui::ScrollAr
         empty_state(ui, cx, 24.0, if query.is_empty() { "No direct messages yet. Start one from your friends list." } else { "No conversations match that name." });
         return None;
     }
-    // Rows are uniform (Friends, Quests, [Message requests], ["Favorites", the favourites],
+    // Rows are uniform (Friends, Quests, [Unreads], [Message requests], ["Favorites", the favourites],
     // ["Pinned", the pinned DMs], "Direct messages", the rest): only the visible ones are laid out.
     let mut rows = vec![Row::Home(Home::Friends), Row::Home(Home::Quests)];
+    if unreads {
+        rows.push(Row::Home(Home::Unreads));
+    }
     if req == 1 {
         rows.push(Row::Home(Home::Requests));
     }
@@ -105,11 +113,13 @@ pub(in crate::ui) fn listed_dms(s: &AppState, view: &ViewState) -> (Vec<Id>, usi
 enum Home {
     Friends,
     Quests,
+    /// Every unread channel as one page (unreads.rs); the number of channels as the badge.
+    Unreads,
     Requests,
 }
 
 /// "Friends" on top of the DM list: opens the Friends page (friends.rs); pending requests as a
-/// badge. "Quests" (quests.rs, rewards to claim as the badge) and "Message requests"
+/// badge. "Quests" (quests.rs, rewards to claim as the badge), "Unreads" (unreads.rs) and "Message requests"
 /// (requests.rs, pending requests as the badge) sit under it.
 fn friends_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, home: Home, plate: &mut Plate) {
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::theme::row_h(DM_ROW_H)), Sense::hover());
@@ -117,13 +127,15 @@ fn friends_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, home: Home, plate: &mut Pla
     let id = match home {
         Home::Friends => "friends_row",
         Home::Quests => "quests_row",
+        Home::Unreads => "unreads_row",
         Home::Requests => "requests_row",
     };
     let resp = ui.interact(row, ui.make_persistent_id(id), Sense::click());
-    let (quests, requests) = (cx.view.quests_ui.open, cx.view.requests_ui.open);
+    let (quests, requests, unreads) = (cx.view.quests_ui.open, cx.view.requests_ui.open, cx.view.unreads_ui.open);
     let selected = match home {
-        Home::Friends => super::super::friends::is_open(cx.state) && !quests && !requests,
+        Home::Friends => super::super::friends::is_open(cx.state) && !quests && !requests && !unreads,
         Home::Quests => super::super::friends::is_open(cx.state) && quests,
+        Home::Unreads => unreads && !quests && !requests,
         Home::Requests => requests && !quests,
     };
     if selected {
@@ -137,6 +149,7 @@ fn friends_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, home: Home, plate: &mut Pla
     let (glyph, label) = match home {
         Home::Friends => (Icon::Members, "Friends"),
         Home::Quests => (Icon::Quest, "Quests"),
+        Home::Unreads => (Icon::Inbox, "Unreads"),
         Home::Requests => (Icon::Envelope, "Message requests"),
     };
     icons::paint(ui.painter(), glyph, icon, color, fill);
@@ -144,6 +157,7 @@ fn friends_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, home: Home, plate: &mut Pla
     let pending = match home {
         Home::Friends => cx.state.pending_count(),
         Home::Quests => cx.state.quests.claimable(),
+        Home::Unreads => super::super::unreads::count(cx.state),
         Home::Requests => cx.state.request_counts().0,
     } as u32;
     if pending > 0 {
@@ -157,15 +171,18 @@ fn friends_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, home: Home, plate: &mut Pla
         let pal = Pal::new(cx.theme);
         super::super::messages::focus_ring(ui, &pal, row.shrink2(vec2(ROW_INSET + 4.0, 4.0)), (f32::from(pal.radius) - 4.0).max(0.0));
     }
-    let name = if home == Home::Requests && pending > 0 { format!("{label}, {pending}") } else { label.to_owned() };
+    let name = if matches!(home, Home::Requests | Home::Unreads) && pending > 0 { format!("{label}, {pending}") } else { label.to_owned() };
     resp.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &name));
     if resp.clicked() {
         if home == Home::Requests {
             super::super::requests::open(cx);
+        } else if home == Home::Unreads {
+            super::super::unreads::open(cx);
         } else {
             super::super::friends::open(cx.state);
             cx.view.quests_ui.open = home == Home::Quests;
             cx.view.requests_ui.open = false;
+            cx.view.unreads_ui.open = false;
             cx.view.settings_open = false;
         }
     }

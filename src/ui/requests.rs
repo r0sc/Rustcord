@@ -48,6 +48,7 @@ pub fn sync(state: &mut AppState, view: &mut ViewState) {
 pub fn open(cx: &mut UiCx<'_>) {
     friends::open(cx.state);
     cx.view.quests_ui.open = false;
+    cx.view.unreads_ui.open = false;
     cx.view.settings_open = false;
     cx.view.requests_ui.open = true;
     cx.state.social.request_previews.get_or_insert_with(Default::default);

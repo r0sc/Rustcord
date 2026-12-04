@@ -528,6 +528,9 @@ started there (I'm connected, the DM open, its other members rung: dimmed, pulsi
 - `RUSTCORD_OPEN=requests[:spam|ticked|confirm|open|spam-open]` (ui/requests.rs `demo`): the Message requests page
   with three invented requests and one spam DM (previews filled), the Spam segment, two rows
   ticked, the batch Ignore question, or a request's DM with the Accept / Ignore bar. No request is sent.
+- `RUSTCORD_OPEN=unreads[:empty]` (ui/unreads.rs `demo`): the Unreads page ("Catch up", the DM home's
+  Unreads row, palette `> Catch up`) over the fixture's unread channels plus a DM, a group DM and a busy
+  DM (26 unread messages, one with a file); `empty` marks everything read first. No request is sent.
 - `RUSTCORD_CALL_DEMO=<comma list>` (ui/call.rs `demo`), with
   `RUSTCORD_OPEN=voice:<id>,channel:<id>` (the call view): `people` (cached users in the call:
   speaking, muted, deafened + live, camera), `video` (synthetic camera / stream frames, my camera

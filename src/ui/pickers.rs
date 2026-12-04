@@ -727,7 +727,7 @@ fn rail(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, mem: &mut Mem, all: &[S
     });
 }
 
-fn guild_icon(ui: &mut egui::Ui, cx: &mut UiCx<'_>, gid: Id, name: &str, rect: Rect) {
+pub(super) fn guild_icon(ui: &mut egui::Ui, cx: &mut UiCx<'_>, gid: Id, name: &str, rect: Rect) {
     let url = cx.state.guild(gid).and_then(|g| cdn::guild_icon_url(g, 64, false));
     let side = (rect.width() * ui.ctx().pixels_per_point()).ceil() as u32;
     match url.and_then(|u| cx.images.get(ui.ctx(), &u, side, false)) {

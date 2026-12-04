@@ -25,6 +25,8 @@ pub(in crate::ui) enum Action {
     MuteServer,
     MuteChannel,
     MarkServerRead,
+    /// The Unreads page.
+    CatchUp,
     FocusMode,
     /// Switch to this design.
     Design(Design),
@@ -88,6 +90,7 @@ fn available(e: &Env<'_>) -> Vec<Action> {
     if e.channel().is_some() {
         v.push(Action::MuteChannel);
     }
+    v.push(Action::CatchUp);
     v.push(Action::FocusMode);
     v.push(Action::Design(if e.design == Design::Rustcord { Design::Discord } else { Design::Rustcord }));
     v.push(Action::StreamerMode);
@@ -111,6 +114,7 @@ fn label(e: &Env<'_>, a: Action) -> String {
             format!("{} this {noun}", on(muted, "Unmute", "Mute"))
         }
         Action::MarkServerRead => "Mark this server as read".into(),
+        Action::CatchUp => "Catch up".into(),
         Action::FocusMode => on(e.focus, "Turn off focus mode", "Turn on focus mode").into(),
         Action::Design(Design::Rustcord) => "Switch to the Rustcord design".into(),
         Action::Design(Design::Discord) => "Switch to the Discord design".into(),
@@ -160,6 +164,7 @@ pub(super) fn icon(e: &Env<'_>, a: Action) -> Icon {
         Action::Deafen => Icon::Headphones,
         Action::MuteServer | Action::MuteChannel => Icon::BellOff,
         Action::MarkServerRead => Icon::Check,
+        Action::CatchUp => Icon::Inbox,
         Action::FocusMode => Icon::Expand,
         Action::StreamerMode => Icon::Streaming,
     }
@@ -199,6 +204,7 @@ pub(super) fn run(ctx: &egui::Context, cx: &mut UiCx<'_>, a: Action) {
                 server_menu::mark_server_read(cx, g);
             }
         }
+        Action::CatchUp => crate::ui::unreads::open(cx),
         Action::FocusMode => super::toggle_focus(ctx, cx),
         Action::Design(d) => {
             crate::ui::glass::switch_design(ctx, cx, d);
@@ -282,6 +288,7 @@ mod tests {
         assert_eq!(labels(&e, "dnd").first().map(String::as_str), Some("Set status to Do not disturb"));
         assert!(labels(&e, "zzzz").is_empty());
         assert_eq!(find(&e, " streamer "), [Action::StreamerMode]);
+        assert_eq!(find(&e, "catch up"), [Action::CatchUp]);
     }
 
     #[test]
