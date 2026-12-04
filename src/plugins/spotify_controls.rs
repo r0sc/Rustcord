@@ -1,5 +1,5 @@
 //! SpotifyControls (Vencord's plugin of that name): while Spotify plays on the account, a player
-//! above the user panel (`bar.rs`, `chip.rs`) and, from its lyrics
+//! above the user panel in place of its music row (`bar.rs`, `chip.rs`) and, from its lyrics
 //! button, the song's lyrics in a tab of their own (`lyrics.rs`; LRCLIB through `lrc.rs`). What plays and the controls are
 //! `now_playing::spotify::player`, polled by the backend only while this plugin is on. Spotify
 //! takes the controls from Premium accounts only: without it they stay off and say so.
@@ -47,6 +47,12 @@ fn player() -> (Option<Player>, Option<bool>) {
 /// The bar shows: the plugin is on and Spotify plays (or is paused) on the account.
 pub fn shown() -> bool {
     player().0.is_some()
+}
+
+/// The player stands in for the user panel's music row when Spotify's own app plays: the plugin is
+/// on and Spotify is linked to the account (or the links are being read again).
+pub fn replaces_music_row() -> bool {
+    on() && crate::now_playing::spotify::known().is_some_and(|(_, list)| list.is_none_or(|l| l.iter().any(|c| c.kind == "spotify")))
 }
 
 /// A control from the bar or a lyric line: shown at once, then sent (not in the demo).

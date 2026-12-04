@@ -72,7 +72,7 @@ fn read(conn: &Connection, last: Option<&str>, cache: &mut (String, Option<Arc<e
             cache.1 = file_art(&art_url).map(Arc::new);
             cache.0 = art_url;
         }
-        Track { title, artist, art: cache.1.clone(), can_next, playing }
+        Track { title, artist, art: cache.1.clone(), can_next, playing, spotify: name.to_ascii_lowercase().contains("spotify") }
     });
     Some((name, track))
 }

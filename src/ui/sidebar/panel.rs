@@ -42,15 +42,16 @@ fn music(ctx: &egui::Context, cx: &UiCx<'_>) -> (f32, Option<(crate::now_playing
     let live = if nav_demo("music") || nav_demo_value("music").is_some() {
         static SINCE: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
         let playing = ctx.data_mut(|d| *d.get_temp_mut_or(egui::Id::unique("rc_music_demo_playing"), nav_demo_value("music") != Some("paused")));
-        let track = np::Track { title: "Rewriting it in Rust".into(), artist: "Ferris and the Crabs".into(), art: None, can_next: true, playing };
+        let track = np::Track { title: "Rewriting it in Rust".into(), artist: "Ferris and the Crabs".into(), art: None, can_next: true, playing, spotify: false };
         Some((track, *SINCE.get_or_init(|| now), 0))
     } else if np::SUPPORTED && cx.settings.music_controls {
         np::current(ctx)
     } else {
         None
     };
-    // SpotifyControls' player shows the same song: not twice.
-    let shown = live.filter(|(t, since, _)| np::visible(t, *since, now) && !crate::plugins::spotify_controls::shown());
+    // SpotifyControls' player shows the same song: not twice; Spotify's own app never has the row while the player stands in.
+    use crate::plugins::spotify_controls as sc;
+    let shown = live.filter(|(t, since, _)| np::visible(t, *since, now) && !sc::shown() && !(t.spotify && sc::replaces_music_row()));
     let last = egui::Id::unique("rc_music_last");
     let t = super::super::motion::anim(ctx, egui::Id::unique("rc_music_row"), shown.is_some(), super::super::motion::BASE, super::super::motion::BASE * super::super::motion::OUT);
     let track = match shown {

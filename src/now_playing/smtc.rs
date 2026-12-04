@@ -90,7 +90,8 @@ fn read(mgr: &Manager, cache: &mut ArtCache) -> Option<Track> {
         cache.key = (title.clone(), artist.clone());
         cache.art = thumbnail(&props).and_then(|b| art(&b)).map(Arc::new);
     }
-    Some(Track { title, artist, art: cache.art.clone(), can_next, playing })
+    let spotify = session.SourceAppUserModelId().is_ok_and(|a| a.to_string().to_ascii_lowercase().contains("spotify"));
+    Some(Track { title, artist, art: cache.art.clone(), can_next, playing, spotify })
 }
 
 /// The session's picture, at most 2 MB.

@@ -119,7 +119,7 @@ pub struct Meta {
     /// Vencord's name: the key in plugins.toml and the card title.
     pub name: &'static str,
     pub description: &'static str,
-    /// Vencord turns user plugins off until enabled; so does Rustcord, except FakeNitro.
+    /// Vencord turns user plugins off until enabled; so does Rustcord, except FakeNitro and SpotifyControls.
     pub default_on: bool,
     pub opts: &'static [Opt],
 }
@@ -226,7 +226,7 @@ pub const META: &[Meta] = &[
     meta(P::QuickMention, "QuickMention", "A Mention button on messages puts @name into your message box. Nothing is sent until you send it.", &[]),
     meta(P::ShowBadgesInChat, "ShowBadgesInChat", "Small grey Discord badges after names in chat: Staff, Partner, HypeSquad, Bug Hunter, Early Supporter and more.", &[]),
     Meta { default_on: true, ..meta(P::FakeNitro, "FakeNitro", "Without Nitro, pick emoji and stickers from any server: they go out as picture links that Discord shows as images. Other servers' soundboard sounds play through your microphone. Reactions and animated (Lottie) stickers stay locked.", &[]) },
-    meta(P::SpotifyControls, "SpotifyControls", "A Spotify player above your user panel while Spotify plays on your account: play, pause, skip, seek, shuffle, repeat and volume (controls need Spotify Premium), and synced lyrics. Opening the lyrics sends the song's title, artist, album and length to LRCLIB.", &[]),
+    Meta { default_on: true, ..meta(P::SpotifyControls, "SpotifyControls", "A Spotify player above your user panel while Spotify plays on your account, in place of the music row: play, pause, skip, seek, shuffle, repeat and volume (controls need Spotify Premium), and synced lyrics in a tab of their own. Opening the lyrics sends the song's title, artist, album and length to LRCLIB.", &[]) },
 ];
 
 pub fn meta_of(p: Plugin) -> &'static Meta {
@@ -484,7 +484,7 @@ mod tests {
         assert!(META.len() <= 64);
         for (i, m) in META.iter().enumerate() {
             assert_eq!(m.id as usize, i, "{}", m.name);
-            assert!(!m.default_on || m.id == P::FakeNitro, "{} defaults to off like Vencord", m.name);
+            assert!(!m.default_on || matches!(m.id, P::FakeNitro | P::SpotifyControls), "{} defaults to off like Vencord", m.name);
         }
         assert!(META.len() >= 48);
     }
@@ -516,7 +516,7 @@ mod tests {
         let back = Store::parse(&s.to_text());
         assert_eq!(back, s);
         assert!(back.is_on(P::ClearUrls));
-        assert_eq!(back.bits(), 1 << P::ClearUrls as u8 | 1 << P::FakeNitro as u8, "plus FakeNitro, on by default");
+        assert_eq!(back.bits(), 1 << P::ClearUrls as u8 | 1 << P::FakeNitro as u8 | 1 << P::SpotifyControls as u8, "plus FakeNitro and SpotifyControls, on by default");
         // Out of range values are clamped, not trusted.
         assert_eq!(back.int(P::ImageZoom, "zoom"), 10);
         assert_eq!(back.choice(P::CallTimer, "format"), 1);

@@ -28,6 +28,8 @@ pub struct Track {
     pub art: Option<Arc<egui::ColorImage>>,
     pub can_next: bool,
     pub playing: bool,
+    /// Spotify's own app plays it (SpotifyControls' player stands in for the music row then).
+    pub spotify: bool,
 }
 
 /// What the listener thread is asked to do (Linux and Windows).
@@ -147,7 +149,7 @@ mod tests {
     use super::*;
 
     fn track(playing: bool) -> Track {
-        Track { title: "Rewriting it in Rust".into(), artist: "Ferris".into(), art: None, can_next: true, playing }
+        Track { title: "Rewriting it in Rust".into(), artist: "Ferris".into(), art: None, can_next: true, playing, spotify: false }
     }
 
     #[test]
