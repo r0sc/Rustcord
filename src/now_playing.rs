@@ -42,6 +42,7 @@ enum Msg {
     Toggle,
     Next,
     /// A control of SpotifyControls' player for the local Apple Music song.
+    #[cfg_attr(target_os = "linux", allow(dead_code))] // MPRIS has no Apple Music player to send it to
     Op(Op),
 }
 
