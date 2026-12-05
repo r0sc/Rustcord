@@ -219,7 +219,8 @@ Everything Rustcord does today. The [README](../README.md) has the short version
   you pick Translate on that message. Google's endpoint is unofficial and can stop working.
 - SpotifyControls sends each song's title, artist, album and length to LRCLIB (lrclib.net), once
   per song, for the sung line in the player and the lyrics tab. Its controls go to Spotify and need
-  Spotify Premium.
+  Spotify Premium. Apple Music's song is read on this computer only (the media session on Windows, Music
+  or iTunes on a Mac) and goes nowhere but that LRCLIB lookup; its controls are sent to the app itself.
 
 <details>
 <summary>The 55 plugins</summary>
@@ -234,7 +235,7 @@ with the silenced ones), OnePingPerDM, OpenInApp, PermissionsViewer, PinDMs, Pla
 QuickMention (a Mention button in the hover bar), QuickReply (Ctrl+Up and Ctrl+Down to reply, with Shift to edit your own),
 ReadAllNotificationsButton, RelationshipNotifier, ReplyTimestamp, ReverseImageSearch, ServerInfo, ShowConnections,
 ShowBadgesInChat (grey badge marks after names), ShowHiddenChannels, ShowMeYourName, ShowTimeoutDuration, SilentMessageToggle, SilentTyping,
-SpotifyControls (a Spotify player above the user panel in place of the music row, with the sung line and synced lyrics in a tab),
+SpotifyControls (a Spotify or Apple Music player above the user panel in place of the music row, with the sung line and synced lyrics in a tab),
 TextReplace, Translate (in the chat: Google, or DeepL with your key), TypingIndicator, TypingTweaks, UserVoiceShow, ValidUser, VcNarrator
 (Windows speech, `say` on macOS, `spd-say` on Linux), ViewIcons, ViewRaw, VoiceMessages
 (playback), VolumeBooster (up to 400 %, local mix only), WhoReacted.

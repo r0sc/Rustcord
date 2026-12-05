@@ -1192,6 +1192,9 @@ Role icon 16 after the name and server tag, 4 px apart; not on offline rows.
   rest, `text` on hover with the 8 % tint, 97 % while held: Play / Pause ("Play", "Pause") and
   `Next` ("Next track"; disabled at 40 % with "This player can't skip"). Purple: none.
 - Appears and leaves over BASE / BASE x OUT (§7); music playing at start shows at once.
+- With SpotifyControls on, the row is hidden only when it would show the player's song: while the player
+  shows and plays, or while the row's own track is not playing either. A paused player beside another
+  app that plays leaves the row up. Spotify's own app never has the row while the player stands in.
 - The row's own events wake the UI; no seek bar, no timeline, no frames while a track just plays.
 
 **Quest video section** above the voice section (while a quest video session exists), 56 tall plus
@@ -1330,6 +1333,11 @@ up to 8 tabs. Close one first."). An open tab pops once.
   "Close other tabs". Opening a
   channel from anywhere replaces the active tab's channel (a channel that already is a tab
   activates that tab); tabs of channels that disappear drop out.
+- **Apple Music in the player** (SpotifyControls): the same player, its song read on this computer
+  (never sent; the cover stays a local texture). Controls the app does not take stay in place, greyed
+  at 40 % like a refused Spotify control, with the tooltip "Apple Music doesn't take this from other
+  apps" (seek, shuffle, repeat, volume as the media session or the app allows; previous is the app's own
+  Previous). The song area's hover reads "Playing in Apple Music"; it opens nothing.
 - **Lyrics tab** (SpotifyControls): the lyrics button opens it after the channel tabs (it always
   ends the row: a drag only takes it into the split pane; icon `Mic`, name "Lyrics"); with no other
   tabs the open channel shows before it as a tab without a close button. In front it takes the

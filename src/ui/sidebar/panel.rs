@@ -49,9 +49,9 @@ fn music(ctx: &egui::Context, cx: &UiCx<'_>) -> (f32, Option<(crate::now_playing
     } else {
         None
     };
-    // SpotifyControls' player shows the same song: not twice; Spotify's own app never has the row while the player stands in.
+    // SpotifyControls' player shows the same song: not twice. Its song may be Spotify's or Apple Music's: while it plays the row steps aside; while it is paused the row still shows another app's playing track. Spotify's own app never has the row while the player stands in.
     use crate::plugins::spotify_controls as sc;
-    let shown = live.filter(|(t, since, _)| np::visible(t, *since, now) && !sc::shown() && !(t.spotify && sc::replaces_music_row()));
+    let shown = live.filter(|(t, since, _)| np::visible(t, *since, now) && !(sc::shown() && (sc::playing() || !t.playing)) && !(t.spotify && sc::replaces_music_row()));
     let last = egui::Id::unique("rc_music_last");
     let t = super::super::motion::anim(ctx, egui::Id::unique("rc_music_row"), shown.is_some(), super::super::motion::BASE, super::super::motion::BASE * super::super::motion::OUT);
     let track = match shown {

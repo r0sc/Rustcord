@@ -80,7 +80,6 @@ pub fn shown() -> bool {
 }
 
 /// A song plays right now (not paused): the music row steps aside for it.
-#[allow(dead_code)] // the music row asks it in a later step
 pub fn playing() -> bool {
     player().0.is_some_and(|p| p.playing)
 }
