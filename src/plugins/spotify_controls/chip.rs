@@ -1,9 +1,9 @@
 //! SpotifyControls in the Rustcord design: the player is the user chip's top section, over a soft rule, not a
 //! card of its own. The cover in its own light, the title in the wide place face, the volume and lyrics at the
-//! row's end; a lit seek bar with the times under it; previous, play / pause in a lens (the rail's) and next in
+//! row's end; the sung line (`bar::line_row`); a lit seek bar with the times under it; previous, play / pause in a lens (the rail's) and next in
 //! the middle, shuffle and repeat at the ends.
 
-use super::bar::{Look, button, clock, look, seek_input, volume};
+use super::bar::{Look, button, clock, line_row, look, seek_input, volume};
 use super::{control, cover, locked, lyrics};
 use crate::now_playing::spotify::player::{Op, Player, Repeat, previous_op};
 use crate::ui::icons::{self, Icon};
@@ -19,12 +19,14 @@ const BTN: f32 = 32.0;
 const LENS: f32 = 40.0;
 /// The section: 14, the cover row, 12, the seek bar with the times under it, 6, the controls, 12.
 pub(super) const H: f32 = PAD + COVER + 12.0 + SEEK_H + 6.0 + LENS + 12.0;
+/// The sung line's row under the cover row, with its room (added to `H` while it shows).
+pub(super) const LINE_H: f32 = 28.0;
 /// The lens's light (lighter than Bloom): lit toggles, the seek bar, the sung line of the lyrics.
 pub(super) const GLOW: Color32 = Color32::from_rgb(214, 140, 255);
 /// Bloom, the design's accent: the light under the lit parts.
 const BLOOM: Color32 = Color32::from_rgb(164, 43, 234);
 
-pub(super) fn draw(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, p: &Player, premium: Option<bool>) {
+pub(super) fn draw(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, p: &Player, premium: Option<bool>, line: f32) {
     let ctx = ui.ctx().clone();
     let look = look(cx);
     let lock = locked(premium);
@@ -46,10 +48,14 @@ pub(super) fn draw(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, p: &Player,
     }
     song(ui, cx, &look, Rect::from_min_max(pos2(art.right() + 12.0, art.top()), pos2(text_end - 6.0, art.bottom())), p);
 
-    seek(ui, cx, Rect::from_min_size(pos2(inner.left(), art.bottom() + 12.0), vec2(inner.width(), SEEK_H)), p, lock, now);
+    let row = Rect::from_min_size(pos2(inner.left() - 6.0, art.bottom() + 8.0), vec2(inner.width() + 12.0, LINE_H - 4.0));
+    line_row(ui, cx, &look, row, p, line, FontId::proportional(cx.theme.font.size - 2.0));
+    let below = art.bottom() + LINE_H * line;
+
+    seek(ui, cx, Rect::from_min_size(pos2(inner.left(), below + 12.0), vec2(inner.width(), SEEK_H)), p, lock, now);
 
     // The controls: previous, the lens, next in the middle; shuffle and repeat at the ends.
-    let cy = art.bottom() + 12.0 + SEEK_H + 6.0 + LENS / 2.0;
+    let cy = below + 12.0 + SEEK_H + 6.0 + LENS / 2.0;
     let at = |x: f32| Rect::from_center_size(pos2(x, cy), Vec2::splat(BTN));
     let mid = inner.center().x;
     let on = lock.is_none();

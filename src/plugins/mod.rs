@@ -226,7 +226,7 @@ pub const META: &[Meta] = &[
     meta(P::QuickMention, "QuickMention", "A Mention button on messages puts @name into your message box. Nothing is sent until you send it.", &[]),
     meta(P::ShowBadgesInChat, "ShowBadgesInChat", "Small grey Discord badges after names in chat: Staff, Partner, HypeSquad, Bug Hunter, Early Supporter and more.", &[]),
     Meta { default_on: true, ..meta(P::FakeNitro, "FakeNitro", "Without Nitro, pick emoji and stickers from any server: they go out as picture links that Discord shows as images. Other servers' soundboard sounds play through your microphone. Reactions and animated (Lottie) stickers stay locked.", &[]) },
-    Meta { default_on: true, ..meta(P::SpotifyControls, "SpotifyControls", "A Spotify player above your user panel while Spotify plays on your account, in place of the music row: play, pause, skip, seek, shuffle, repeat and volume (controls need Spotify Premium), and synced lyrics in a tab of their own. Opening the lyrics sends the song's title, artist, album and length to LRCLIB.", &[]) },
+    Meta { default_on: true, ..meta(P::SpotifyControls, "SpotifyControls", "A Spotify player above your user panel while Spotify plays on your account, in place of the music row: play, pause, skip, seek, shuffle, repeat and volume (controls need Spotify Premium), and synced lyrics: the sung line in the player, all of them in a tab of their own. For the lyrics each song's title, artist, album and length go to LRCLIB.", &[]) },
 ];
 
 pub fn meta_of(p: Plugin) -> &'static Meta {

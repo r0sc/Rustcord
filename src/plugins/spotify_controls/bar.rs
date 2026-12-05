@@ -1,10 +1,11 @@
 //! The player bar above the user panel: the cover with the title and artists (a click opens the
-//! song in Spotify), the seek bar with the position and length (click or drag to seek), and the
+//! song in Spotify), the sung line once the song's synced lyrics are in (a click shows the lyrics
+//! tab), the seek bar with the position and length (click or drag to seek), and the
 //! controls: shuffle, previous, play / pause, next, repeat, lyrics and volume. Discord design: the
 //! top section of the user panel, over a hairline; Rustcord design: the user chip's top section
 //! (`chip.rs`). It opens over BASE when Spotify starts and closes over half that.
 
-use super::{chip, control, cover, locked, lyrics, player};
+use super::{chip, control, cover, found, locked, lrc, lyrics, player};
 use crate::now_playing::spotify::player::{Op, Player, Repeat, previous_op};
 use crate::ui::icons::{self, Icon};
 use crate::ui::{UiCx, motion, one_line, semibold};
@@ -15,15 +16,94 @@ const COVER: f32 = 40.0;
 const SEEK_H: f32 = 18.0;
 const BTN: f32 = 32.0;
 const PAD: f32 = 8.0;
+/// The sung line's row under the cover row, with its room (Discord design).
+const LINE_H: f32 = 22.0;
 
 fn rc() -> bool {
     crate::theme::is_rustcord()
 }
 
-/// The bar: padding, the cover row, 8, the seek row, 4, the buttons, padding less 2 (Discord); the chip's
-/// section (Rustcord).
-fn bar_h() -> f32 {
-    if rc() { chip::H } else { 2.0 * PAD + COVER + 8.0 + SEEK_H + 4.0 + BTN - 2.0 }
+/// The bar: padding, the cover row, the sung line's row (`line` of it open), 8, the seek row, 4, the
+/// buttons, padding less 2 (Discord); the chip's section (Rustcord).
+fn bar_h(line: f32) -> f32 {
+    if rc() { chip::H + chip::LINE_H * line } else { 2.0 * PAD + COVER + LINE_H * line + 8.0 + SEEK_H + 4.0 + BTN - 2.0 }
+}
+
+/// How far the sung line's row is open: it opens over BASE once the song's synced lyrics are in
+/// (LRCLIB is asked once per song, as by the lyrics tab) and stays while the next song's load.
+fn line_open(ctx: &egui::Context, p: Option<&Player>) -> f32 {
+    let id = egui::Id::unique("rc_spotify_line_row");
+    let on = p.is_some_and(|p| match found(ctx, p) {
+        lrc::Found::Ready(l) => matches!(*l, lrc::Lyrics::Synced(_)),
+        lrc::Found::Loading => ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false),
+        lrc::Found::Failed(_) => false,
+    });
+    ctx.data_mut(|d| d.insert_temp(id, on));
+    motion::anim(ctx, id.with("open"), on, motion::BASE, motion::BASE * motion::OUT)
+}
+
+/// The sung line now: its index and text ("" before the first line and in a break), and in how many
+/// ms the next one starts. None until the song's synced lyrics are in.
+fn sung(ctx: &egui::Context, p: &Player, now: Instant) -> Option<(Option<usize>, String, Option<u64>)> {
+    let lrc::Found::Ready(l) = found(ctx, p) else { return None };
+    let lrc::Lyrics::Synced(lines) = &*l else { return None };
+    let pos = p.position(now);
+    let i = lrc::line_at(lines, pos);
+    let next = lines.get(i.map_or(0, |i| i + 1)).map(|n| n.at_ms.saturating_sub(pos));
+    Some((i, i.map(|i| lines[i].text.clone()).unwrap_or_default(), next))
+}
+
+/// The sung line's row at `row` (`open` of it shown): a lit `Mic` and the line, rising in 6 px over
+/// BASE when it changes; three dots in a break. A click brings the lyrics tab to the front.
+pub(super) fn line_row(ui: &mut egui::Ui, cx: &mut UiCx<'_>, look: &Look, row: Rect, p: &Player, open: f32, font: FontId) {
+    let ctx = ui.ctx().clone();
+    let now = crate::config::clock_now();
+    let Some((i, text, next)) = sung(&ctx, p, now).filter(|_| open > 0.0) else { return };
+    if p.playing
+        && let Some(ms) = next
+    {
+        ctx.request_repaint_after(Duration::from_millis(ms + 5));
+    }
+    let resp = ui.interact(row, ui.make_persistent_id("rc_spotify_line"), Sense::click());
+    let hot = resp.hovered() || resp.has_focus();
+    // The change: (index, text, since) of the line shown.
+    let id = resp.id.with("since");
+    let t = ctx.input(|inp| inp.time);
+    let since = match ctx.data(|d| d.get_temp::<(Option<usize>, String, f64)>(id)) {
+        Some((j, s, at)) if j == i && s == text => at,
+        _ => {
+            ctx.data_mut(|d| d.insert_temp(id, (i, text.clone(), t)));
+            t
+        }
+    };
+    let dur = motion::secs(&ctx, motion::BASE);
+    let k = if dur > 0.0 { motion::ease((((t - since) as f32) / dur).clamp(0.0, 1.0)) } else { 1.0 };
+    if k < 1.0 {
+        ctx.request_repaint();
+    }
+    let painter = ui.painter().with_clip_rect(row.intersect(ui.clip_rect()));
+    if hot {
+        painter.rect_filled(row, look.radius, look.hover.gamma_multiply(open));
+    }
+    let icon = Rect::from_center_size(pos2(row.left() + 6.0 + 7.0, row.center().y), Vec2::splat(14.0));
+    icons::paint(&painter, Icon::Mic, icon, look.accent.gamma_multiply(open), Color32::TRANSPARENT);
+    let left = icon.right() + 8.0;
+    let rise = vec2(0.0, 6.0 * (1.0 - k));
+    let a = open * k;
+    if text.is_empty() {
+        for n in 0..3 {
+            painter.circle_filled(pos2(left + 2.0 + n as f32 * 7.0, row.center().y) + rise, 1.75, look.muted.gamma_multiply(a));
+        }
+    } else {
+        let color = if hot { look.text } else { look.text.gamma_multiply(0.86) };
+        let g = one_line(ui, text.as_str(), font, color, (row.right() - 6.0 - left).max(0.0));
+        painter.galley(pos2(left, row.center().y - g.size().y / 2.0) + rise, g, color.gamma_multiply(a));
+    }
+    let what = if text.is_empty() { "Instrumental break. Show lyrics".to_owned() } else { format!("{text}. Show lyrics") };
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &what));
+    if resp.on_hover_text("Show lyrics").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        lyrics::front(&ctx, cx);
+    }
 }
 
 /// Under the bar: the hairline (Discord); the section's rule is inside it (Rustcord).
@@ -34,7 +114,7 @@ fn below() -> f32 {
 /// What the bar takes above the panel now, eased open over BASE and closed over BASE x OUT.
 pub fn reserve(ctx: &egui::Context) -> f32 {
     let t = motion::anim(ctx, egui::Id::unique("rc_spotify_bar"), super::shown(), motion::BASE, motion::BASE * motion::OUT);
-    (bar_h() + below()) * t
+    (bar_h(line_open(ctx, player().0.as_ref())) + below()) * t
 }
 
 /// The bar in the top `rect` of the panel's area (`reserve` high), laid out at its full size
@@ -57,8 +137,9 @@ pub fn bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
             None => return,
         },
     };
-    let full = bar_h() + below();
-    let body = Rect::from_min_size(pos2(rect.left(), rect.bottom() - full), vec2(rect.width(), bar_h()));
+    let line = line_open(&ctx, live.as_ref());
+    let full = bar_h(line) + below();
+    let body = Rect::from_min_size(pos2(rect.left(), rect.bottom() - full), vec2(rect.width(), bar_h(line)));
     if p.playing {
         // The clock and the bar move once a second.
         let pos = p.position(crate::config::clock_now());
@@ -74,10 +155,10 @@ pub fn bar(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect) {
         }
         if rc() {
             ui.painter().hline(body.left() + 16.0..=body.right() - 16.0, body.bottom() - 0.5, Stroke::new(1.0, Color32::from_white_alpha(20)));
-            chip::draw(ui, cx, body, &p, premium);
+            chip::draw(ui, cx, body, &p, premium, line);
         } else {
             ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, cx.theme.tokens().rule));
-            draw(ui, cx, body.shrink(PAD), &p, premium);
+            draw(ui, cx, body.shrink(PAD), &p, premium, line);
         }
     });
 }
@@ -92,7 +173,7 @@ pub(super) fn clock(ms: u64) -> String {
 pub(super) struct Look {
     pub(super) text: Color32,
     pub(super) muted: Color32,
-    accent: Color32,
+    pub(super) accent: Color32,
     hover: Color32,
     radius: CornerRadius,
 }
@@ -108,7 +189,7 @@ pub(super) fn look(cx: &UiCx<'_>) -> Look {
     }
 }
 
-fn draw(ui: &mut egui::Ui, cx: &mut UiCx<'_>, inner: Rect, p: &Player, premium: Option<bool>) {
+fn draw(ui: &mut egui::Ui, cx: &mut UiCx<'_>, inner: Rect, p: &Player, premium: Option<bool>, line: f32) {
     let ctx = ui.ctx().clone();
     let look = look(cx);
     let size = cx.theme.font.size;
@@ -149,10 +230,14 @@ fn draw(ui: &mut egui::Ui, cx: &mut UiCx<'_>, inner: Rect, p: &Player, premium: 
         ctx.open_url(egui::OpenUrl::new_tab(url));
     }
 
-    seek(ui, cx, &look, Rect::from_min_size(pos2(inner.left(), art.bottom() + 8.0), vec2(inner.width(), SEEK_H)), p, lock, now);
+    let row = Rect::from_min_size(pos2(inner.left() - 4.0, art.bottom() + 4.0), vec2(inner.width() + 8.0, LINE_H - 2.0));
+    line_row(ui, cx, &look, row, p, line, FontId::proportional(size - 3.0));
+    let below = art.bottom() + LINE_H * line;
+
+    seek(ui, cx, &look, Rect::from_min_size(pos2(inner.left(), below + 8.0), vec2(inner.width(), SEEK_H)), p, lock, now);
 
     // The controls: five from the left, lyrics and volume at the right.
-    let row = Rect::from_min_size(pos2(inner.left() - 4.0, art.bottom() + 8.0 + SEEK_H + 4.0), vec2(inner.width() + 8.0, BTN));
+    let row = Rect::from_min_size(pos2(inner.left() - 4.0, below + 8.0 + SEEK_H + 4.0), vec2(inner.width() + 8.0, BTN));
     let at = |i: f32| Rect::from_min_size(pos2(row.left() + i * (BTN + 2.0), row.top()), Vec2::splat(BTN));
     let on = lock.is_none();
     let tip = |t: &'static str| lock.unwrap_or(t);
