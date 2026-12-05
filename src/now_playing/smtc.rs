@@ -45,6 +45,8 @@ pub(super) fn run(ctx: &egui::Context, tx: &mpsc::Sender<Msg>, rx: &mpsc::Receiv
             }
             Msg::Toggle => drop(mgr.GetCurrentSession().and_then(|s| s.TryTogglePlayPauseAsync()).and_then(|op| op.join())),
             Msg::Next => drop(mgr.GetCurrentSession().and_then(|s| s.TrySkipNextAsync()).and_then(|op| op.join())),
+            // The Apple Music session's controls come with its reading.
+            Msg::Op(_) => {}
         }
     }
 }
@@ -88,7 +90,7 @@ fn read(mgr: &Manager, cache: &mut ArtCache) -> Option<Track> {
     let can_next = info.Controls().and_then(|c| c.IsNextEnabled()).unwrap_or(false);
     if cache.key != (title.clone(), artist.clone()) {
         cache.key = (title.clone(), artist.clone());
-        cache.art = thumbnail(&props).and_then(|b| art(&b)).map(Arc::new);
+        cache.art = thumbnail(&props).and_then(|b| art(&b, 48)).map(Arc::new);
     }
     let spotify = session.SourceAppUserModelId().is_ok_and(|a| a.to_string().to_ascii_lowercase().contains("spotify"));
     Some(Track { title, artist, art: cache.art.clone(), can_next, playing, spotify })

@@ -29,6 +29,8 @@ pub(super) fn run(ctx: &egui::Context, tx: &mpsc::Sender<Msg>, rx: &mpsc::Receiv
             }
             Msg::Toggle => command(&conn, shown.as_deref(), "PlayPause"),
             Msg::Next => command(&conn, shown.as_deref(), "Next"),
+            // No local Apple Music player on Linux.
+            Msg::Op(_) => {}
         }
     }
 }
@@ -97,7 +99,7 @@ fn file_art(url: &str) -> Option<egui::ColorImage> {
     if std::fs::metadata(path).ok()?.len() > 2 * 1024 * 1024 {
         return None;
     }
-    art(&std::fs::read(path).ok()?)
+    art(&std::fs::read(path).ok()?, 48)
 }
 
 #[cfg(test)]

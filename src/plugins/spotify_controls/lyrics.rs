@@ -173,7 +173,7 @@ fn view(ui: &mut egui::Ui, cx: &mut UiCx<'_>, wash_rect: Rect, under: egui::laye
     header(ui, cx, &look, head, p.as_ref());
     let body = rect.with_min_y(head.bottom());
     let Some(p) = p else {
-        note(ui, cx, body, "Nothing is playing on Spotify", "Play a song there and its lyrics show here.", None);
+        note(ui, cx, body, "Nothing is playing", "Play a song on Spotify or in Apple Music and its lyrics show here.", None);
         return;
     };
     match found(&ctx, &p) {
@@ -306,7 +306,7 @@ fn synced(ui: &mut egui::Ui, cx: &mut UiCx<'_>, full: Rect, p: &Player, lines: &
     }
     let (now, t) = (crate::config::clock_now(), ctx.input(|i| i.time));
     let pos = p.position(now);
-    let lock = locked(premium);
+    let lock = locked(premium).or(p.refuses(&Op::Seek(0)));
     let text = cx.theme.colors.text.to_color32();
     let dim = if cx.theme.dark { 0.30 } else { 0.38 };
     let active = lrc::line_at(lines, pos);

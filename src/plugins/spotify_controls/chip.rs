@@ -5,7 +5,7 @@
 
 use super::bar::{Look, button, clock, line_row, look, seek_input, volume};
 use super::{control, cover, locked, lyrics};
-use crate::now_playing::spotify::player::{Op, Player, Repeat, previous_op};
+use crate::now_playing::spotify::player::{Op, Player, Repeat, Source};
 use crate::ui::icons::{self, Icon};
 use crate::ui::{UiCx, light, motion, one_line};
 use egui::epaint::{Mesh, RectShape, Vertex, WHITE_UV};
@@ -52,25 +52,28 @@ pub(super) fn draw(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, p: &Player,
     line_row(ui, cx, &look, row, p, line, FontId::proportional(cx.theme.font.size - 2.0));
     let below = art.bottom() + LINE_H * line;
 
-    seek(ui, cx, Rect::from_min_size(pos2(inner.left(), below + 12.0), vec2(inner.width(), SEEK_H)), p, lock, now);
+    seek(ui, cx, Rect::from_min_size(pos2(inner.left(), below + 12.0), vec2(inner.width(), SEEK_H)), p, lock.or(p.refuses(&Op::Seek(0))), now);
 
     // The controls: previous, the lens, next in the middle; shuffle and repeat at the ends.
     let cy = below + 12.0 + SEEK_H + 6.0 + LENS / 2.0;
     let at = |x: f32| Rect::from_center_size(pos2(x, cy), Vec2::splat(BTN));
     let mid = inner.center().x;
-    let on = lock.is_none();
-    let tip = |t: &'static str| lock.unwrap_or(t);
-    if button(ui, &look, at(inner.left() - 4.0 + BTN / 2.0), "rc_spotify_shuffle", Icon::Shuffle, tip(if p.shuffle { "Disable shuffle" } else { "Enable shuffle" }), on, Some(p.shuffle)).clicked() {
+    // Each button is off while Premium is missing or the app behind the song refuses it.
+    let off = |op: Op| lock.or(p.refuses(&op));
+    let l = off(Op::Shuffle(true));
+    if button(ui, &look, at(inner.left() - 4.0 + BTN / 2.0), "rc_spotify_shuffle", Icon::Shuffle, l.unwrap_or(if p.shuffle { "Disable shuffle" } else { "Enable shuffle" }), l.is_none(), Some(p.shuffle)).clicked() {
         control(&ctx, cx, Op::Shuffle(!p.shuffle));
     }
     let side = LENS / 2.0 + 10.0 + BTN / 2.0;
-    if button(ui, &look, at(mid - side), "rc_spotify_previous", Icon::Previous, tip("Previous"), on, None).clicked() {
-        control(&ctx, cx, previous_op(p.position(now)));
+    let l = off(Op::Previous);
+    if button(ui, &look, at(mid - side), "rc_spotify_previous", Icon::Previous, l.unwrap_or("Previous"), l.is_none(), None).clicked() {
+        control(&ctx, cx, p.previous(now));
     }
     if lens_button(ui, cx, Rect::from_center_size(pos2(mid, cy), Vec2::splat(LENS)), p.playing, lock).clicked() {
         control(&ctx, cx, if p.playing { Op::Pause } else { Op::Play });
     }
-    if button(ui, &look, at(mid + side), "rc_spotify_next", Icon::Next, tip("Next"), on, None).clicked() {
+    let l = off(Op::Next);
+    if button(ui, &look, at(mid + side), "rc_spotify_next", Icon::Next, l.unwrap_or("Next"), l.is_none(), None).clicked() {
         control(&ctx, cx, Op::Next);
     }
     let (icon, what) = match p.repeat {
@@ -78,7 +81,8 @@ pub(super) fn draw(ui: &mut egui::Ui, cx: &mut UiCx<'_>, rect: Rect, p: &Player,
         Repeat::Context => (Icon::Repeat, "Enable repeat one"),
         Repeat::Track => (Icon::RepeatOne, "Disable repeat"),
     };
-    if button(ui, &look, at(inner.right() + 4.0 - BTN / 2.0), "rc_spotify_repeat", icon, tip(what), on, Some(p.repeat != Repeat::Off)).clicked() {
+    let l = off(Op::Repeat(p.repeat.next()));
+    if button(ui, &look, at(inner.right() + 4.0 - BTN / 2.0), "rc_spotify_repeat", icon, l.unwrap_or(what), l.is_none(), Some(p.repeat != Repeat::Off)).clicked() {
         control(&ctx, cx, Op::Repeat(p.repeat.next()));
     }
 }
@@ -160,10 +164,12 @@ fn song(ui: &mut egui::Ui, cx: &UiCx<'_>, look: &Look, area: Rect, p: &Player) {
     ui.painter().galley(pos2(area.left(), top + title_h), artist, look.muted);
     let what = format!("{} by {}", p.title, p.artist_line());
     link.widget_info(|| WidgetInfo::labeled(Role::Link, true, &what));
-    if let Some(url) = p.url()
-        && link.on_hover_text("Open in Spotify").on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-    {
-        ctx.open_url(egui::OpenUrl::new_tab(url));
+    if let Some(url) = p.url() {
+        if link.on_hover_text("Open in Spotify").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            ctx.open_url(egui::OpenUrl::new_tab(url));
+        }
+    } else if p.source != Source::Spotify {
+        link.on_hover_text("Playing in Apple Music");
     }
 }
 

@@ -6,6 +6,7 @@
 //! The Spotify activity and Listen along are separate (`spotify`: they read Spotify's own
 //! player state through the Spotify connection, never this local session).
 
+use spotify::player::Op;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
@@ -38,6 +39,9 @@ enum Msg {
     Changed,
     Toggle,
     Next,
+    /// A control of SpotifyControls' player for the local Apple Music song.
+    #[allow(dead_code)] // the readers act on it in later steps
+    Op(Op),
 }
 
 #[derive(Default)]
@@ -68,14 +72,20 @@ pub fn next() {
     send(Msg::Next);
 }
 
+/// A control of the player for the local Apple Music song (the listener thread sends it to the app).
+pub fn control(op: Op) {
+    send(Msg::Op(op));
+}
+
 fn send(m: Msg) {
     if let Some(tx) = TX.get() {
         let _ = tx.send(m);
     }
 }
 
+/// Starts the listener thread, once (not in test runs).
 #[cfg(any(windows, target_os = "linux"))]
-fn start(ctx: &egui::Context) {
+pub fn start(ctx: &egui::Context) {
     if crate::config::test_run() {
         return;
     }
@@ -94,7 +104,7 @@ fn start(ctx: &egui::Context) {
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-fn start(_: &egui::Context) {}
+pub fn start(_: &egui::Context) {}
 
 /// Stores a new track (None: nothing plays) and repaints, only when it differs from the stored one.
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
@@ -128,14 +138,15 @@ pub fn wake_in(t: &Track, since: Instant, now: Instant) -> Option<Duration> {
     PAUSED_STAYS.checked_sub(now.saturating_duration_since(since)).filter(|d| !d.is_zero())
 }
 
-/// A cover picture as the 48x48 thumbnail the row shows; None when it is over 2 MB or not an image.
+/// A cover picture as a `px` x `px` thumbnail (48 for the row, 96 and 5 for the player); None when it
+/// is over 2 MB or not an image.
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
-fn art(bytes: &[u8]) -> Option<egui::ColorImage> {
+fn art(bytes: &[u8], px: u32) -> Option<egui::ColorImage> {
     if bytes.len() > 2 * 1024 * 1024 {
         return None;
     }
-    let img = image::load_from_memory(bytes).ok()?.resize_to_fill(48, 48, image::imageops::FilterType::Triangle).to_rgba8();
-    Some(egui::ColorImage::from_rgba_unmultiplied([48, 48], img.as_raw()))
+    let img = image::load_from_memory(bytes).ok()?.resize_to_fill(px, px, image::imageops::FilterType::Triangle).to_rgba8();
+    Some(egui::ColorImage::from_rgba_unmultiplied([px as usize; 2], img.as_raw()))
 }
 
 /// Which player to show: the first one that plays, else the one shown last while it is still there.
@@ -166,14 +177,16 @@ mod tests {
     }
 
     #[test]
-    fn art_is_shrunk_to_48() {
+    fn art_is_shrunk_to_the_size_asked_for() {
         let mut png = Vec::new();
         image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(100, 60, image::Rgba([200, 30, 30, 255]))).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
-        let a = art(&png).expect("a picture");
-        assert_eq!(a.size, [48, 48]);
-        assert_eq!(a.pixels.len(), 48 * 48);
-        assert!(art(b"not an image").is_none());
-        assert!(art(&vec![0u8; 2 * 1024 * 1024 + 1]).is_none());
+        for px in [48, 96, 5] {
+            let a = art(&png, px).expect("a picture");
+            assert_eq!(a.size, [px as usize; 2]);
+            assert_eq!(a.pixels.len(), (px * px) as usize);
+        }
+        assert!(art(b"not an image", 48).is_none());
+        assert!(art(&vec![0u8; 2 * 1024 * 1024 + 1], 48).is_none());
     }
 
     #[test]

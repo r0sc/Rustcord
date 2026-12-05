@@ -8,7 +8,7 @@
 
 use super::{API, Failure, client, failed, valid_track_id};
 use serde_json::Value;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How often Spotify is asked while a song plays, and while nothing plays or it is paused.
@@ -65,9 +65,28 @@ pub enum Op {
     Volume(u8),
 }
 
-/// What plays on the account, as the last poll found it.
+/// What a local player takes from other apps (Spotify takes all; Premium stays `locked`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Caps {
+    pub previous: bool,
+    pub next: bool,
+    pub seek: bool,
+    pub shuffle: bool,
+    pub repeat: bool,
+}
+
+/// Where the song plays: on the Spotify account, or in Apple Music on this computer (read from the
+/// system, never sent anywhere).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Spotify,
+    AppleMusic(Caps),
+}
+
+/// What plays on the account (or in Apple Music), as the last poll found it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Player {
+    pub source: Source,
     /// None for a local file (no Open in Spotify then).
     pub track_id: Option<String>,
     pub title: String,
@@ -106,6 +125,38 @@ impl Player {
     /// The song on open.spotify.com (OpenInApp turns it into the app's link).
     pub fn url(&self) -> Option<String> {
         self.track_id.as_ref().map(|id| format!("https://open.spotify.com/track/{id}"))
+    }
+
+    /// Why this player can't take `op` (None: it can). Spotify takes everything (Premium is `locked`'s
+    /// business); Apple Music takes what its app lets other apps do, and no volume.
+    pub fn refuses(&self, op: &Op) -> Option<&'static str> {
+        let Source::AppleMusic(c) = self.source else { return None };
+        let ok = match op {
+            Op::Play | Op::Pause => true,
+            Op::Previous => c.previous,
+            Op::Next => c.next,
+            Op::Seek(_) => c.seek,
+            Op::Shuffle(_) => c.shuffle,
+            Op::Repeat(_) => c.repeat,
+            Op::Volume(_) => false,
+        };
+        (!ok).then_some("Apple Music doesn't take this from other apps")
+    }
+
+    /// What the Previous button sends at `now`. Spotify has no restart of its own, so past 3 s it seeks
+    /// to 0; a local app's own Previous restarts the song first.
+    pub fn previous(&self, now: Instant) -> Op {
+        match self.source {
+            Source::Spotify => previous_op(self.position(now)),
+            Source::AppleMusic(_) => Op::Previous,
+        }
+    }
+
+    /// Whether `new` (read at `new.at`) is the same song in the same state, with a position that agrees
+    /// with the counted-on one: less than `ahead_ms` ahead of it and less than 1.5 s behind it.
+    pub fn keeps(&self, new: &Player, ahead_ms: u64) -> bool {
+        let (counted, read) = (self.position(new.at), new.progress_ms);
+        self == &Player { at: self.at, progress_ms: self.progress_ms, ..new.clone() } && read.saturating_sub(counted) < ahead_ms && counted.saturating_sub(read) < 1_500
     }
 
     /// The state right after `op` went out, shown until the next poll says otherwise.
@@ -152,6 +203,7 @@ pub fn parse(v: &Value, at: Instant) -> Option<Player> {
     let device = &v["device"];
     let volume = (device["supports_volume"] != false).then(|| device["volume_percent"].as_u64()).flatten().map(|p| p.min(100) as u8);
     Some(Player {
+        source: Source::Spotify,
         track_id: item["id"].as_str().filter(|id| valid_track_id(id)).map(str::to_owned),
         title: text(&item["name"]),
         artists: item["artists"].as_array().map(|l| l.iter().map(|a| text(&a["name"])).filter(|n| !n.is_empty()).collect()).unwrap_or_default(),
@@ -208,10 +260,23 @@ struct Shared {
     premium: Option<bool>,
     /// The last failed control, for one toast.
     error: Option<String>,
+    /// What Apple Music plays on this computer (the listener thread in `now_playing` fills it).
+    local: Option<Player>,
+    /// Whether the local song was the one shown last (when both play or both are paused, it stays).
+    last_local: bool,
+    /// The local cover: its generation, at 96 px and at 5 px.
+    art: Option<(u64, Arc<egui::ColorImage>, Arc<egui::ColorImage>)>,
 }
 
-static SHARED: Mutex<Shared> = Mutex::new(Shared { player: None, premium: None, error: None });
+static SHARED: Mutex<Shared> = Mutex::new(Shared { player: None, premium: None, error: None, local: None, last_local: false, art: None });
 static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// The prefix of a local cover's key in `Player::cover` (`local-art:<generation>`): the picture comes
+/// from `local_art`, never from the image cache or the network.
+pub const LOCAL_ART: &str = "local-art:";
+/// A local read this far ahead of the counted-on position moves it. Apple Music reports whole seconds,
+/// which can only read behind the truth, so a read that is ahead proves the count is late.
+const LOCAL_AHEAD_MS: u64 = 250;
 
 fn with<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
     f(&mut SHARED.lock().unwrap_or_else(|e| e.into_inner()))
@@ -223,27 +288,79 @@ fn repaint() {
     }
 }
 
-/// The player and whether the account has Premium.
-pub fn get() -> (Option<Player>, Option<bool>) {
-    with(|s| (s.player.clone(), s.premium))
+/// Which song shows: `Some(true)` the local one. Exactly one playing wins; both or neither: the one
+/// shown last (it starts on Spotify), so nothing flips back and forth.
+fn pick(spotify_playing: Option<bool>, local_playing: Option<bool>, last_local: bool) -> Option<bool> {
+    match (spotify_playing, local_playing) {
+        (None, None) => None,
+        (Some(_), None) => Some(false),
+        (None, Some(_)) => Some(true),
+        (Some(s), Some(l)) => Some(if s == l { last_local } else { l }),
+    }
 }
 
-/// A poll's answer; wakes the UI only when it changed.
+/// `pick` on the stored players; remembers the choice.
+fn shown(s: &mut Shared) -> Option<bool> {
+    let local = pick(s.player.as_ref().map(|p| p.playing), s.local.as_ref().map(|p| p.playing), s.last_local)?;
+    s.last_local = local;
+    Some(local)
+}
+
+/// The shown player and whether the account has Premium (None for a local song: nothing is locked).
+pub fn get() -> (Option<Player>, Option<bool>) {
+    with(get_in)
+}
+
+fn get_in(s: &mut Shared) -> (Option<Player>, Option<bool>) {
+    match shown(s) {
+        Some(true) => (s.local.clone(), None),
+        Some(false) => (s.player.clone(), s.premium),
+        None => (None, s.premium),
+    }
+}
+
+/// Stores `p` in `slot` unless it keeps what is counted on (see `Player::keeps`); whether it changed.
+fn store(slot: &mut Option<Player>, p: Option<Player>, ahead_ms: u64) -> bool {
+    // Same song, same state: only the clock moved, keep what is counted on.
+    let same = match (&*slot, &p) {
+        (Some(a), Some(b)) => a.keeps(b, ahead_ms),
+        (None, None) => true,
+        _ => false,
+    };
+    if !same {
+        *slot = p;
+    }
+    !same
+}
+
+/// A poll's answer; wakes the UI only when it changed. Never touches the local song.
 pub fn set(p: Option<Player>) {
-    if with(|s| {
-        // Same song, same state: only the clock moved, keep what is counted on.
-        let same = match (&s.player, &p) {
-            (Some(a), Some(b)) => a == &Player { at: a.at, progress_ms: a.progress_ms, ..b.clone() } && a.position(b.at).abs_diff(b.progress_ms) < 1_500,
-            (None, None) => true,
-            _ => false,
-        };
-        if !same {
-            s.player = p;
-        }
-        !same
-    }) {
+    if with(|s| store(&mut s.player, p, 1_500)) {
         repaint();
     }
+}
+
+/// What Apple Music plays now (None: nothing, or the app is closed); wakes the UI only when it changed.
+pub fn set_local(p: Option<Player>) {
+    if with(|s| store(&mut s.local, p, LOCAL_AHEAD_MS)) {
+        repaint();
+    }
+}
+
+/// A new local cover at 96 px and at 5 px; the key to put in `Player::cover` and `cover_small`.
+#[allow(dead_code)] // the Apple Music reader sets it in a later step
+pub fn set_local_art(big: egui::ColorImage, small: egui::ColorImage) -> String {
+    with(|s| {
+        let generation = s.art.as_ref().map_or(0, |a| a.0) + 1;
+        s.art = Some((generation, Arc::new(big), Arc::new(small)));
+        format!("{LOCAL_ART}{generation}")
+    })
+}
+
+/// The local cover of `key`, only while it is the current one.
+pub fn local_art(key: &str, small: bool) -> Option<Arc<egui::ColorImage>> {
+    let generation: u64 = key.strip_prefix(LOCAL_ART)?.parse().ok()?;
+    with(|s| s.art.as_ref().filter(|a| a.0 == generation).map(|a| if small { a.2.clone() } else { a.1.clone() }))
 }
 
 pub fn set_premium(p: Option<bool>) {
@@ -252,13 +369,17 @@ pub fn set_premium(p: Option<bool>) {
     }
 }
 
-/// Shows `op` at once (before Spotify answers).
-pub fn apply(op: &Op) {
-    with(|s| {
-        if let Some(p) = s.player.as_mut() {
-            p.after(op, Instant::now());
-        }
-    });
+/// Shows `op` at once (before the app answers) on the shown song; true when that is the local one.
+pub fn apply(op: &Op) -> bool {
+    with(|s| apply_at(s, op, Instant::now()))
+}
+
+fn apply_at(s: &mut Shared, op: &Op, now: Instant) -> bool {
+    let Some(local) = shown(s) else { return false };
+    if let Some(p) = if local { s.local.as_mut() } else { s.player.as_mut() } {
+        p.after(op, now);
+    }
+    local
 }
 
 pub fn fail(why: String) {
@@ -359,6 +480,103 @@ mod tests {
         assert_eq!(p.position(at + Duration::from_secs(3)), 11_000);
         p.after(&Op::Volume(250), at);
         assert_eq!(p.volume, Some(100));
+    }
+
+    fn apple(c: Caps, playing: bool, at: Instant) -> Player {
+        Player { source: Source::AppleMusic(c), track_id: None, volume: None, playing, ..parse(&answer(), at).unwrap() }
+    }
+
+    const NONE: Caps = Caps { previous: false, next: false, seek: false, shuffle: false, repeat: false };
+
+    #[test]
+    fn keeps_follows_the_window_of_its_source() {
+        let at = Instant::now();
+        let a = parse(&answer(), at).unwrap();
+        let read = |ms: u64, later: u64| Player { at: at + Duration::from_millis(later), progress_ms: 60_000 + ms, ..a.clone() };
+        // After 1 s the count is at 61 s: a read 1.4 s ahead or behind it is the same, 1.5 s is a new read.
+        assert!(a.keeps(&read(2_400, 1_000), 1_500) && a.keeps(&read(0, 1_499), 1_500));
+        assert!(!a.keeps(&read(2_500, 1_000), 1_500) && !a.keeps(&read(0, 1_500), 1_500));
+        // A local read re-anchors on a lead of 250 ms, still on a lag of 1.5 s.
+        assert!(a.keeps(&read(1_249, 1_000), LOCAL_AHEAD_MS) && !a.keeps(&read(1_250, 1_000), LOCAL_AHEAD_MS));
+        assert!(a.keeps(&read(0, 1_499), LOCAL_AHEAD_MS) && !a.keeps(&read(0, 1_500), LOCAL_AHEAD_MS));
+        assert!(!a.keeps(&Player { title: "Other".into(), ..read(0, 0) }, 1_500), "another song");
+        assert!(!a.keeps(&Player { playing: false, ..read(0, 0) }, 1_500), "another state");
+        assert!(!a.keeps(&Player { source: Source::AppleMusic(NONE), ..read(0, 0) }, 1_500), "another source");
+    }
+
+    #[test]
+    fn the_shown_song_is_the_playing_one_else_the_last_shown() {
+        // (spotify, local, last_local) -> local shown?
+        assert_eq!(pick(None, None, true), None);
+        assert_eq!(pick(Some(false), None, true), Some(false));
+        assert_eq!(pick(None, Some(true), false), Some(true));
+        assert_eq!(pick(Some(true), Some(false), true), Some(false), "only Spotify plays");
+        assert_eq!(pick(Some(false), Some(true), false), Some(true), "only Apple Music plays");
+        for last in [false, true] {
+            assert_eq!(pick(Some(true), Some(true), last), Some(last), "both play: the last stays");
+            assert_eq!(pick(Some(false), Some(false), last), Some(last), "both paused: the last stays");
+        }
+    }
+
+    #[test]
+    fn apple_music_refuses_what_its_caps_do_not_allow() {
+        let at = Instant::now();
+        let spotify = parse(&answer(), at).unwrap();
+        for op in [Op::Play, Op::Next, Op::Seek(5), Op::Volume(3), Op::Shuffle(true), Op::Repeat(Repeat::Track)] {
+            assert_eq!(spotify.refuses(&op), None);
+        }
+        let all = Caps { previous: true, next: true, seek: true, shuffle: true, repeat: true };
+        let (a, b) = (apple(all, true, at), apple(Caps { previous: true, next: true, ..NONE }, true, at));
+        let ops = [Op::Previous, Op::Next, Op::Seek(5), Op::Shuffle(true), Op::Repeat(Repeat::Off)];
+        assert!(ops.iter().all(|op| a.refuses(op).is_none()));
+        assert_eq!(ops.iter().map(|op| b.refuses(op).is_some()).collect::<Vec<_>>(), [false, false, true, true, true]);
+        assert_eq!(a.refuses(&Op::Volume(5)), Some("Apple Music doesn't take this from other apps"));
+        assert!([Op::Play, Op::Pause].iter().all(|op| apple(NONE, false, at).refuses(op).is_none()), "play and pause always");
+    }
+
+    #[test]
+    fn previous_restarts_only_on_spotify() {
+        let at = Instant::now();
+        let (s, a) = (parse(&answer(), at).unwrap(), apple(NONE, true, at));
+        assert_eq!((s.previous(at), a.previous(at)), (Op::Seek(0), Op::Previous), "a minute in");
+        assert_eq!(Player { progress_ms: 1_000, ..s }.previous(at), Op::Previous);
+    }
+
+    #[test]
+    fn the_shown_song_is_the_one_a_control_and_the_premium_flag_reach() {
+        let at = Instant::now();
+        let mut s = Shared { player: Some(Player { playing: false, ..parse(&answer(), at).unwrap() }), premium: Some(false), ..Shared::default() };
+        assert_eq!(get_in(&mut s).1, Some(false));
+        assert!(!apply_at(&mut s, &Op::Shuffle(false), at), "Spotify shown");
+        s.local = Some(apple(NONE, true, at));
+        let (p, premium) = get_in(&mut s);
+        assert_eq!((p.map(|p| p.source), premium), (Some(Source::AppleMusic(NONE)), None), "no Premium lock on a local song");
+        assert!(apply_at(&mut s, &Op::Pause, at), "the local one is shown");
+        assert!(!s.local.as_ref().unwrap().playing);
+        // Both paused now: the local one stays shown; a Spotify that plays takes over.
+        assert!(get_in(&mut s).0.is_some_and(|p| p.source != Source::Spotify));
+        s.player.as_mut().unwrap().playing = true;
+        assert_eq!(get_in(&mut s).0.map(|p| p.source), Some(Source::Spotify));
+        s.player = None;
+        s.local = None;
+        assert_eq!((get_in(&mut s).0, apply_at(&mut s, &Op::Play, at)), (None, false));
+    }
+
+    #[test]
+    fn a_local_song_and_its_cover_are_stored_apart_from_spotifys() {
+        let at = Instant::now();
+        let mut s = Shared::default();
+        let a = apple(NONE, true, at);
+        assert!(store(&mut s.local, Some(a.clone()), LOCAL_AHEAD_MS) && !store(&mut s.local, Some(a), LOCAL_AHEAD_MS));
+        assert!(store(&mut s.local, None, LOCAL_AHEAD_MS) && s.player.is_none(), "Spotify's slot is not touched");
+        let img = |n| egui::ColorImage::filled([n, n], egui::Color32::RED);
+        set_local_art(img(2), img(1));
+        let key = set_local_art(img(4), img(3));
+        assert!(key.starts_with(LOCAL_ART));
+        assert_eq!(local_art(&key, false).map(|i| i.size), Some([4, 4]));
+        assert_eq!(local_art(&key, true).map(|i| i.size), Some([3, 3]));
+        assert!(local_art(&format!("{LOCAL_ART}1"), false).is_none(), "an old key");
+        assert!(local_art("https://i.scdn.co/image/a", false).is_none() && local_art("local-art:x", false).is_none());
     }
 
     #[test]
