@@ -2,7 +2,8 @@
 //! Windows reads the system media session (`smtc`), Linux the MPRIS players on the session bus
 //! (`mpris`); both are event driven: one blocking thread wakes on an OS event, reads the title,
 //! artist, picture and what the player can do, and repaints only when that changed. Local only: the
-//! track is never sent anywhere, never logged, never put into presence. macOS has no public API.
+//! track is never sent anywhere, never logged, never put into presence. macOS has no public API for the
+//! music row; there `music_app` asks the Music app through AppleScript, for SpotifyControls' player only.
 //! The Spotify activity and Listen along are separate (`spotify`: they read Spotify's own
 //! player state through the Spotify connection, never this local session).
 
@@ -12,6 +13,7 @@ use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]
 mod mpris;
+mod music_app;
 pub mod spotify;
 #[cfg(windows)]
 mod smtc;
@@ -33,7 +35,7 @@ pub struct Track {
     pub spotify: bool,
 }
 
-/// What the listener thread is asked to do (Linux and Windows).
+/// What the listener thread is asked to do (Linux, Windows and macOS).
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 enum Msg {
     Changed,
@@ -83,7 +85,7 @@ fn send(m: Msg) {
 }
 
 /// Starts the listener thread, once (not in test runs).
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub fn start(ctx: &egui::Context) {
     if crate::config::test_run() {
         return;
@@ -96,13 +98,15 @@ pub fn start(ctx: &egui::Context) {
             smtc::run(&ctx, &tx2, &rx);
             #[cfg(target_os = "linux")]
             mpris::run(&ctx, &tx2, &rx);
+            #[cfg(target_os = "macos")]
+            music_app::run(&ctx, &tx2, &rx);
         });
         drop(spawned);
         tx
     });
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn start(_: &egui::Context) {}
 
 /// Stores a new track (None: nothing plays) and repaints, only when it differs from the stored one.

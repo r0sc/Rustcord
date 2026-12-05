@@ -219,8 +219,8 @@ Everything Rustcord does today. The [README](../README.md) has the short version
   you pick Translate on that message. Google's endpoint is unofficial and can stop working.
 - SpotifyControls sends each song's title, artist, album and length to LRCLIB (lrclib.net), once
   per song, for the sung line in the player and the lyrics tab. Its controls go to Spotify and need
-  Spotify Premium. Apple Music's song is read on this computer only (the media session on Windows, Music
-  or iTunes on a Mac) and goes nowhere but that LRCLIB lookup; its controls are sent to the app itself.
+  Spotify Premium. Apple Music's song is read on this computer only (the media session on Windows, the Music
+  app on a Mac, only while it runs) and goes nowhere but that LRCLIB lookup; its controls are sent to the app itself.
 
 <details>
 <summary>The 55 plugins</summary>

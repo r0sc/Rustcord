@@ -33,5 +33,7 @@
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Rustcord uses your microphone for voice chat.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Rustcord shows what Music is playing in its player above your user panel, and its buttons control Music.</string>
 </dict>
 </plist>
