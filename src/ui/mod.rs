@@ -935,6 +935,7 @@ impl RustcordApp {
                         self.state.split_channel = Some(id).filter(|c| self.state.selected_channel != Some(*c));
                         self.view.tabs_ui.split_focus = true;
                     }
+                    "drop" => self.view.tabs_ui.demo_drop = true,
                     "inbox" => self.view.inbox_open = true,
                     "inbox:saved" => (self.view.inbox_open, self.view.inbox_ui.tab) = (true, inbox::Tab::Saved),
                     "threads" => egui::Popup::open_id(ctx, threads::popup_id()),
@@ -1527,6 +1528,10 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
     let page = glass::frame(fill.chat, glass::Gap::Center, lists);
     let side_page = glass::frame(fill.chat, glass::Gap::Right, 1.0);
     let _t = frame_stats::scope("page");
+    // Where a split pane would come (a tab dragged there opens it): the right column, or the page when too narrow (`right_column_w`).
+    let g = glass::gap();
+    let split_left = if width >= tabs::SPLIT_MIN_WINDOW_W { origin.right() - tabs::split_w(width, (glass::rail_w(cx.settings) + channels_w + g) * lists) - g } else { list.right() + g * (1.0 - lists) };
+    cx.view.tabs_ui.split_at = Some(egui::Rect::from_min_max(egui::pos2(split_left, origin.top() + g), origin.max - egui::vec2(g, g)));
     if crate::plugins::spotify_controls::lyrics_open(cx) {
         // SpotifyControls' lyrics take the chat area like the Friends page.
         egui::CentralPanel::default().frame(page).show(ui, |ui| { glass::pane(ui, glass::Level::Chat); crate::plugins::spotify_controls::lyrics(ui, cx) });
@@ -1558,9 +1563,10 @@ fn main_layout(ui: &mut egui::Ui, cx: &mut UiCx<'_>, up: &crate::update::Status)
         // The thread panel and the split view exclude each other; the tabs follow the open channel.
         if thread.is_some() {
             cx.state.split_channel = None;
+            crate::plugins::spotify_controls::lyrics::unsplit(ui.ctx());
         }
         tabs::sync_state(cx.view, cx.state);
-        let split = cx.state.split_channel.filter(|_| thread.is_none() && !searching);
+        let split = tabs::split_pane(cx.state).filter(|_| thread.is_none() && !searching);
         // The thread panel has its own header: full height, beside the chat's.
         if let Some(t) = thread.filter(|_| right > 0.0 && !searching) {
             let r = egui::Panel::right("thread_panel")
@@ -1714,7 +1720,7 @@ fn right_column_w(view: &ViewState, settings: &Settings, state: &AppState, width
         call::chat_w(view, width)
     } else if view.thread_panel.is_some() {
         if width >= MEMBER_LIST_MIN_WINDOW_W { THREAD_PANEL_W } else { 0.0 }
-    } else if state.split_channel.is_some() {
+    } else if state.split_channel.is_some() || crate::plugins::spotify_controls::lyrics::in_split() {
         // Half the room right of the lists (narrow windows give the page to the split pane).
         if width >= tabs::SPLIT_MIN_WINDOW_W { tabs::split_w(width, glass::rail_w(settings) + CHANNEL_LIST_W) } else { 0.0 }
     } else if member_list_shown(settings, state, width) {

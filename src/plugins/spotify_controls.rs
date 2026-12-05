@@ -8,7 +8,8 @@
 //! plugin on for the run): a made-up song playing at 0:59 with shuffle on and repeat on the
 //! playlist. `paused`, `free` (no Premium: the controls off), `track` (repeat the song), `lyrics`
 //! (the lyrics tab in front on its synced lyrics), `plain` (plain lyrics), `nolyrics` (none),
-//! `loading` (still looking), `failed` (LRCLIB unreachable), `behind` (the tab behind the chat).
+//! `loading` (still looking), `failed` (LRCLIB unreachable), `behind` (the tab behind the chat),
+//! `split` (the lyrics in the split pane beside the open chat).
 //! With `RUSTCORD_DEMO_SPOTIFY_FROM=<file>` the demo plays the song of a dump instead (title, artists,
 //! album, cover URLs, length, position, play state, shuffle, repeat, volume, Premium and its lyrics;
 //! the words above still apply on top). The dump comes from an online `RUSTCORD_SCREENSHOT` run with
@@ -195,6 +196,9 @@ pub fn frame(ctx: &egui::Context, cx: &mut UiCx<'_>) {
             if demo_has("behind") {
                 lyrics::front(ctx, cx);
                 lyrics::back(ctx);
+            }
+            if demo_has("split") {
+                lyrics::split(ctx);
             }
         });
     }

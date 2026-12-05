@@ -1310,7 +1310,7 @@ them back. Not persisted: every start shows the lists.
 
 ### 10.10 Tabs and split view
 
-Session only; every tab and split comes from a click. Middle-click a channel or DM row (or its
+Session only; every tab and split comes from a click or a drag. Middle-click a channel or DM row (or its
 menu item "Open in new tab", hidden for the open channel) opens a background tab right of the
 active one; with none yet the open channel becomes the first tab. At most 8 (toast "You can open
 up to 8 tabs. Close one first."). An open tab pops once.
@@ -1324,22 +1324,35 @@ up to 8 tabs. Close one first."). An open tab pops once.
   `selected` fill (never purple); hover: `hover`. Tooltip "#general in Rust Workshop" / "@Alice".
   Narrow tabs show the icon only.
 - **Actions:** click selects, middle-click or the close button or Delete closes (the active tab
-  closes to its right neighbour, else the left one), drag reorders, right-click: "Open in split
-  view" (non-thread text channels, not the open one), "Close tab", "Close other tabs". Opening a
+  closes to its right neighbour, else the left one), drag reorders, a drag down out of the bar
+  over the split pane's place opens the split (below), right-click: "Open in split view"
+  (non-thread text channels; the open one only with another tab to leave open), "Close tab",
+  "Close other tabs". Opening a
   channel from anywhere replaces the active tab's channel (a channel that already is a tab
   activates that tab); tabs of channels that disappear drop out.
-- **Lyrics tab** (SpotifyControls): the lyrics button opens it after the channel tabs (never
-  dragged; icon `Mic`, name "Lyrics"); with no other tabs the open channel shows before it as a
-  tab without a close button. In front it takes the chat area (the channel tabs show unselected);
-  a click on a channel tab or going to another channel, server or page puts it behind; its
-  `Close`, a middle-click, Delete, "Close tab", "Close other tabs" of a channel tab or the lyrics
-  button again closes it.
-- **Split view:** "Open in split view" on a channel or DM row or a tab. The channel shows right of
+- **Lyrics tab** (SpotifyControls): the lyrics button opens it after the channel tabs (it always
+  ends the row: a drag only takes it into the split pane; icon `Mic`, name "Lyrics"); with no other
+  tabs the open channel shows before it as a tab without a close button. In front it takes the
+  chat area (the channel tabs show unselected); a click on a channel tab or going to another
+  channel, server or page puts it behind; its `Close`, a middle-click, Delete, "Close tab", "Close
+  other tabs" of a channel tab or the lyrics button again closes it. In the split pane (dragged
+  there or "Open in split view") it stays beside the chat while navigating; a click on its tab
+  brings it to the front, the pane's `Close` puts it behind.
+- **Drag to split:** a tab held below the bar over the split pane's place (the right column, or
+  the page under 1000 px) shows a preview there: the pane's own shape (an 8 px inset card of
+  `float_radius` in the Discord design), `raised` at 92 % with a 1.5 px `accent_ink` rim at 80 %,
+  `SplitView` 28 and "Open in split view" (ui, 600) in the middle; it slides 24 px in from the
+  right over FAST and fades out in half that, above the page. While it shows the held tab does not
+  reorder. Let go there: a channel opens in the pane (the open one leaves its right neighbour,
+  else the left one, open; lyrics in front go behind), the lyrics move into the pane.
+- **Split view:** "Open in split view" on a channel or DM row or a tab, or a tab dragged there
+  (above). It shows a channel or the lyrics (one at a time: either replaces the other). The channel shows right of
   the open one, width `floor((window - rail - list) / 2)`; the member list hides meanwhile and
   the thread panel excludes it (opening one closes the other). Windows under 1000 px: the split
   pane takes the page. Left edge a 1 px `rule`; header 48 + 1 px `rule` like the thread panel's
   (margin 16 / 12, channel icon 20 or DM avatar 24, name heading 16/600, `Close` button 32 "Close
-  split view"), then the full chat of that channel with its own scroll and draft.
+  split view"), then the full chat of that channel with its own scroll and draft. The lyrics keep
+  their own 72 px header (cover, song), narrowed by 44 px for the `Close` button at its right end.
 - **Focus:** the pane last pressed in, or where the keyboard focus moved, holds it; the other
   header's title and icon turn `text_muted`. Only the focused pane counts as read (acks, no
   notification for its new messages) and only its composer sends typing.

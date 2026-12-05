@@ -177,7 +177,7 @@ fn draw(ui: &mut egui::Ui, cx: &mut UiCx<'_>, inner: Rect, p: &Player, premium: 
         control(&ctx, cx, Op::Repeat(p.repeat.next()));
     }
     let right = |i: f32| Rect::from_min_size(pos2(row.right() - (i + 1.0) * BTN - i * 2.0, row.top()), Vec2::splat(BTN));
-    let open = lyrics::is_open(cx);
+    let open = lyrics::shown(cx);
     if button(ui, &look, right(1.0), "rc_spotify_lyrics", Icon::Mic, if open { "Hide lyrics" } else { "Lyrics" }, true, Some(open)).clicked() {
         lyrics::toggle(&ctx, cx);
     }

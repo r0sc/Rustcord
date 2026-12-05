@@ -1,7 +1,8 @@
 //! The lyrics tab of SpotifyControls: opened by the player's lyrics button as a tab after the
 //! channel tabs, it takes the chat area where the Friends page sits while it is in front. Going to
 //! another channel, server or page (or clicking a channel tab) puts it behind the chat; its X, a
-//! middle-click or the lyrics button again closes it. The look follows Apple Music's: big bold
+//! middle-click or the lyrics button again closes it. Dragged into the split pane (`ui::tabs`) it
+//! stays there beside the chat until that pane closes (behind again) or its tab is clicked (front). The look follows Apple Music's: big bold
 //! lines on a soft wash of the cover's colours (the cover's smallest picture decoded at 5 px and
 //! stretched); the sung line bright, the others dim and more out of focus the further away they
 //! are; on a new line the list glides up on the house spring and the lines under it follow a
@@ -39,30 +40,51 @@ struct At {
     pages: [bool; 3],
 }
 
-/// The tab: None = closed; Some(Some(at)) = in front (since `at`); Some(None) = behind the chat.
-static TAB: Mutex<Option<Option<At>>> = Mutex::new(None);
+/// Where the open tab shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Spot {
+    Behind,
+    /// In front, since `At`.
+    Front(At),
+    /// In the split pane beside the chat (navigation leaves it there).
+    Split,
+}
+
+/// The tab: None = closed.
+static TAB: Mutex<Option<Spot>> = Mutex::new(None);
 
 fn here(cx: &UiCx<'_>) -> At {
     let v = &cx.view;
     At { guild: cx.state.selected_guild, channel: cx.state.selected_channel, pages: [v.quests_ui.open, v.requests_ui.open, v.unreads_ui.open] }
 }
 
-fn slot() -> std::sync::MutexGuard<'static, Option<Option<At>>> {
+fn slot() -> std::sync::MutexGuard<'static, Option<Spot>> {
     TAB.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The tab: None = none, Some(true) = in front. A new place puts it behind, the plugin going off closes it.
+/// The tab: None = none, Some(true) = in front. A new place puts it behind (not out of the split
+/// pane), the plugin going off closes it.
 pub fn tab(cx: &UiCx<'_>) -> Option<bool> {
     let mut tab = slot();
     if !super::on() {
         *tab = None;
     }
-    if let Some(front) = tab.as_mut()
-        && front.is_some_and(|a| a != here(cx))
+    if let Some(Spot::Front(a)) = *tab
+        && a != here(cx)
     {
-        *front = None;
+        *tab = Some(Spot::Behind);
     }
-    tab.map(|front| front.is_some())
+    tab.map(|s| matches!(s, Spot::Front(_)))
+}
+
+/// The lyrics are in the split pane.
+pub fn in_split() -> bool {
+    super::on() && *slot() == Some(Spot::Split)
+}
+
+/// The lyrics show, in front or in the split pane (the player's lyrics button is lit).
+pub(super) fn shown(cx: &UiCx<'_>) -> bool {
+    is_open(cx) || in_split()
 }
 
 /// The lyrics take the chat area.
@@ -81,16 +103,36 @@ pub fn front(ctx: &egui::Context, cx: &UiCx<'_>) {
     if tab.is_none() {
         motion::anim(ctx, grow_id(), false, motion::FAST, 0.0);
     }
-    *tab = Some(Some(here(cx)));
+    *tab = Some(Spot::Front(here(cx)));
     ctx.request_repaint();
 }
 
-/// Puts the tab behind the chat.
+/// Puts the tab behind the chat (not out of the split pane).
 pub fn back(ctx: &egui::Context) {
-    if let Some(front) = slot().as_mut() {
-        *front = None;
+    let mut tab = slot();
+    if matches!(*tab, Some(Spot::Front(_))) {
+        *tab = Some(Spot::Behind);
     }
     ctx.request_repaint();
+}
+
+/// Into the split pane (`ui::tabs::split_lyrics` clears what was there).
+pub fn split(ctx: &egui::Context) {
+    let mut tab = slot();
+    if tab.is_none() {
+        motion::anim(ctx, grow_id(), false, motion::FAST, 0.0);
+    }
+    *tab = Some(Spot::Split);
+    ctx.request_repaint();
+}
+
+/// Out of the split pane, behind the chat (its close button, or a chat or thread taking the pane).
+pub fn unsplit(ctx: &egui::Context) {
+    let mut tab = slot();
+    if *tab == Some(Spot::Split) {
+        *tab = Some(Spot::Behind);
+        ctx.request_repaint();
+    }
 }
 
 pub fn close(ctx: &egui::Context) {
@@ -98,25 +140,36 @@ pub fn close(ctx: &egui::Context) {
     ctx.request_repaint();
 }
 
-/// The player's lyrics button: closes the tab in front, else opens it or brings it to the front.
+/// The player's lyrics button: closes the lyrics where they show, else opens them or brings them to the front.
 pub(super) fn toggle(ctx: &egui::Context, cx: &UiCx<'_>) {
-    if is_open(cx) { close(ctx) } else { front(ctx, cx) }
+    if shown(cx) { close(ctx) } else { front(ctx, cx) }
 }
 
 /// The tab bar over the page's area, the lyrics under it.
 pub fn show(ui: &mut egui::Ui, cx: &mut UiCx<'_>) {
     cx.view.tabs_ui.split_focus = false; // a split is not on screen here
-    let ctx = ui.ctx().clone();
     let (pane, under_tabs) = (ui.max_rect(), ui.painter().add(egui::Shape::Noop));
     crate::ui::tabs::bar(ui, cx);
     let rect = ui.available_rect_before_wrap();
+    view(ui, cx, if crate::theme::is_rustcord() { pane } else { rect }, under_tabs, rect, 0.0);
+}
+
+/// The lyrics in the split pane (`ui.max_rect()`), `inset` px kept free at the header's right end
+/// for the pane's close button.
+pub fn show_split(ui: &mut egui::Ui, cx: &mut UiCx<'_>, inset: f32) {
+    let (rect, under) = (ui.max_rect(), ui.painter().add(egui::Shape::Noop));
+    view(ui, cx, rect, under, rect, inset);
+}
+
+/// Header and lyrics in `rect` over the wash at `wash_rect` (painted into the `under` slot).
+fn view(ui: &mut egui::Ui, cx: &mut UiCx<'_>, wash_rect: Rect, under: egui::layers::ShapeIdx, rect: Rect, inset: f32) {
+    let ctx = ui.ctx().clone();
     let (p, premium) = player();
-    // Rustcord: the cover's colours wash the aurora behind every pane too (`super::frame`), so this one is lighter.
     if let Some(p) = &p {
-        wash(ui, cx, if crate::theme::is_rustcord() { pane } else { rect }, under_tabs, p);
+        wash(ui, cx, wash_rect, under, p);
     }
     let look = look(cx);
-    let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEADER_H));
+    let head = Rect::from_min_size(rect.min, vec2(rect.width() - inset, HEADER_H));
     header(ui, cx, &look, head, p.as_ref());
     let body = rect.with_min_y(head.bottom());
     let Some(p) = p else {
@@ -152,7 +205,8 @@ fn wash(ui: &egui::Ui, cx: &mut UiCx<'_>, rect: Rect, slot: egui::layers::ShapeI
     let ctx = ui.ctx().clone();
     let Some(tex) = cover(&ctx, cx, p.cover_small.as_deref(), 5) else { return };
     let rc = crate::theme::is_rustcord();
-    let tint = Color32::WHITE.gamma_multiply(if rc { 0.2 } else if cx.theme.dark { 0.38 } else { 0.26 });
+    // Rustcord, in front: the cover's colours wash the aurora behind every pane too (`super::frame`), so this one is lighter.
+    let tint = Color32::WHITE.gamma_multiply(if rc && is_open(cx) { 0.2 } else if cx.theme.dark { 0.38 } else { 0.26 });
     ui.painter().set(slot, RectShape::filled(rect, if rc { crate::ui::glass::PANE_R } else { 0 }, tint).with_texture(tex, Rect::from_min_max(pos2(0.15, 0.15), pos2(0.85, 0.85))));
 }
 

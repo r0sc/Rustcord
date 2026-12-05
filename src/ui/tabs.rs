@@ -1,19 +1,20 @@
 //! Tabs and split view (docs/DESIGN.md §10.10). A tab bar above the chat while two or more
 //! channels are open as tabs or the lyrics tab is (`tabs/lyrics.rs`), and a split pane that shows
-//! a second chat beside the open one.
-//! Session only; every tab and split comes from a click (middle-click or the row menu), never
-//! from automation. Only the focused pane counts as read and sends typing.
+//! a second chat (or the lyrics) beside the open one. A tab dragged down out of the bar over the
+//! place of the split pane shows the pane coming and opens it there when let go.
+//! Session only; every tab and split comes from a click or a drag (middle-click, the row menu),
+//! never from automation. Only the focused pane counts as read and sends typing.
 //!
-//! The pure parts (`sync`, `open_at`, `close_at`, `move_tab`, `focused_channel`, `split_w`) are
-//! tested; the rest draws them.
+//! The pure parts (`sync`, `open_at`, `close_at`, `move_tab`, `focused_channel`, `split_w`,
+//! `main_after_split`, `split_zone`) are tested; the rest draws them.
 
 use super::icons::{self, Icon};
 use super::messages::{MenuIcon, Pal, menu_item, menu_setup, vector_button};
-use super::{UiCx, ViewState, motion, one_line, sidebar};
+use super::{UiCx, ViewState, call, dm_call, motion, one_line, sidebar};
 use crate::model::Id;
 use crate::state::AppState;
 use crate::plugins::spotify_controls::lyrics as spotify_lyrics;
-use egui::{Align, Frame, Layout, Margin, Rect, Sense, Stroke, Vec2, pos2, vec2};
+use egui::{Align, Align2, Color32, FontId, Frame, Layout, Margin, Rect, Sense, Stroke, Vec2, pos2, vec2};
 
 mod lyrics;
 
@@ -36,9 +37,23 @@ pub struct TabsUi {
     /// The split pane holds the focus (else the open chat does).
     pub split_focus: bool,
     /// The tab held by the pointer and where inside it.
-    drag: Option<(Id, f32)>,
+    drag: Option<(Pane, f32)>,
     /// The widget that had the keyboard focus last pass (to see it move between the panes).
     focused: Option<egui::Id>,
+    /// Where the split pane comes, this pass (`main_layout`): a tab held there opens it.
+    pub(super) split_at: Option<Rect>,
+    /// Where the drop preview showed last (it fades out there).
+    drop_at: Option<Rect>,
+    /// Test hook (`RUSTCORD_OPEN=drop`): the drop preview shows as if a tab were held over it.
+    pub(super) demo_drop: bool,
+}
+
+/// What the split pane shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pane {
+    Chat(Id),
+    /// SpotifyControls' lyrics.
+    Lyrics,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -142,6 +157,21 @@ pub fn split_w(width: f32, left_w: f32) -> f32 {
     ((width - left_w) / 2.0).floor().max(0.0)
 }
 
+/// What the open chat shows once tab `ch` went into the split pane: the open channel when `ch` is
+/// another tab, else its right neighbour (the left one at the end). None: nothing else to show.
+pub fn main_after_split(list: &[Id], active: usize, ch: Id) -> Option<Id> {
+    let i = list.iter().position(|&c| c == ch)?;
+    if i != active {
+        return list.get(active).copied();
+    }
+    list.get(i + 1).or_else(|| list.get(i.checked_sub(1)?)).copied()
+}
+
+/// Where a held tab opens the split pane: the pane's place (`split_at`) under the tab bar.
+pub fn split_zone(split_at: Rect, bar_bottom: f32) -> Rect {
+    split_at.with_min_y(split_at.top().max(bar_bottom))
+}
+
 /// One tab's width in a bar `bar_w` wide with `n` tabs.
 fn tab_w(bar_w: f32, n: usize) -> f32 {
     ((bar_w - 2.0 * PAD - GAP * n.saturating_sub(1) as f32) / n.max(1) as f32).clamp(MIN_W, MAX_W)
@@ -175,6 +205,7 @@ pub(super) fn open_split(ctx: &egui::Context, cx: &mut UiCx<'_>, id: Id) {
     if cx.state.selected_channel == Some(id) || !cx.state.channels.get(&id).is_some_and(|c| c.is_text_chat() && !c.is_thread()) {
         return;
     }
+    spotify_lyrics::unsplit(ctx);
     cx.view.thread_panel = None;
     cx.state.split_channel = Some(id);
     cx.view.tabs_ui.split_focus = true;
@@ -185,6 +216,29 @@ pub(super) fn open_split(ctx: &egui::Context, cx: &mut UiCx<'_>, id: Id) {
 pub(super) fn close_split(cx: &mut UiCx<'_>) {
     cx.state.split_channel = None;
     cx.view.tabs_ui.split_focus = false;
+}
+
+/// The lyrics into the split pane, in place of a chat or the thread panel there (the open chat
+/// keeps the focus).
+pub(super) fn split_lyrics(ctx: &egui::Context, cx: &mut UiCx<'_>) {
+    cx.view.thread_panel = None;
+    close_split(cx);
+    spotify_lyrics::split(ctx);
+    motion::anim(ctx, split_anim_id(), false, motion::BASE, 0.0);
+}
+
+/// What the split pane shows: the lyrics, else the split channel.
+pub(super) fn split_pane(state: &AppState) -> Option<Pane> {
+    if spotify_lyrics::in_split() { Some(Pane::Lyrics) } else { state.split_channel.map(Pane::Chat) }
+}
+
+/// Whether `pane`'s tab may go into the split pane (`list`, `active`, `lone`: the tabs as the bar
+/// shows them). A chat needs another tab to leave in the open chat; the lyrics an open chat.
+fn splittable(cx: &UiCx<'_>, list: &[Id], active: usize, lone: bool, pane: Pane) -> bool {
+    match pane {
+        Pane::Chat(ch) => !lone && main_after_split(list, active, ch).is_some() && cx.state.channels.get(&ch).is_some_and(|c| c.is_text_chat() && !c.is_thread()),
+        Pane::Lyrics => cx.state.selected_channel.is_some() && !(call::is_open(cx.state) && !dm_call::in_chat(cx.state)),
+    }
 }
 
 /// "Open in new tab" and "Open in split view" of a channel or DM row's menu (not for the open
@@ -257,10 +311,14 @@ fn tabs(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, bar: Rect) {
     let pitch = w + GAP;
     let pointer = ctx.pointer_latest_pos();
     let y = bar.center().y - TAB_H / 2.0;
-    let (mut select, mut close, mut others, mut split, mut reorder) = (None, None, None, None, None);
+    // A tab held under the bar over the split pane's place opens the pane there when let go.
+    let split_at = cx.view.tabs_ui.split_at;
+    let zone = split_at.map(|r| split_zone(r, bar.bottom()));
+    let over = cx.view.tabs_ui.demo_drop || drag.is_some_and(|(p, _)| splittable(cx, &list, active, lone, p)) && pointer.zip(zone).is_some_and(|(p, z)| z.contains(p));
+    let (mut select, mut close, mut others, mut dropped, mut reorder) = (None, None, None, None, None);
     let mut drag_next = drag;
     for (i, &ch) in list.iter().enumerate() {
-        let held = drag.filter(|(c, _)| *c == ch);
+        let held = drag.filter(|(c, _)| *c == Pane::Chat(ch));
         let slot_id = id_of("rc_tab_slot", ch);
         // Every tab sits in its slot, gliding there after a close or a move; the held one follows
         // the pointer 1:1 (clamped to the bar) and settles when it is let go.
@@ -270,7 +328,7 @@ fn tabs(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, bar: Rect) {
             slot = (x - bar.left() - PAD) / pitch;
             motion::set_value(&ctx, slot_id, slot);
             let to = (slot + 0.5).floor().clamp(0.0, (n - 1) as f32) as usize;
-            if to != i {
+            if to != i && !over {
                 reorder = Some((i, to));
             }
         }
@@ -285,10 +343,11 @@ fn tabs(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, bar: Rect) {
         if resp.drag_started()
             && let Some(p) = pointer
         {
-            drag_next = Some((ch, p.x - rect.left()));
+            drag_next = Some((Pane::Chat(ch), p.x - rect.left()));
         }
         if resp.drag_stopped() {
             drag_next = None;
+            dropped = dropped.or(over.then_some(Pane::Chat(ch)));
         }
         if x_resp.as_ref().is_some_and(|r| r.clicked()) || resp.middle_clicked() {
             close = Some(i);
@@ -312,15 +371,15 @@ fn tabs(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, bar: Rect) {
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, &name));
         let tip = tab_tip(cx.state, ch);
         let resp = resp.on_hover_text(tip);
-        let can_split = cx.state.selected_channel != Some(ch) && cx.state.channels.get(&ch).is_some_and(|c| c.is_text_chat() && !c.is_thread());
         if lone {
             continue;
         }
+        let can_split = splittable(cx, &list, active, lone, Pane::Chat(ch));
         resp.context_menu(|ui| {
             menu_setup(ui);
             let text = pal.text;
             if can_split && menu_item(ui, "Open in split view", MenuIcon::Icon(Icon::SplitView), text) {
-                split = Some(ch);
+                dropped = Some(Pane::Chat(ch));
             }
             if menu_item(ui, "Close tab", MenuIcon::Icon(Icon::Close), text) {
                 close = Some(i);
@@ -330,13 +389,24 @@ fn tabs(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, bar: Rect) {
             }
         });
     }
+    if let Some(front) = lyr {
+        let rect = Rect::from_min_size(pos2(bar.left() + PAD + n as f32 * pitch, y), vec2(w, TAB_H));
+        let can_split = splittable(cx, &list, active, lone, Pane::Lyrics);
+        let resp = lyrics::tab(ui, cx, pal, rect, front, matches!(drag, Some((Pane::Lyrics, _))), can_split);
+        if resp.drag_started()
+            && let Some(p) = pointer
+        {
+            drag_next = Some((Pane::Lyrics, p.x - rect.left()));
+        }
+        if resp.drag_stopped() {
+            drag_next = None;
+            dropped = dropped.or(over.then_some(Pane::Lyrics));
+        }
+    }
     cx.view.tabs_ui.drag = drag_next.filter(|_| ctx.input(|i| i.pointer.any_down()));
     if let Some((from, to)) = reorder {
         let t = &mut cx.view.tabs_ui;
         move_tab(&mut t.list, &mut t.active, from, to);
-    }
-    if let Some(front) = lyr {
-        lyrics::tab(ui, cx, pal, Rect::from_min_size(pos2(bar.left() + PAD + n as f32 * pitch, y), vec2(w, TAB_H)), front);
     }
     if let Some(ch) = select {
         spotify_lyrics::back(&ctx);
@@ -357,9 +427,40 @@ fn tabs(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, bar: Rect) {
         spotify_lyrics::close(&ctx);
         sidebar::open_channel(cx, ch);
     }
-    if let Some(ch) = split {
-        open_split(&ctx, cx, ch);
+    match dropped {
+        // The chat leaves the open one (its neighbour opens when it was the open one) for the pane.
+        Some(Pane::Chat(ch)) => {
+            spotify_lyrics::back(&ctx);
+            if let Some(main) = main_after_split(&list, active, ch) {
+                if cx.state.selected_channel != Some(main) {
+                    cx.state.select_channel(main);
+                }
+                open_split(&ctx, cx, ch);
+            }
+        }
+        Some(Pane::Lyrics) => split_lyrics(&ctx, cx),
+        None => {}
     }
+    paint_drop(&ctx, pal, &mut cx.view.tabs_ui.drop_at, split_at, over);
+}
+
+/// The drop preview while a held tab is over the split pane's place (`split_at`): a card there,
+/// sliding in 24 px from the right edge over FAST (out in half that), above the page.
+fn paint_drop(ctx: &egui::Context, pal: &Pal, last: &mut Option<Rect>, split_at: Option<Rect>, over: bool) {
+    let t = motion::anim(ctx, egui::Id::unique("rc_split_drop"), over, motion::FAST, motion::FAST * motion::OUT);
+    if over && split_at.is_some() {
+        *last = split_at;
+    }
+    let Some(last) = last.filter(|r| t > 0.0 && r.is_positive()) else { return };
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("rc_split_drop_layer")));
+    // The pane's own shape in the Rustcord design; a card inset in the flat Discord design.
+    let (r, radius) = if crate::theme::is_rustcord() { (last, super::glass::PANE_R) } else { (last.shrink(8.0), pal.float_radius()) };
+    let r = r.translate(vec2(24.0 * (1.0 - t), 0.0));
+    let ink = pal.tk.accent_ink;
+    painter.rect(r, radius, pal.tk.raised.gamma_multiply(0.92 * t), Stroke::new(1.5, ink.gamma_multiply(0.8 * t)), egui::StrokeKind::Inside);
+    let mid = r.center();
+    icons::paint(&painter, Icon::SplitView, Rect::from_center_size(mid - vec2(0.0, 18.0), Vec2::splat(28.0)), ink.gamma_multiply(t), Color32::TRANSPARENT);
+    painter.text(mid + vec2(0.0, 6.0), Align2::CENTER_TOP, "Open in split view", FontId::new(pal.ui(), crate::theme::semibold_family()), pal.text.gamma_multiply(t));
 }
 
 /// "#general in Rust Workshop" / "@Alice".
@@ -426,45 +527,61 @@ fn paint_tab(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Option<Id>, re
 // ---------------------------------------------------------------------------
 
 /// The split pane: a header (icon or avatar, name, a close button) over the channel's own list
-/// and composer. Fades in and slides 16 px from the right over BASE (its layout is final at once).
-pub(super) fn split_panel(ui: &mut egui::Ui, cx: &mut UiCx<'_>, ch: Id) {
+/// and composer, or the lyrics under their own header with the close button at its end. Fades in
+/// and slides 16 px from the right over BASE (its layout is final at once).
+pub(super) fn split_panel(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pane: Pane) {
     let t = motion::anim(ui.ctx(), split_anim_id(), true, motion::BASE, 0.0);
     let pal = Pal::new(cx.theme);
-    let focus = cx.view.tabs_ui.split_focus;
     ui.with_visual_transform(egui::emath::TSTransform::from_translation(vec2(16.0 * (1.0 - t), 0.0)), |ui| {
         ui.multiply_opacity(t);
-        let name = cx.state.channel_name(ch);
-        let tint = if focus { pal.text } else { pal.muted };
-        let header = egui::Panel::top("rc_split_header")
-            .exact_size(49.0)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(Frame::new().inner_margin(Margin { left: 16, right: 12, top: 0, bottom: 0 }))
-            .show(ui, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if vector_button(ui, &pal, Icon::Close, "Close split view", 32.0, false, pal.text).clicked() {
-                            close_split(cx);
+        match pane {
+            Pane::Chat(ch) => split_chat(ui, cx, &pal, ch),
+            Pane::Lyrics => {
+                spotify_lyrics::show_split(ui, cx, 44.0);
+                let r = ui.max_rect();
+                let at = Rect::from_center_size(pos2(r.right() - 12.0 - 16.0, r.top() + 36.0), Vec2::splat(32.0));
+                if ui.put(at, |ui: &mut egui::Ui| vector_button(ui, &pal, Icon::Close, "Close split view", 32.0, false, pal.text)).clicked() {
+                    spotify_lyrics::unsplit(ui.ctx());
+                }
+            }
+        }
+    });
+}
+
+/// The split pane's chat: its header (icon or avatar, name, close button) over its list and composer.
+fn split_chat(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, ch: Id) {
+    let focus = cx.view.tabs_ui.split_focus;
+    let name = cx.state.channel_name(ch);
+    let tint = if focus { pal.text } else { pal.muted };
+    let header = egui::Panel::top("rc_split_header")
+        .exact_size(49.0)
+        .resizable(false)
+        .show_separator_line(false)
+        .frame(Frame::new().inner_margin(Margin { left: 16, right: 12, top: 0, bottom: 0 }))
+        .show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if vector_button(ui, pal, Icon::Close, "Close split view", 32.0, false, pal.text).clicked() {
+                        close_split(cx);
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        if cx.state.channels.get(&ch).is_some_and(|c| c.is_dm_like()) {
+                            let (slot, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
+                            sidebar::dm_avatar_at(ui, cx, ch, slot);
+                        } else if let Some(c) = cx.state.channels.get(&ch) {
+                            let (slot, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+                            icons::paint_channel(ui.painter(), icons::of(c, cx.state), slot, tint, pal.bg);
                         }
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            if cx.state.channels.get(&ch).is_some_and(|c| c.is_dm_like()) {
-                                let (slot, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
-                                sidebar::dm_avatar_at(ui, cx, ch, slot);
-                            } else if let Some(c) = cx.state.channels.get(&ch) {
-                                let (slot, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                                icons::paint_channel(ui.painter(), icons::of(c, cx.state), slot, tint, pal.bg);
-                            }
-                            let title = egui::RichText::new(name).font(egui::FontId::new(pal.heading(), crate::theme::semibold_family())).color(tint);
-                            ui.add(egui::Label::new(title).selectable(false).truncate());
-                        });
+                        let title = egui::RichText::new(name).font(egui::FontId::new(pal.heading(), crate::theme::semibold_family())).color(tint);
+                        ui.add(egui::Label::new(title).selectable(false).truncate());
                     });
                 });
             });
-        let r = header.response.rect;
-        ui.painter().hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, pal.tk.rule));
-        super::messages::thread_chat(ui, cx, ch);
-    });
+        });
+    let r = header.response.rect;
+    ui.painter().hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, pal.tk.rule));
+    super::messages::thread_chat(ui, cx, ch);
 }
 
 fn composer_key(ch: Id) -> egui::Id {
@@ -610,6 +727,19 @@ mod tests {
         assert_eq!((list.clone(), active), (ids(&[1, 2, 3, 4]), 1));
         move_tab(&mut list, &mut active, 1, 2);
         assert_eq!((list, active), (ids(&[1, 3, 2, 4]), 2));
+    }
+
+    #[test]
+    fn a_tab_dropped_into_the_split() {
+        let list = ids(&[1, 2, 3]);
+        assert_eq!(main_after_split(&list, 0, Id(2)), Some(Id(1)), "another tab: the open chat stays");
+        assert_eq!(main_after_split(&list, 1, Id(2)), Some(Id(3)), "the open one: its right neighbour opens");
+        assert_eq!(main_after_split(&list, 2, Id(3)), Some(Id(2)), "at the end: the left one");
+        assert_eq!(main_after_split(&ids(&[1]), 0, Id(1)), None, "nothing else to show");
+        assert_eq!(main_after_split(&list, 0, Id(9)), None, "not a tab");
+        let at = Rect::from_min_max(pos2(800.0, 10.0), pos2(1270.0, 790.0));
+        assert_eq!(split_zone(at, 90.0), Rect::from_min_max(pos2(800.0, 90.0), pos2(1270.0, 790.0)), "under the tab bar");
+        assert_eq!(split_zone(at, 0.0), at);
     }
 
     #[test]
