@@ -220,6 +220,10 @@ pub fn frame(ctx: &egui::Context, cx: &mut UiCx<'_>) {
         return;
     }
     crate::now_playing::spotify::attach(ctx);
+    // The Apple Music session is read by the music listener (event driven; the music row may have started it).
+    if demo().is_none() {
+        crate::now_playing::start(ctx);
+    }
     if demo().is_some() {
         static SEEDED: OnceLock<()> = OnceLock::new();
         SEEDED.get_or_init(|| {

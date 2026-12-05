@@ -348,7 +348,7 @@ pub fn set_local(p: Option<Player>) {
 }
 
 /// A new local cover at 96 px and at 5 px; the key to put in `Player::cover` and `cover_small`.
-#[allow(dead_code)] // the Apple Music reader sets it in a later step
+#[cfg_attr(not(windows), allow(dead_code))] // only the Windows reader sets it so far
 pub fn set_local_art(big: egui::ColorImage, small: egui::ColorImage) -> String {
     with(|s| {
         let generation = s.art.as_ref().map_or(0, |a| a.0) + 1;

@@ -40,7 +40,6 @@ enum Msg {
     Toggle,
     Next,
     /// A control of SpotifyControls' player for the local Apple Music song.
-    #[allow(dead_code)] // the readers act on it in later steps
     Op(Op),
 }
 
