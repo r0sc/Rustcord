@@ -39,7 +39,7 @@ Everything Rustcord does today. The [README](../README.md) has the short version
   time) while Rustcord runs. Only on this device; the text loads when shown.
 - Quick switcher (Ctrl+K) for servers, channels, DMs and friends, with the `@ # ! *` prefixes. Start with `>` for actions: set your status, join a voice channel, mute or deafen, mute this server or channel, mark it read, focus mode, the design, streamer mode, Catch up, Clean up servers and Switch to space.
 - Unreads: one page for every unread channel that is not muted, DMs first, with its newest unread messages, Mark as read and Open on each block. Reading the page marks nothing as read. It sits under Friends in the Home sidebar and in Ctrl+K as `> Catch up`.
-- Tabs: middle-click a channel or DM to open it in a tab (drag to reorder), and Open in split view shows two chats side by side. Only the chat you are in counts as read.
+- Tabs: middle-click a channel or DM to open it in a tab (drag to reorder), and Open in split view, or dragging a tab down below the tab bar, shows two chats side by side; the SpotifyControls lyrics can sit in the split pane too. Only the chat you are in counts as read.
 - Focus mode (Ctrl+Shift+F) folds the server and channel lists away and centres the chat.
 - Discord's navigation keys: Alt+↑/↓, Alt+Shift+↑/↓, Ctrl+Alt+↑/↓, Esc and Shift+Esc to mark
   read, and Ctrl+/. All keys can be changed under Settings → Keybinds.
