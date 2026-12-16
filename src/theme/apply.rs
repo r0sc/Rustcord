@@ -351,7 +351,7 @@ pub(super) fn system_font(file: &str) -> Option<FontData> {
     #[cfg(not(windows))]
     let paths: Vec<std::path::PathBuf> = if file.starts_with('/') { vec![file.into()] } else { unix_font_paths(file).iter().map(Into::into).collect() };
     let font = paths.iter().find_map(|path| {
-        let mapped = open_font(path).and_then(|f| map_file(&f)).filter(|m| looks_like_font(m.as_ref()));
+        let mapped = open_font_max(path, map_cap(path)).and_then(|f| map_file(&f)).filter(|m| looks_like_font(m.as_ref()));
         match mapped {
             Some(m) => Some(FontData::from_blob(Arc::new(m), 0)),
             None => read_font(path).map(FontData::from_owned),
@@ -423,10 +423,20 @@ fn emoji_font() -> Option<FontData> {
     system_font("seguiemj.ttf").map(|f| f.tweak(egui::FontTweak { y_offset_factor: 0.17, ..Default::default() }))
 }
 
+/// macOS: Apple Color Emoji (sbix), mapped like the UI fonts (see `system_font`). The file is
+/// ~190 MB, over `open_font`'s read cap, but it is mapped, so it costs address space and only the
+/// pages of the glyphs drawn. Without it emoji fell to egui's monochrome fonts, and the ones
+/// those lack (🦁 and most emoji newer than ~2015) drew as tofu in names and messages.
+#[cfg(target_os = "macos")]
+fn emoji_font() -> Option<FontData> {
+    system_font(APPLE_COLOR_EMOJI)
+}
+
+#[cfg(target_os = "macos")]
+const APPLE_COLOR_EMOJI: &str = "/System/Library/Fonts/Apple Color Emoji.ttc";
+
 /// Noto Color Emoji (CBDT), mapped like the UI fonts (see `system_font`).
-// shortcut: macOS' Apple Color Emoji.ttc (~190 MB, sbix) is over `open_font`'s cap, so macOS
-// keeps the monochrome emoji; lift the cap for mapped files when that matters.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn emoji_font() -> Option<FontData> {
     let paths = [
         "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
@@ -439,6 +449,24 @@ fn emoji_font() -> Option<FontData> {
 
 /// Opens a font file: only plain local files of a sane size.
 fn open_font(path: &Path) -> Option<std::fs::File> {
+    open_font_max(path, FONT_CAP)
+}
+
+/// Fonts read into RAM (theme files) stay under this.
+const FONT_CAP: u64 = 64 * 1024 * 1024;
+
+/// Size cap for a mapped system font: the OS color emoji font may be bigger (Apple Color Emoji
+/// is ~190 MB), since a mapping only pages in what is drawn. Everything else keeps `FONT_CAP`.
+fn map_cap(path: &Path) -> u64 {
+    #[cfg(target_os = "macos")]
+    if path == Path::new(APPLE_COLOR_EMOJI) {
+        return 512 * 1024 * 1024;
+    }
+    let _ = path;
+    FONT_CAP
+}
+
+fn open_font_max(path: &Path, max: u64) -> Option<std::fs::File> {
     // Paths come from (imported) theme files: only plain local files, before any fs call.
     // UNC paths would open network connections (leaking NTLM credentials), device paths hang.
     #[cfg(windows)]
@@ -453,7 +481,7 @@ fn open_font(path: &Path) -> Option<std::fs::File> {
     }
     // Fonts are a few MB at most; anything bigger is not worth keeping in RAM.
     let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > 64 * 1024 * 1024 {
+    if !meta.is_file() || meta.len() > max {
         return None;
     }
     std::fs::File::open(path).ok()
@@ -694,6 +722,17 @@ mod tests {
         assert!(icons.contains(&"NotoEmoji-Regular".to_string()) && !icons.contains(&OS_EMOJI.to_string()));
         // Without gg sans, 600 is Segoe UI Semibold (shipped with Windows), not Bold.
         assert_eq!(defs.families[&semibold_family()][..2], ["rc-ui-semibold", "rc-ui-bold"]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn apple_color_emoji_is_the_os_emoji_font() {
+        use skrifa::MetadataProvider;
+        let f = emoji_font().expect("Apple Color Emoji maps despite its size");
+        let face = skrifa::FontRef::from_index(f.bytes(), 0).expect("parses");
+        assert!(face.charmap().map('\u{1F981}').is_some(), "🦁 is in the cmap");
+        let defs = build_fonts(&ThemeFont::default(), &[], "gg-sans", None);
+        assert!(defs.families[&FontFamily::Proportional].contains(&OS_EMOJI.to_string()));
     }
 
     #[test]
