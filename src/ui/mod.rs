@@ -36,6 +36,7 @@ mod history;
 pub mod icons;
 pub mod images;
 pub mod inbox;
+mod join_guard;
 pub mod lock_screen;
 mod login;
 pub mod markdown;
@@ -227,6 +228,8 @@ pub struct ViewState {
     pub modal: Option<Modal>,
     /// Yes/no question before a destructive action (`ViewState::confirm`), above any modal.
     pub confirm: Option<Confirm>,
+    /// join_guard.rs: a clicked Join (`AcceptInvite`, `JoinGuild`) that waits for its answer.
+    pub join_ask: Option<crate::backend::AccountCommand>,
     /// Thread shown in the split panel right of its parent's chat (threads.rs). The shell
     /// loads its history, acks it and closes it once its parent is no longer the open channel.
     pub thread_panel: Option<Id>,
@@ -371,6 +374,7 @@ impl Default for ViewState {
             server_settings: None,
             modal: None,
             confirm: None,
+            join_ask: None,
             thread_panel: None,
             inbox_open: false,
             focus_mode: false,
@@ -432,7 +436,7 @@ impl ViewState {
 
     /// A modal or confirmation is open: Esc and clicks belong to it, not to the page below.
     pub fn dialog_open(&self) -> bool {
-        self.modal.is_some() || self.confirm.is_some()
+        self.modal.is_some() || self.confirm.is_some() || self.join_ask.is_some()
     }
 
     /// A full-screen settings layer hides the chat (no read acks, no member list).
@@ -901,7 +905,7 @@ impl RustcordApp {
             // `server-settings[:<page>]` (open guild), `friends` (Friends page with demo
             // relationships from cached users), `inbox`, `threads` (Threads popout), `thread:<id>`
             // (thread panel; selects its parent), `card:<user id>` (that user's profile card),
-            // `modal:<name>` (`demo_modal`), `confirm` (Leave Server question for the open guild).
+            // `modal:<name>` (`demo_modal`, `join-guard`: the question before a join), `confirm` (Leave Server question for the open guild).
             // DM calls (dm_call.rs `demo`): `call:<dm id>` (a call going on there), `ring:<dm id>` (it rings me).
             // `switcher[:<query>]` (the quick switcher with that text typed in; no comma in it).
             // `design-pick` (the first-start design chooser, even offline). None of them sends a request.
@@ -949,6 +953,7 @@ impl RustcordApp {
                         self.view.open_profile(u, self.state.selected_guild, egui::pos2(GUILD_BAR_W + CHANNEL_LIST_W + 16.0, 120.0));
                     }
                     "modal:invite" => game_invite::demo(&mut self.state),
+                    "modal:join-guard" => self.view.join_ask = self.state.selected_guild.map(|guild_id| crate::backend::AccountCommand::JoinGuild { guild_id }),
                     s if s.starts_with("modal:app") => app_modal::demo(&mut self.state, &s["modal:".len()..]),
                     s if let Some(name) = s.strip_prefix("modal:") => self.view.modal = demo_modal(&self.state, name),
                     "confirm" if let Some(g) = self.state.selected_guild => server_menu::ask_leave(&mut self.view, &self.state, g),
@@ -1774,6 +1779,7 @@ pub fn show_modals(ctx: &egui::Context, cx: &mut UiCx<'_>) {
     app_modal::show(ctx, cx);
     app_authorize::show(ctx, cx);
     game_invite::show(ctx, cx);
+    join_guard::show(ctx, cx);
     confirm_dialog(ctx, cx);
 }
 

@@ -19,7 +19,8 @@ Everything Rustcord does today. The [README](../README.md) has the short version
 - Slash commands with option fields and autocomplete, buttons, select menus and an app's popup forms:
   each runs only on your click. The App directory in the server name menu lists apps by category and
   search, and Add app adds one to your account or a server.
-- Invite links show the server with Join. Audio files play inline, text and code files show their
+- Invite links show the server with Join. Join asks first and offers Discord's page in your browser:
+  joining from a third-party app can get an account disabled. Audio files play inline, text and code files show their
   first lines, and code blocks are coloured.
 - Text to speech: `/tts`, Speak message in the message menu, and received TTS messages read aloud
   when allowed.

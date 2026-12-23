@@ -1,8 +1,8 @@
 //! Invite cards: a discord.gg / discord.com/invite link in a message shows the server it opens
 //! (icon, name, how many are online and in it) with Join, or Joined when I am in it already.
 //! The invite is asked for when its card is drawn (`GET /invites/{code}`, cached 10 minutes by
-//! `AppState::request_invite`, what the official client does too); joining is one
-//! `AcceptInvite` per click, never retried; a captcha Discord asks for is shown for the user to
+//! `AppState::request_invite`, what the official client does too); joining asks
+//! first (`join_guard`), then is one `AcceptInvite`, never retried; a captcha Discord asks for is shown for the user to
 //! solve (`captcha`). A click on the link itself shows the same card in a popup (`link_popup`).
 
 use crate::api::cdn;
@@ -188,9 +188,9 @@ pub(in crate::ui) fn card(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, code:
     if retry {
         cx.state.account.invite_previews.retain(|p| p.code != code);
     }
-    if join && cx.state.account.begin(accept.op()) {
+    if join {
         ui.ctx().data_mut(|d| d.insert_temp(joining_id(), code.to_owned()));
-        cx.cmd.send(Command::Account(accept));
+        crate::ui::join_guard::ask(cx, accept);
     }
 }
 

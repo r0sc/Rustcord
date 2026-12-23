@@ -221,7 +221,8 @@ fn join_screen(ctx: &egui::Context, cx: &mut UiCx<'_>, status: Option<OpState>) 
                     channel_id: invite.channel.as_ref().map(|c| c.id),
                     channel_type: invite.channel.as_ref().map(|c| c.kind),
                 };
-                send_tracked(cx, cmd);
+                cx.view.server_menu_ui.op = Some(cmd.op());
+                super::super::join_guard::ask(cx, cmd);
             }
             (_, _, Some(code)) => {
                 if cx.state.request_invite(&code, std::time::Instant::now()) {

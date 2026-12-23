@@ -36,6 +36,10 @@ Discord icon files, path data or UI copy: own vector icons, own words.
 
 ## 2. Join: `PUT /guilds/{g}/members/@me?lurker=false`, body `{}` [UD "Join Guild", MOB, WEB]
 
+- **Every join asks first** (`ui/join_guard.rs`, issue #5: an invite join from Rustcord got an
+  account disabled for spam). "Open in browser" is the default: `discord.com/invite/{code}`, or
+  `discord.com/servers/{id}` here (redirect-free, works for discoverable servers). The request
+  below goes out only on "Join here anyway".
 - "The guild must be discoverable" [UD]. 200 = the guild (+ `show_verification_form`,
   `welcome_screen`, `join_request`), 204 = already a member. GUILD_CREATE follows; the joined
   server opens (`select_on_create`).

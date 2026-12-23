@@ -318,9 +318,7 @@ pub(in crate::ui) fn action(ui: &mut egui::Ui, cx: &mut UiCx<'_>, pal: &Pal, g: 
             ui.close();
         }
         Cta::Join => {
-            if cx.state.account.begin(join_op) {
-                cx.cmd.send(Command::Account(AccountCommand::JoinGuild { guild_id: g }));
-            }
+            super::join_guard::ask(cx, AccountCommand::JoinGuild { guild_id: g });
         }
         Cta::Apply => {
             applicant::forget(ui.ctx(), g);
