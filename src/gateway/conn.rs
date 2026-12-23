@@ -291,6 +291,8 @@ struct Gateway {
     /// Op 3 not sent yet (newest wins), and its `afk`.
     want_presence: Option<UserStatus>,
     afk: bool,
+    /// The status the last op 3 of this session carried: sent again after a resume (`resend_presence`).
+    sent_presence: Option<UserStatus>,
     /// The last Ctrl+R that was acted on.
     manual_reconnect: Option<Instant>,
     presence_limiter: SendLimiter,
@@ -388,6 +390,7 @@ impl Gateway {
             my_rpc: None,
             spotify_sent: None,
             want_presence: None,
+            sent_presence: None,
             afk: false,
             manual_reconnect: None,
             presence_limiter: SendLimiter::new(PRESENCE_LIMIT, PRESENCE_WINDOW),
@@ -735,6 +738,7 @@ impl Gateway {
                     self.voice.session(self.my_id, r.session_id.clone());
                     self.session = Some((r.session_id, url));
                     self.server_sub = None; // new session: nothing subscribed yet
+                    self.sent_presence = None;
                     self.sink.send(BackendEvent::Gateway(GatewayEvent::Ready(Box::new(r.data))));
                     if let Some(settings) = r.settings {
                         self.sink.send(BackendEvent::Gateway(GatewayEvent::UserSettingsProto { settings, partial: false }));
@@ -762,6 +766,7 @@ impl Gateway {
             "USER_CONNECTIONS_UPDATE" => crate::now_playing::spotify::recheck(),
             "RESUMED" => {
                 self.sink.send(BackendEvent::Gateway(GatewayEvent::Resumed));
+                self.resend_presence();
                 self.connected(link);
             }
             "USER_SETTINGS_UPDATE" | "SESSIONS_REPLACE" => {
@@ -825,6 +830,13 @@ impl Gateway {
             },
         }
         None
+    }
+
+    /// After a resume: op 3 again. The one before may have gone into a dead connection (sleep, a
+    /// lost network) that still took the write; the session lives on at Discord with the activity
+    /// it had, so a cleared song or game would stay on my profile for everyone. A newer change wins.
+    fn resend_presence(&mut self) {
+        self.want_presence = self.want_presence.or(self.sent_presence);
     }
 
     fn connected(&mut self, link: &mut Link) {
@@ -941,7 +953,7 @@ impl Gateway {
                 if self.spotify_sent.as_ref().map(|(v, _)| v) != Some(&spotify) {
                     self.spotify_sent = Some((spotify, Instant::now()));
                 }
-                self.want_presence = None;
+                (self.want_presence, self.sent_presence) = (None, Some(status));
                 self.my_status = status;
                 self.emit_status();
             }
@@ -1315,6 +1327,21 @@ mod tests {
         gw.note_cmd(Some(GatewayCommand::UpdatePresence { status: UserStatus::Idle, afk: true }));
         gw.note_cmd(set(game, app));
         assert_eq!((gw.want_presence, gw.afk), (Some(UserStatus::Idle), true));
+    }
+
+    /// Issue #3: a clear written into a dead connection reached nobody, and nothing sent it again.
+    #[tokio::test]
+    async fn a_resume_sends_my_presence_again() {
+        let (mut gw, _rx) = gateway();
+        gw.resend_presence();
+        assert_eq!(gw.want_presence, None, "never sent one: nothing to repeat");
+        // Another session's status (SESSIONS_REPLACE) does not become this session's.
+        (gw.sent_presence, gw.my_status) = (Some(UserStatus::Idle), UserStatus::Online);
+        gw.resend_presence();
+        assert_eq!(gw.want_presence, Some(UserStatus::Idle));
+        gw.note_cmd(Some(GatewayCommand::UpdatePresence { status: UserStatus::Dnd, afk: false }));
+        gw.resend_presence();
+        assert_eq!(gw.want_presence, Some(UserStatus::Dnd), "a change still waiting wins");
     }
 
     #[tokio::test]
